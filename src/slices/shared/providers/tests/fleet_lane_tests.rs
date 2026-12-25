@@ -26,9 +26,9 @@ fn bridge() -> Shared {
 
 #[tokio::test]
 async fn a_sealed_profile_has_a_lane_with_its_model_and_one_that_signs_in_has_none() {
-    let Some(root) = own_process("HORNHOOF_FLEET_LANE") else {
+    if own_process("HORNHOOF_FLEET_LANE").is_none() {
         return;
-    };
+    }
     let app = bridge();
     let sealed = add(
         &app,
@@ -69,7 +69,6 @@ async fn a_sealed_profile_has_a_lane_with_its_model_and_one_that_signs_in_has_no
     for agent in ["lev", "gone", "nobody", "stranger"] {
         assert_eq!(ask(agent), json!({ "lane": null }), "{agent}");
     }
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 /// F69: the letter for a fleet machine names its files with the command that takes each (`attachments::taken`):
@@ -78,9 +77,9 @@ async fn a_sealed_profile_has_a_lane_with_its_model_and_one_that_signs_in_has_no
 /// no lane is told `lane: null` and no file is read; a `message` that is no string is bad input.
 #[tokio::test]
 async fn a_fleet_lane_tells_how_a_letters_files_are_taken() {
-    let Some(root) = own_process("HORNHOOF_FLEET_LANE_FILES") else {
+    if own_process("HORNHOOF_FLEET_LANE_FILES").is_none() {
         return;
-    };
+    }
     attachments::tests::stand_in_with(attachments::tests::fleet_media);
     let asked = || attachments::tests::ASKED.load(std::sync::atomic::Ordering::SeqCst);
     let app = bridge();
@@ -166,7 +165,6 @@ async fn a_fleet_lane_tells_how_a_letters_files_are_taken() {
             "{bad}"
         );
     }
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 // ---- a repeat of a letter (`request: {id, task?}`) is not paid for again ------------------------
@@ -224,9 +222,9 @@ fn refused_code(answer: &Value) -> &str {
 
 #[tokio::test]
 async fn a_repeat_of_a_fleet_letter_gets_the_kept_reply_and_is_not_paid_again() {
-    let Some(root) = own_process("HORNHOOF_FLEET_REPEAT") else {
+    if own_process("HORNHOOF_FLEET_REPEAT").is_none() {
         return;
-    };
+    }
     attachments::tests::stand_in_with(attachments::tests::fleet_media);
     let app = bridge();
     let sealed = sealed_profile(&app).await;
@@ -272,14 +270,13 @@ async fn a_repeat_of_a_fleet_letter_gets_the_kept_reply_and_is_not_paid_again() 
     );
     done(&kept, &crew, "mira", one, Some("another"));
     assert_eq!(ask("mira", one, None), json!({"reply": "paid answer"}));
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 #[tokio::test]
 async fn a_fleet_turn_with_no_reply_stays_marked_until_it_is_freed() {
-    let Some(root) = own_process("HORNHOOF_FLEET_MARK") else {
+    if own_process("HORNHOOF_FLEET_MARK").is_none() {
         return;
-    };
+    }
     let app = bridge();
     let sealed = sealed_profile(&app).await;
     let crew = repeat_crew(&sealed);
@@ -306,14 +303,13 @@ async fn a_fleet_turn_with_no_reply_stays_marked_until_it_is_freed() {
         done(&kept, &crew, "stranger", one, Some("x")),
         json!({"kept": false})
     );
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 #[tokio::test]
 async fn a_refusal_of_a_fleet_lane_leaves_no_mark() {
-    let Some(root) = own_process("HORNHOOF_FLEET_UNMARKED") else {
+    if own_process("HORNHOOF_FLEET_UNMARKED").is_none() {
         return;
-    };
+    }
     attachments::tests::stand_in_with(attachments::tests::fleet_media);
     let app = bridge();
     let sealed = sealed_profile(&app).await;
@@ -337,14 +333,13 @@ async fn a_refusal_of_a_fleet_lane_leaves_no_mark() {
         );
     }
     assert!(ask("mira", "r2", None)["lane"].is_object());
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 #[tokio::test]
 async fn a_mark_that_cannot_be_written_gives_no_lane() {
-    let Some(root) = own_process("HORNHOOF_FLEET_UNWRITABLE") else {
+    if own_process("HORNHOOF_FLEET_UNWRITABLE").is_none() {
         return;
-    };
+    }
     let app = bridge();
     let sealed = sealed_profile(&app).await;
     let crew = repeat_crew(&sealed);
@@ -357,15 +352,14 @@ async fn a_mark_that_cannot_be_written_gives_no_lane() {
     let kept = replay::Replays::in_dir(folder.try_clone().unwrap());
     let answer = asked_lane(&app, &kept, &crew, "mira", ("r1", None), None);
     assert_eq!(refused_code(&answer), "unavailable", "{answer}");
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 /// A chat of this server and a fleet machine keep a letter under one key: the agent may have moved between them.
 #[tokio::test]
 async fn a_chat_of_the_server_and_a_fleet_machine_share_a_letters_outcome() {
-    let Some(root) = own_process("HORNHOOF_FLEET_SHARED") else {
+    if own_process("HORNHOOF_FLEET_SHARED").is_none() {
         return;
-    };
+    }
     let app = bridge();
     let sealed = sealed_profile(&app).await;
     let crew = repeat_crew(&sealed);
@@ -395,7 +389,6 @@ async fn a_chat_of_the_server_and_a_fleet_machine_share_a_letters_outcome() {
         serde_json::from_slice::<Value>(&body).unwrap(),
         json!({"error": replay::UNKNOWN.1, "code": "outcome_unknown"})
     );
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 #[test]
@@ -448,9 +441,9 @@ fn the_operations_take_a_request_id_by_the_rules_of_a_chat() {
 /// F69: a call with no reply, as for an order the machine never got, frees its own letter and no other.
 #[tokio::test]
 async fn a_call_with_no_reply_frees_its_own_letter_only() {
-    let Some(root) = own_process("HORNHOOF_FLEET_FREED") else {
+    if own_process("HORNHOOF_FLEET_FREED").is_none() {
         return;
-    };
+    }
     let app = bridge();
     let sealed = sealed_profile(&app).await;
     let crew = repeat_crew(&sealed);
@@ -466,5 +459,4 @@ async fn a_call_with_no_reply_frees_its_own_letter_only() {
         json!({"kept": false})
     );
     assert!(ask()["lane"].is_object(), "no mark is left");
-    fs::write(root.join("passed"), []).unwrap();
 }

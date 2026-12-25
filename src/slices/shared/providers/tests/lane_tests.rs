@@ -145,26 +145,57 @@ fn rig_root(name: &str) -> PathBuf {
     super::super::session::rig_root(name)
 }
 
+/// Runs `command` (this test binary, in the environment it was given) on the calling test alone: what it
+/// printed, once that one test ran there and passed.
+fn passed_alone(command: &mut std::process::Command) -> String {
+    let current = std::thread::current().name().unwrap().to_string();
+    let output = command
+        .args(["--exact", &current, "--test-threads=1", "--nocapture"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let printed = format!(
+        "stdout:\n{stdout}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{printed}"
+    );
+    printed
+}
+
 /// `true` in the child: the calling test again in a process of its own, with `marker` and `vars` set. In the
-/// parent `false`, once that one test ran there and passed.
+/// parent `false`, once it passed there.
 pub(in super::super) fn alone_with(marker: &str, vars: &[(&str, &std::ffi::OsStr)]) -> bool {
     if std::env::var_os(marker).is_some() {
         return true;
     }
-    let current = std::thread::current().name().unwrap().to_string();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &current, "--test-threads=1", "--nocapture"])
-        .env(marker, "1")
-        .envs(vars.iter().copied())
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains("1 passed"),
-        "stdout:\n{stdout}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stderr)
+    passed_alone(
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .env(marker, "1")
+            .envs(vars.iter().copied()),
     );
     false
+}
+
+/// The calling test again in a process of its own with a cleared environment, in which `marker`, `HOME`,
+/// `TMPDIR`, `APP_DATA_DIR` and `HORNHOOF_PRIVATE_DIR` name `dir`; `vars` are set after them. Returns what
+/// it printed, once it passed there.
+pub(in super::super) fn clean_child(marker: &str, dir: &Path, vars: &[(&str, PathBuf)]) -> String {
+    let own = [
+        marker,
+        "HOME",
+        "TMPDIR",
+        "APP_DATA_DIR",
+        "HORNHOOF_PRIVATE_DIR",
+    ];
+    passed_alone(
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .env_clear()
+            .envs(own.map(|name| (name, dir)))
+            .envs(vars.iter().map(|(name, value)| (name, value))),
+    )
 }
 
 /// A `tmux` in `dir` that is `script`, with the machine's own tmux for `@TMUX@`.

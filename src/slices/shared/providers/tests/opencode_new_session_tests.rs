@@ -104,5 +104,4 @@ async fn a_session_opened_new_gets_the_whole_history_and_the_next_turn_only_what
     let body = sent();
     assert!(body.contains("Fourth"), "{body}");
     assert!(!body.contains("ALBATROSS-42"), "{body}");
-    fs::write(root.join("passed"), []).unwrap();
 }

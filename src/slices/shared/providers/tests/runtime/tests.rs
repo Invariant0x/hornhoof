@@ -2,6 +2,7 @@
 //! endpoint security, sealed storage, loopback gateway, OpenCode sessions,
 //! read-only tmux viewer, cancellation, pause gating, activity signals,
 //! and storage headroom without any outbound network or real credentials.
+use super::super::lane::tests::clean_child;
 use super::*;
 use serde_json::{Value, json};
 use std::{
@@ -1090,9 +1091,9 @@ async fn f45_03_gateway_requires_an_open_turn_and_scrubs_errors() {
 /// F94: the trial of a downloaded OpenCode takes one turn through `serve`, both readers on its export.
 #[tokio::test]
 async fn f94_a_trial_of_opencode_takes_a_turn_as_a_lane_does() {
-    let Some(root) = in_own_process("HORNHOOF_F94_OPENCODE") else {
+    if in_own_process("HORNHOOF_F94_OPENCODE").is_none() {
         return;
-    };
+    }
     let base = resources().temp("oc94").unwrap();
     let bin = opencode_bin().unwrap();
     // The stand-in OpenCode answers by itself; the stand showed the real one reads the model's words.
@@ -1102,40 +1103,29 @@ async fn f94_a_trial_of_opencode_takes_a_turn_as_a_lane_does() {
     assert!(reply.is_some_and(|r| !r.is_empty()));
     let none = opencode::turn(Path::new("/usr/bin/false"), &base, url, "one", second).await;
     assert_eq!(none, None);
-    fs::write(root.join("passed"), "1").unwrap();
 }
 
 #[tokio::test]
 async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and_headroom() {
     const MARKER: &str = "HORNHOOF_F45_RUNTIME_SUBPROC";
-    let Some(root) = env::var_os(MARKER).map(PathBuf::from) else {
+    if env::var_os(MARKER).is_none() {
         let dir = super::super::staging::Scratch::temporary().unwrap();
         let temp = &dir.0;
         let current = std::thread::current().name().unwrap().to_string();
         let oc = stub_launcher(temp, &stub_filter_name(&current));
         let tm = tmux_stub(temp);
-        let output = std::process::Command::new(env::current_exe().unwrap())
-            .arg("--exact")
-            .arg(&current)
-            .env_clear()
-            .env(MARKER, temp)
-            .env("HOME", temp)
-            .env("TMPDIR", temp)
-            .env("APP_DATA_DIR", temp.join("data"))
-            .env("HORNHOOF_PRIVATE_DIR", temp.join("private"))
-            .env("HORNHOOF_OPENCODE_BIN", &oc)
-            .env("HORNHOOF_TMUX_BIN", &tm)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "stdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+        clean_child(
+            MARKER,
+            temp,
+            &[
+                ("APP_DATA_DIR", temp.join("data")),
+                ("HORNHOOF_PRIVATE_DIR", temp.join("private")),
+                ("HORNHOOF_OPENCODE_BIN", oc),
+                ("HORNHOOF_TMUX_BIN", tm),
+            ],
         );
-        assert!(temp.join("f45-ok").exists());
         return;
-    };
+    }
 
     // The granted folders of the store, in a test folder of the slice's own (removed with `base`).
     let base = resources().temp("rt").unwrap();
@@ -1523,8 +1513,6 @@ async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and
     assert!(!rt_arc.connected(&target).await.unwrap());
 
     rt_arc.shutdown().await;
-
-    fs::write(root.join("f45-ok"), []).unwrap();
 }
 
 #[tokio::test]
@@ -1610,7 +1598,7 @@ async fn f45_05_gateway_http_streaming_and_setup_ssrf_unification() {
 #[tokio::test]
 async fn f45_07_terminal_slow_first_frame_split_utf8_and_a_watched_room_stays() {
     const MARKER: &str = "HORNHOOF_F45_TERM_SUBPROC";
-    let Some(root) = env::var_os(MARKER).map(PathBuf::from) else {
+    if env::var_os(MARKER).is_none() {
         let dir = super::super::staging::Scratch::temporary().unwrap();
         let temp = &dir.0;
         let current = std::thread::current().name().unwrap().to_string();
@@ -1687,28 +1675,18 @@ esac
 "#;
         fs::write(&tm, script).unwrap();
         fs::set_permissions(&tm, fs::Permissions::from_mode(0o700)).unwrap();
-        let output = std::process::Command::new(env::current_exe().unwrap())
-            .arg("--exact")
-            .arg(&current)
-            .env_clear()
-            .env(MARKER, temp)
-            .env("HOME", temp)
-            .env("TMPDIR", temp)
-            .env("APP_DATA_DIR", temp.join("data"))
-            .env("HORNHOOF_PRIVATE_DIR", temp.join("private"))
-            .env("HORNHOOF_OPENCODE_BIN", &oc)
-            .env("HORNHOOF_TMUX_BIN", &tm)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "stdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+        clean_child(
+            MARKER,
+            temp,
+            &[
+                ("APP_DATA_DIR", temp.join("data")),
+                ("HORNHOOF_PRIVATE_DIR", temp.join("private")),
+                ("HORNHOOF_OPENCODE_BIN", oc),
+                ("HORNHOOF_TMUX_BIN", tm),
+            ],
         );
-        assert!(temp.join("f45-term-ok").exists());
         return;
-    };
+    }
 
     // The granted folders of the store, in a test folder of the slice's own (removed with `base`).
     let base = resources().temp("rt").unwrap();
@@ -1769,7 +1747,6 @@ esac
     viewer.close().await;
 
     rt.shutdown().await;
-    fs::write(root.join("f45-term-ok"), []).unwrap();
 }
 
 #[test]
@@ -1921,26 +1898,16 @@ esac
         );
         fs::write(&tm, script).unwrap();
         fs::set_permissions(&tm, fs::Permissions::from_mode(0o700)).unwrap();
-        let output = std::process::Command::new(env::current_exe().unwrap())
-            .arg("--exact")
-            .arg(&current)
-            .env_clear()
-            .env(MARKER, temp)
-            .env("HOME", temp)
-            .env("TMPDIR", temp)
-            .env("APP_DATA_DIR", temp.join("data"))
-            .env("HORNHOOF_PRIVATE_DIR", temp.join("private"))
-            .env("HORNHOOF_OPENCODE_BIN", &oc)
-            .env("HORNHOOF_TMUX_BIN", &tm)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "stdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+        clean_child(
+            MARKER,
+            temp,
+            &[
+                ("APP_DATA_DIR", temp.join("data")),
+                ("HORNHOOF_PRIVATE_DIR", temp.join("private")),
+                ("HORNHOOF_OPENCODE_BIN", oc),
+                ("HORNHOOF_TMUX_BIN", tm),
+            ],
         );
-        assert!(temp.join("f45-drop-ok").exists());
         return;
     };
 
@@ -2177,8 +2144,6 @@ esac
     assert!(pid_alive(&foreign_pid));
     let _ = foreign_child.kill();
     let _ = foreign_child.wait();
-
-    fs::write(root.join("f45-drop-ok"), []).unwrap();
 }
 
 #[tokio::test]
@@ -2432,26 +2397,16 @@ esac
         let script = script.replace("@ROOT@", &temp.to_string_lossy());
         fs::write(&tm, script).unwrap();
         fs::set_permissions(&tm, fs::Permissions::from_mode(0o700)).unwrap();
-        let output = std::process::Command::new(env::current_exe().unwrap())
-            .arg("--exact")
-            .arg(&current)
-            .env_clear()
-            .env(MARKER, temp)
-            .env("HOME", temp)
-            .env("TMPDIR", temp)
-            .env("APP_DATA_DIR", temp.join("data"))
-            .env("HORNHOOF_PRIVATE_DIR", temp.join("private"))
-            .env("HORNHOOF_OPENCODE_BIN", &oc)
-            .env("HORNHOOF_TMUX_BIN", &tm)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "stdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+        clean_child(
+            MARKER,
+            temp,
+            &[
+                ("APP_DATA_DIR", temp.join("data")),
+                ("HORNHOOF_PRIVATE_DIR", temp.join("private")),
+                ("HORNHOOF_OPENCODE_BIN", oc),
+                ("HORNHOOF_TMUX_BIN", tm),
+            ],
         );
-        assert!(temp.join("f02-open-ok").exists());
         return;
     };
 
@@ -2554,7 +2509,6 @@ esac
     assert_eq!(pane.model.as_deref(), Some("gpt-5-mini"));
 
     rt.shutdown().await;
-    fs::write(root.join("f02-open-ok"), "1").unwrap();
 }
 
 /// macOS: `sun_path` holds 104 bytes with its NUL. An OpenCode session's socket is in its session
@@ -2596,7 +2550,7 @@ fn an_opencode_socket_is_in_the_session_folder_while_it_fits_else_in_a_short_one
 
 /// Runs the calling test again in a process of its own with the runtime's stand-ins (the stub OpenCode
 /// launcher and the stub tmux), as f45_04 does: the runtime's `configure` starts OpenCode. In the parent
-/// it waits for the child, which must pass and say so (`passed` in its folder), and gives `None`; in the
+/// it waits for the child, which must pass, and gives `None`; in the
 /// child it gives the child's folder.
 pub(super) fn in_own_process(marker: &str) -> Option<PathBuf> {
     in_own_process_with(marker, false)
@@ -2621,28 +2575,15 @@ fn in_own_process_with(marker: &str, squatting: bool) -> Option<PathBuf> {
         stub_launcher(temp, &stub_filter_name(&current))
     };
     let tm = tmux_stub(temp);
-    let output = std::process::Command::new(env::current_exe().unwrap())
-        .arg("--exact")
-        .arg(&current)
-        .env_clear()
-        .env(marker, temp)
-        .env("HOME", temp)
-        .env("TMPDIR", temp)
-        .env("APP_DATA_DIR", temp.join("data"))
-        .env("HORNHOOF_PRIVATE_DIR", temp.join("private"))
-        .env("HORNHOOF_OPENCODE_BIN", &oc)
-        .env("HORNHOOF_TMUX_BIN", &tm)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "stdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        temp.join("passed").exists(),
-        "the test did not run in its own process"
+    clean_child(
+        marker,
+        temp,
+        &[
+            ("APP_DATA_DIR", temp.join("data")),
+            ("HORNHOOF_PRIVATE_DIR", temp.join("private")),
+            ("HORNHOOF_OPENCODE_BIN", oc),
+            ("HORNHOOF_TMUX_BIN", tm),
+        ],
     );
     None
 }
@@ -2672,9 +2613,9 @@ async fn lane_post(url: &str, token: &str, model: &str) -> Option<u16> {
 #[tokio::test]
 async fn o5_a_lanes_gateway_has_its_own_token_and_stop_revokes_it() {
     // The runtime's `configure` starts OpenCode: the stub launcher and stub tmux, in a process of its own.
-    let Some(root) = in_own_process("HORNHOOF_O5_LANE_GATEWAY_SUBPROC") else {
+    if in_own_process("HORNHOOF_O5_LANE_GATEWAY_SUBPROC").is_none() {
         return;
-    };
+    }
     let base = resources().temp("o5-lane-gateway").unwrap();
     Roots::under(&base).unwrap();
     let private = base.path().join("private");
@@ -2736,7 +2677,6 @@ async fn o5_a_lanes_gateway_has_its_own_token_and_stop_revokes_it() {
     );
     assert_eq!(lane_post(b.url(), b.token(), b.model()).await, Some(200));
     b.stop();
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 /// O5: without a connected profile there is no lane gateway, and nothing is created for it.
@@ -2763,9 +2703,9 @@ async fn o5_no_connected_profile_no_lane_gateway() {
 #[tokio::test]
 async fn g1_a_lane_gateway_ends_when_its_profile_or_agent_does_without_stop() {
     // The runtime's `configure` starts OpenCode: the stub launcher and stub tmux, in a process of its own.
-    let Some(root) = in_own_process("HORNHOOF_G1_LANE_GATEWAY_SUBPROC") else {
+    if in_own_process("HORNHOOF_G1_LANE_GATEWAY_SUBPROC").is_none() {
         return;
-    };
+    }
     let base = resources().temp("g1-lane-gateway").unwrap();
     Roots::under(&base).unwrap();
     let private = base.path().join("private");
@@ -2881,7 +2821,6 @@ async fn g1_a_lane_gateway_ends_when_its_profile_or_agent_does_without_stop() {
         Some(403)
     );
     assert_eq!(hits.load(Ordering::SeqCst), 2);
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 /// F65 G1, test isolation: a test runtime's `forget_agent*` reaches only the lane gateways of its own root
@@ -2889,9 +2828,9 @@ async fn g1_a_lane_gateway_ends_when_its_profile_or_agent_does_without_stop() {
 #[tokio::test]
 async fn g1_forget_in_one_test_root_leaves_another_roots_lane_gateways() {
     // The runtime's `configure` starts OpenCode: the stub launcher and stub tmux, in a process of its own.
-    let Some(root) = in_own_process("HORNHOOF_G1_ROOTS_SUBPROC") else {
+    if in_own_process("HORNHOOF_G1_ROOTS_SUBPROC").is_none() {
         return;
-    };
+    }
     let gateway_in = |name: &'static str| async move {
         let base = resources().temp(name).unwrap();
         Roots::under(&base).unwrap();
@@ -2922,7 +2861,6 @@ async fn g1_forget_in_one_test_root_leaves_another_roots_lane_gateways() {
         Some(200),
         "forget in one test's root ended another's lane gateway"
     );
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 /// OC1 (F65): where OpenCode listens is only what OpenCode itself says once it listens, a line of its
@@ -2999,7 +2937,6 @@ async fn oc1_a_port_whose_server_never_said_it_listens_there_gets_nothing() {
     assert!(rt.call(&target, "setup", "configure", cfg).await.is_err());
     let squatted = fs::read_to_string(root.join("squatted.log")).unwrap_or_default();
     assert_eq!(squatted, "", "the squatter was reached");
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 /// OC1b (F65): once its OpenCode has exited, a session sends nothing more: its port may be anyone's by
@@ -3007,9 +2944,9 @@ async fn oc1_a_port_whose_server_never_said_it_listens_there_gets_nothing() {
 /// are refused before they go, and the impostor gets none (no password, no turn).
 #[tokio::test]
 async fn oc1b_a_session_whose_opencode_exited_calls_nothing() {
-    let Some(root) = in_own_process("HORNHOOF_OC1B_EXITED_SUBPROC") else {
+    if in_own_process("HORNHOOF_OC1B_EXITED_SUBPROC").is_none() {
         return;
-    };
+    }
     let base = resources().temp("oc1b").unwrap();
     Roots::under(&base).unwrap();
     let private = base.path().join("private");
@@ -3077,7 +3014,6 @@ async fn oc1b_a_session_whose_opencode_exited_calls_nothing() {
         Vec::<String>::new(),
         "the impostor was reached"
     );
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 /// A dropped turn ends its server inside the drop: a kill left to a later task could reach the server a
@@ -3085,9 +3021,9 @@ async fn oc1b_a_session_whose_opencode_exited_calls_nothing() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_dropped_turn_has_killed_its_server_before_anything_else_runs() {
-    let Some(root) = in_own_process("HORNHOOF_TURN_DROP_SUBPROC") else {
+    if in_own_process("HORNHOOF_TURN_DROP_SUBPROC").is_none() {
         return;
-    };
+    }
     let base = resources().temp("turn-drop").unwrap();
     Roots::under(&base).unwrap();
     let private = base.path().join("private");
@@ -3140,7 +3076,6 @@ async fn a_dropped_turn_has_killed_its_server_before_anything_else_runs() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(!running(), "the server outlived the drop");
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 /// Codex seam (Liza 2, 3): a `codex_api` profile's endpoint is kept by the rules of `api` (the fixed OpenAI
@@ -3221,9 +3156,9 @@ fn glm_takes_a_key_and_no_address_model_or_protocol() {
 #[tokio::test]
 async fn f54_a_pause_breaks_off_the_turn_of_a_silent_model() {
     const MARKER: &str = "HORNHOOF_F54_PAUSE_SUBPROC";
-    let Some(temp) = in_own_process(MARKER) else {
+    if in_own_process(MARKER).is_none() {
         return;
-    };
+    }
     let base = resources().temp("rt").unwrap();
     Roots::under(&base).unwrap();
     let private = base.path().join("private");
@@ -3354,7 +3289,6 @@ async fn f54_a_pause_breaks_off_the_turn_of_a_silent_model() {
         );
         silent.store(false, Ordering::SeqCst);
     }
-    fs::write(temp.join("passed"), "").unwrap();
 }
 
 #[tokio::test]
@@ -3379,9 +3313,9 @@ async fn an_ordinary_opencode_turn_takes_from_the_vault_and_its_token_ends_with_
         eprintln!("skipped: shared/vault is not in this build, a line is told of no vault");
         return;
     }
-    let Some(root) = in_own_process("HORNHOOF_OC_VAULT_SUBPROC") else {
+    if in_own_process("HORNHOOF_OC_VAULT_SUBPROC").is_none() {
         return;
-    };
+    }
     let base = resources().temp("oc-vault").unwrap();
     Roots::under(&base).unwrap();
     let private = base.path().join("private");
@@ -3411,7 +3345,6 @@ async fn an_ordinary_opencode_turn_takes_from_the_vault_and_its_token_ends_with_
     drop(session);
     rt.call(&target, "mira", "close", json!({})).await.unwrap();
     assert_eq!(ask().await.unwrap().status(), 401);
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 /// A fleet machine's session has no profile on this computer, so its rooms' gateways check none.
@@ -3462,9 +3395,9 @@ async fn a_rooms_request_for_a_gone_profile_does_not_go_up() {
 /// A pause stops what was typed in the terminal too, not only the first such request.
 #[tokio::test]
 async fn a_pause_refuses_typed_requests_after_one_has_passed() {
-    let Some(root) = in_own_process("HORNHOOF_PAUSE_TYPED") else {
+    if in_own_process("HORNHOOF_PAUSE_TYPED").is_none() {
         return;
-    };
+    }
     let mut ep = Endpoint {
         model: String::new(),
         protocol: Protocol::OpenAi,
@@ -3491,7 +3424,6 @@ async fn a_pause_refuses_typed_requests_after_one_has_passed() {
     assert_eq!(send().await.unwrap().status(), 200);
     app_core::pause::set(true);
     assert_eq!(send().await.unwrap().status(), 403);
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 type Heard = Arc<StdMutex<Vec<(String, Value)>>>;

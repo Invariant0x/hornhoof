@@ -1,7 +1,8 @@
 // PORT: a profile home is named from the granted folder's real path, never from the configured one, so the
 // runtime store and the staging folders find it under one name (on a Mac `/var/…` is `/private/var/…`).
+use super::super::lane::tests::clean_child;
 use super::*;
-use std::{env, path::PathBuf, process::Command};
+use std::{env, path::PathBuf};
 
 const CHILD: &str = "HORNHOOF_PROFILES_TEST_ROOT";
 
@@ -24,22 +25,13 @@ fn a_profile_home_is_named_by_the_granted_folders_real_path_not_by_a_link_in_the
         temp.create_dir_all("real", 0o700).unwrap();
         std::os::unix::fs::symlink(temp.join("real").unwrap(), temp.join("link").unwrap()).unwrap();
         let link = temp.join("link").unwrap();
-        let run = Command::new(env::current_exe().unwrap())
-            .arg("--exact")
-            .arg(std::thread::current().name().unwrap())
-            .env_clear()
-            .env(CHILD, temp.path())
-            .env("HOME", temp.path())
-            .env("TMPDIR", temp.path())
-            .env("APP_DATA_DIR", &link)
-            .env("HORNHOOF_PRIVATE_DIR", &link)
-            .output()
-            .unwrap();
-        assert!(
-            run.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&run.stdout),
-            String::from_utf8_lossy(&run.stderr)
+        clean_child(
+            CHILD,
+            temp.path(),
+            &[
+                ("APP_DATA_DIR", link.clone()),
+                ("HORNHOOF_PRIVATE_DIR", link),
+            ],
         );
         return;
     };
@@ -76,23 +68,7 @@ fn race_child() -> Option<PathBuf> {
     let temp = super::super::super::resources()
         .temp("profiles-race")
         .unwrap();
-    let run = Command::new(env::current_exe().unwrap())
-        .arg("--exact")
-        .arg(std::thread::current().name().unwrap())
-        .env_clear()
-        .env(RACE, temp.path())
-        .env("HOME", temp.path())
-        .env("TMPDIR", temp.path())
-        .env("APP_DATA_DIR", temp.path())
-        .env("HORNHOOF_PRIVATE_DIR", temp.path())
-        .output()
-        .unwrap();
-    assert!(
-        run.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
+    clean_child(RACE, temp.path(), &[]);
     None
 }
 
@@ -221,24 +197,7 @@ async fn a_moved_codex_sign_in_is_written_without_running_the_client() {
         let fake = "#!/bin/sh\necho rotated > \"$CODEX_HOME/auth.json\"\n";
         temp.write("bin/codex", fake.as_bytes(), 0o700).unwrap();
         let path = format!("{}:/usr/bin:/bin", temp.join("bin").unwrap().display());
-        let run = Command::new(env::current_exe().unwrap())
-            .arg("--exact")
-            .arg(std::thread::current().name().unwrap())
-            .env_clear()
-            .env(MOVE, temp.path())
-            .env("HOME", temp.path())
-            .env("TMPDIR", temp.path())
-            .env("PATH", path)
-            .env("APP_DATA_DIR", temp.path())
-            .env("HORNHOOF_PRIVATE_DIR", temp.path())
-            .output()
-            .unwrap();
-        assert!(
-            run.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&run.stdout),
-            String::from_utf8_lossy(&run.stderr)
-        );
+        clean_child(MOVE, temp.path(), &[("PATH", path.into())]);
         return;
     };
     let runtime = Runtime::default();
@@ -297,23 +256,7 @@ async fn a_program_that_could_not_be_fetched_is_what_the_work_is_told() {
         let temp = super::super::super::resources()
             .temp("profiles-unfetched")
             .unwrap();
-        let run = Command::new(env::current_exe().unwrap())
-            .arg("--exact")
-            .arg(std::thread::current().name().unwrap())
-            .env_clear()
-            .env(UNFETCHED, temp.path())
-            .env("HOME", temp.path())
-            .env("TMPDIR", temp.path())
-            .env("APP_DATA_DIR", temp.path())
-            .env("HORNHOOF_PRIVATE_DIR", temp.path())
-            .output()
-            .unwrap();
-        assert!(
-            run.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&run.stdout),
-            String::from_utf8_lossy(&run.stderr)
-        );
+        clean_child(UNFETCHED, temp.path(), &[]);
         return;
     }
     save(&Meta {

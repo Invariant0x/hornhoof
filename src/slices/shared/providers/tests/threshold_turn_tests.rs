@@ -13,9 +13,9 @@ fn crew_of(id: &str, cap: u64) -> Value {
 
 #[tokio::test]
 async fn a_turn_at_the_threshold_is_refused() {
-    let Some(root) = own_process("HORNHOOF_THRESHOLD_TURN") else {
+    if own_process("HORNHOOF_THRESHOLD_TURN").is_none() {
         return;
-    };
+    }
     let crew = Arc::new(std::sync::Mutex::new(Value::Null));
     let crew_now = crew.clone();
     let app: Shared = Arc::new(Bridge {
@@ -66,5 +66,4 @@ async fn a_turn_at_the_threshold_is_refused() {
         json!({ "refused": { "code": "limit" } })
     );
     assert!(fleet::lane(&crew_of(&id, 61), "mira", None, None, &app.runtime)["lane"].is_object());
-    fs::write(root.join("passed"), []).unwrap();
 }

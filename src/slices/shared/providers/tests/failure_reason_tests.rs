@@ -4,9 +4,9 @@ use super::*;
 
 #[tokio::test]
 async fn a_limit_and_a_refused_key_of_the_model_name_their_reason_in_the_502() {
-    let Some(root) = own_process("HORNHOOF_FAILURE_REASON") else {
+    if own_process("HORNHOOF_FAILURE_REASON").is_none() {
         return;
-    };
+    }
     let mock: runtime::gateway::MockHandler = Arc::new(|req| {
         Box::pin(async move {
             let asked = String::from_utf8_lossy(&req.body).into_owned();
@@ -55,5 +55,4 @@ async fn a_limit_and_a_refused_key_of_the_model_name_their_reason_in_the_502() {
         // The words are the line's own, without the reason's mark.
         assert_eq!(body["error"], "OpenCode unavailable", "{word}: {body}");
     }
-    fs::write(root.join("passed"), []).unwrap();
 }

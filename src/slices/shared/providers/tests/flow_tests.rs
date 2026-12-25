@@ -1,5 +1,6 @@
 //! End-to-end provider handlers against process fixtures in an isolated
 //! environment. No credentials, network access, Docker or live models.
+use super::lane::tests::clean_child;
 use super::*;
 use axum::body::to_bytes;
 use std::{
@@ -125,8 +126,8 @@ async fn linked(state: &Shared, kind: &str) -> String {
 }
 
 /// Runs the calling test again in a process of its own with the runtime's stand-ins (the stub OpenCode
-/// launcher and the stub tmux) and every other CLI unusable: `None` in the parent, once the child passed
-/// and said so (`passed` in its folder); in the child, the child's folder.
+/// launcher and the stub tmux) and every other CLI unusable: `None` in the parent, once the child passed;
+/// in the child, the child's folder.
 fn own_process(marker: &str) -> Option<PathBuf> {
     if let Some(root) = env::var_os(marker) {
         // A turn asks the stored crew who the officer is, and this child process has no catalog yet.
@@ -138,31 +139,21 @@ fn own_process(marker: &str) -> Option<PathBuf> {
     let current = std::thread::current().name().unwrap().to_string();
     let oc = runtime::tests::stub_launcher(temp, &runtime::tests::stub_filter_name(&current));
     let tm = runtime::tests::tmux_stub(temp);
-    let output = std::process::Command::new(env::current_exe().unwrap())
-        .arg("--exact")
-        .arg(&current)
-        .env_clear()
-        .env(marker, temp)
-        .env("HOME", temp)
-        .env("TMPDIR", temp)
-        .env("APP_DATA_DIR", temp.join("data"))
-        .env("HORNHOOF_PRIVATE_DIR", temp.join("private"))
-        .env("HORNHOOF_NODE_BIN", temp.join("unused"))
-        .env("HORNHOOF_KIMI_JS", temp.join("unused"))
-        .env("HORNHOOF_ANTIGRAVITY_BIN", temp.join("unused"))
-        .env("HORNHOOF_OPENCODE_BIN", &oc)
-        .env("HORNHOOF_TMUX_BIN", &tm)
-        .env("HORNHOOF_CLAUDE_BIN", temp.join("unused"))
-        .env("HORNHOOF_CODEX_BIN", temp.join("unused"))
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    clean_child(
+        marker,
+        temp,
+        &[
+            ("APP_DATA_DIR", temp.join("data")),
+            ("HORNHOOF_PRIVATE_DIR", temp.join("private")),
+            ("HORNHOOF_NODE_BIN", temp.join("unused")),
+            ("HORNHOOF_KIMI_JS", temp.join("unused")),
+            ("HORNHOOF_ANTIGRAVITY_BIN", temp.join("unused")),
+            ("HORNHOOF_OPENCODE_BIN", oc),
+            ("HORNHOOF_TMUX_BIN", tm),
+            ("HORNHOOF_CLAUDE_BIN", temp.join("unused")),
+            ("HORNHOOF_CODEX_BIN", temp.join("unused")),
+        ],
     );
-    assert!(temp.join("passed").exists());
     None
 }
 
@@ -175,31 +166,21 @@ async fn isolated_clients_and_attached_sessions() {
         let current = std::thread::current().name().unwrap().to_string();
         let oc = runtime::tests::stub_launcher(temp, &runtime::tests::stub_filter_name(&current));
         let tm = runtime::tests::tmux_stub(temp);
-        let output = std::process::Command::new(env::current_exe().unwrap())
-            .arg("--exact")
-            .arg(&current)
-            .env_clear()
-            .env(MARKER, temp)
-            .env("HOME", temp)
-            .env("TMPDIR", temp)
-            .env("APP_DATA_DIR", temp.join("data"))
-            .env("HORNHOOF_PRIVATE_DIR", temp.join("private"))
-            .env("HORNHOOF_NODE_BIN", script(temp, "node", KIMI))
-            .env("HORNHOOF_KIMI_JS", script(temp, "client.mjs", "exit 90"))
-            .env("HORNHOOF_ANTIGRAVITY_BIN", script(temp, "google", GOOGLE))
-            .env("HORNHOOF_OPENCODE_BIN", &oc)
-            .env("HORNHOOF_TMUX_BIN", &tm)
-            .env("HORNHOOF_CLAUDE_BIN", temp.join("unused"))
-            .env("HORNHOOF_CODEX_BIN", temp.join("unused"))
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+        clean_child(
+            MARKER,
+            temp,
+            &[
+                ("APP_DATA_DIR", temp.join("data")),
+                ("HORNHOOF_PRIVATE_DIR", temp.join("private")),
+                ("HORNHOOF_NODE_BIN", script(temp, "node", KIMI)),
+                ("HORNHOOF_KIMI_JS", script(temp, "client.mjs", "exit 90")),
+                ("HORNHOOF_ANTIGRAVITY_BIN", script(temp, "google", GOOGLE)),
+                ("HORNHOOF_OPENCODE_BIN", oc),
+                ("HORNHOOF_TMUX_BIN", tm),
+                ("HORNHOOF_CLAUDE_BIN", temp.join("unused")),
+                ("HORNHOOF_CODEX_BIN", temp.join("unused")),
+            ],
         );
-        assert!(temp.join("passed").exists());
         assert!(
             temp.join("paused-503").exists(),
             "the pause check never reached its 503"
@@ -638,7 +619,6 @@ async fn isolated_clients_and_attached_sessions() {
             "profile {other_id} must stay plain"
         );
     }
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 #[test]
@@ -730,9 +710,9 @@ async fn a_call_the_pause_cut_in_flight_is_marked_started_with_its_own_text() {
 /// failure must not cost what is paid for. The upstream is not reached. A refusal found only when the lane starts (a race) is the second layer, in `chat::reply`.
 #[tokio::test]
 async fn a_task_turn_whose_lane_has_no_gateway_is_refused_before_the_model() {
-    let Some(root) = own_process("HORNHOOF_MOCK_NO_GATEWAY_UNCHARGED") else {
+    if own_process("HORNHOOF_MOCK_NO_GATEWAY_UNCHARGED").is_none() {
         return;
-    };
+    }
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     let model_calls = Arc::new(AtomicUsize::new(0));
     let counted = model_calls.clone();
@@ -811,7 +791,6 @@ async fn a_task_turn_whose_lane_has_no_gateway_is_refused_before_the_model() {
         calls_before,
         "the model was called"
     );
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 /// A `codex_api` profile is saved by the rules of `api` without an OpenCode check (no request reaches its
@@ -819,9 +798,9 @@ async fn a_task_turn_whose_lane_has_no_gateway_is_refused_before_the_model() {
 /// runs its turns.
 #[tokio::test]
 async fn the_runtime_runs_no_opencode_for_a_codex_api_profile() {
-    let Some(root) = own_process("HORNHOOF_MOCK_CODEX_PROFILE_NOT_SUPPORTED") else {
+    if own_process("HORNHOOF_MOCK_CODEX_PROFILE_NOT_SUPPORTED").is_none() {
         return;
-    };
+    }
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     let upstream_calls = Arc::new(AtomicUsize::new(0));
     let counted = upstream_calls.clone();
@@ -850,7 +829,6 @@ async fn the_runtime_runs_no_opencode_for_a_codex_api_profile() {
             "{op}"
         );
     }
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 /// One request of a task's Codex line to its gateway (`base` and the line's own `key`): the gateway's
@@ -890,9 +868,9 @@ async fn to_gateway(base: &str, key: &str, body: &Value) -> (u16, Option<String>
 /// another kind has none.
 #[tokio::test]
 async fn a_codex_api_tasks_gateway_is_its_profiles_and_ends_with_its_access() {
-    let Some(root) = own_process("HORNHOOF_MOCK_CODEX_ACCESS") else {
+    if own_process("HORNHOOF_MOCK_CODEX_ACCESS").is_none() {
         return;
-    };
+    }
     use std::sync::Mutex as StdMutex;
     let seen = Arc::new(StdMutex::new(
         Vec::<(Option<(String, String)>, Value)>::new(),
@@ -1042,7 +1020,6 @@ async fn a_codex_api_tasks_gateway_is_its_profiles_and_ends_with_its_access() {
         4,
         "a request reached the provider"
     );
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 #[path = "opencode_new_session_tests.rs"]
@@ -1070,9 +1047,9 @@ mod failure_reason_tests;
 /// connection) and the turn goes on; the same letter asked again gets that one paid answer.
 #[tokio::test]
 async fn f54_a_turn_outlives_its_request_and_is_paid_once() {
-    let Some(root) = own_process("HORNHOOF_MOCK_TURN_OUTLIVES") else {
+    if own_process("HORNHOOF_MOCK_TURN_OUTLIVES").is_none() {
         return;
-    };
+    }
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     let model_calls = Arc::new(AtomicUsize::new(0));
     let asked = Arc::new(tokio::sync::Notify::new());
@@ -1153,7 +1130,6 @@ async fn f54_a_turn_outlives_its_request_and_is_paid_once() {
     let again = order(app.clone()).await.into_body();
     let again: Value = serde_json::from_slice(&to_bytes(again, MAX_BODY).await.unwrap()).unwrap();
     assert_eq!(again["code"], "outcome_unknown", "{again}");
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 /// Whether the hanging opening was reached, and whether it may end.
@@ -1164,9 +1140,9 @@ static OPENED: std::sync::Condvar = std::sync::Condvar::new();
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_hanging_opening_of_one_agents_copy_holds_no_other_turn() {
     const MARKER: &str = "HORNHOOF_HANGING_OPENING";
-    let Some(_root) = own_process(MARKER) else {
+    if own_process(MARKER).is_none() {
         return;
-    };
+    }
     fn ready(
         _: &app_core::access::Principal,
         _: &str,
@@ -1230,7 +1206,6 @@ async fn a_hanging_opening_of_one_agents_copy_holds_no_other_turn() {
     OPENED.notify_all();
     waiting.await.unwrap();
     assert!(other.unwrap().unwrap().contains("answered"));
-    fs::write(_root.join("passed"), "").unwrap();
 }
 
 /// No sign-in is asked about before a turn: a client whose check never answers holds none, and the profile
@@ -1238,37 +1213,25 @@ async fn a_hanging_opening_of_one_agents_copy_holds_no_other_turn() {
 #[tokio::test]
 async fn a_sign_in_check_that_never_answers_holds_no_turn() {
     const MARKER: &str = "HORNHOOF_SILENT_CHECK";
-    let Some(root) = env::var_os(MARKER).map(PathBuf::from) else {
+    if env::var_os(MARKER).is_none() {
         let dir = staging::Scratch::temporary().unwrap();
         let temp = &dir.0;
-        let current = std::thread::current().name().unwrap().to_string();
-        let output = std::process::Command::new(env::current_exe().unwrap())
-            .arg("--exact")
-            .arg(&current)
-            .env_clear()
-            .env(MARKER, temp)
-            .env("HOME", temp)
-            .env("TMPDIR", temp)
-            .env("APP_DATA_DIR", temp.join("data"))
-            .env("HORNHOOF_PRIVATE_DIR", temp.join("private"))
-            .env(
-                "HORNHOOF_CODEX_BIN",
-                script(
-                    temp,
-                    "codex",
-                    r#"case "$*" in *"login status"*) exec sleep 600;; *) kill -9 $$;; esac"#,
-                ),
-            )
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success() && temp.join("passed").exists(),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+        let codex = script(
+            temp,
+            "codex",
+            r#"case "$*" in *"login status"*) exec sleep 600;; *) kill -9 $$;; esac"#,
+        );
+        clean_child(
+            MARKER,
+            temp,
+            &[
+                ("APP_DATA_DIR", temp.join("data")),
+                ("HORNHOOF_PRIVATE_DIR", temp.join("private")),
+                ("HORNHOOF_CODEX_BIN", codex),
+            ],
         );
         return;
-    };
+    }
     super::super::ensure_catalog();
     profiles::set_connected("main", true).unwrap();
     let app: Shared = Arc::new(Bridge::default());
@@ -1279,5 +1242,4 @@ async fn a_sign_in_check_that_never_answers_holds_no_turn() {
         .expect("the turn waited for the check");
     assert_eq!(refused.status(), StatusCode::BAD_GATEWAY);
     assert!(profiles::confirmed("main").is_ok());
-    fs::write(root.join("passed"), "").unwrap();
 }
