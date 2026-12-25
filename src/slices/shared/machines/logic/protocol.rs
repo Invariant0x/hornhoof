@@ -219,6 +219,13 @@ pub enum Command {
         /// What a line asks of the ship's files instead (`do: list | get | put`), a piece at a time.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         file: Option<Value>,
+        /// F104: what a line asks of the computers with full access instead: `{line, ask}`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer: Option<Value>,
+    },
+    /// F104: the channel of full access, as `carry` of this computer gave it; answered by the ship's `carry`.
+    Access {
+        channel: Value,
     },
     /// The next piece, from `offset`, of an answer of the model that did not fit one.
     Answer {
@@ -273,6 +280,7 @@ impl Command {
             Self::Output { .. } => "output",
             Self::Model { .. } => "model",
             Self::Vault { .. } => "vault",
+            Self::Access { .. } => "access",
             Self::Answer { .. } => "answer",
             Self::Fetch { .. } => "fetch",
             Self::Package { .. } => "package",

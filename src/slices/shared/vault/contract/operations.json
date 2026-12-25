@@ -71,5 +71,13 @@
       "secret": "the key"
     },
     "rule": "written in the entry's log before it is given, as a taking of the owner"
+  },
+  "names": {
+    "callers": ["shared/computer-access"],
+    "serviceActors": { "shared/computer-access": "computer-access" },
+    "caller": "shared/computer-access, as its service account, before it writes a command in its record",
+    "input": { "text": "a command or a path" },
+    "output": { "text": "the same with every password and key of the vault replaced by the name of its entry in brackets" },
+    "rule": "fails when the vault cannot be read: the text is not told back as it came"
   }
 }

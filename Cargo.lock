@@ -576,6 +576,7 @@ name = "hornhoof-launcher"
 version = "2.0.26"
 dependencies = [
  "app-core",
+ "base64 0.22.1",
  "hornhoof-resources",
  "serde",
  "serde_json",

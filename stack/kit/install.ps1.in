@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 # Hornhoof installer for Windows (PowerShell 5.1+ / PowerShell 7+).
-# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\Downloads\hornhoof.ps1" [install|list|start|open|login|stop|restart|resources|storage|backup|restore|remove|status|doctor|install-command|join]
+# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\Downloads\hornhoof.ps1" [install|list|start|open|login|stop|restart|resources|storage|backup|restore|remove|status|doctor|install-command|join|access]
 # Verifies platform, archive SHA-256 and launcher SHA-256 strictly BEFORE execution.
 # Installs and starts Docker Desktop for Windows with WSL 2 (Linux containers) when it is missing.
 # Note: Do not add [CmdletBinding()] or param(...) here so PowerShell never intercepts launcher flags such as --once, --url, --delete-data, or --confirm.
@@ -31,7 +31,7 @@ $RunOnce = 'HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce'
 $AllowedCommands = @(
     'install', 'list', 'start', 'open', 'login', 'stop', 'restart',
     'resources', 'storage', 'backup', 'restore', 'remove', 'status',
-    'doctor', 'install-command', 'join'
+    'doctor', 'install-command', 'join', 'access'
 )
 
 $Quiet = (@($LauncherArgs).Count -gt 0 -and $LauncherArgs[0] -eq 'login' -and $env:HORNHOOF_NO_OPEN -eq '1')

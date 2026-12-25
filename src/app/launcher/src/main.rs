@@ -1,3 +1,5 @@
+mod access;
+mod access_serve;
 mod backup;
 mod bootstrap;
 mod docker;
@@ -22,7 +24,7 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "Usage: hornhoof-launcher [install [CPU% RAM% [DISK_GiB]] | list | start | open | login | stop | restart | resources [CPU% RAM% [DISK_GiB]] | storage | backup [DIR] | restore <DIR> | join <origin> <server> <code> [<fingerprint>] <cpu%> <ram%> | remove [--delete-data [--confirm <NAME>]] | status | doctor [--once] | install-command [macos|linux|windows] [--url <URL>]]";
+const USAGE: &str = "Usage: hornhoof-launcher [install [CPU% RAM% [DISK_GiB]] | list | start | open | login | stop | restart | resources [CPU% RAM% [DISK_GiB]] | storage | backup [DIR] | restore <DIR> | join <origin> <server> <code> [<fingerprint>] <cpu%> <ram%> | remove [--delete-data [--confirm <NAME>]] | status | access allow|off | doctor [--once] | install-command [macos|linux|windows] [--url <URL>]]";
 
 /// The launcher lives at <kit>/bin/hornhoof-launcher.
 fn kit_root() -> Result<PathBuf> {
@@ -126,6 +128,10 @@ fn deploy(d: &dyn Docker, root: &Path, limits: &Limits) -> Result<()> {
     let _lock = lock()?;
     // A clearing that had begun takes nothing of an installation made by hand: it is taken off first.
     let data = host_os::app_data_dir()?;
+    // A yes was given to the installation that stood: a new one is asked for its own.
+    if !docker::owned(d, "container", docker::instance())? {
+        access::forget(&data);
+    }
     let had = tidy::disarm(&data);
     let installed = lifecycle::install(d, root, limits);
     if tidy::wanted(d, had) {
@@ -133,6 +139,7 @@ fn deploy(d: &dyn Docker, root: &Path, limits: &Limits) -> Result<()> {
     }
     installed?;
     keep_one_kit(root);
+    access::arm(&data);
     #[cfg(unix)]
     phones_adb::after_install(docker::instance());
     lifecycle::open(d, &mut || sync_door(d, root))
@@ -157,6 +164,8 @@ fn join_locked(d: &dyn Docker, root: &Path, words: &[&str]) -> Result<()> {
     let request = join::parse(words)?;
     let _lock = lock()?;
     let container = docker::instance();
+    // The same line run again renews the launcher; a join that is new takes no earlier yes.
+    let was_joined = tidy::node_says(d, "joined");
     join::run(d, container, &request, &mut || {
         lifecycle::take_back_cut_off(d)?;
         if !docker::owned(d, "container", container)? {
@@ -183,7 +192,12 @@ fn join_locked(d: &dyn Docker, root: &Path, words: &[&str]) -> Result<()> {
     if let Ok(lifecycle::Standing::SameImage) = lifecycle::standing(d, root) {
         keep_one_kit(root);
     }
-    tidy::arm(&host_os::app_data_dir()?);
+    let data = host_os::app_data_dir()?;
+    tidy::arm(&data);
+    if !was_joined {
+        access::forget(&data);
+    }
+    access::arm(&data);
     // A colleague's computer is set up this way, and its phones are the ones they bring.
     #[cfg(unix)]
     phones_adb::after_install(container);
@@ -208,7 +222,9 @@ fn remove_locked(
 ) -> Result<()> {
     let _lock = lock()?;
     lifecycle::remove(d, delete_data, confirm)?;
-    tidy::disarm(&host_os::app_data_dir()?);
+    let data = host_os::app_data_dir()?;
+    tidy::disarm(&data);
+    access::forget(&data);
     // The last installation takes the image with it.
     if !lifecycle::any_installed(d)? {
         lifecycle::forget_kit(root);
@@ -439,6 +455,9 @@ fn run(args: &[String]) -> Result<()> {
         return tidy::run(&real, &host_os::app_data_dir()?, &phones, &|label| {
             schedule::never(label)
         });
+    }
+    if let ["access", words @ ..] = args.as_slice() {
+        return access::command(words);
     }
     docker::select_instance()?;
     let root = kit_root()?;

@@ -62,6 +62,10 @@ pub struct Directory {
     tasks: Mutex<super::received::Tasks>,
     /// The phones slice, as it is asked.
     neighbour: Mutex<super::neighbour::Neighbour>,
+    /// F104: `carry` of computer-access; what the ship said last on a joined computer, and whether it is being carried.
+    carry: Mutex<super::access::Carry>,
+    pub(super) carried: Mutex<Option<serde_json::Value>>,
+    pub(super) carrying: std::sync::atomic::AtomicBool,
     /// The key of the project that phones last took (`Some(None)`: that there is none); held while phones is asked.
     pub(super) key_taken: tokio::sync::Mutex<Option<Option<String>>>,
     /// What does an act on a phone of this installation.
@@ -158,6 +162,9 @@ impl Directory {
             keeper: Mutex::new(super::task_copies_keeper()),
             tasks: Mutex::new(Default::default()),
             neighbour: Mutex::new(super::neighbour::phones_slice()),
+            carry: Mutex::new(super::access::access_slice()),
+            carried: Mutex::default(),
+            carrying: Default::default(),
             key_taken: tokio::sync::Mutex::new(None),
             acts: Mutex::new(super::acts::phones_acts()),
             locals: Mutex::new(super::acts::phones_locals()),
@@ -248,6 +255,18 @@ impl Directory {
     #[cfg(test)]
     pub(super) fn set_neighbour(&self, neighbour: super::neighbour::Neighbour) {
         *self.neighbour.lock().unwrap() = neighbour;
+    }
+    /// F104: how computer-access is asked to carry.
+    pub(super) fn carry(&self) -> super::access::Carry {
+        self.carry
+            .lock()
+            .map(|carry| carry.clone())
+            .unwrap_or_else(|_| super::access::access_slice())
+    }
+    /// For tests: computer-access is asked through this.
+    #[cfg(test)]
+    pub(super) fn set_carry(&self, carry: super::access::Carry) {
+        *self.carry.lock().unwrap() = carry;
     }
     /// What task-copies does with a package.
     pub(super) fn keeper(&self) -> Arc<dyn super::package::Keeper> {

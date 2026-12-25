@@ -28,6 +28,12 @@ pub(super) fn handle(_who: &Principal, op: &str, input: Value) -> Result<Value, 
             let reason = word("reason").ok_or(OperationError::Invalid("reason"))?;
             api::secret_for_owner(entry, reason).ok_or(OperationError::Invalid("entry"))
         }
+        "names" => {
+            let text = input["text"].as_str();
+            let text = text.ok_or(OperationError::Invalid("text"))?;
+            let said = api::named(text).ok_or(OperationError::Internal)?;
+            Ok(json!({ "text": said }))
+        }
         _ => Err(OperationError::Invalid("operation")),
     }
 }

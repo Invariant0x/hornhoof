@@ -7,11 +7,13 @@ import { Children, createElement, isValidElement, useState, type ComponentPropsW
 import { ChevronDown, ChevronRight, X } from "lucide-react";
 import styles from "./controls.module.css";
 import dashed from "./dashed.module.css";
+import switches from "./switch.module.css";
 import { useCopy } from "#locale";
 import { submitSecret } from "./secret";
 import "./tokens.css";
 
 export { Card, FieldRow } from "./Card";
+export { LogList, type LogLine } from "./LogList";
 export { DayLabel, MessageFoot, ReceiptMark, clockTime, dayStarts } from "./ChatTime";
 
 /** The dashed frame of a place that is empty or waits to be filled, added beside the place's own class. */
@@ -32,6 +34,23 @@ export function Button({ variant = "secondary", type = "button", className = "",
   const parts = Children.toArray(props.children);
   const worded = parts.some((part) => typeof part === "string") && parts.some(isValidElement);
   return <CutFrame as="button" type={type} className={styles.button + " " + className} data-tone={variant} data-worded={worded || undefined} {...props} />;
+}
+/** A row that is on or off. */
+export function Switch({ checked, icon, onClick, disabled, children }: {
+  checked: boolean;
+  icon: ReactNode;
+  onClick: () => void;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Button type="button" variant="ghost" className={switches.switch} role="switch" aria-checked={checked}
+      disabled={disabled} onClick={onClick}>
+      {icon}
+      {children}
+      <i aria-hidden />
+    </Button>
+  );
 }
 /** The cross that closes a panel, a line or a choice; `label` is what it closes in words. */
 export function CloseButton({ label, ...props }: Omit<ButtonProps, "children" | "variant"> & { label: string }) {

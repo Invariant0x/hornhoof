@@ -24,7 +24,8 @@ import { type Project } from "./project";
 import { currentPurpose } from "./expedition";
 import { earnedMaterials, localLedger, phoneText, saveTasks, taskWords } from "../../slices/shared/assignments/ui/web";
 import Membership, { AccountEmail, updateProfile, removePerson } from "../../slices/shared/membership/ui/web";
-import Machines, { allOffline, listingInterval, listMachines, revokeMachine } from "../../slices/shared/machines/ui/web";
+import Machines, { allOffline, fleet, listingInterval, listMachines, revokeMachine } from "../../slices/shared/machines/ui/web";
+import ComputerAccess from "../../slices/shared/computer-access/ui/web";
 import PublicLink, { ensureAddress } from "../../slices/shared/public-link/ui/web/view";
 import Repository, { readRepository } from "../../slices/shared/repository/ui/web/view";
 import { PlanCard, useMission, goalContinuationRule, mayOpenOfficer, officerReadiness, officerSeat, officerWords, withOfficer, conversationOf, withoutOpeningLabel, type QueueState, attemptAnswered, attemptTurnKey, forgetAttempt, heldChances, openingRequestId, redeliver, releasedOpening, heldDelivery, heldKey, holdMore, nextLetter, opensOfficerChat, releaseHeld, resumesOfficerThread, withFiles } from "../../slices/shared/first-officer/ui/web";
@@ -1602,8 +1603,16 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                   periodLabel={periodLabel}
                   loadTokens={canLink ? loadTokens : undefined}
                   loadRuntime={canLink ? loadRuntime : undefined}
-                  machineDetail={(id) => id !== "local" && server?.session.user && (
-                    <Machines detailId={id} onChange={install} onResources={receiveResources} agents={directory.members} people={server.session.members} />
+                  machineDetail={(id) => server?.session.user && (
+                    <>
+                      <ComputerAccess key={id} machine={id === "local" ? "" : id} installation={async () => {
+                        const { server: ship, installer } = await fleet();
+                        return { server: ship, installer: import.meta.env.VITE_HORNHOOF_KIT_ORIGIN ?? installer ?? location.origin };
+                      }} />
+                      {id !== "local" && (
+                        <Machines detailId={id} onChange={install} onResources={receiveResources} agents={directory.members} people={server.session.members} />
+                      )}
+                    </>
                   )}
                   machinePanel={
                     server?.session.user ? (

@@ -1,10 +1,9 @@
 import { api, keepSame, pollVisible } from "#api";
-import { Button, Notice, Window, dialogStyles } from "#controls";
+import { Button, Notice, Window, dialogStyles, Switch } from "#controls";
 import { useCopy } from "#locale";
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { copy } from "./labels";
-import { SettingSwitch } from "./SettingSwitch";
 import s from "./settings.module.css";
 
 /** F96: what the installation knows of new versions. */
@@ -130,10 +129,10 @@ export function UpdateLines({ update, autoRefused, choose }: {
   const t = useCopy(copy);
   return (
     <div className={s.general}>
-      <SettingSwitch checked={update.auto} icon={<RefreshCw aria-hidden />}
+      <Switch checked={update.auto} icon={<RefreshCw aria-hidden />}
         onClick={() => void choose({ auto: !update.auto })}>
         {t.autoUpdate}
-      </SettingSwitch>
+      </Switch>
       {autoRefused && <Notice error>{t.failed}</Notice>}
       <p>
         {t.installed} {update.current}

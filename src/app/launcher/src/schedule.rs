@@ -15,6 +15,26 @@ fn tool(real: &'static str) -> &'static str {
     }
 }
 
+/// This program copied into `folder`: the scheduled runs go on when the kit is gone.
+pub fn own_copy(folder: &Path) -> std::io::Result<PathBuf> {
+    let name = if cfg!(windows) {
+        "hornhoof-launcher.exe"
+    } else {
+        "hornhoof-launcher"
+    };
+    std::fs::create_dir_all(folder)?;
+    let (copy, own) = (folder.join(name), std::env::current_exe()?);
+    if copy != own {
+        // Windows lets a running program be renamed, not written over.
+        let old = copy.with_extension("old");
+        let _ = std::fs::remove_file(&old);
+        let _ = std::fs::rename(&copy, &old);
+        std::fs::copy(own, &copy)?;
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(copy)
+}
+
 /// Runs `program args…` every `minutes`. `data` is the folder of application data the run must see. It is
 /// done only when the scheduler, asked afterwards, has it.
 pub fn every(
@@ -126,18 +146,19 @@ fn systemd_load(
     minutes: u32,
     base: &Path,
 ) -> std::io::Result<bool> {
+    // What a command of full access left in the background stays when a run ends, as on a Mac.
     // Only `ExecStart` reads `$`.
     let start: Vec<String> = args
         .iter()
         .map(|arg| unit_word(&arg.replace('$', "$$")))
         .collect();
     let service = format!(
-        "[Unit]\nDescription={label}\n\n[Service]\nType=oneshot\nEnvironment={}\nExecStart={}\n",
+        "[Unit]\nDescription={label}\n\n[Service]\nType=oneshot\nKillMode=process\nEnvironment={}\nExecStart={}\n",
         unit_word(&format!("XDG_DATA_HOME={}", base.display())),
         start.join(" "),
     );
     let timer = format!(
-        "[Unit]\nDescription={label}\n\n[Timer]\nOnActiveSec={minutes}min\nOnUnitActiveSec={minutes}min\n\n\
+        "[Unit]\nDescription={label}\n\n[Timer]\nOnActiveSec={minutes}min\nOnUnitActiveSec={minutes}min\nAccuracySec=1s\n\n\
          [Install]\nWantedBy=timers.target\n"
     );
     let dir = unit_dir(home);

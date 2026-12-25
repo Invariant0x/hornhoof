@@ -1,5 +1,5 @@
 import { api } from "#api";
-import { BrandMark, Button, CopyButton, Field, LanguageMenu, Notice, Loading } from "#controls";
+import { BrandMark, Button, CopyButton, Field, LanguageMenu, Notice, Loading, Switch } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Feature } from "@contract";
@@ -14,7 +14,6 @@ import {
   Settings2,
 } from "lucide-react";
 import { copy } from "./labels";
-import { SettingSwitch } from "./SettingSwitch";
 import { CheckResult, UpdateSettings, useCheck, type Check } from "./update";
 import { autosave, type SaveSettings, type SettingsError } from "./autosave";
 import {
@@ -283,12 +282,12 @@ export default function Settings({
               onChange={(event) => change({ ...draft, name: event.currentTarget.value })}
               onBlur={() => void saver.flush()}
             />
-            <SettingSwitch checked={draft.motion} icon={<Orbit aria-hidden />}
+            <Switch checked={draft.motion} icon={<Orbit aria-hidden />}
               onClick={() => change({ ...draft, motion: !draft.motion })}>
               {t.motion}
-            </SettingSwitch>
+            </Switch>
             {onCharacterDecisions && (
-              <SettingSwitch checked={characterDecisions} icon={<Fingerprint aria-hidden />} disabled={savingChoice}
+              <Switch checked={characterDecisions} icon={<Fingerprint aria-hidden />} disabled={savingChoice}
                 onClick={async () => {
                   setSavingChoice(true);
                   try {
@@ -298,7 +297,7 @@ export default function Settings({
                   finally { setSavingChoice(false); }
                 }}>
                 {t.personality}
-              </SettingSwitch>
+              </Switch>
             )}
             {error && <Notice error>{t[error]}</Notice>}
           </form>

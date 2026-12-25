@@ -10,6 +10,8 @@ const REPOSITORY: &str = "shared/repository";
 const PHONES: &str = "shared/phones";
 /// The files the agent may see, take and hand in.
 const FILES: &str = "shared/message-media";
+/// F104: the computers the ship has full access to, asked with a token of their own too.
+const COMPUTERS: &str = "shared/computer-access";
 
 /// The tests' ship: the address of its repository as the line of an agent is told it.
 #[cfg(test)]
@@ -70,6 +72,7 @@ pub(super) struct VaultLine {
     repository: Vec<(String, String)>,
     phones: Option<(String, String)>,
     files: Option<(String, String)>,
+    computers: Option<(String, String)>,
 }
 
 impl VaultLine {
@@ -83,6 +86,7 @@ impl VaultLine {
                 repository: project(agent).unwrap_or_default(),
                 phones: None,
                 files: None,
+                computers: None,
             });
         }
         let asked = json!({ "agent": agent, "task": task });
@@ -92,13 +96,17 @@ impl VaultLine {
         let (url, token) = address(vault.ok()?)?;
         let phones =
             app_platform::operations::call(PHONES, &itself(), "line", asked.clone(), resources());
-        let files = app_platform::operations::call(FILES, &itself(), "line", asked, resources());
+        let files =
+            app_platform::operations::call(FILES, &itself(), "line", asked.clone(), resources());
+        let computers =
+            app_platform::operations::call(COMPUTERS, &itself(), "line", asked, resources());
         Some(Self {
             url,
             token,
             repository: project(agent).unwrap_or_default(),
             phones: phones.ok().and_then(address),
             files: files.ok().and_then(address),
+            computers: computers.ok().and_then(address),
         })
     }
 
@@ -125,6 +133,10 @@ impl VaultLine {
             env.push(("HORNHOOF_FILES".into(), url.clone()));
             env.push(("HORNHOOF_FILES_LINE".into(), token.clone()));
         }
+        if let Some((url, token)) = &self.computers {
+            env.push(("HORNHOOF_COMPUTERS".into(), url.clone()));
+            env.push(("HORNHOOF_COMPUTERS_LINE".into(), token.clone()));
+        }
         env
     }
 }
@@ -144,6 +156,11 @@ impl Drop for VaultLine {
         if let Some((_, token)) = &self.files {
             let told = end(token);
             let _ = app_platform::operations::call(FILES, &itself(), "line_end", told, resources());
+        }
+        if let Some((_, token)) = &self.computers {
+            let told = end(token);
+            let _ =
+                app_platform::operations::call(COMPUTERS, &itself(), "line_end", told, resources());
         }
     }
 }

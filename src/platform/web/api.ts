@@ -508,3 +508,5 @@ export const left = (signal?: AbortSignal) => !!signal?.aborted && signal.reason
 export function keepSame<T>(next: T): (now: T) => T {
   return (now) => (JSON.stringify(now) === JSON.stringify(next) ? now : next);
 }
+
+export { PRINT, installerLine, validOrigin } from "./installer";

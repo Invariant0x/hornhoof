@@ -106,6 +106,19 @@ async fn names_are_one_of_a_kind_and_the_log_outlives_the_entry() {
     assert_eq!(list["entries"], json!([]));
 }
 
+#[tokio::test]
+async fn a_text_for_a_record_has_names_in_place_of_secrets() {
+    let ship = Ship::new("named");
+    let added = ship.ask("POST", "/", entry("GitHub", "ghp_first-secret"));
+    assert_eq!(added.await.0, 200);
+    let store = Store::new(ship.data.clone(), 2_000_000)
+        .for_slice(SLICE_ID)
+        .unwrap();
+    let vault = Vault::new(store, ship._secret.try_clone().ok());
+    let said = vault.named("echo ghp_first-secret | wc -c").unwrap();
+    assert_eq!(said, "echo [GitHub] | wc -c");
+}
+
 #[test]
 fn a_full_log_loses_its_oldest_takings_only() {
     let data = std::env::temp_dir().join(format!("hornhoof-vault-full-{}", std::process::id()));

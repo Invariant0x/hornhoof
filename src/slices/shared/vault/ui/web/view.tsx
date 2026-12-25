@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, errorText, ifStill, say } from "#api";
-import { Button, Card, ConfirmInline, CutFrame, Notice, Loading, dashedFrame } from "#controls";
+import { Button, Card, ConfirmInline, CutFrame, LogList, Notice, Loading, dashedFrame } from "#controls";
 import { ArrowLeft, History, KeyRound, Pencil, Plus, Trash2 } from "lucide-react";
 import { useCopy, useLocale } from "#locale";
 import { words } from "./copy";
@@ -25,18 +25,13 @@ export function Log({ lines }: { lines: Line[] }) {
   const t = useCopy(words);
   const { language } = useLocale();
   return (
-    <ul className={s.log}>
-      {lines.map((line, i) => (
-        <li key={i}>
-          <strong>{line.agent ?? t.owner}</strong>
-          <span>
-            {line.reason ? say(line.reason, language) : t[line.kind]}
-            {line.task && ` · ${t.task} ${line.task}`}
-          </span>
-          <small>{new Date(line.at * 1000).toLocaleString(language)}</small>
-        </li>
-      ))}
-    </ul>
+    <LogList
+      lines={lines.map((line) => ({
+        who: line.agent ?? t.owner,
+        what: (line.reason ? say(line.reason, language) : t[line.kind]) + (line.task ? ` · ${t.task} ${line.task}` : ""),
+        at: line.at,
+      }))}
+    />
   );
 }
 

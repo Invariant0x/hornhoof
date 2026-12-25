@@ -474,6 +474,7 @@ impl Directory {
             .await?;
         self.ended_by_server(&client, &polled).await;
         taken(polled.status)?;
+        self.carry_access(&client, polled.data["access"] == true);
         for order in polled.data["stop"].as_array().into_iter().flatten() {
             if let Some(order) = order.as_str() {
                 self.break_off(order);

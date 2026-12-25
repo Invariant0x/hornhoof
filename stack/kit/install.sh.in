@@ -1,6 +1,6 @@
 #!/bin/sh
 # Hornhoof installer for macOS and Linux.
-# Usage: sh ~/Downloads/hornhoof.sh [install|list|start|open|login|stop|restart|resources|storage|backup|restore|remove|status|doctor|install-command|join]
+# Usage: sh ~/Downloads/hornhoof.sh [install|list|start|open|login|stop|restart|resources|storage|backup|restore|remove|status|doctor|install-command|join|access]
 # A local file can also be piped to sh. Without a terminal, specify a
 # command, for example: curl -fsS file:///path/hornhoof.sh | sh -s status
 # No sudo is needed. Checksum is verified before unpacking.
@@ -176,8 +176,8 @@ main() {
 	fi
 	if [ "$#" -gt 0 ]; then
 		case "$1" in
-		status|stop|install|list|start|open|login|restart|resources|storage|backup|restore|remove|doctor|install-command|join) ;;
-		*) die "Unknown command. Choose install, list, start, open, login, stop, restart, resources, storage, backup, restore, remove, status, doctor, install-command, or join." ;;
+		status|stop|install|list|start|open|login|restart|resources|storage|backup|restore|remove|doctor|install-command|join|access) ;;
+		*) die "Unknown command. Choose install, list, start, open, login, stop, restart, resources, storage, backup, restore, remove, status, doctor, install-command, join, or access." ;;
 		esac
 	fi
 	hh_detect_platform
