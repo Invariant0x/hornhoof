@@ -314,7 +314,7 @@ fn the_environment_is_exactly_the_lanes_own() {
     }
     let content: Value = serde_json::from_str(&env["OPENCODE_CONFIG_CONTENT"]).unwrap();
     assert_eq!(content, config(&gateway));
-    assert_eq!(env["PATH"], "/usr/bin:/bin");
+    assert_eq!(env["PATH"], app_platform::processes::search_path());
     for k in [
         "OPENCODE_CONFIG_DIR",
         "OPENCODE_TUI_CONFIG",

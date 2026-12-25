@@ -69,7 +69,8 @@ export async function session(i) {
 /** The model stands on each ship's own network under the name `model`. */
 export function startModel(ships) {
   const here = path.resolve(import.meta.dirname);
-  const image = docker("inspect", "-f", "{{.Image}}", container(ships[0])).trim();
+  // Not the ship's image: a container of the stand's on it would keep the image after every ship has left it.
+  const image = "node:22-bookworm-slim";
   try { docker("rm", "-f", "hornhoof-longrun-model"); } catch { /* None yet. */ }
   docker("run", "-d", "--name", "hornhoof-longrun-model", "--restart", "unless-stopped", "--memory", "300m", "--user", "0", "-v", `${here}:/stand:ro`, "-v", `${path.resolve(io)}:/io`, "--entrypoint", "node", image, "/stand/stand.mjs", "model");
   for (const i of ships) docker("network", "connect", "--alias", "model", `${container(i)}-network`, "hornhoof-longrun-model");

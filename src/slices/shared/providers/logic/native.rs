@@ -131,7 +131,7 @@ fn command(kind: &str, home: &Path, work: &Path, chat: bool) -> Result<Command, 
         .env("TERM", "dumb")
         .env("NO_COLOR", "1")
         .env("LANG", "C.UTF-8")
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", app_platform::processes::search_path())
         .current_dir(work)
         .kill_on_drop(true)
         .stdin(Stdio::null())

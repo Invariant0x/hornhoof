@@ -199,6 +199,8 @@ await point("7 all take a new version at once", async () => {
   for (const i of ships) await letter(i, "a03");
   const drained = await drain(ships, 300);
   const images = docker("images", "--format", "{{.Repository}}:{{.Tag}} {{.Size}}", "hornhoof-trading").trim().split("\n");
+  // The last ship to leave the older image removes it.
+  need("7: the replaced image stays on the disk", images.length === 1);
   return { ok: taken.map((r) => r.ok), failed: taken.filter((r) => !r.ok).map((r) => r.text.slice(-1500)), images, containers: ships.map((i) => docker("inspect", "-f", "{{.Image}}", container(i)).trim().slice(0, 19)), drained };
 }, false);
 

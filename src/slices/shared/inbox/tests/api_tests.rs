@@ -862,7 +862,8 @@ async fn a_persons_letter_is_taken_before_the_agents_who_wrote_earlier() {
             .await;
         assert_eq!(status, StatusCode::CREATED, "{sent}");
     }
-    for expected in [vec!["g1", "g2"], vec!["a1"]] {
+    // The colleague's line in the room is another line than the captain's: it keeps its own turn.
+    for expected in [vec!["g2"], vec!["a1"], vec!["g1"]] {
         let claim = json!({ "binding": binding_a(), "holder": "tab" });
         let (_, claimed) = h
             .call(
@@ -2296,9 +2297,14 @@ mod sustained {
         assert_eq!(first[0]["requestId"], "cap-00");
         assert_eq!(first[19]["requestId"], "cap-19");
 
-        // A free recipient keeps working while nav is busy.
+        // The colleagues' letters have a line of their own.
+        let (cs, crew) = claim(&h, "nav", json!({ "holder": "tab-b" })).await;
+        assert_eq!(cs, StatusCode::OK);
+        assert!(agent_ids.contains(&batch_ids(&crew)[0]), "{crew}");
+
+        // A free recipient keeps working while both of nav's lines are busy.
         let (nav_busy, fo_done) = tokio::join!(
-            claim(&h, "nav", json!({ "holder": "tab-b" })),
+            claim(&h, "nav", json!({ "holder": "tab-c" })),
             async {
                 for j in 0..4 {
                     let body = json!({ "id": format!("fo-{j}"), "text": format!("Parallel order {j}"), "scope": format!("fo:{j}"), "binding": binding_a() });
@@ -2318,7 +2324,8 @@ mod sustained {
         // Complete batch 1, then drain the rest in bounded steps.
         h.now.fetch_add(1_000, Ordering::SeqCst);
         complete(&h, "nav", &c1, "Nav batch 1 complete").await;
-        let mut batches: Vec<Vec<String>> = Vec::new();
+        complete(&h, "nav", &crew, "Nav crew ack").await;
+        let mut batches: Vec<Vec<String>> = vec![batch_ids(&crew)];
         for step in 0..10 {
             h.now.fetch_add(1_000, Ordering::SeqCst);
             let (cs, cv) = claim(&h, "nav", json!({})).await;

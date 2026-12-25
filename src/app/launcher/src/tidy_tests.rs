@@ -157,3 +157,13 @@ fn a_network_that_does_not_go_holds_no_volume_back() {
     assert!(calls.find("volume rm").unwrap() < calls.rfind("network rm").unwrap());
     std::fs::remove_dir_all(data).unwrap();
 }
+
+#[test]
+fn a_disconnected_computer_installed_by_hand_is_never_cleared() {
+    let (d, data) = (Fake::new(true, false), data("by-hand"));
+    assert!(disarm(&data));
+    rearm(&d, &data);
+    assert!(!folder(&data).exists(), "no entry: no run");
+    assert_eq!(d.stands.borrow().len(), 5);
+    std::fs::remove_dir_all(data).unwrap();
+}

@@ -2262,8 +2262,8 @@ async fn claim_inner(
                     .wait_until(&key, at, state.stamp(recipient, &binding));
             }
         }
-        // A tab that takes any line takes a person's letter first.
-        pending_letters.sort_by_key(line_of);
+        // A tab that takes any line takes a person's letter first; the others stay in the order they came.
+        pending_letters.sort_by_key(|l| line_of(l) != Seat::Talk);
         // A tab with an ephemeral prompt still owns that turn. New clients leave durable
         // letters to the server and wait for the receipt, so closing the tab cannot cut the call.
         let Some(head) = pending_letters.first() else {

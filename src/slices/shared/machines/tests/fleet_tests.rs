@@ -1431,3 +1431,15 @@ fn a_report_that_is_not_of_the_form_is_refused_and_leaves_the_last_one_and_an_en
     );
     assert_eq!(fleet.phones_of(&a), Some(good));
 }
+
+/// A computer joined before the ship recorded tasks: its work is heard once it is disconnected, for no agent.
+#[test]
+fn a_disconnected_machine_is_heard_on_a_task_with_no_record() {
+    let mut fleet = Fleet::default();
+    let a = add(&mut fleet, "alice", 'a');
+    assert!(fleet.left(&a, "t1").is_err());
+    fleet.revoke(&a).unwrap();
+    assert!(fleet.left(&a, "t1").unwrap().agent.is_empty());
+    fleet.took(&a, "t1", "abc");
+    assert_eq!(fleet.left(&a, "t1").unwrap().taken.as_deref(), Some("abc"));
+}

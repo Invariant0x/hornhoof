@@ -1113,19 +1113,19 @@ impl Fleet {
             found.left.insert(task.to_owned(), left);
         }
     }
-    /// What a disconnected machine may still say of `task`; of any other machine, nothing.
+    /// What a disconnected machine may still say of `task`; of any other machine, nothing. A task it is not
+    /// recorded for (given before the ship kept that) has no agent: task-copies then takes the work only as a
+    /// branch of its own.
     pub fn left(&self, machine: &str, task: &str) -> Result<Left> {
         self.machines
             .get(machine)
             .filter(|found| found.revoked)
-            .and_then(|found| found.left.get(task).cloned())
+            .map(|found| found.left.get(task).cloned().unwrap_or_default())
             .ok_or(Error::REVOKED)
     }
     pub fn took(&mut self, machine: &str, task: &str, commit: &str) {
-        if let Some(found) = self.machines.get_mut(machine)
-            && let Some(left) = found.left.get_mut(task)
-        {
-            left.taken = Some(commit.to_owned());
+        if let Some(found) = self.machines.get_mut(machine) {
+            found.left.entry(task.to_owned()).or_default().taken = Some(commit.to_owned());
         }
     }
     /// The machine says it is there again, with what it gives.

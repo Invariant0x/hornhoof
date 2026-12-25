@@ -990,7 +990,7 @@ impl NativeLane {
         let mut v: Vec<(&str, String)> = vec![
             ("HOME", home.clone()),
             ("TMPDIR", self.own.path().to_string_lossy().into_owned()),
-            ("PATH", "/usr/local/bin:/usr/bin:/bin".into()),
+            ("PATH", app_platform::processes::search_path()),
             ("TERM", "xterm-256color".into()),
             ("COLORTERM", "truecolor".into()),
             ("LANG", "C.UTF-8".into()),
@@ -1011,7 +1011,8 @@ impl NativeLane {
                 // The `node` that runs the CLI lives beside its binary.
                 if let Some(dir) = self.bin.parent() {
                     v.retain(|(k, _)| *k != "PATH");
-                    v.push(("PATH", format!("{}:/usr/bin:/bin", dir.display())));
+                    let path = app_platform::processes::search_path();
+                    v.push(("PATH", format!("{}:{path}", dir.display())));
                 }
             }
             Cli::Antigravity => {

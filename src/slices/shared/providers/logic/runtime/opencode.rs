@@ -205,6 +205,7 @@ impl Session {
     /// Minimal allowlisted environment shared with the read-only tmux attach command.
     pub(super) fn terminal_context(&self) -> Vec<(String, String)> {
         let f = &self.folder;
+        let path = app_platform::processes::search_path();
         [
             ("HOME", f.as_str()),
             ("TMPDIR", f.as_str()),
@@ -212,7 +213,7 @@ impl Session {
             ("XDG_DATA_HOME", f.as_str()),
             ("XDG_CACHE_HOME", f.as_str()),
             ("XDG_STATE_HOME", f.as_str()),
-            ("PATH", "/usr/bin:/bin"),
+            ("PATH", path.as_str()),
             ("TERM", "xterm-256color"),
             ("LANG", "C.UTF-8"),
             ("COLORTERM", "truecolor"),

@@ -108,6 +108,7 @@ pub(in super::super) fn env(lane: &Path, gateway: &Gateway) -> Vec<(String, Stri
         config["instructions"] = json!([standing.to_string_lossy()]);
     }
     let config = config.to_string();
+    let path = app_platform::processes::search_path();
     let mut v: Vec<(String, String)> = [
         "HOME",
         "TMPDIR",
@@ -120,7 +121,7 @@ pub(in super::super) fn env(lane: &Path, gateway: &Gateway) -> Vec<(String, Stri
     .map(|k| ((*k).to_owned(), own.clone()))
     .collect();
     for (k, x) in [
-        ("PATH", "/usr/bin:/bin"),
+        ("PATH", path.as_str()),
         ("TERM", "xterm-256color"),
         ("LANG", "C.UTF-8"),
         ("COLORTERM", "truecolor"),

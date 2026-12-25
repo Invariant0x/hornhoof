@@ -423,7 +423,6 @@ export type MembershipProps = Partial<Feature> & {
   mode?: "login" | "invite";
   publicUrl?: string;
   externalLink?: import("react").ReactNode;
-  onBack?: () => void;
 };
 export type ProviderLinkProps = {
   endpoint?: string;

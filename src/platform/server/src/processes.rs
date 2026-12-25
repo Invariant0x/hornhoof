@@ -7,6 +7,12 @@ use std::time::Duration;
 /// The environment variable that carries the mark.
 pub const MARK: &str = "HORNHOOF_LINE";
 
+/// Where the programs of an agent's line are looked for: where the ship's image says it to the server, so that
+/// a line's shell finds all the image has, `node` and `npm` in `/usr/local/bin` with them.
+pub fn search_path() -> String {
+    std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into())
+}
+
 /// Now, as `stat` counts the start of a process: ticks since the boot, 100 a second on Linux, which is what the
 /// two decimals of `uptime` give. 0 where it cannot be read.
 pub fn now() -> u64 {
