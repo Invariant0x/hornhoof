@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { autosave } from "../../slices/shared/settings/ui/web/autosave";
 import { saveSettings, shownName } from "./settingsSave";
 import previewSrc from "./preview.tsx?raw";
 import wordsSrc from "./words.ts?raw";
@@ -16,6 +17,7 @@ function harness(server: boolean, local: S = { name: "Old", motion: true }) {
     run: (next: S) =>
       saveSettings(next, {
         serverOwned: true,
+        serverName: () => "Old",
         saveName: async (name) => (names.push(name), server),
         stored: () => local,
         store: (value) => (stored.push(value), true),
@@ -47,6 +49,9 @@ describe("saving the settings of a hosted project (F65)", () => {
       { name: "Nova", motion: true },
       {
         serverOwned: false,
+        serverName: () => {
+          throw Error("no server");
+        },
         saveName: async () => {
           throw Error("no server");
         },
@@ -60,8 +65,57 @@ describe("saving the settings of a hosted project (F65)", () => {
     expect(shown).toEqual([{ name: "Nova", motion: true }]);
   });
 
+  it("only a changed name is written to the server; the star motion alone writes nothing", async () => {
+    for (const name of ["Old", ""]) {
+      const written: string[] = [];
+      const ok = await saveSettings<S>(
+        { name, motion: false },
+        {
+          serverOwned: true,
+          serverName: () => name,
+          saveName: async (next) => (written.push(next), true),
+          stored: () => ({ name: "Old", motion: true }),
+          store: () => true,
+          apply: () => undefined,
+        },
+      );
+      expect(ok).toBe(true);
+      expect(written).toEqual([]);
+    }
+  });
+
+  it("a name changed back while the first write is on its way reaches the server, before the sheet is drawn again", async () => {
+    const server = { name: "Aaa" };
+    let answer!: () => void;
+    const slow = new Promise<void>((resolve) => (answer = resolve));
+    // What one drawing of the host gives the sheet: `settings` stays as drawn until the next one.
+    const settings = { name: "Aaa", motion: true };
+    const onSave = (next: S) =>
+      saveSettings(next, {
+        serverOwned: true,
+        serverName: () => server.name ?? settings.name,
+        saveName: async (name) => {
+          await slow;
+          server.name = name;
+          return true;
+        },
+        stored: () => settings,
+        store: () => true,
+        apply: () => undefined,
+      });
+    const saver = autosave(settings, () => ({ participant: false, onSave }), () => undefined);
+    saver.change({ name: "Bbb", motion: true });
+    void saver.flush();
+    saver.change({ name: "Aaa", motion: true });
+    void saver.flush();
+    answer();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(server.name).toBe("Aaa");
+  });
+
   it("the settings sheet of the host saves through saveSettings, not by showing first", () => {
     expect(previewSrc).toMatch(/onSave=\{\(next\) =>\s*saveSettings\(next,/);
+    expect(previewSrc).toMatch(/serverName: \(\) => server\?\.goal\(\)\?\.name \?\? settings\.name,\s*saveName: \(name\) => saveGoal\(purpose, name\),/);
     expect(previewSrc).not.toMatch(/const stored = save\("settings", next\);\s*configure\(next\);/);
   });
 });

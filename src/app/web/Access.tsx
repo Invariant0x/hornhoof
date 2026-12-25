@@ -52,7 +52,7 @@ export function Access({ children }: { children: (project?: Project, logout?: ()
   const [session, update] = useState<Session>();
   const [project, setProject] = useState<Project>();
   const [pinRecovery, setPinRecovery] = useState<PendingPinRecovery>();
-  const [error, fail] = useState<"failed" | "invalid" | "leave">();
+  const [error, fail] = useState<"failed" | "invalid" | "leave" | Error>();
   const [retry, refresh] = useState(0);
   const text = useCopy(copy);
   const [asked, ask] = useState<"asked" | "leaving">();
@@ -77,7 +77,7 @@ export function Access({ children }: { children: (project?: Project, logout?: ()
       history.replaceState(history.state, "", location.pathname + location.search);
       ticket.current = undefined;
     }
-    let badLink = false;
+    let why: "failed" | "invalid" | Error = "failed";
     // A ticket the server did not judge (a lost line, a 5xx, too many attempts) goes again with "Try again".
     const redeem = (ticketCode: string) =>
       redeemLogin(ticketCode, signal).catch((refusal: unknown) => {
@@ -85,7 +85,8 @@ export function Access({ children }: { children: (project?: Project, logout?: ()
         // Somebody is signed in already and the link is not needed.
         if ((refusal as ApiError).code === "signed_in")
           return currentSession(signal);
-        badLink = status === 403;
+        // A taken address is refused in the server's own words.
+        why = status === 403 ? "invalid" : status === 409 ? (refusal as ApiError) : "failed";
         if (!disposed && (status === undefined || status >= 500 || status === 429)) ticket.current = ticketCode;
         throw refusal;
       });
@@ -101,7 +102,7 @@ export function Access({ children }: { children: (project?: Project, logout?: ()
       if (!disposed) setProject(connected);
     };
     start().catch(() => {
-      if (!disposed) fail(badLink ? "invalid" : "failed");
+      if (!disposed) fail(why);
     }).finally(() => clearTimeout(timer));
     return () => {
       disposed = true;
@@ -169,7 +170,7 @@ export function Access({ children }: { children: (project?: Project, logout?: ()
       <div className={ui.wait}>
         <Loading
           text={text.load}
-          error={text[error]}
+          error={error instanceof Error ? error.message : text[error]}
           onRetry={() => {
             fail(undefined);
             refresh((n) => n + 1);
