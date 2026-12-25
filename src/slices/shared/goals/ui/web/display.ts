@@ -105,7 +105,7 @@ function normalizeProposal(board: unknown): unknown {
 }
 
 export function decodeBoard(text: string): { answer: string; board: Board } {
-  if (typeof text === "string" && text.length <= 16_000) {
+  if (text.length <= 16_000) {
     const raw = text.trim();
     const fenced = /^\x60{3}(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n?\x60{3}$/i.exec(raw);
     try {

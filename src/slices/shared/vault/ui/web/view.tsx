@@ -4,10 +4,10 @@ import { Button, Card, ConfirmInline, CutFrame, Notice, Loading, dashedFrame } f
 import { ArrowLeft, History, KeyRound, Pencil, Plus, Trash2 } from "lucide-react";
 import { useCopy, useLocale } from "#locale";
 import { words } from "./copy";
-import { EntryForm, path, type Entry } from "./entries";
+import { EntryForm, listEntries, path, type Entry } from "./entries";
 import s from "./vault.module.css";
 
-export type Line = {
+type Line = {
   at: number;
   kind: "created" | "changed" | "removed" | "taken";
   agent?: string;
@@ -48,7 +48,7 @@ export default function View() {
   const [busy, setBusy] = useState(false);
 
   const failed = (error: unknown) => setFailure(errorText(error, {}, t.failed));
-  const load = () => api<{ entries: Entry[] }>(path).then((r) => setEntries(r.entries), failed);
+  const load = () => listEntries().then(setEntries, failed);
   useEffect(() => {
     void load();
   }, []);

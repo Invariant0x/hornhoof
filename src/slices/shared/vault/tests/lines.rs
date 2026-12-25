@@ -13,17 +13,18 @@ fn vault(name: &str) -> (Arc<Vault>, super::super::super::TempDir) {
     (Arc::new(vault), secret)
 }
 
+/// Keeps a made-up entry "GitHub" and gives its id.
+fn keeps(vault: &Vault, login: &str, secret: &str) -> String {
+    let written =
+        json!({ "name": "GitHub", "site": "github.com", "login": login, "secret": secret });
+    let added = vault.add(serde_json::from_value(written).unwrap()).unwrap();
+    added["id"].as_str().unwrap().to_owned()
+}
+
 #[tokio::test]
 async fn a_line_takes_a_secret_by_name_with_a_reason_and_only_while_it_lives() {
     let (vault, _secret) = vault("take");
-    let written = serde_json::from_value(
-        json!({ "name": "GitHub", "site": "github.com", "login": "ship", "secret": "ghp_x\nsecond" }),
-    )
-    .unwrap();
-    let id = vault.add(written).unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let id = keeps(&vault, "ship", "ghp_x\nsecond");
     let line = open(&vault, "ada", Some("T7")).unwrap();
     let url = line["url"].as_str().unwrap();
     assert!(url.starts_with("http://127.0.0.1:"));
@@ -108,7 +109,7 @@ async fn a_line_takes_a_secret_by_name_with_a_reason_and_only_while_it_lives() {
     assert_eq!(status, 200);
     assert_eq!(said, "username=ship\npassword=ghp_x\nsecond\n");
 
-    close(&vault, token);
+    vault.lines.close(token);
     assert_eq!(take(token, reasoned.clone()).await.0, 401);
     assert_eq!(take(other, reasoned).await.0, 200);
 }
@@ -172,11 +173,7 @@ async fn a_line_reads_and_rewrites_the_notes_of_its_own_agent_only() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_commands_of_the_instruction_list_and_take() {
     let (vault, _secret) = vault("said");
-    let written = serde_json::from_value(
-        json!({ "name": "GitHub", "site": "github.com", "login": "", "secret": "ghp_said" }),
-    )
-    .unwrap();
-    vault.add(written).unwrap();
+    keeps(&vault, "", "ghp_said");
     let line = open(&vault, "ada", None).unwrap();
     let run = |command: String| {
         let out = std::process::Command::new("sh")
@@ -204,11 +201,7 @@ async fn the_commands_of_the_instruction_list_and_take() {
 #[tokio::test]
 async fn on_a_computer_that_joined_a_ship_the_line_takes_from_the_ship_and_is_told_its_refusal() {
     let (mut vault, _secret) = vault("anywhere");
-    let kept = serde_json::from_value(
-        json!({ "name": "GitHub", "site": "github.com", "login": "here", "secret": "of-this-computer" }),
-    )
-    .unwrap();
-    vault.add(kept).unwrap();
+    keeps(&vault, "here", "of-this-computer");
     let asked: Arc<std::sync::Mutex<Vec<Value>>> = Arc::default();
     let seen = asked.clone();
     Arc::get_mut(&mut vault).unwrap().ship = Box::new(move |input| {
@@ -289,11 +282,7 @@ async fn on_a_computer_that_joined_a_ship_the_line_takes_from_the_ship_and_is_to
 #[test]
 fn a_secret_that_cannot_be_opened_is_refused_and_is_no_taking() {
     let (vault, _secret) = vault("sealed");
-    let kept = serde_json::from_value(
-        json!({ "name": "GitHub", "site": "github.com", "login": "ship", "secret": "made-up" }),
-    )
-    .unwrap();
-    vault.add(kept).unwrap();
+    keeps(&vault, "ship", "made-up");
     let spoiled = vault.change(|book| {
         book.entries[0].secret = "spoiled".to_owned();
         Ok(())
@@ -308,11 +297,7 @@ fn a_secret_that_cannot_be_opened_is_refused_and_is_no_taking() {
 #[test]
 fn an_agent_on_another_computer_takes_from_the_ship_and_the_log_says_who_and_for_what() {
     let (vault, _secret) = vault("asked");
-    let kept = serde_json::from_value(
-        json!({ "name": "GitHub", "site": "github.com", "login": "ship", "secret": "made-up" }),
-    )
-    .unwrap();
-    vault.add(kept).unwrap();
+    keeps(&vault, "ship", "made-up");
     let listed = asked(&vault, "ada", None, None, "", None);
     assert_eq!(listed["status"], 200);
     assert_eq!(listed["body"]["entries"][0]["name"], "GitHub");

@@ -291,7 +291,7 @@ pub(super) fn open_line(agent: &str, task: Option<&str>) -> Option<Value> {
 }
 
 pub(super) fn end_line(token: &str) {
-    lines::close(&vault(), token);
+    vault().lines.close(token);
 }
 
 /// What an agent on another computer of the fleet asks, for `operations.rs`.
@@ -310,15 +310,17 @@ pub(super) fn secret_for_owner(entry: &str, reason: &str) -> Option<Value> {
     lines::taken(&vault(), None, None, entry, reason).ok()
 }
 
+/// The list as a screen and an agent are told it: no entry carries its secret.
+fn entries(vault: &Vault) -> Result<Value, Failure> {
+    let entries: Vec<Value> = vault.book()?.entries.iter().map(Entry::shown).collect();
+    Ok(json!({ "entries": entries }))
+}
+
 fn routes(vault: Arc<Vault>) -> Router {
     Router::new()
         .route(
             "/",
-            get(|State(vault): State<Arc<Vault>>| async move {
-                let entries: Vec<Value> = vault.book()?.entries.iter().map(Entry::shown).collect();
-                Ok::<_, Failure>(Json(json!({ "entries": entries })))
-            })
-            .post(
+            get(|State(vault): State<Arc<Vault>>| async move { entries(&vault).map(Json) }).post(
                 |State(vault): State<Arc<Vault>>, Json(written): Json<Written>| async move {
                     vault.add(written).map(Json)
                 },

@@ -2,7 +2,6 @@
   --ink: var(--ui-text);
   --muted: var(--ui-muted);
   --ice: var(--ui-accent);
-  --line: var(--ui-deep);
   container: report / inline-size;
   box-sizing: border-box;
   height: 100%;
