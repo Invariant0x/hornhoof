@@ -177,11 +177,11 @@ fn accept_work_still_takes_rewritten_work() {
 }
 
 #[test]
-fn the_contract_names_branch_moved_for_accept_kept_and_not_for_accept_work() {
+fn the_contract_names_branch_moved_for_both_ways_of_taking_work() {
     let rules: Value = serde_json::from_str(include_str!("../contract/operations.json")).unwrap();
     let names = |op: &str| rules[op]["refusals"].to_string().contains("branch_moved");
     assert!(names("accept_kept"));
-    assert!(!names("accept_work"));
+    assert!(names("accept_work"));
 }
 
 // ── The base moves on while a session works (Liza): `accept_kept` checks from the commit the work shares with

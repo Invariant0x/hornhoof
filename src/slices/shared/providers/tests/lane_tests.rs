@@ -68,6 +68,9 @@ while True:
     buf += data
     if b"DRAWSLATE" in data:
         time.sleep(3)
+    if b"DRAWLATE" in data and not os.path.exists(home + "/late"):
+        open(home + "/late", "w").close()
+        time.sleep(12)
     if b"\x1b[201~" in buf:
         os.write(1, b"\r\n[Pasted %s]" % os.urandom(3).hex().encode())
     while b"\x1b[200~" in buf and b"\x1b[201~" in buf and b"\r" in buf.split(b"\x1b[201~", 1)[1]:
@@ -901,6 +904,15 @@ async fn a_paste_the_screen_ignores_gets_no_enter_and_goes_out_once_after_esc() 
             Some(consent::refusal("other"))
         );
     }
+    let (same, _) = app
+        .lanes
+        .ensure(&rig.target, "mira", rig.spec())
+        .await
+        .unwrap();
+    assert!(
+        Arc::ptr_eq(&lane, &same),
+        "the line with the open menu was ended"
+    );
     let typed = keys(&rig)[before..].to_vec();
     assert!(!typed.contains(&b'\r'), "an Enter went into the menu");
     assert_eq!(
@@ -921,6 +933,29 @@ async fn a_paste_the_screen_ignores_gets_no_enter_and_goes_out_once_after_esc() 
     );
     assert_eq!(rig.count(), 3);
     app.lanes.revoke_profile(&rig.target.id).await;
+}
+
+/// A loaded computer draws the paste after the line was taken for one with an open menu: nobody would ever press
+/// a key there, so the next try ends that line and the letter goes out once, from a fresh one.
+#[tokio::test]
+async fn a_paste_drawn_after_its_time_is_delivered_once_by_a_fresh_line() {
+    use super::super::consent;
+    let rig = rig_for("late", STAND_IN, "claude");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    assert_eq!(
+        lane.ask("DRAWLATE письмо").await.err(),
+        Some(consent::refusal("other"))
+    );
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let (next, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    assert!(!Arc::ptr_eq(&lane, &next), "the deaf line stays");
+    assert_eq!(
+        next.ask("DRAWLATE письмо").await,
+        Ok("ответ #1: DRAWLATE письмо".into())
+    );
+    assert_eq!(rig.count(), 1);
+    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// A turn broken off between the paste and its Enter leaves the words in the input of the CLI, and no answer of

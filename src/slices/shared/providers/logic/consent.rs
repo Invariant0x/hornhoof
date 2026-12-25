@@ -167,24 +167,46 @@ pub(super) fn owner_action(provider: &str, screen: &str) -> Option<&'static str>
         .map(|s| s.kind)
 }
 
-/// The panes that are the owner's `other`. A CLI that was not ready within the lane's start time: its last screen
-/// and since when it has stood; ready once it stands still for `STILL`, the same rule as the start. `None`: a menu
-/// is open, until somebody presses a key.
-type Others = HashMap<PathBuf, Option<(String, Instant)>>;
+/// Why a pane is the owner's `other`.
+enum Other {
+    /// A CLI that was not ready within the lane's start time: its last screen and since when it has stood; ready
+    /// once it stands still for `STILL`, the same rule as the start.
+    Starting(String, Instant),
+    /// A menu is open, until somebody presses a key: the screen before the paste it ignored, and its size.
+    Menu(String, (u16, u16)),
+}
+type Others = HashMap<PathBuf, Other>;
 static OTHER: LazyLock<Mutex<Others>> = LazyLock::new(Mutex::default);
 const STILL: Duration = Duration::from_millis(700);
 
 /// The lane's CLI was not ready in time and shows no known screen: the owner looks (`other`).
 pub(super) fn not_ready(pane: &Path, screen: &str) {
-    wait_on(pane, Some((screen.trim().to_owned(), Instant::now())));
+    let screen = screen.trim().to_owned();
+    wait_on(pane, Other::Starting(screen, Instant::now()));
 }
 
 /// The screen ignored a paste: a menu is open.
-pub(super) fn ignored(pane: &Path) {
-    wait_on(pane, None);
+pub(super) fn ignored(pane: &Path, before: &str, size: (u16, u16)) {
+    wait_on(pane, Other::Menu(before.to_owned(), size));
 }
 
-fn wait_on(pane: &Path, mark: Option<(String, Instant)>) {
+/// The screen taken for a menu has changed since with no key pressed and at its old size: the paste was only
+/// drawn late, and its words stand in the input.
+pub(super) async fn drawn_late(t: &dyn PaneTarget) -> bool {
+    let menu = OTHER
+        .lock()
+        .ok()
+        .and_then(|other| match other.get(t.dir().path()) {
+            Some(Other::Menu(before, size)) => Some((before.clone(), *size)),
+            _ => None,
+        });
+    match menu {
+        Some((before, was)) => picture(t).await != before && size(t).await == was,
+        None => false,
+    }
+}
+
+fn wait_on(pane: &Path, mark: Other) {
     if let Ok(mut other) = OTHER.lock() {
         other.insert(pane.to_path_buf(), mark);
     }
@@ -195,7 +217,7 @@ fn wait_on(pane: &Path, mark: Option<(String, Instant)>) {
 pub(super) fn pressed(pane: &Path) {
     let menu = OTHER
         .lock()
-        .is_ok_and(|other| matches!(other.get(pane), Some(None)));
+        .is_ok_and(|other| matches!(other.get(pane), Some(Other::Menu(..))));
     if menu {
         forget(pane);
     }
@@ -215,7 +237,7 @@ pub(super) fn forget(pane: &Path) {
 /// once its screen has stood still for `STILL`.
 fn still_other(pane: &Path, screen: &str) -> Option<&'static str> {
     let mut other = OTHER.lock().ok()?;
-    let Some((last, since)) = other.get_mut(pane)? else {
+    let Other::Starting(last, since) = other.get_mut(pane)? else {
         return Some("other");
     };
     let screen = screen.trim();

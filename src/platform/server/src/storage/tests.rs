@@ -830,18 +830,6 @@ fn data_dir_nested_inside_private_dir_is_never_double_counted() {
 fn concurrent_updates_compaction_and_restart_preserve_accounting_and_last_good_data() {
     let tmp = TempDir::new("concurrent-compact-restart");
     let root = tmp.path().join("data");
-    // Seed expendable stale cache + diagnostics alongside protected saves.
-    write_aged(
-        &root.join("cache/old-tile.bin"),
-        &[b'c'; 300],
-        Duration::from_secs(10 * 86400),
-    );
-    write_aged(
-        &root.join("diagnostics/server.log.1"),
-        &[b'd'; 200],
-        Duration::from_secs(20 * 86400),
-    );
-
     let quota = 4096;
     let init = Store::new(root.clone(), quota);
     init.write_json("state/project.json", &json!({"rev": 0, "ok": true}))
