@@ -1,0 +1,8 @@
+{
+  "id": "shared/plan-start",
+  "screen": false,
+  "title": "Launch the agreed plan",
+  "acceptance": [
+    "The captain's consent in words («стартуем») launches the shown plan on the server, with no page open: goal, subgoals, tasks, newcomers and departments are written once; a repeated letter or a restart midway adds what is missing and doubles nothing. The last shown plan is launched; after launch it adds subgoals, tasks and newcomers without changing the goal. Whoever is already on the team takes a task by name or role. A broken consent returns to the first officer in words."
+  ]
+}

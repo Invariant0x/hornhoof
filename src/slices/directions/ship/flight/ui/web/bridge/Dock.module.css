@@ -1,0 +1,200 @@
+.overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+  color: #e3f5ff;
+  overflow: hidden;
+}
+.hint,
+.actions {
+  display: flex;
+  align-items: center;
+  font:
+    500 14px/1.35 Onest,
+    sans-serif;
+}
+.hint {
+  position: absolute;
+  top: clamp(76px, 5.55vw, 132px);
+  left: 50%;
+  transform: translateX(-50%);
+  gap: 19px;
+  padding: 8px 9px 8px 18px;
+  background: #081625f2;
+  clip-path: polygon(0 10px, 10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%);
+  border-top: 1px solid #84d6f7;
+  max-width: 93%;
+  width: max-content;
+}
+.hint strong {
+  font: 530 15px Tektur;
+  display: block;
+}
+.hint span {
+  font-size: 13px;
+  color: #b3cbda;
+}
+.overlay button {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border: 1px solid #7293ac;
+  background: #10263beb;
+  color: #abe9ff;
+  pointer-events: auto;
+  touch-action: none;
+  outline-offset: -3px;
+  box-shadow: 0 4px 16px #0008;
+}
+.overlay button svg {
+  width: 21px;
+  height: 21px;
+}
+.overlay button:hover {
+  background: #22455b;
+  color: white;
+}
+.overlay .hint button {
+  border: none;
+  box-shadow: none;
+  background: none;
+}
+.overlay .hint .cancel {
+  --frame-cut: 6px;
+  --edge: #4d6e87;
+  --face: #10263b;
+  background: var(--edge);
+}
+.overlay .hint .cancel:hover,
+.overlay .hint .cancel:focus-visible {
+  --edge: #9ae7ff;
+  --face: #1c3d57;
+}
+.overlay .port {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  width: 38px;
+  height: 38px;
+  border: 1.4px solid #9deaff;
+  border-radius: 100%;
+  background: #062b3bf0;
+  box-shadow:
+    0 0 10px #27d1ff55,
+    0 0 0 4px #04132470;
+}
+.overlay .port svg {
+  width: 24px;
+  height: 24px;
+  stroke-width: 2;
+}
+.overlay .port:hover,
+.overlay .port:focus-visible {
+  background: #89e6fe;
+  color: #081422;
+}
+.actions {
+  position: absolute;
+  gap: 5px;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+}
+.overlay .actions button {
+  border-radius: 5px;
+}
+.overlay .move {
+  width: auto;
+  min-width: 83px;
+  padding: 0 11px;
+  cursor: grab;
+  font: 510 14px Tektur;
+}
+.overlay .move:active {
+  cursor: grabbing;
+}
+.overlay .move svg {
+  width: 16px;
+}
+.overlay .commit {
+  background: #9be5fb;
+  color: #071624;
+  border-color: #c6f6ff;
+}
+.overlay .commit:disabled {
+  background: #4b515d;
+  color: #8e9eac;
+  border-color: #646d77;
+}
+.overlay[data-error="true"] .hint span {
+  color: #ffa799;
+}
+.overlay[data-error="true"] .hint {
+  border-color: #e89379;
+}
+@media (max-width: 680px) {
+  .hint {
+    top: 74px;
+    gap: 6px;
+    padding: 7px 6px 7px 13px;
+  }
+  .hint strong {
+    font-size: 13px;
+  }
+  .hint span {
+    font-size: 12px;
+  }
+  .overlay .port {
+    width: 34px;
+    height: 34px;
+  }
+  .overlay .actions button {
+    height: 43px;
+    min-width: 43px;
+  }
+  .overlay .move {
+    font-size: 12px;
+  }
+}
+@media (max-height: 500px) {
+  .hint {
+    top: 54px;
+  }
+  .hint strong {
+    display: none;
+  }
+  .hint {
+    padding: 0 5px 0 11px;
+  }
+  .hint span {
+    font-size: 12px;
+  }
+  .overlay .hint button {
+    height: 33px;
+  }
+}
+
+.overlay .port[data-coupler] {
+  width: 42px;
+  height: 42px;
+  background: #071c2aeb;
+  color: #a4c0d1;
+  border-color: #62839b;
+}
+.overlay .port[data-coupler][aria-pressed="true"] {
+  color: #0a3034;
+  border-color: #bef9ef;
+  background: #78e2ca;
+  box-shadow:
+    0 0 0 4px #112c40c9,
+    0 0 18px #60fac275;
+}
+.overlay .port[data-coupler]:hover {
+  color: white;
+  background: #29626a;
+}

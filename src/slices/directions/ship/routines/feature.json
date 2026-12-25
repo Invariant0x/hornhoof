@@ -1,0 +1,12 @@
+{
+  "id": "directions/ship/routines",
+  "screen": true,
+  "title": "Crew life: items, character and routine",
+  "acceptance": [
+    "Each crew member gets a character once, and it is saved (patience, tidiness, sociability, chronotype, drink, two habits); the Life panel and member card show it, the current activity and motive in EN, RU and pt-BR.",
+    "Compartment items are finite with stable IDs: no duplicates, teleports, two items in one slot or more than one thing in hands; dirty dishes become clean only by washing at the sink, personal mugs belong to the first crew members.",
+    "A work task interrupts daily life (the item is put down in the current room), a captain's «задержать» order stops daily life at a step boundary; pause stops the simulation, and a server restart continues from the same routine hour without catching up on downtime.",
+    "An authorised bridge GET, including a 204 response, extends the activity term shared by tabs by 4 s. Without viewers movement and rearranging stop, composition and experience are checked every 20 s. On return the clock accounts for the missed time without repeating home events. Manual Stop takes priority.",
+    "The crew moves furniture itself when a route is awkward, through the decor rule, leaves the captain's and returned groups alone, on refusal writes an event and waits a day; the owner disables the initiative and rolls back a rearrangement, unknown callers get 401/403."
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "Enter a name of 1–63 lowercase Latin letters, digits and single hyphens inside the name.": { "ru": "Укажите имя из 1–63 строчных латинских букв, цифр и одиночных дефисов внутри имени.", "pt-BR": "Informe um nome de 1 a 63 letras latinas minúsculas, números e hifens isolados dentro do nome." },
+  "Couldn't read the address. Check the installation's original protection key.": { "ru": "Не удалось прочитать адрес. Проверьте исходный ключ защиты установки.", "pt-BR": "Não foi possível ler o endereço. Verifique a chave de proteção original da instalação." },
+  "The external address protection key is not set. Check the server installation.": { "ru": "Не настроен ключ защиты внешнего адреса. Проверьте установку сервера.", "pt-BR": "A chave de proteção do endereço externo não está configurada. Verifique a instalação do servidor." },
+  "Couldn't prepare the protected connection.": { "ru": "Не удалось подготовить защищённое подключение.", "pt-BR": "Não foi possível preparar a conexão protegida." },
+  "Couldn't save the external access state.": { "ru": "Не удалось сохранить состояние внешнего доступа.", "pt-BR": "Não foi possível salvar o estado do acesso externo." },
+  "The frpc component or the trusted certificate store is unavailable.": { "ru": "Недоступен компонент frpc или хранилище доверенных сертификатов.", "pt-BR": "O componente frpc ou o repositório de certificados confiáveis está indisponível." },
+  "The Hornhoof address service is unavailable. Try again later.": { "ru": "Сервис адресов Hornhoof недоступен. Повторите попытку позже.", "pt-BR": "O serviço de endereços da Hornhoof está indisponível. Tente novamente mais tarde." },
+  "Could not connect to the project address. Reconnecting.": { "ru": "Не удалось подключиться к адресу проекта. Повторяем подключение.", "pt-BR": "Falha na conexão ao endereço do projeto. Reconectando." },
+  "The address was assigned by the administrator.": { "ru": "Адрес назначен администратором.", "pt-BR": "O endereço foi atribuído pelo administrador." },
+  "The address is taken. Choose another name.": { "ru": "Адрес занят. Выберите другое имя.", "pt-BR": "O endereço está em uso. Escolha outro nome." },
+  "The service has temporarily limited requests. Try again later.": { "ru": "Сервис временно ограничил запросы. Повторите позже.", "pt-BR": "O serviço limitou temporariamente as solicitações. Tente novamente mais tarde." }
+}
