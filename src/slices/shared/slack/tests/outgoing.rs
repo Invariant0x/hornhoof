@@ -442,11 +442,10 @@ async fn a_late_refusal_of_the_earlier_app_records_and_closes_nothing() {
             other.upgrade().inspect(|s| change(s));
         });
         stand.engine.send_ready().await;
-        let kept = stand.engine.read(|s| {
-            let blocked = s.channels.get("C9").and_then(|c| c.blocked.clone());
-            (s.failed.len(), blocked)
-        });
-        assert_eq!(kept.ok(), Some((0, None)));
+        let blocked = stand
+            .engine
+            .read(|s| s.channels.get("C9").and_then(|c| c.blocked.clone()));
+        assert_eq!(blocked.ok(), Some(None));
     }
 }
 

@@ -1571,6 +1571,33 @@ async fn js_module_limits_web_read_consent_and_request_id_dedup() {
 }
 
 #[tokio::test]
+async fn a_large_project_does_not_stop_a_module_that_reads_none_of_it() {
+    let rig = Rig::new("js-large-project").with_runner(ok_runner(json!({ "summary": "ok" })));
+    let owner = make_access("captain", true);
+    let (id, rev) = create_js_tool(
+        &rig,
+        owner.clone(),
+        "Web",
+        json!(["web"]),
+        json!(["web:read"]),
+        "return 1;",
+    )
+    .await;
+    let tasks =
+        vec![json!({ "title": "t", "status": "done", "resultText": "x".repeat(700 * 1024) })];
+    let (st, tried) = rig
+        .call(
+            Method::POST,
+            &format!("/{id}/versions/1/trial"),
+            Some(json!({ "expectedRevision": rev, "snapshot": { "tasks": tasks } })),
+            owner,
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{tried}");
+    assert_eq!(tried["trial"]["passed"], true);
+}
+
+#[tokio::test]
 async fn real_module_runner_executes_js_persists_across_reopen_and_preserves_last_good() {
     let owner = make_access("captain", true);
     let member = make_access("viewer", false);

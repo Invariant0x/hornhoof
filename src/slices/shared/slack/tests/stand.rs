@@ -310,7 +310,13 @@ pub fn member(id: &str) -> Access {
 pub async fn code_for(stand: &Stand, id: &str) -> String {
     let (code, body) = call(stand, "POST", "/link", Value::Null, member(id)).await;
     assert_eq!(code, 200, "{body}");
-    body["code"].as_str().unwrap_or_default().to_owned()
+    code_of(&body).to_owned()
+}
+
+/// The code in the line the person is told to send.
+pub fn code_of(issued: &Value) -> &str {
+    let told = issued["instruction"].as_str().unwrap_or_default();
+    told.strip_prefix("link ").unwrap_or_default()
 }
 
 /// What the Slack side does: the account sends `link <code>` in its direct channel.

@@ -122,7 +122,7 @@ test("the card says whom a message of unknown fate was for, with its start only 
 });
 
 test("a revoked token offers the token form in place of disconnecting", () => {
-  const admin = { tokenStored: true, privateStorage: true, links: [], channels: [], stuck: { incoming: 0, outgoing: 0 }, unknown: [], refused: [] };
+  const admin = { privateStorage: true, links: [], channels: [], stuck: { incoming: 0, outgoing: 0 }, unknown: [], refused: [] };
   loaded.data = parseOverview({ ...working, status: "token_revoked", admin });
   const html = renderToStaticMarkup(
     <LocaleProvider initial="ru">

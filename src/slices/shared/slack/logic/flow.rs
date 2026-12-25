@@ -31,7 +31,7 @@ struct Look<'a> {
     old: Vec<(String, String)>,
 }
 
-fn next_page(answer: &Value) -> Option<String> {
+pub(super) fn next_page(answer: &Value) -> Option<String> {
     answer["response_metadata"]["next_cursor"]
         .as_str()
         .filter(|c| !c.is_empty() && answer["has_more"] == true)

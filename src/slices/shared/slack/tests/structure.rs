@@ -172,7 +172,7 @@ fn params(stand: &Stand, method: &str) -> Vec<Value> {
 #[tokio::test]
 async fn one_press_makes_a_private_channel_per_department_and_the_threads_of_each_person() {
     let stand = two_departments();
-    assert_eq!(press(&stand).await, (200, json!({ "created": 2 })));
+    assert_eq!(press(&stand).await, (200, json!({})));
     let made = params(&stand, "conversations.create");
     assert_eq!(
         made,
@@ -200,7 +200,7 @@ async fn one_press_makes_a_private_channel_per_department_and_the_threads_of_eac
         "the press is the consent to send"
     );
     // Again: nothing new is made.
-    assert_eq!(press(&stand).await, (200, json!({ "created": 0 })));
+    assert_eq!(press(&stand).await, (200, json!({})));
     assert_eq!(stand.fake.count("conversations.create"), 2);
     assert_eq!(stand.posted().len(), 3);
 }
@@ -214,7 +214,7 @@ async fn the_channel_of_the_lounge_starts_empty_and_a_department_brings_its_last
         "conversations.create",
         Ok(json!({ "ok": true, "channel": { "id": "C3" } })),
     );
-    assert_eq!(press(&stand).await, (200, json!({ "created": 3 })));
+    assert_eq!(press(&stand).await, (200, json!({})));
     let started = stand.engine.read(|s| {
         let channels = s.channels.values();
         let mut all: Vec<_> = channels
@@ -427,7 +427,7 @@ async fn a_pause_in_the_middle_of_the_move_holds_the_rest_until_it_is_lifted() {
             paused.store(true, Ordering::Relaxed);
         }
     });
-    assert_eq!(press(&stand).await, (200, json!({ "created": 1 })));
+    assert_eq!(press(&stand).await, (200, json!({})));
     assert_eq!(stand.fake.count("conversations.create"), 1);
     assert_eq!(stand.posted().len(), 0);
     assert_eq!(stand.fake.count("conversations.invite"), 0);
@@ -1162,7 +1162,7 @@ async fn a_channel_slack_refused_something_in_is_kept_and_not_made_anew() {
             c.blocked = Some("restricted_action".into());
         }
     });
-    assert_eq!(press(&stand).await, (200, json!({ "created": 0 })));
+    assert_eq!(press(&stand).await, (200, json!({})));
     assert_eq!(stand.fake.count("conversations.create"), 2);
     assert_eq!(state_of(&stand).channels["C1"].blocked, None);
 }

@@ -4,12 +4,9 @@
 
 use super::codes::{Code, PENDING_TTL_MS};
 use app_platform::ports::incoming::File;
-use app_platform::ports::linking;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-
-pub(crate) const MAX_NOTICES: usize = 200;
 
 /// The Slack workspace and the bot as `auth.test` named them. The token lives in a private file, never here.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -226,19 +223,6 @@ pub(crate) use app_core::relay::Person;
 pub(crate) use app_platform::ports::linking::hex;
 
 impl State {
-    pub fn may_notice(&mut self, who: &str, now: u64) -> bool {
-        linking::may_notice(&mut self.noticed, who, now)
-    }
-
-    /// Queues a hint or refusal; a full queue drops it.
-    pub fn push_notice(&mut self, item: Outgoing) -> bool {
-        if self.outgoing.iter().filter(|o| o.kind == "notice").count() >= MAX_NOTICES {
-            return false;
-        }
-        self.outgoing.push(item);
-        true
-    }
-
     /// `link <code>` in a direct channel: a request the person confirms in the app. One Slack account belongs
     /// to one profile at most.
     pub fn request_link(

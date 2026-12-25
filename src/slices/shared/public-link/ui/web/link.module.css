@@ -12,10 +12,6 @@
   color: var(--ui-muted);
   overflow-wrap: anywhere;
 }
-.link b {
-  font-weight: var(--ui-medium);
-  color: var(--ui-text);
-}
 .form {
   display: grid;
   gap: var(--ui-space-12);

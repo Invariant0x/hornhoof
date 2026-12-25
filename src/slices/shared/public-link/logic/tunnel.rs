@@ -59,7 +59,7 @@ pub fn stand(api: &str, frps: &str) -> Option<Endpoint> {
     let (host, port) = frps.rsplit_once(':')?;
     let port: u16 = port.parse().ok()?;
     (url.scheme() == "http"
-        && url.host_str().is_some_and(|h| loopback(h) || h == "[::1]")
+        && url.host_str().is_some_and(loopback)
         && url.username().is_empty()
         && url.password().is_none()
         && loopback(host)
@@ -86,7 +86,7 @@ pub fn client(granted: Access) -> Option<PathBuf> {
             .flatten()
     })
     .filter(|binary| binary.is_absolute())?;
-    (!endpoint().secure || granted.installed(Path::new(CA))).then_some(binary)
+    granted.installed(Path::new(CA)).then_some(binary)
 }
 
 /// The platform reads an empty variable as unset (and would then take the default); for this slice an empty

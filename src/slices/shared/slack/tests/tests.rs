@@ -42,8 +42,6 @@ async fn the_owner_connects_the_app_and_the_token_is_nowhere_but_the_private_fil
     let stand = Stand::new();
     let (code, body) = connect_with(&stand, GOOD).await;
     assert_eq!(code, 200, "{body}");
-    assert_eq!(body["app"]["team"], "Crew");
-    assert_eq!(body["app"]["botName"], "hornhoof");
     assert_eq!(stand.memory.token().as_deref(), Some(GOOD));
     assert!(
         !stand.memory.saved_text().contains(GOOD),
@@ -51,7 +49,7 @@ async fn the_owner_connects_the_app_and_the_token_is_nowhere_but_the_private_fil
     );
     let (_, shown) = call(&stand, "GET", "/", Value::Null, captain()).await;
     assert_eq!(shown["app"]["team"], "Crew");
-    assert_eq!(shown["admin"]["tokenStored"], true);
+    assert_eq!(shown["app"]["botName"], "hornhoof");
     assert!(
         !shown.to_string().contains("xoxb"),
         "no token in the overview"

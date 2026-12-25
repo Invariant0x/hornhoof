@@ -3,6 +3,7 @@ import { expect, test, vi } from "vitest";
 import { Button } from "#controls";
 import { fetchVersionSource, proposeToolVersion, type ProjectTool } from "../ui/web/client";
 import { copy } from "../ui/web/copy";
+import { useVersionSource } from "../ui/web/source";
 import { ToolCard } from "../ui/web/ToolCard";
 
 // No DOM here: the card and its parts are called as functions, its state is kept between calls and its buttons are pressed by hand.
@@ -85,4 +86,17 @@ test("a new version of a module takes its code even after showing the code faile
   await Promise.all(runs);
 
   expect(vi.mocked(proposeToolVersion).mock.calls[0]![2].source).toBe("return 1;");
+});
+
+test("code that failed to load is asked for again when it is opened once more", async () => {
+  hooks.state = [];
+  vi.mocked(fetchVersionSource).mockReset().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ source: "return 1;" });
+  const source = () => {
+    hooks.at = 0;
+    return useVersionSource("web-mod", 1);
+  };
+  await source().toggle();
+  await source().toggle();
+  await source().toggle();
+  expect(source().source).toBe("return 1;");
 });

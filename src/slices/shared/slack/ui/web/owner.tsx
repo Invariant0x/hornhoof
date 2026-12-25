@@ -41,7 +41,7 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
   if (!data) return null;
   if (!admin) return <p className={messengerStyles.muted}>{t.inSettings}</p>;
   const off = busy || paused;
-  const connected = !!data.app && admin.tokenStored && data.status !== "token_revoked";
+  const connected = !!data.app && data.status !== "token_revoked";
   const move = () => {
     setMoving(true);
     void run((a) => a.repeat(language)).then(() => setMoving(false));
@@ -99,13 +99,11 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
         </>
       )}
       <Notice error>{messengerError(t.errors, error)}</Notice>
-      {admin.channels
-        .filter((c) => c.reason !== "working")
-        .map((c) => (
-          <p key={c.channelId} className={messengerStyles.warn}>
-            #{c.name}: {messengerError(t.errors, c.reason)}
-          </p>
-        ))}
+      {admin.channels.map((c) => (
+        <p key={c.channelId} className={messengerStyles.warn}>
+          #{c.name}: {messengerError(t.errors, c.reason)}
+        </p>
+      ))}
       <Unknown list={admin.unknown} />
     </MessengerCard>
   );

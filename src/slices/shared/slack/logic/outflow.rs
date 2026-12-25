@@ -2,7 +2,8 @@
 //! decision. Rights are checked again before each send. Notices (a hint or a refusal) go the same way.
 
 use super::engine::Engine;
-use super::model::{App, Inflight, Outgoing, State};
+use super::flow::next_page;
+use super::model::{App, Failed, Inflight, Outgoing, State};
 use super::structure::{admit, connection};
 use super::web::{WebApi, WebError};
 use app_core::relay;
@@ -19,6 +20,10 @@ const MAX_TEXT: usize = 3900;
 const OUT_EVENT: &str = "hornhoof_out";
 /// The code the owner sees for a part that Slack could not say anything about.
 pub(super) const UNKNOWN: &str = "delivery_unknown";
+/// How many hints and refusals wait at once.
+const MAX_NOTICES: usize = 200;
+/// How many messages of unknown fate are kept.
+const MAX_FAILED: usize = 50;
 /// How many pages of history are read to find a part.
 const LOOKUP_PAGES: usize = 5;
 
@@ -50,15 +55,18 @@ impl Engine {
     /// A refusal or hint to one account, at most one per window; the answer to a valid code always goes.
     /// It goes to the direct channel it came in, or to the person themselves when it came from a channel.
     pub(super) fn notice(&self, s: &mut State, user: &str, channel: &str, key: &str) {
-        if key != "link_requested" && !s.may_notice(user, self.now()) {
+        if key != "link_requested" && !linking::may_notice(&mut s.noticed, user, self.now()) {
             return;
         }
         let text = linking::notice_text(key, &s.language, "Slack");
         self.hint(s, user, channel, &text);
     }
 
-    /// Queues one line of the bot itself to an account.
+    /// Queues one line of the bot itself to an account; a full queue drops it.
     pub(super) fn hint(&self, s: &mut State, user: &str, channel: &str, text: &str) {
+        if s.outgoing.iter().filter(|o| o.kind == "notice").count() >= MAX_NOTICES {
+            return;
+        }
         let now = self.now();
         let to = if channel.starts_with('D') {
             channel
@@ -72,7 +80,7 @@ impl Engine {
             n += 1;
             id = format!("{base}-{n}");
         }
-        s.push_notice(Outgoing {
+        s.outgoing.push(Outgoing {
             id,
             channel: to.to_owned(),
             text: text.to_owned(),
@@ -158,12 +166,7 @@ impl Engine {
                 if error.permanent() && !error.rate_limited() {
                     return self.send_failed(app, &item, &error, now);
                 }
-                let _ = self.change(|s| {
-                    if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == id) {
-                        relay::postpone(&mut o.attempts, &mut o.next_at, now, error.retry_after);
-                    }
-                });
-                return;
+                return self.wait(&id, now, error.retry_after);
             }
         }
         // The words first, then each file they ended with: a file that cannot go takes nothing with it.
@@ -214,15 +217,12 @@ impl Engine {
                 }
             }
             // The mark is kept before the call. A mark that could not be kept means no call.
-            let kept = self.change(|s| {
-                if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == id) {
-                    let file = None;
-                    o.inflight = Some(Inflight {
-                        part: n,
-                        at: now,
-                        file,
-                    });
-                }
+            let kept = self.amend(&id, |o| {
+                o.inflight = Some(Inflight {
+                    part: n,
+                    at: now,
+                    file: None,
+                });
             });
             if kept.is_err() {
                 return;
@@ -284,11 +284,7 @@ impl Engine {
         let got = match got {
             Ok(got) => got,
             Err(OperationError::Internal) => {
-                let _ = self.change(|s| {
-                    if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == item.id) {
-                        relay::postpone(&mut o.attempts, &mut o.next_at, now, None);
-                    }
-                });
+                self.wait(&item.id, now, None);
                 return Filed::Stop;
             }
             // Any other refusal the same question will always get.
@@ -315,15 +311,12 @@ impl Engine {
         if self.still_wanted(item) != Some(true) {
             return Filed::Stop;
         }
-        let kept = self.change(|s| {
-            if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == item.id) {
-                let file = Some(sent.to_owned());
-                o.inflight = Some(Inflight {
-                    part,
-                    at: now,
-                    file,
-                });
-            }
+        let kept = self.amend(&item.id, |o| {
+            o.inflight = Some(Inflight {
+                part,
+                at: now,
+                file: Some(sent.to_owned()),
+            });
         });
         if kept.is_err() {
             return Filed::Stop;
@@ -371,14 +364,28 @@ impl Engine {
         Filed::Named
     }
 
+    /// Changes the item while it is still in the queue.
+    fn amend(&self, id: &str, f: impl FnOnce(&mut Outgoing)) -> Result<(), ()> {
+        self.change(|s| {
+            if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == id) {
+                f(o);
+            }
+        })
+    }
+
+    /// The item waits for another try.
+    fn wait(&self, id: &str, now: u64, retry_after: Option<u64>) {
+        let _ = self.amend(id, |o| {
+            relay::postpone(&mut o.attempts, &mut o.next_at, now, retry_after);
+        });
+    }
+
     /// The part is sent: counted, and its mark is taken off.
     fn mark_sent(&self, id: &str, part: usize) {
-        let _ = self.change(|s| {
-            if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == id) {
-                o.sent_parts = part + 1;
-                o.attempts = 0;
-                o.inflight = None;
-            }
+        let _ = self.amend(id, |o| {
+            o.sent_parts = part + 1;
+            o.attempts = 0;
+            o.inflight = None;
         });
     }
 
@@ -425,10 +432,7 @@ impl Engine {
             if messages.is_some_and(|m| m.iter().any(ours)) {
                 return Ok(true);
             }
-            cursor = page["response_metadata"]["next_cursor"]
-                .as_str()
-                .filter(|c| !c.is_empty() && page["has_more"] == true)
-                .map(str::to_owned);
+            cursor = next_page(&page);
             if cursor.is_none() {
                 return Ok(false);
             }
@@ -447,7 +451,14 @@ impl Engine {
                 .iter()
                 .any(|f| f.id == item.id && f.code == UNKNOWN)
             {
-                s.record_failure(&item.id, &item.channel, UNKNOWN, now);
+                s.failed.push(Failed {
+                    id: item.id.clone(),
+                    channel: item.channel.clone(),
+                    code: UNKNOWN.to_owned(),
+                    at: now,
+                });
+                let extra = s.failed.len().saturating_sub(MAX_FAILED);
+                s.failed.drain(..extra);
             }
             if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == item.id) {
                 relay::postpone(&mut o.attempts, &mut o.next_at, now, retry_after);
@@ -464,26 +475,20 @@ impl Engine {
             }
             return;
         }
-        let code = error
-            .error
-            .clone()
-            .unwrap_or_else(|| "slack_unreachable".into());
         if current && (error.channel_gone() || (error.permanent() && !error.rate_limited())) {
+            let code = error.error.as_deref().unwrap_or_default();
             let _ = self.change(|s| {
                 s.outgoing.retain(|o| o.id != id);
-                s.record_failure(&id, &item.channel, &code, now);
+                s.block(&item.channel, code);
             });
-            let _ = self.block(&item.channel, &code);
             return;
         }
-        let _ = self.change(|s| {
-            if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == id) {
-                relay::postpone(&mut o.attempts, &mut o.next_at, now, error.retry_after);
-                // Slack said no in so many words: the part is not there, so its mark goes and the retry posts it.
-                // No answer, or a 5xx, leaves the mark: the history is looked at before anything is sent again.
-                if refused_outright(error) {
-                    o.inflight = None;
-                }
+        let _ = self.amend(&id, |o| {
+            relay::postpone(&mut o.attempts, &mut o.next_at, now, error.retry_after);
+            // Slack said no in so many words: the part is not there, so its mark goes and the retry posts it.
+            // No answer, or a 5xx, leaves the mark: the history is looked at before anything is sent again.
+            if refused_outright(error) {
+                o.inflight = None;
             }
         });
     }

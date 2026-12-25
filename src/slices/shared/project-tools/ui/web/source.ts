@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { fetchVersionSource } from "./client";
 
-/** The code of one version, shown on demand and loaded once; a failed load stays "". */
+/** The code of one version, shown on demand and loaded once; a load that failed is asked for again on the next opening. */
 export function useVersionSource(toolId: string, version: number) {
   const [open, setOpen] = useState(false);
   const [source, setSource] = useState<string>();
@@ -14,7 +14,7 @@ export function useVersionSource(toolId: string, version: number) {
     try {
       setSource((await fetchVersionSource(toolId, version)).source);
     } catch {
-      setSource("");
+      // Nothing is kept: the block stays empty and the next opening loads again.
     } finally {
       setLoading(false);
     }

@@ -7,7 +7,6 @@ export type LinkState =
   | { state: "linked" };
 
 export type Admin = {
-  tokenStored: boolean;
   noFiles: boolean;
   privateStorage: boolean;
   links: { memberId: string; name: string }[];
@@ -44,7 +43,6 @@ function admin(v: unknown): Admin | undefined {
   if (!isRecord(v) || !isRecord(v.stuck)) throw new Error("bad_response");
   const w = v.stuck;
   return {
-    tokenStored: v.tokenStored === true,
     noFiles: v.noFiles === true,
     privateStorage: v.privateStorage === true,
     links: listOf(v.links, (x) => (text(x.memberId) ? { memberId: x.memberId, name: text(x.name) ? x.name : x.memberId } : null)),

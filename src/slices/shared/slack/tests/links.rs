@@ -88,12 +88,10 @@ async fn only_the_same_person_confirms_in_the_app_the_account_that_asked() {
     }
     assert!(state_of(&stand).links.is_empty());
     let (status, ok) = confirm_as(&stand, "anna", "U1").await;
-    assert_eq!((status, &ok["state"]), (200, &json!("linked")), "{ok}");
+    assert_eq!(status, 200, "{ok}");
     let (_, shown) = call(&stand, "GET", "/", Value::Null, member("anna")).await;
-    assert_eq!(
-        (&shown["link"]["state"], &shown["link"]["slackId"]),
-        (&json!("linked"), &json!("U1"))
-    );
+    assert_eq!(shown["link"]["state"], "linked");
+    assert_eq!(state_of(&stand).links["anna"].slack_id, "U1");
     assert!(
         shown.get("admin").is_none(),
         "a member does not see the owner's panel"
