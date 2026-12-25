@@ -14,12 +14,30 @@ export const docker = (...args) => sh("docker", args);
 const run = promisify(execFile);
 export const note = (file, record) => fs.appendFileSync(path.join(io, file), JSON.stringify({ t: Date.now(), ...record }) + "\n");
 export const notes = (file) => {
-  try { return fs.readFileSync(path.join(io, file), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)); } catch { return []; }
+  // A line cut off by a full disk is left out: with it the whole file read as empty, and nothing was ever unanswered.
+  const read = (line) => { try { return [JSON.parse(line)]; } catch { return []; } };
+  try { return fs.readFileSync(path.join(io, file), "utf8").split("\n").filter(Boolean).flatMap(read); } catch { return []; }
 };
+
+/** Letter tokens whose turn was asked of the model again: `cut` before its answer had gone out (the ship's rule,
+ * else the letter is lost), `finished` after the model had sent the whole answer, which is a turn paid twice. */
+export function askedAgain() {
+  const turns = new Map();
+  for (const t of notes("turns.jsonl")) turns.set(t.token, [...(turns.get(t.token) ?? []), t]);
+  const cut = [], finished = [];
+  for (const [token, all] of turns) {
+    const sent = all.find((t) => t.phase === "sent")?.t;
+    if (sent && all.some((t) => t.phase !== "sent" && t.t > sent)) finished.push(token);
+    else if (all.filter((t) => t.phase === "asked").length > 1) cut.push(token);
+  }
+  return { cut, finished };
+}
 
 export const name = (i) => `longrun-${i}`;
 export const container = (i) => `hornhoof-${name(i)}`;
 export const AGENTS = ["a01", "a02", "a03", "a04", "a05", "a06"];
+/** A shell command in the ship's container for its server's process, which is `$p` there. */
+export const onServer = (i, command) => docker("exec", container(i), "sh", "-c", `for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = app-server ] && ${command}; done; true`);
 
 /** The kit made by build-kit.sh, laid where its installer looks for one it has already unpacked. */
 export function unpack(channel) {
@@ -49,20 +67,27 @@ export const address = (i) => `http://127.0.0.1:${/:(\d+)\s*$/m.exec(docker("por
 
 const sessions = new Map();
 export async function session(i) {
+  // Kept until a request fails: to ask Docker the address each time would hold the whole driver for a process.
+  if (sessions.has(i)) return sessions.get(i);
   const base = address(i);
-  if (sessions.get(i)?.base === base) return sessions.get(i).call;
   const headers = { origin: base, "x-hornhoof": "bridge", "content-type": "application/json" };
   const open = await fetch(`${base}/api/shared/membership/local`, { method: "POST", headers, body: "{}", signal: AbortSignal.timeout(30_000) });
   headers.cookie = (open.headers.getSetCookie?.() ?? []).map((cookie) => cookie.split(";")[0]).join("; ");
   const call = async (method, route, body) => {
-    const response = await fetch(base + route, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
+    let response;
+    try { response = await fetch(base + route, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(30_000) }); }
+    catch (error) {
+      // A ship that started anew may have another address.
+      sessions.delete(i);
+      throw error;
+    }
     const text = await response.text();
     let json = {};
     try { json = JSON.parse(text); } catch { /* A page is no JSON. */ }
     if (response.status === 401 || response.status === 403) sessions.delete(i);
     return { status: response.status, json, text };
   };
-  if (open.ok) sessions.set(i, { base, call });
+  if (open.ok) sessions.set(i, call);
   return call;
 }
 
@@ -76,14 +101,19 @@ export function startModel(ships) {
   for (const i of ships) docker("network", "connect", "--alias", "model", `${container(i)}-network`, "hornhoof-longrun-model");
 }
 
-/** An owner, six agents on the stand-in model, and a ship's repository. */
-export async function seed(i) {
+/** The owner of ship `i` and the profile of its stand-in model. */
+export async function owner(i) {
   await (await session(i))("POST", "/api/shared/membership/setup", { name: "Owner", email: "owner@example.com" });
   // The door of this computer now leads to that owner: a session begun before the setup has nobody in it.
   sessions.delete(i);
   const call = await session(i);
   const added = await call("POST", "/api/shared/providers/profiles", { action: "add", kind: "local_model", name: "Stand-in", protocol: "openai", baseUrl: `http://model:8765/${i}/v1`, model: "stub-1", key: "stand-key" });
-  const profile = added.json.profiles.find((p) => p.kind === "local_model").id;
+  return { call, profile: added.json.profiles.find((p) => p.kind === "local_model").id };
+}
+
+/** An owner, six agents on the stand-in model, and a ship's repository. */
+export async function seed(i) {
+  const { call, profile } = await owner(i);
   const project = await call("GET", "/api/project");
   const crew = project.json.records?.["shared/crew"];
   const agents = AGENTS.map((id) => ({ id, name: `Agent ${id}`, role: "Engineer", kind: "agent", machineId: "local", subscriptionId: "s" }));
@@ -157,7 +187,13 @@ function model() {
       const token = tokens.at(-1);
       const ran = messages.slice(last + 1).some((m) => m.role === "tool");
       const call = asked.tools?.length && token && !ran;
-      const content = call ? null : token ? `Done ${tokens.join(" ")}.` : "OK";
+      // A colleague's question and its answer carry a Q# number: a planned chain of one. What carries neither number
+      // nobody planned (the ship's own notices, loops).
+      const question = /Q#\d+/.exec(own)?.[0];
+      const colleague = /Ask (Agent a\d\d) one thing/.exec(own)?.[1];
+      const further = colleague ? `\n\`\`\`json\n${JSON.stringify({ action: "direct", to: colleague, text: `Q#${Date.now()} one word, please` })}\n\`\`\`` : "";
+      const content = call ? null : token ? `Done ${tokens.join(" ")}.${further}` : question ? `Answer to ${question}.` : "OK";
+      if (asked.tools?.length && !token && !question) note("other.jsonl", { said: own.slice(0, 160) });
       // What the command said, when it said something: a turn whose program did not run proves nothing.
       const result = ran ? text(messages.findLast((m) => m.role === "tool").content).slice(-300) : "";
       if (asked.tools?.length) for (const one of tokens) note("turns.jsonl", { ...(result ? { result } : {}), ship: +request.url.split("/")[1], token: one, phase: call ? "asked" : "answered", full: /\[The (ship|computer)'s disk is [^\]]*\]/.exec(said)?.[0] });
@@ -166,12 +202,16 @@ function model() {
       const base = { id: `c${Date.now()}`, created: Math.floor(Date.now() / 1000), model: "stub-1" };
       const usage = { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 };
       const message = { role: "assistant", content, ...(tools ? { tool_calls: tools } : {}) };
-      if (!asked.stream) return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ...base, object: "chat.completion", usage, choices: [{ index: 0, finish_reason: finish, message }] }));
+      // Noted when the final answer has left whole: a turn cut before that is asked again by rule.
+      const whole = () => {
+        if (!call && asked.tools?.length && !response.destroyed) for (const one of tokens) note("turns.jsonl", { token: one, phase: "sent" });
+      };
+      if (!asked.stream) return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ...base, object: "chat.completion", usage, choices: [{ index: 0, finish_reason: finish, message }] }), whole);
       response.writeHead(200, { "content-type": "text/event-stream" });
       const chunk = (delta, finish_reason, extra = {}) => response.write(`data: ${JSON.stringify({ ...base, object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }], ...extra })}\n\n`);
       chunk({ ...message, content: content ?? "" }, null);
       chunk({}, finish, { usage });
-      response.end("data: [DONE]\n\n");
+      response.end("data: [DONE]\n\n", whole);
     });
   }).listen(8765, "0.0.0.0");
 }

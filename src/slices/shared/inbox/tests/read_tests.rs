@@ -375,6 +375,57 @@ fn doc_year(doc: &Value) -> String {
     text[at..at + 5].to_owned()
 }
 
+/// The words of the captain's talk with nav, as the page lists them.
+async fn talk(h: &Harness) -> Vec<String> {
+    let uri = "/nav/page?scope=direct:captain";
+    let (_, page) = h.call(Method::GET, uri, Some(owner_access()), None).await;
+    let lines = page["conversation"].as_array().unwrap();
+    let text = |line: &Value| line["text"].as_str().unwrap().to_owned();
+    lines.iter().map(text).collect()
+}
+
+#[tokio::test]
+async fn the_talk_goes_by_time_and_no_mark_hangs_after_reading() {
+    let h = Harness::new("read-by-time");
+    let clock = |ms: u64| h.now.store(ms, Ordering::SeqCst);
+    let start = app_core::clock::now_ms();
+    summary(&h, owner_access()).await;
+    // The first question's answer is finished a minute later than the agent's own word after it.
+    clock(start + 120_000);
+    let first = exchange(&h, "nav", "t1", "Heading?", "Heading 045.").await;
+    clock(start + 60_000);
+    let word = json!({
+        "id": "word_1", "text": "Routing label", "deliveryKind": "opening",
+        "hasOverride": true, "source": "captain", "scope": "direct:captain", "binding": binding_a()
+    });
+    let (status, sent) = post(&h, owner_access(), "/nav/send", word).await;
+    assert_eq!(status, StatusCode::CREATED, "{sent}");
+    answer(&h, "nav", "The tanks are full.").await;
+    assert_eq!(
+        talk(&h).await,
+        ["Heading?", "The tanks are full.", "Heading 045."]
+    );
+    let (_, shown) = read_through(&h, owner_access(), "direct:nav", &first).await;
+    assert_eq!(shown["unread"], 0, "the word above it was shown: {shown}");
+    // A second question, asked before the first answer was finished, stands above the answers.
+    clock(start + 180_000);
+    let second = exchange(&h, "nav", "t2", "Speed?", "Twelve knots.").await;
+    assert_eq!(
+        talk(&h).await,
+        [
+            "Heading?",
+            "Speed?",
+            "The tanks are full.",
+            "Heading 045.",
+            "Twelve knots."
+        ]
+    );
+    let (_, now) = summary(&h, owner_access()).await;
+    assert_eq!(now["unreadBy"], json!({ "nav": 1 }), "{now}");
+    let (_, shown) = read_through(&h, owner_access(), "direct:nav", &second).await;
+    assert_eq!(shown["unread"], 0, "{shown}");
+}
+
 #[tokio::test]
 async fn the_captain_outside_reads_as_at_home_and_a_colleague_sees_none_of_it() {
     let h = Harness::new("external-history");
