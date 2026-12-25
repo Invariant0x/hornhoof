@@ -99,3 +99,21 @@ test("a sign-in link is called bad only when the server says so, and an unanswer
   await again();
   expect(sent).toEqual([redeem, "project", "membership"]);
 });
+
+test("a used link opens the project of someone signed in, and a taken address does not open it silently", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", globalThis);
+  vi.stubGlobal("history", { state: null, replaceState() {} });
+  const conflict = (error: string) => () => Response.json({ error }, { status: 409 });
+
+  const signedIn = await opened(
+    conflict("Sign out of the current profile first."),
+    () => Response.json({ user, members: [user] }),
+    down,
+  );
+  expect(signedIn.sent).toEqual([redeem, "membership", "project"]);
+
+  const taken = await opened(conflict("This address is already in use."));
+  expect(taken.shown).toContain("Couldn’t reach the project.");
+  expect(taken.sent).toEqual([redeem]);
+});

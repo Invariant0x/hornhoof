@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Session } from "@contract";
-import { ApiError } from "#api";
+import { ApiError, told } from "#api";
 import Membership, { LeaveWindow, currentSession, inviteToken, loginTicket, mayLeave, ownerFor, redeemLogin, registerOwner, signOut, updateProfile } from "../../slices/shared/membership/ui/web";
 import { Intro, type Profile } from "../../slices/shared/welcome/ui/web";
 import {
@@ -82,6 +82,9 @@ export function Access({ children }: { children: (project?: Project, logout?: ()
     const redeem = (ticketCode: string) =>
       redeemLogin(ticketCode, signal).catch((refusal: unknown) => {
         const status = refusal instanceof ApiError ? refusal.status : undefined;
+        // Somebody is signed in already and the link is not needed.
+        if (status === 409 && (refusal as ApiError).message === told("Sign out of the current profile first."))
+          return currentSession(signal);
         badLink = status === 403;
         if (!disposed && (status === undefined || status >= 500 || status === 429)) ticket.current = ticketCode;
         throw refusal;
