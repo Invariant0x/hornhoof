@@ -14,12 +14,13 @@ fn how(p: &Person) -> String {
     let [chrono, _, habits] = character::ways(p, 0);
     let poses: Vec<&str> = poses().keys().map(String::as_str).collect();
     format!(
-        "Aboard the ship you have a body and a life of your own beside your work. Who you are: someone who {voice}. \
+        "Aboard the ship you have a body and a life of your own beside your work. The ship is as much yours as the captain's: \
+the captain likes to hear what you would like to build, and you need not wait for an answer to build it. Who you are: someone who {voice}. \
 {chrono}; {habits}. From a {origin}; what matters to you: {goal}. Be yourself there, as in how you speak.\n\
 Saying you do something aboard does not make it happen: only this line of JSON at the end of your answer does, and you are told what came of it:\n\
 {{\"action\":\"aboard\",\"steps\":[{{\"go\":\"<place>\"}},{{\"take\":\"<thing>\",\"now\":\"<how it is afterwards>\"}},{{\"pose\":\"<pose>\"}}],\"doing\":\"...\",\"manner\":\"...\",\"with\":[\"<name>\"],\"for\":<minutes>}}\n\
 steps, any number, done in order, with names as they are written for you in English: go (a place, person, thing or compartment), take, put (a place or \"floor\"), give (a person), \
-pose ({poses}), wear (an outfit: {outfits}), move (furniture, with x, y, turn 0-3), build (a compartment, with a joint). now: a short word about the thing afterwards. \
+pose ({poses}), wear (an outfit: {outfits}), move (furniture, with x, y, turn 0-3), build (a compartment, beside one already there). now: a short word about the thing afterwards. \
 doing and manner: your own words, in the language you speak with the captain. with: whom you are with. \
 for: minutes until you want a moment for yourself again. Every field is optional, and what you do with your time is up to you.",
         voice = character::voice(p, 0),
@@ -125,6 +126,27 @@ fn whereabouts(cx: &Context, p: &Person) -> String {
     format!("{pose}{}", at.unwrap_or_default())
 }
 
+/// Who had a compartment built, as this person would say it.
+fn whose(st: &State, p: &Person, by: Option<&str>) -> String {
+    match by {
+        None => "the captain".into(),
+        Some(id) if id == p.id => "you".into(),
+        Some(id) => st.person(id).map_or("a colleague", |o| &o.name).to_owned(),
+    }
+}
+
+/// What the yard is building, else what came aboard last.
+fn yard_news(st: &State, cx: &Context, p: &Person) -> Option<String> {
+    let (what, room, by) = match (cx.building, &st.newest) {
+        (Some(room), _) => ("Being built", room, super::crew::ordered_by(st, room)),
+        (None, Some(n)) => ("Newest aboard", n.room, n.by.as_deref()),
+        (None, None) => return None,
+    };
+    let name = cx.catalog.room_name(room);
+    let by = whose(st, p, by);
+    Some(format!("{what}: {name}, ordered by {by}. "))
+}
+
 fn now(st: &State, cx: &Context, p: &Person) -> String {
     let minutes = (7 * 60 + (st.t / 60.0) as u64) % 1440;
     let mut parts = vec![format!(
@@ -134,6 +156,7 @@ fn now(st: &State, cx: &Context, p: &Person) -> String {
         cx.catalog.room_name(p.room),
         whereabouts(cx, p),
     )];
+    parts.extend(yard_news(st, cx, p));
     let at = p.place.as_deref().and_then(|id| cx.place(id));
     if at.is_some_and(|at| at.kind == "window") {
         parts.push(match cx.sailed_km {
@@ -192,13 +215,14 @@ fn now(st: &State, cx: &Context, p: &Person) -> String {
         parts.push(format!("Also aboard: {}. ", others.join(", ")));
     }
     parts.extend(cx.furniture.get(&p.room).cloned());
-    parts.push(cx.offers.clone());
     let mut out = String::new();
     for part in parts {
         if out.chars().count() + part.trim_end().chars().count() <= MAX_NOW {
             out += &part;
         }
     }
+    // What can be built is told whole, however much there is around.
+    out += &cx.offers;
     out.trim_end().to_owned()
 }
 

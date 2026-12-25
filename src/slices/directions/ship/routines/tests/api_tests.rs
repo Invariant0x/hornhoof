@@ -414,3 +414,91 @@ fn a_letter_that_cannot_be_looked_after_is_still_out_and_a_decision_does_not_tak
     tick(20, vec![]);
     assert_eq!(letter(), Some(sent));
 }
+
+#[test]
+fn every_offer_is_told_with_its_sides_however_full_the_room_is() {
+    let joint = |beside: u8| json!({"joint": format!("{beside}.0"), "beside": beside});
+    let offers: Vec<Value> = the_rest()
+        .into_iter()
+        .map(|id| json!({"compartment": id, "price": 3, "joints": [joint(1), joint(10)]}))
+        .chain([json!({"compartment": 26, "price": 75, "joints": [joint(1), joint(1)]})])
+        .collect();
+    let answer = json!({"materials": 90, "building": null, "offers": offers});
+    let mut cx = context(3);
+    ship::surroundings(&fake_calls(answer).1, &mut cx, Default::default());
+    let mut st = State::new(5);
+    model::run(&mut st, &cx, 0.0);
+    st.people[0].told = "x".repeat(800);
+    let now = model::scene::scenes(&st, &cx)["m0"].now.clone();
+    assert!(
+        now.ends_with("beside Cockpit: Observation Deck 75."),
+        "{now}"
+    );
+    assert!(
+        now.contains("beside Cockpit or Living Quarters: Navigation 3, Council 3, "),
+        "{now}"
+    );
+    assert!(now.contains("Crew Quarters 3; "), "{now}");
+}
+
+/// Every compartment but the cabin, the living quarters and the last one.
+fn the_rest() -> Vec<u8> {
+    (2..=25).filter(|id| *id != 10).collect()
+}
+
+#[test]
+fn an_order_beside_a_compartment_takes_its_free_door() {
+    let yard = json!({"materials": 9, "building": null, "offers": [
+        {"compartment": 11, "price": 6, "joints": [
+            {"joint": "1.2", "beside": 1}, {"joint": "10.1", "beside": 10}]}]});
+    let order = |room, beside| Effect::Build {
+        who: "m0".into(),
+        name: "Member 0".into(),
+        room,
+        beside,
+    };
+    let (asked, calls) = fake_calls(yard);
+    let input = |effect: &Effect| {
+        ship::call(&calls, effect).unwrap();
+        asked.lock().unwrap().last().unwrap().2.clone()
+    };
+    assert_eq!(
+        input(&order(11, Some(10))),
+        json!({"compartment": 11, "joint": "10.1"})
+    );
+    assert_eq!(input(&order(11, None)), json!({"compartment": 11}));
+    // Not on offer at all: the yard says why.
+    assert_eq!(input(&order(12, Some(1))), json!({"compartment": 12}));
+    let refused = ship::call(&calls, &order(11, Some(13))).unwrap();
+    assert_eq!(refused["outcome"], "refused");
+    assert_eq!(asked.lock().unwrap().last().unwrap().1, "offers");
+}
+
+#[test]
+fn a_world_saved_before_the_news_opens_with_everybody_and_announces_nothing() {
+    let dir = Dir::new();
+    let shared = running(&dir);
+    let (mut saved, things) = {
+        let s = shared.lock().unwrap();
+        (json!(s.state), s.state.things.len())
+    };
+    let fields = saved.as_object_mut().unwrap();
+    fields.remove("known").unwrap();
+    fields.remove("newest").unwrap();
+    // An order still queued, written with the door it was to take.
+    saved["people"][0]["steps"] = json!([{"Build": {"room": "Galley", "joint": "1.2"}}]);
+    std::fs::write(dir.0.join("state/ship-routines.json"), saved.to_string()).unwrap();
+    let again = service(&dir, fake_calls(json!({})).1);
+    let mut s = again.lock().unwrap();
+    assert_eq!((s.state.people.len(), s.state.things.len()), (3, things));
+    let queued = &s.state.people[0].steps[0];
+    assert!(matches!(
+        queued,
+        model::decision::Act::Build { beside: None, .. }
+    ));
+    let mut cx = context(3);
+    cx.modules.insert(10);
+    s.poll(Some(cx), Instant::now(), 0, false, vec![]);
+    assert_eq!(s.state.newest, None);
+    assert_eq!(s.state.known, [1, 10].into());
+}

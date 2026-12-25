@@ -183,6 +183,14 @@ pub struct Alarm {
     pub by: String,
 }
 
+/// The compartment that came aboard last, and the colleague who had it built; `None` is the captain.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Newest {
+    pub room: u8,
+    #[serde(default)]
+    pub by: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct State {
     pub seed: u64,
@@ -196,6 +204,11 @@ pub struct State {
     /// Kept so that the muster is raised again after a restart.
     #[serde(default)]
     pub alarm: Option<Alarm>,
+    /// The compartments already seen aboard.
+    #[serde(default)]
+    pub known: BTreeSet<u8>,
+    #[serde(default)]
+    pub newest: Option<Newest>,
     pub next_id: u64,
     #[serde(flatten, default)]
     pub ledger: progression::Ledger,
@@ -212,6 +225,8 @@ impl State {
             things: vec![],
             events: vec![],
             alarm: None,
+            known: BTreeSet::new(),
+            newest: None,
             next_id: 1,
             ledger: progression::Ledger::default(),
         }

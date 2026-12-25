@@ -15,8 +15,7 @@ const DECOR: &str = "directions/ship/decor";
 const YARD: &str = "directions/ship/shipyard";
 const INBOX: &str = "shared/inbox";
 const LETTER: &str = "A moment of your own: no work and no letter waits. \
-Spend it as you like: act aboard, say something to a colleague with the {\"action\":\"direct\"} block, \
-both, or nothing. Words outside a block are heard by nobody.";
+Spend it as you like: act aboard, say something to a colleague or the captain, both, or nothing. Words outside a block are heard by nobody.";
 
 /// Calls an operation of another slice on behalf of a principal.
 pub type Calls = Arc<dyn Fn(&str, &Principal, &str, Value) -> Result<Value, Failure> + Send + Sync>;
@@ -58,15 +57,24 @@ pub fn call(calls: &Calls, effect: &Effect) -> Result<Value, Failure> {
             who,
             name,
             room,
-            joint,
+            beside,
         } => {
+            let me = crew(who, name);
             let mut order = json!({ "compartment": room });
-            match joint {
-                Value::Null => {}
-                Value::String(joint) => order["joint"] = joint.as_str().into(),
-                other => order["joint"] = other.to_string().into(),
+            if let Some(beside) = beside {
+                let yard = calls(YARD, &me, "offers", json!({}))?;
+                let offers = yard["offers"].as_array().into_iter().flatten();
+                // What is not offered at all the yard refuses in its own words.
+                if let Some(offer) = { offers }.find(|o| o["compartment"] == *room) {
+                    let mut joints = offer["joints"].as_array().into_iter().flatten();
+                    let Some(at) = joints.find(|j| j["beside"] == *beside) else {
+                        let why = "It does not fit beside that compartment.";
+                        return Ok(json!({ "outcome": "refused", "message": why }));
+                    };
+                    order["joint"] = at["joint"].clone();
+                }
             }
-            calls(YARD, &crew(who, name), "build", order)
+            calls(YARD, &me, "build", order)
         }
         Effect::Send { who, id } => calls(
             INBOX,
@@ -90,6 +98,7 @@ pub fn surroundings(calls: &Calls, ctx: &mut Context, rooms: BTreeSet<u8>) {
     let who = world();
     if let Ok(yard) = calls(YARD, &who, "offers", json!({})) {
         ctx.offers = offers_words(&yard, &ctx.catalog);
+        ctx.building = compartment(&yard["building"]["compartment"]);
     }
     for room in rooms {
         if let Ok(answer) = calls(DECOR, &who, "pieces", json!({ "room": room })) {
@@ -98,31 +107,38 @@ pub fn surroundings(calls: &Calls, ctx: &mut Context, rooms: BTreeSet<u8>) {
     }
 }
 
+fn compartment(id: &Value) -> Option<u8> {
+    id.as_u64().and_then(|id| u8::try_from(id).ok())
+}
+
+/// Everything that can be ordered now, by the compartments it can go next to.
 fn offers_words(yard: &Value, catalog: &Catalog) -> String {
-    let offers: Vec<String> = yard["offers"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .take(3)
-        .filter_map(|o| {
-            let id = u8::try_from(o["compartment"].as_u64()?).ok()?;
-            let joint = o["joints"][0]["joint"].as_str()?;
-            let name = catalog.room_name(id);
-            let purpose = catalog.rooms.get(&id).map(|r| r.purpose.as_str());
-            let purpose = purpose.unwrap_or_default();
-            Some(format!(
-                "{name}: {purpose} (compartment {id}, joint {joint}, price {})",
-                o["price"]
-            ))
-        })
-        .collect();
-    if offers.is_empty() {
+    let name = |id: &Value| compartment(id).map(|id| catalog.room_name(id));
+    let mut groups: Vec<(String, Vec<String>)> = vec![];
+    for offer in yard["offers"].as_array().into_iter().flatten() {
+        let Some(room) = name(&offer["compartment"]) else {
+            continue;
+        };
+        let joints = offer["joints"].as_array().into_iter().flatten();
+        let beside: BTreeSet<String> = joints.filter_map(|j| name(&j["beside"])).collect();
+        let beside = Vec::from_iter(beside).join(" or ");
+        let room = format!("{room} {}", offer["price"]);
+        match groups.iter_mut().find(|g| g.0 == beside) {
+            Some(group) => group.1.push(room),
+            None => groups.push((beside, vec![room])),
+        }
+    }
+    if groups.is_empty() {
         return String::new();
     }
+    let groups: Vec<String> = groups
+        .into_iter()
+        .map(|(beside, rooms)| format!("beside {beside}: {}", rooms.join(", ")))
+        .collect();
     format!(
-        "With {} materials the ship could build: {}. ",
+        "You have {} materials and could build (with the price), {}. ",
         yard["materials"],
-        offers.join("; ")
+        groups.join("; ")
     )
 }
 

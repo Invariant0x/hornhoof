@@ -23,7 +23,6 @@ pub struct Placement {
 #[derive(Clone, Debug)]
 pub struct Room {
     pub name: String,
-    pub purpose: String,
     pub at: [f64; 2],
     pub size: [f64; 2],
 }
@@ -113,7 +112,6 @@ impl Catalog {
         for room in plan["rooms"].as_array().into_iter().flatten() {
             let drawn = Room {
                 name: room["en"].as_str().unwrap_or_default().to_owned(),
-                purpose: room["for"].as_str().unwrap_or_default().to_owned(),
                 at: [number(&room["x"]), number(&room["y"])],
                 size: [number(&room["w"]), number(&room["d"])],
             };

@@ -36,7 +36,8 @@ pub enum Act {
     },
     Build {
         room: String,
-        joint: Value,
+        /// The compartment it goes next to; any that fits when not said.
+        beside: Option<String>,
     },
     Unknown(String),
 }
@@ -113,7 +114,7 @@ fn act(step: &Value) -> Act {
     } else if has("build") {
         Act::Build {
             room: text("build"),
-            joint: step["joint"].clone(),
+            beside: word(&step["beside"]),
         }
     } else {
         Act::Unknown(step.to_string().chars().take(MAX_WORDS).collect())

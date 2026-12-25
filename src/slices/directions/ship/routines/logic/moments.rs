@@ -1,8 +1,6 @@
 //! What the world asks of others: furniture and a compartment a person decided on, and the letter of a moment
 //! of their own. The calls are made outside the world's lock.
 
-use serde_json::Value;
-
 use super::{Context, State, places::Placement};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -18,7 +16,7 @@ pub enum Effect {
         who: String,
         name: String,
         room: u8,
-        joint: Value,
+        beside: Option<u8>,
     },
     Send {
         who: String,
