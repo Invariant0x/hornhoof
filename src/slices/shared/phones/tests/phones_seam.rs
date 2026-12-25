@@ -21,7 +21,6 @@ pub(super) struct Seen {
 }
 struct Mach {
     id: String,
-    owner: Option<String>,
     state: &'static str,
     reports: Option<Vec<Reported>>,
 }
@@ -51,7 +50,7 @@ fn entry(m: &Mach) -> Value {
         .reports
         .as_ref()
         .map(|p| p.iter().map(wire).collect::<Vec<_>>());
-    json!({"id": m.id, "owner": m.owner, "state": m.state, "phones": phones})
+    json!({"id": m.id, "state": m.state, "phones": phones})
 }
 #[derive(Default)]
 pub(super) struct Scene {
@@ -129,10 +128,9 @@ impl Scene {
     fn change(&self, id: &str, how: impl FnOnce(&mut Mach)) {
         let mut inner = self.inner.lock().unwrap();
         if !inner.machines.iter().any(|m| m.id == id) {
-            let (state, reports, owner) = ("online", None, None);
+            let (state, reports) = ("online", None);
             inner.machines.push(Mach {
                 id: id.into(),
-                owner,
                 state,
                 reports,
             });
@@ -140,11 +138,8 @@ impl Scene {
         how(inner.machines.iter_mut().find(|m| m.id == id).unwrap());
         inner.tell();
     }
-    pub(super) fn machine(&self, id: &str, state: &'static str, owner: Option<&str>) {
-        self.change(id, |m| {
-            m.state = state;
-            m.owner = owner.map(str::to_owned);
-        });
+    pub(super) fn machine(&self, id: &str, state: &'static str) {
+        self.change(id, |m| m.state = state);
     }
     /// What the machine reports: `None` nothing at all, `Some` its phones (maybe none).
     pub(super) fn reports(&self, id: &str, phones: Option<Vec<Reported>>) {

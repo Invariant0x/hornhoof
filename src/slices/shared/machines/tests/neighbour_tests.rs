@@ -66,9 +66,8 @@ async fn phones_is_told_every_machine_whole_with_a_number_that_grows_and_again_w
     let id = machine.identity.id.clone();
     assert_eq!(
         state_of_machine(&first, &id),
-        json!({"id": id, "owner": "alice", "state": "online", "phones": null})
+        json!({"id": id, "state": "online", "phones": null})
     );
-    assert_eq!(state_of_machine(&first, &other.identity.id)["owner"], "bob");
     // A poll that reports phones is told of, not on the thread of the poll.
     let report = poll(Some(vec![local('1', "Pixel")]));
     assert_eq!(ask(&server, &machine, report).await.0, 200);

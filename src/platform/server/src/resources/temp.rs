@@ -229,6 +229,12 @@ impl Resources {
         self.container
     }
 
+    /// Whether `/etc/hosts` writes the name `host.docker.internal`: `--add-host` writes it there, Docker Desktop
+    /// answers it from its own DNS. A file that cannot be read says no.
+    pub fn docker_host_in_hosts(&self) -> bool {
+        std::fs::read_to_string("/etc/hosts").is_ok_and(|hosts| writes_docker_host(&hosts))
+    }
+
     #[cfg(test)]
     pub fn with_container(mut self, in_container: bool) -> Self {
         self.container = in_container;
@@ -241,6 +247,15 @@ impl Resources {
 pub(super) fn detect_container() -> bool {
     static ANSWER: OnceLock<bool> = OnceLock::new();
     *ANSWER.get_or_init(|| std::fs::symlink_metadata("/.dockerenv").is_ok_and(|m| m.is_file()))
+}
+
+/// Whether a line of this hosts file names `host.docker.internal`: an address, then its names, then a comment.
+pub(super) fn writes_docker_host(hosts: &str) -> bool {
+    hosts.lines().any(|line| {
+        let entry = line.split('#').next().unwrap_or_default();
+        let mut names = entry.split_whitespace().skip(1);
+        names.any(|name| name == "host.docker.internal")
+    })
 }
 
 /// A new folder named `<prefix><fresh>` by `place`, tried again with another name (up to 16 times) when taken.

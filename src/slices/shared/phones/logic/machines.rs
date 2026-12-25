@@ -44,9 +44,6 @@ struct Snapshot {
 #[serde(deny_unknown_fields)]
 struct Told {
     id: String,
-    /// Told by the machines and read by nothing here.
-    #[serde(rename = "owner")]
-    _owner: Option<String>,
     state: State,
     phones: Option<Vec<Value>>,
 }

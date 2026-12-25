@@ -114,7 +114,7 @@ async fn an_order_is_not_given_when_the_server_paused_the_machine_went_or_the_ph
             j.up().await;
             match what {
                 "pause" => j.bridge.pause.set(true),
-                "machine" => j.scene.machine("m1", "offline", Some("mate")),
+                "machine" => j.scene.machine("m1", "offline"),
                 _ => {
                     let said = call(&j.bridge, captain(), Method::POST, &stop, json!({}));
                     assert_eq!(said.await.0, 200);
@@ -128,7 +128,7 @@ async fn an_order_is_not_given_when_the_server_paused_the_machine_went_or_the_ph
             "{what}: {refused:?}"
         );
         j.bridge.pause.set(false);
-        j.scene.machine("m1", "online", Some("mate"));
+        j.scene.machine("m1", "online");
     }
 }
 

@@ -57,10 +57,10 @@
     "serviceActors": {
       "shared/machines": "machines"
     },
-    "caller": "shared/machines, as its service account: after an accepted Poll with phones, when the state or the owner of a machine changes, and at least every 5 s; the snapshot of a revocation before the person is answered",
+    "caller": "shared/machines, as its service account: after an accepted Poll with phones, when the state of a machine changes, and at least every 5 s; the snapshot of a revocation before the person is answered",
     "input": {
       "seq": "an integer that grows within the process",
-      "machines": "every machine: {id, owner: person id or null, state: online|offline|revoked, phones: null (nothing reported) or a list of {hardwareKey, model, transport: usb|wifi, status: device|unauthorized|offline}}"
+      "machines": "every machine: {id, state: online|offline|revoked, phones: null (nothing reported) or a list of {hardwareKey, model, transport: usb|wifi, status: device|unauthorized|offline}}"
     },
     "output": {},
     "rule": "always the whole snapshot, kept in memory and written at once; a machine not in it is not there. One whose seq is not greater than the last is skipped. Older than 15 s it says nothing: other machines are offline, their phones are not added and get no order; a phone of this computer does not depend on it. A phone that moved to another machine is then followed by the worker. Only {} is accepted; after anything else the caller tells the snapshot again"

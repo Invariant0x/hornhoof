@@ -128,13 +128,13 @@ pub fn current(d: &dyn Docker, container: &str) -> Option<Door> {
     })
 }
 
-/// The network is filtered by the address of the one who asks only where that address is the machine's own:
-/// a native Docker on Linux. Docker Desktop shows the gateway of its VM, which would cut everyone off.
-fn filters(d: &dyn Docker, linux: bool) -> bool {
+/// A native Docker on Linux, not Docker Desktop. Only there is the address of the one who asks the machine's own, so
+/// only there is the network filtered by it: Docker Desktop shows the gateway of its VM, which would cut everyone off.
+pub(crate) fn native_linux(d: &dyn Docker, linux: bool) -> bool {
     linux
         && match docker::exec(d, &["info", "--format", "{{.OperatingSystem}}"]) {
             Ok(system) => !system.contains("Docker Desktop"),
-            // A docker that does not say what it is does not switch the filter off.
+            // A docker that does not say what it is counts as native: the filter stays on.
             Err(_) => true,
         }
 }
@@ -240,7 +240,7 @@ pub fn flags(
             "-e".to_owned(),
             format!("{PORT_ENV}={port}"),
             "-e".to_owned(),
-            format!("{FILTER_ENV}={}", u8::from(filters(d, linux))),
+            format!("{FILTER_ENV}={}", u8::from(native_linux(d, linux))),
         ]);
     }
     flags

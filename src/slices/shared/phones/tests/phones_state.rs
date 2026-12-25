@@ -11,10 +11,10 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 /// A machine of the snapshot that reports the phone of the joint, or nothing.
-fn machine(id: &str, state: &str, owner: Option<&str>, has_it: bool) -> Value {
+fn machine(id: &str, state: &str, has_it: bool) -> Value {
     let phone = json!({"hardwareKey": key_of_first(), "model": "Usb One", "transport": "usb", "status": "device"});
     let phones = has_it.then(|| vec![phone]);
-    json!({"id": id, "owner": owner, "state": state, "phones": phones})
+    json!({"id": id, "state": state, "phones": phones})
 }
 impl Joint {
     fn told(&self, seq: u64, machines: &[Value]) -> Result<Value, OperationError> {
@@ -36,8 +36,8 @@ async fn a_snapshot_no_newer_than_the_last_is_skipped_and_one_older_than_fifteen
     j.rig.stand.show(NO_PHONE);
     let ready = [Some("ready".to_owned()), None];
     let away = [Some("computer_offline".to_owned()), None];
-    let online = [machine("m1", "online", Some("mate"), true)];
-    let revoked = [machine("m1", "revoked", Some("mate"), true)];
+    let online = [machine("m1", "online", true)];
+    let revoked = [machine("m1", "revoked", true)];
     assert_eq!(j.told(100, &revoked), Ok(json!({})));
     assert_eq!(j.shown().await, away);
     for old in [99, 100] {
@@ -64,9 +64,8 @@ async fn a_machine_not_in_the_snapshot_is_not_there_the_worker_follows_a_moved_p
     let j = joint().await;
     // The phone is on its machine: the adb of this computer does not list it.
     j.rig.stand.show(NO_PHONE);
-    j.told(100, &[machine("m1", "online", Some("mate"), true)])
-        .unwrap();
-    let asleep = machine("m1", "asleep", None, false);
+    j.told(100, &[machine("m1", "online", true)]).unwrap();
+    let asleep = machine("m1", "asleep", false);
     for bad in [
         json!({"machines": []}),
         json!({"seq": 101}),
@@ -77,18 +76,16 @@ async fn a_machine_not_in_the_snapshot_is_not_there_the_worker_follows_a_moved_p
         assert!(matches!(said, Err(OperationError::Invalid(_))), "{bad}");
     }
     assert_eq!(j.shown().await, [Some("ready".into()), None]);
-    j.told(102, &[machine("m2", "online", None, false)])
-        .unwrap();
+    j.told(102, &[machine("m2", "online", false)]).unwrap();
     assert_eq!(j.shown().await, [Some("computer_offline".into()), None]);
-    j.told(103, &[machine("m2", "online", None, true)]).unwrap();
+    j.told(103, &[machine("m2", "online", true)]).unwrap();
     let followed = line::operate(&j.bridge, "fleet_moved", json!({})).await;
     assert_eq!(followed, Ok(json!({})));
     let phone = j.lending.registry.get(&j.phone).unwrap();
     assert_eq!(phone.machine.as_deref(), Some("m2"));
     // After a restart a machine says nothing of its phones (null) until its first Poll: the record stays as it is,
     // and the same phone is there again when the list is, without being added again.
-    j.told(104, &[machine("m2", "online", None, false)])
-        .unwrap();
+    j.told(104, &[machine("m2", "online", false)]).unwrap();
     let followed = line::operate(&j.bridge, "fleet_moved", json!({})).await;
     assert_eq!(followed, Ok(json!({})));
     let kept = j.lending.registry.list().unwrap();
@@ -96,6 +93,6 @@ async fn a_machine_not_in_the_snapshot_is_not_there_the_worker_follows_a_moved_p
     assert_eq!(kept, [(&j.phone, Some("m2"))]);
     let away = [Some("not_connected".into()), Some("not_listed".into())];
     assert_eq!(j.shown().await, away);
-    j.told(105, &[machine("m2", "online", None, true)]).unwrap();
+    j.told(105, &[machine("m2", "online", true)]).unwrap();
     assert_eq!(j.shown().await, [Some("ready".into()), None]);
 }
