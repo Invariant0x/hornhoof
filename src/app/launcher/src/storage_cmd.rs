@@ -24,8 +24,8 @@ pub struct StorageReport {
     pub pressure: &'static str,
 }
 
-/// After a good installation the unpacked kit it ran from is the only one kept: an installer unpacks its own
-/// again whenever it is run. A launcher that runs from elsewhere touches nothing, and what cannot be removed
+/// After a good installation the unpacked kit it ran from is the only one kept, without the image archive,
+/// which Docker has loaded: an installer unpacks its own again whenever it is run. A launcher that runs from elsewhere touches nothing, and what cannot be removed
 /// (Windows keeps a running program) stays.
 pub fn drop_other_kits(kits: &Path, root: &Path) {
     let own = root.parent().and_then(|kit| kit.canonicalize().ok());
@@ -35,6 +35,7 @@ pub fn drop_other_kits(kits: &Path, root: &Path) {
     if own.parent() != Some(&kits) {
         return;
     }
+    let _ = std::fs::remove_file(root.join(crate::integrity::IMAGE_FILE));
     let Ok(entries) = std::fs::read_dir(&kits) else {
         return;
     };
@@ -304,8 +305,12 @@ mod tests {
         // Run from elsewhere, nothing goes.
         drop_other_kits(&kits, &other.join("top").join("bin"));
         assert!(old.exists());
+        let archive = own.join("top").join(crate::integrity::IMAGE_FILE);
+        std::fs::create_dir_all(archive.parent().unwrap()).unwrap();
+        std::fs::write(&archive, "loaded").unwrap();
         drop_other_kits(&kits, &own.join("top"));
         assert!(own.exists() && other.exists() && !old.exists());
+        assert!(!archive.exists(), "Docker has it");
         std::fs::remove_dir_all(base).unwrap();
     }
 
