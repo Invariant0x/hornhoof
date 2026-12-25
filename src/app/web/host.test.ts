@@ -631,3 +631,9 @@ describe("F07/F54 host wiring", () => {
   });
 
 });
+
+describe("a goal from another window", () => {
+  it("starts the flight here too", () => {
+    expect(previewSrc).toMatch(/markConfirmed\(!!next\?\.confirmed\);\n[^\n]*\n\s*if \(hasStarted\(next, true, false, false\)\) markStarted\(true\);/);
+  });
+});

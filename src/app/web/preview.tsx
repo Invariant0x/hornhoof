@@ -468,6 +468,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
           const next = server.goal();
           update(currentPurpose(server, ""));
           markConfirmed(!!next?.confirmed);
+          // Another window may have been through the start: without this the flight's clock stands here until a reload.
+          if (hasStarted(next, true, false, false)) markStarted(true);
           configure((old) => ({ ...old, name: next?.name ?? old.name }));
         }
         if (changed.shipyard || changed.decor) reload.current.receive();
