@@ -9,27 +9,21 @@ const KEY: &str = "shared/goals";
 
 pub(super) fn handle(_: &Principal, op: &str, input: Value) -> Result<Value, OperationError> {
     match op {
-        "approved" => {
-            let written = documents::commit_as(KEY, &writer(), |old| confirmed(old, &input));
-            Ok(match written {
-                Ok(_) => json!({}),
-                Err((status, why)) => {
-                    json!({ "outcome": "refused", "status": status.as_u16(), "message": why })
-                }
-            })
-        }
+        "approved" => Ok(write(|old| confirmed(old, &input))),
         "failed" => {
             let now = app_core::clock::now_ms();
-            Ok(
-                match documents::commit_as(KEY, &writer(), |old| failed(old, now)) {
-                    Ok(_) => json!({}),
-                    Err((status, why)) => {
-                        json!({ "outcome": "refused", "status": status.as_u16(), "message": why })
-                    }
-                },
-            )
+            Ok(write(|old| failed(old, now)))
         }
         _ => Err(OperationError::UnknownOperation),
+    }
+}
+
+fn write(change: impl Fn(&Value) -> Option<Value>) -> Value {
+    match documents::commit_as(KEY, &writer(), change) {
+        Ok(_) => json!({}),
+        Err((status, why)) => {
+            json!({ "outcome": "refused", "status": status.as_u16(), "message": why })
+        }
     }
 }
 
