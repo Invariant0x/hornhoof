@@ -127,13 +127,13 @@ describe("the officer's first words are the model's own", () => {
 describe("an answer written while no model is ready", () => {
   it("stays in the chat as the captain's own line, alone and once, with no bubble from the agent", async () => {
     const { now } = host({ canLink: false, directory: bare, inbox: undefined, held: "To Mars" });
-    expect(await loadChatOf("mira", () => now)).toEqual([{ who: "me", body: "To Mars" }]);
+    expect(await loadChatOf("mira", () => now)).toEqual([{ who: "me", body: "To Mars", receipt: "deferred" }]);
   });
 
   it("the captain who wrote first is not opened over: the held answer is the first line", async () => {
     const open = vi.fn(async () => "Never said");
     const { now } = host({ held: "To Mars", open: async () => (await open(), "") });
-    expect(await loadChatOf("mira", () => now)).toEqual([{ who: "me", body: "To Mars" }]);
+    expect(await loadChatOf("mira", () => now)).toEqual([{ who: "me", body: "To Mars", receipt: "deferred" }]);
   });
 
 });

@@ -5,10 +5,10 @@ import { mayDeliverHeld, type OfficerBubble } from "./officerRules";
 
 type ThreadId = { kind: string; parent?: string; selected?: { id: string } };
 
-/** The officer's chat with a held answer at its end, once. */
+/** The officer's chat with a held answer at its end, once: a letter that waits, so what it waits for is said under it. */
 export function withHeld<T extends OfficerBubble>(shown: T[], held: string | undefined): (T | OfficerBubble)[] {
   if (!held || shown.some((b) => b.who === "me" && b.body === held)) return shown;
-  return [...shown, { who: "me", body: held }];
+  return [...shown, { who: "me", body: held, receipt: "deferred" }];
 }
 
 /**

@@ -107,6 +107,7 @@ function Login({ session, token, onSession }: Ready) {
       <Gate>
         <h1>{session.user.name}</h1>
         <p>{session.user.email}</p>
+        {token && <p>{t.leaveToAccept}</p>}
         {issue}
         <Button onClick={logout} disabled={busy}>
           <LogOut aria-hidden />

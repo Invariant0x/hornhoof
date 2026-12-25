@@ -76,6 +76,12 @@ test("registration and acceptance request only name and email", () => {
     renderToStaticMarkup(<View session={{ ...guest, setup: true, external: true }} />),
   ).not.toContain("<form");
 });
+test("an invitation opened by someone signed in says to sign out first", () => {
+  const user = { id: "captain", name: "Mira", email: "captain@example.test", owner: true };
+  const session = { ...guest, user, members: [user] };
+  expect(renderToStaticMarkup(<View session={session} token={token} />)).toContain("sign out first");
+  expect(renderToStaticMarkup(<View session={session} />)).not.toContain("sign out first");
+});
 test("only owners see personal and invitation links, both use fragments", () => {
   const user = { id: "captain", name: "Mira", email: "captain@example.test", owner: true };
   const member = { ...user, owner: false, id: "member", email: "other@example.test" };
