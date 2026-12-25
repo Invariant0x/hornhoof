@@ -15,6 +15,10 @@ export { sanitizePublicHistory, type HistoryEntry };
 type DeliveryOptions = Parameters<typeof useInboxDelivery>[0];
 type Params = Omit<DeliveryOptions, "ports"> & Pick<DeliveryOptions["ports"], "parseMeetingTurnReply">;
 
+/** The groups the summary names and the list read earlier lacks: they were made after it. */
+export const unlistedGroups = (unreadBy: Readonly<Record<string, number>> = {}, list?: Readonly<Record<string, unknown>>) =>
+  list ? Object.keys(unreadBy).filter((key) => key.startsWith("group:") && !(key.slice("group:".length) in list)).join() : "";
+
 /** The inbox delivery of inbox, fed with the crew, skills and meeting rules and the wording of this host. */
 export function useHostInbox({ parseMeetingTurnReply, ...params }: Params & { directory: Directory }) {
   const t = useCopy(words);
@@ -61,7 +65,7 @@ export function useCommsHost(p: {
    *  server checks each member's rights there (`groupPaused`). */
   paused: boolean;
   connect: ServiceRoute;
-  groups: { create?: (draft: GroupDraft) => Promise<string>; list?: Readonly<Record<string, Readonly<{ name: string; members: readonly string[] }>>>; id?: string; open: (id: string | undefined) => void };
+  groups: { create?: (draft: GroupDraft) => Promise<string>; list?: Readonly<Record<string, Readonly<{ name: string; members: readonly string[] }>>>; id?: string; open: (id: string | undefined) => void; reread?: () => void };
   selectWorkId: (id: string | undefined) => void;
   closeMeeting: () => void;
   sendChat: (id: string, text: string, log: Log, told?: (receipt: Receipt) => void) => Promise<string>;
@@ -91,6 +95,11 @@ export function useCommsHost(p: {
     publicLine(body, agentId === officerId, p.officerText),
   );
   useEffect(() => p.inbox?.subscribe(refresh), [p.inbox, refresh]);
+  // Such a group has no row to carry its number until the list is read again.
+  const unlisted = unlistedGroups(summary?.unreadBy, p.groups.list);
+  useEffect(() => {
+    if (unlisted) p.groups.reread?.();
+  }, [unlisted, p.groups.reread]);
   // The tab counts what a person can find: what is no longer in the lists has no row to carry a mark.
   const rows = [...Object.keys(contacts), ...Object.keys(p.groups.list ?? {}).map((id) => "group:" + id)];
   const unread = summary && unreadOf(summary, rows);
