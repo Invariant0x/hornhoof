@@ -647,10 +647,12 @@
     margin: 0;
     width: 100%;
     max-width: 100%;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 9px;
+    justify-items: start;
+    gap: 4px;
+  }
+  .resources small {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .resources .funds {
     flex: none;

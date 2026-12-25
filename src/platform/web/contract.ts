@@ -69,35 +69,7 @@ export type FurnitureMove = FurniturePlacement & { source: Furnishing };
 /** Placement written by a crew member's own initiative; absent means the captain's. */
 export type CrewPlacement = FurniturePlacement & { by?: string };
 
-// Crew life (directions/ship/routines). Times are life seconds: real unpaused
-// seconds of the server simulation. Ship clock = 07:00 + seconds * 6.
-// Coordinates are source-room Blender XY metres, like Furnishing.pivot.
-export type LifeSurfaceKind = "shelf" | "counter" | "sink" | "stove" | "table" | "desk" | "bunk" | "locker";
-export type LifeSurface = {
-  id: string;
-  room: number;
-  kind: LifeSurfaceKind;
-  /** Free-standing furniture code (decor) that carries this surface, if any. */
-  furniture?: number;
-  /** Slot positions on the surface: [x, y, top height]. Index = LifeItem slot. */
-  slots: [number, number, number][];
-  /** Where a person stands to use the surface. */
-  approach: [number, number];
-  /** Seat ids (life seats) that face this surface. */
-  seats: string[];
-};
-export type LifeItemKind = "mug" | "plate" | "bowl" | "kettle" | "book" | "tablet" | "blanket" | "toolkit" | "flask";
-export type LifeItemState = "clean" | "full" | "dirty" | "in-use";
-export type LifeItem = {
-  id: string;
-  kind: LifeItemKind;
-  /** Surface the item is returned to when tidied. */
-  home: string;
-  /** Personal items belong to one member; shared items have none. */
-  owner?: string;
-  state: LifeItemState;
-  at: { surface: string; slot: number } | { person: string };
-};
+// Crew life (directions/ship/routines): who a member is aboard. The world itself is its contract/world.ts.
 export type LifeTraits = {
   patience: 1 | 2 | 3 | 4 | 5;
   tidiness: 1 | 2 | 3 | 4 | 5;
@@ -106,82 +78,12 @@ export type LifeTraits = {
   drink: "tea" | "cocoa" | "water";
   habits: string[];
 };
-export type LifeNeeds = { energy: number; nourishment: number; social: number; comfort: number };
-export type LifeActivityKind =
-  | "sleep" | "eat" | "drink" | "wash" | "tidy" | "read" | "chat" | "rest" | "walk"
-  | "work" | "rearrange" | "wait" | "hold" | "help" | "evacuate";
-export type LifeStep = {
-  kind: "go" | "pick" | "fill" | "use" | "put" | "wash" | "wait" | "move-furniture" | "give";
-  room: number;
-  surface?: string;
-  seat?: string;
-  item?: string;
-  /** Person this step is for: the friend being helped, or who receives the item in a "give" step. */
-  with?: string;
-  since: number;
-  until: number;
-};
-/** Pairwise relation as seen by one person; affinity −100…100, grown by talk, shared meals and help. */
-export type LifeRelation = { with: string; affinity: number; helped: number };
-export type LifePerson = {
-  id: string;
-  name: string;
-  traits: LifeTraits;
-  needs: LifeNeeds;
-  room: number;
-  holding?: string;
-  activity: LifeActivityKind;
-  /** Message key of the reason, localized by the client. */
-  motive: string;
-  step?: LifeStep;
-  /** Strongest relations first, at most 5. */
-  relations?: LifeRelation[];
-};
-export type LifeEvent = {
-  at: number;
-  who: string;
-  /** Message key, e.g. "mug.washed". Params are ids or numbers, never free text. */
-  key: string;
-  params?: Record<string, string | number>;
-  room?: number;
-  item?: string;
-};
-export type CrewInitiative = {
-  id: string;
-  by: string;
-  code: number;
-  reason: "route" | "social";
-  from: FurniturePlacement | null;
-  to: FurniturePlacement;
-  /** Expected walking saved per ship day, metres (route) or seats gained (social). */
-  gain: number;
-  at: number;
-  state: "done" | "reverted";
-};
-export type LifeGoods = { tea: number; cocoa: number; rations: number; reserve: number; order: number };
-export type LifeSnapshot = {
-  revision: number;
-  seconds: number;
-  paused: boolean;
-  initiative: boolean;
-  people: LifePerson[];
-  items: LifeItem[];
-  surfaces: LifeSurface[];
-  goods: LifeGoods;
-  social?: { surface: string; room: number };
-  /** Evacuation in force (app_core::alarm): people leave `rooms` for `safe`. */
-  alarm?: { id: number; rooms: number[]; safe?: number; reason: string; by: string };
-  events: LifeEvent[];
-  initiatives: CrewInitiative[];
-};
 export type LifeProps = Partial<Feature> & {
-  life?: LifeSnapshot;
   directory?: Directory;
   owner?: boolean;
   paused?: boolean;
   /** The member whose character block is shown alone (crew card). */
   memberId?: string;
-  onChange?: (next: LifeSnapshot) => void;
 };
 export type FurnitureLayout = { rooms: number[]; items: FurniturePlacement[] };
 export type SoundProps = Partial<Feature> & { paused?: boolean };

@@ -34,17 +34,6 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
                 (Ok(_), None) => json!({ "outcome": "unchanged" }),
             })
         }
-        "remove_unsubscribed_agent" => {
-            let id = text(&input["id"], "id")?;
-            let prefix = text(&input["promptPrefix"], "promptPrefix")?;
-            Ok(
-                match documents::commit_as(KEY, who, |old| agents::remove_agent(old, id, prefix)) {
-                    Ok(Some(_)) => json!({ "outcome": "removed" }),
-                    Ok(None) => json!({ "outcome": "not_removable" }),
-                    Err((status, message)) => refused(status.as_u16(), &message),
-                },
-            )
-        }
         _ => Err(OperationError::UnknownOperation),
     }
 }
@@ -101,10 +90,6 @@ mod tests {
         assert_eq!(
             handle(&owner(), "enroll_agent", no_origin),
             Err(OperationError::Invalid("originPrefix"))
-        );
-        assert_eq!(
-            handle(&owner(), "remove_unsubscribed_agent", json!({"id": "a"})),
-            Err(OperationError::Invalid("promptPrefix"))
         );
     }
 }

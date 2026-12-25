@@ -2753,7 +2753,12 @@ async fn settle_complete(
             ));
         }
     }
-    let post = groups::turn::split(&doc, leased, text)?;
+    // A plan shown in a moment of one's own goes where a word to the captain goes: the letter itself is hidden.
+    let moment = said["plan"].is_string()
+        && command_of(text).is_none()
+        && leased.iter().any(|id| doc.of_the_world(id));
+    let told = moment.then(|| json!({ "action": "captain", "text": text }).to_string());
+    let post = groups::turn::split(&doc, leased, told.as_deref().unwrap_or(text))?;
     let text = post.as_ref().map_or(text, |p| p.reply.trim());
     let (mailbox, lease) = doc.settle_lease(claim_id, text, now)?;
     doc.remember(&mailbox, &lease, text, now);

@@ -69,38 +69,6 @@ pub(super) fn enroll(
     Some(next)
 }
 
-/// Removes an agent that has no subscription and whose prompt starts with `prompt_prefix`; the people it
-/// managed lose their manager. `None` when nothing qualifies.
-pub(super) fn remove_agent(old: &Value, id: &str, prompt_prefix: &str) -> Option<Value> {
-    if !old.is_object() {
-        return None;
-    }
-    let mut next = old.clone();
-    let members = next.get_mut("members")?.as_array_mut()?;
-    let removable = members.iter().any(|m| {
-        m["id"].as_str() == Some(id)
-            && m["kind"] == "agent"
-            && m.get("subscriptionId")
-                .and_then(Value::as_str)
-                .is_none_or(|s| s.trim().is_empty())
-            && m["prompt"]
-                .as_str()
-                .is_some_and(|p| p.starts_with(prompt_prefix))
-    });
-    if !removable {
-        return None;
-    }
-    members.retain(|m| m["id"].as_str() != Some(id));
-    for m in members.iter_mut() {
-        if m.get("managerId").and_then(Value::as_str) == Some(id)
-            && let Some(obj) = m.as_object_mut()
-        {
-            obj.remove("managerId");
-        }
-    }
-    Some(next)
-}
-
 #[cfg(test)]
 #[path = "../tests/agents_tests.rs"]
 mod tests;

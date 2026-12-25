@@ -29,7 +29,6 @@ type CompanyElapsedFn = Arc<dyn Fn(&SliceStore, u64, bool) -> Option<u64> + Send
 type CrewEnrollFn = Arc<
     dyn Fn(&Principal, &CryoColonist, &str, u64, u64, &str) -> Result<(), Failure> + Send + Sync,
 >;
-type CrewRemoveFn = Arc<dyn Fn(&Principal, &str) -> Result<(), Failure> + Send + Sync>;
 
 #[derive(Clone, Debug)]
 pub(super) struct ProjectContext {
@@ -46,7 +45,6 @@ struct Deps {
     project: ProjectSnapshotFn,
     company_elapsed_ms: CompanyElapsedFn,
     enroll_crew: CrewEnrollFn,
-    remove_crew: CrewRemoveFn,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     is_paused: Arc<dyn Fn() -> bool + Send + Sync>,
     seed_source: Arc<dyn Fn() -> u64 + Send + Sync>,
@@ -82,16 +80,10 @@ fn settle_voyage(
     if doc.wreck.is_some() {
         return sail_again(deps, store, &project.goals, doc);
     }
-    let failed = &project.goals["failed"];
-    let (Some(goal), Some(at)) = (failed["title"].as_str(), failed["at"].as_u64()) else {
+    let Some(goal) = project.goals["failed"]["title"].as_str() else {
         return false;
     };
-    // The record keeps a failure for good; the voyage answers each one once.
-    if doc.failed_at == Some(at) {
-        return false;
-    }
     let (active_ms, distance_km) = current_flight(deps, store, doc, (deps.is_paused)());
-    doc.failed_at = Some(at);
     record_wreck(doc, goal, (deps.clock)(), active_ms, distance_km);
     doc.revision += 1;
     true
@@ -100,11 +92,8 @@ fn settle_voyage(
 /// What a goal confirmed after a wreck brings back, decided here alone: the same crew and ship, with
 /// the flight counted from zero. The journal keeps the wreck.
 fn sail_again(deps: &Deps, store: &SliceStore, goals: &Value, doc: &mut ArkStore) -> bool {
-    let Some(wreck) = &doc.wreck else {
-        return false;
-    };
     let title = goals["title"].as_str().unwrap_or_default();
-    if goals["confirmed"] == false || title.is_empty() || title == wreck.goal {
+    if goals["confirmed"] == false || goals["failed"].is_object() || title.is_empty() {
         return false;
     }
     let now = (deps.clock)();
@@ -208,24 +197,6 @@ fn enroll_in_workspace_crew(
             "crew_id_collision",
         )),
         _ => Err(refusal(&answer, "crew_enroll_failed")),
-    }
-}
-
-/// Removes an unsubscribed cryo-origin agent from `shared/crew`.
-/// The crew slice never removes real human accounts, non-cryo hired employees, or any employee
-/// linked to a real subscription (`subscriptionId`), preserving subscriptions and reporting.
-fn remove_from_workspace_crew(owner: &Principal, person_id: &str) -> Result<(), Failure> {
-    let answer = app_platform::operations::call(
-        CREW,
-        owner,
-        "remove_unsubscribed_agent",
-        json!({ "id": person_id, "promptPrefix": CRYO_PROMPT_MARKER }),
-        super::resources(),
-    )
-    .map_err(|_| unavailable("crew_remove_failed"))?;
-    match answer["outcome"].as_str() {
-        Some("removed" | "not_removable") => Ok(()),
-        _ => Err(refusal(&answer, "crew_remove_failed")),
     }
 }
 
@@ -370,7 +341,6 @@ impl Deps {
             project: Arc::new(read_live_project),
             company_elapsed_ms: Arc::new(SliceStore::company_elapsed_ms),
             enroll_crew: Arc::new(enroll_in_workspace_crew),
-            remove_crew: Arc::new(remove_from_workspace_crew),
             clock: Arc::new(now_ms),
             is_paused: Arc::new(app_core::pause::is_paused),
             seed_source: Arc::new(fresh_archive_seed),
@@ -388,8 +358,6 @@ fn routes(deps: Deps) -> Router {
     Router::new()
         .route("/", get(get_state))
         .route("/awaken", post(awaken_colonist))
-        .route("/record-loss", post(record_loss))
-        .route("/events", post(append_event))
         .with_state(deps)
 }
 
@@ -400,15 +368,20 @@ pub(super) fn start_live() {
     live_boot(&deps);
 }
 
-/// The boot loop's look: the captain's word reaches the deck with no page open.
+/// The boot loop's look: the captain's word, and the goal that follows it, reach the deck with no
+/// page open.
 pub(super) fn watch_voyage() {
+    let deps = Deps::production();
     let failed = documents::read_records(&["shared/goals"]).is_some_and(|r| {
         r.values
             .get("shared/goals")
             .is_some_and(|g| g["failed"].is_object())
     });
-    if failed {
-        start_live();
+    let wrecked = (deps.store)()
+        .read_json::<ArkStore>(ARK_STATE_PATH)
+        .is_ok_and(|doc| doc.is_some_and(|d| d.wreck.is_some()));
+    if failed != wrecked {
+        live_boot(&deps);
     }
 }
 
@@ -835,268 +808,6 @@ async fn awaken_colonist(
     .into_response()
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RecordLossRequest {
-    person_id: String,
-    #[serde(default)]
-    expected_revision: Option<u64>,
-    #[serde(default)]
-    slice: Option<String>,
-    #[serde(default)]
-    loss_kind: Option<String>,
-    #[serde(default)]
-    cause_key: Option<String>,
-    #[serde(default)]
-    detail: Option<String>,
-}
-
-struct ParsedLoss {
-    person_id: String,
-    slice: String,
-    is_exile: bool,
-    cause_key: String,
-    detail: Option<String>,
-}
-
-fn parse_loss_request(body: &RecordLossRequest) -> Result<ParsedLoss, Failure> {
-    let person_id = body.person_id.trim();
-    if person_id.is_empty() || person_id.len() > 64 {
-        return Err((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "personId is required.".into(),
-            "invalid_request",
-        ));
-    }
-    let slice = body
-        .slice
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && s.len() <= 32)
-        .unwrap_or("ark")
-        .to_string();
-    let is_exile = body.loss_kind.as_deref() == Some("exiled");
-    let default_cause = if is_exile {
-        "airlock-exile"
-    } else {
-        "incident-loss"
-    };
-    let cause_key = body
-        .cause_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && s.len() <= 64)
-        .unwrap_or(default_cause)
-        .to_string();
-    let detail = body
-        .detail
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.chars().take(240).collect());
-    Ok(ParsedLoss {
-        person_id: person_id.to_string(),
-        slice,
-        is_exile,
-        cause_key,
-        detail,
-    })
-}
-
-fn apply_loss(
-    doc: &mut ArkStore,
-    project: &ProjectContext,
-    parsed: &ParsedLoss,
-    actor: &str,
-    now: u64,
-) -> Result<bool, Failure> {
-    if doc.lost_active_ids.contains(&parsed.person_id) {
-        return Err((
-            StatusCode::CONFLICT,
-            "This person is already recorded as lost.".into(),
-            "already_lost",
-        ));
-    }
-    let active_before = merge_active_crew(&project.active_crew, doc);
-    let Some(person) = active_before
-        .iter()
-        .find(|p| p.id == parsed.person_id)
-        .cloned()
-    else {
-        return Err((
-            StatusCode::NOT_FOUND,
-            format!(
-                "Active crew member «{}» was not found on board.",
-                parsed.person_id
-            ),
-            "person_not_found",
-        ));
-    };
-    doc.lost_active_ids.insert(parsed.person_id.clone());
-    let mut is_cryo = false;
-    if let Some(pod) = doc
-        .colonists
-        .iter_mut()
-        .find(|c| c.status == ColonistStatus::Awake && c.crew_id() == parsed.person_id)
-    {
-        is_cryo = true;
-        pod.status = if parsed.is_exile {
-            ColonistStatus::Exiled
-        } else {
-            ColonistStatus::Deceased
-        };
-    }
-    let after = merge_active_crew(&project.active_crew, doc);
-    let counts = living_counts(doc, &after);
-    doc.revision += 1;
-    let kind = if parsed.is_exile {
-        "person-exiled"
-    } else {
-        "person-lost"
-    };
-    push_log(
-        doc,
-        &parsed.slice,
-        kind,
-        now,
-        format!(
-            "{} lost from active crew ({}); awake={}, sleeping={}",
-            person.name, parsed.cause_key, counts.awake, counts.sleeping
-        ),
-        json!({
-            "personId": parsed.person_id,
-            "name": person.name,
-            "kind": person.kind,
-            "causeKey": parsed.cause_key,
-            "detail": parsed.detail,
-            "actor": actor,
-            "awake": counts.awake,
-            "sleeping": counts.sleeping,
-            "totalLiving": counts.total_living,
-        }),
-    );
-    Ok(is_cryo)
-}
-
-async fn record_loss(
-    State(deps): State<Deps>,
-    Extension(access): Extension<Access>,
-    Json(body): Json<RecordLossRequest>,
-) -> Response {
-    let owner = match require_owner_and_live(&deps, &access) {
-        Ok(u) => u,
-        Err(e) => return fail(e),
-    };
-    let parsed = match parse_loss_request(&body) {
-        Ok(p) => p,
-        Err(e) => return fail(e),
-    };
-    let _live = LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let _guard = deps.lock.lock().unwrap_or_else(|e| e.into_inner());
-    let store = (deps.store)();
-    let project = current_project(&deps, &store);
-    let mut doc = match load_or_init(&store, &deps, project.active_crew.len()) {
-        Ok(d) => d,
-        Err(e) => return fail(e),
-    };
-    if let Err(e) = check_revision(&doc, body.expected_revision) {
-        return fail(e);
-    }
-    let (active_ms, km) = current_flight(&deps, &store, &doc, false);
-    doc.active_flight_ms = active_ms;
-    doc.distance_covered_km = km;
-    let is_cryo = match apply_loss(&mut doc, &project, &parsed, &owner.name, (deps.clock)()) {
-        Ok(v) => v,
-        Err(e) => return fail(e),
-    };
-    if let Err(err) = store.write_json(ARK_STATE_PATH, &doc) {
-        return fail(storage_failure(err));
-    }
-    if is_cryo {
-        let _ = (deps.remove_crew)(&owner, &parsed.person_id);
-    }
-    let project_after = current_project(&deps, &store);
-    publish_crew_summary(&deps, &project_after, &doc, km);
-    Json(state_payload(
-        &doc,
-        &project_after.modules,
-        &project_after.active_crew,
-        false,
-        active_ms,
-        km,
-    ))
-    .into_response()
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AppendEventRequest {
-    slice: String,
-    kind: String,
-    summary: String,
-    #[serde(default)]
-    meta: Option<Value>,
-}
-
-async fn append_event(
-    State(deps): State<Deps>,
-    Extension(access): Extension<Access>,
-    Json(body): Json<AppendEventRequest>,
-) -> Response {
-    if let Err(e) = require_owner_and_live(&deps, &access) {
-        return fail(e);
-    }
-    let slice = body.slice.trim();
-    let kind = body.kind.trim();
-    let summary = body.summary.trim();
-    if slice.is_empty()
-        || slice.len() > 32
-        || kind.is_empty()
-        || kind.len() > 64
-        || summary.is_empty()
-        || summary.chars().count() > 280
-    {
-        return fail((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "Valid slice, kind, and summary are required.".to_string(),
-            "invalid_request",
-        ));
-    }
-
-    let _live = LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let _guard = deps.lock.lock().unwrap_or_else(|e| e.into_inner());
-    let store = (deps.store)();
-    let project = current_project(&deps, &store);
-    let mut doc = match load_or_init(&store, &deps, project.active_crew.len()) {
-        Ok(d) => d,
-        Err(e) => return fail(e),
-    };
-    let (active_ms, km) = current_flight(&deps, &store, &doc, false);
-    doc.active_flight_ms = active_ms;
-    doc.distance_covered_km = km;
-    let now = (deps.clock)();
-    push_log(
-        &mut doc,
-        slice,
-        kind,
-        now,
-        summary.to_string(),
-        body.meta.unwrap_or_else(|| json!({})),
-    );
-    if let Err(err) = store.write_json(ARK_STATE_PATH, &doc) {
-        return fail(storage_failure(err));
-    }
-    Json(state_payload(
-        &doc,
-        &project.modules,
-        &project.active_crew,
-        false,
-        active_ms,
-        km,
-    ))
-    .into_response()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1151,7 +862,6 @@ mod tests {
             let mod_c = Arc::clone(&modules_arc);
             let crew_read_c = Arc::clone(&crew_arc);
             let crew_enroll_c = Arc::clone(&crew_arc);
-            let crew_remove_c = Arc::clone(&crew_arc);
             let fail_enroll_c = Arc::clone(&fail_enroll);
 
             let deps = Deps {
@@ -1196,11 +906,6 @@ mod tests {
                             woke_at_km: None,
                         });
                     }
-                    Ok(())
-                }),
-                remove_crew: Arc::new(move |_owner, id| {
-                    let mut list = crew_remove_c.lock().unwrap();
-                    list.retain(|p| p.id != id || p.kind != "agent");
                     Ok(())
                 }),
                 clock: Arc::new(move || now_c.load(Ordering::SeqCst)),
@@ -1378,7 +1083,8 @@ mod tests {
         assert_eq!(later["counts"]["lost"], 0);
         assert_eq!(stand.crew.lock().unwrap().len(), captain_crew().len());
 
-        *stand.goals.lock().unwrap() = goal("Next");
+        // The same goal tried again: confirmed, and no longer marked.
+        *stand.goals.lock().unwrap() = json!({ "title": "Shop", "confirmed": true });
         live_boot(&stand.deps);
         stand.now.store(63_000, Ordering::SeqCst);
         live_boot(&stand.deps);
@@ -1591,26 +1297,6 @@ mod tests {
             );
             assert!(crew.iter().any(|p| p.id == assigned_id));
         }
-
-        // Game loss of non-cryo hired employee "cryo-01" MUST NOT call remove_crew or delete them.
-        let (st, _) = stand
-            .call(
-                "POST",
-                "/record-loss",
-                Some(json!({ "personId": "cryo-01", "expectedRevision": 1, "slice": "ark" })),
-                Some(access(true)),
-            )
-            .await;
-        assert_eq!(st, StatusCode::OK);
-        assert!(
-            stand
-                .crew
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|p| p.id == "cryo-01" && p.name == "Mira Hired"),
-            "Non-cryo hired employee must never be deleted from shared/crew by game loss"
-        );
     }
 
     #[tokio::test]
@@ -1642,8 +1328,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_disk_that_takes_nothing_protects_crew_on_awaken_and_record_loss_then_retry_succeeds()
-    {
+    async fn a_disk_that_takes_nothing_protects_crew_on_awaken_then_retry_succeeds() {
         let stand = Stand::new(8888, captain_crew(), BTreeSet::from([1]));
         let (st, _) = stand.call("GET", "/", None, Some(access(true))).await;
         assert_eq!(st, StatusCode::OK);
@@ -1675,20 +1360,5 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
         assert_eq!(ok["counts"]["awake"], 2);
         assert_eq!(stand.crew.lock().unwrap().len(), 2);
-
-        // The same before record_loss -> 500 storage_error, cryo-01 MUST NOT be removed from crew!
-        disk_takes(&stand.dir, false);
-        let (st, err) = stand
-            .call(
-                "POST",
-                "/record-loss",
-                Some(json!({ "personId": "cryo-01", "expectedRevision": 1, "slice": "ark" })),
-                Some(access(true)),
-            )
-            .await;
-        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(err["code"], "storage_error");
-        assert_eq!(stand.crew.lock().unwrap().len(), 2);
-        disk_takes(&stand.dir, true);
     }
 }

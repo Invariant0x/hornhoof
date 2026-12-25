@@ -314,3 +314,26 @@ fn every_thing_of_the_ship_as_drawn_has_a_place_to_be_put_on() {
         }
     }
 }
+
+#[test]
+fn whoever_did_not_say_when_is_asked_again_later() {
+    let (mut st, cx) = world(&["mira"], &[]);
+    decided(&mut st, &cx, "mira", r#"{"doing":"resting"}"#, 1.0);
+    assert!(moments::moments(&mut st, &cx, false).is_empty());
+    st.t += moments::LATER;
+    assert_eq!(moments::moments(&mut st, &cx, false).len(), 1);
+}
+
+#[test]
+fn a_name_copied_with_its_brackets_or_said_in_ones_own_words_is_found() {
+    for word in [
+        "pilot table [01-pilot-table]",
+        "chair at the pilot table [break]",
+        "a quiet corner at the pilot table.",
+    ] {
+        let (mut st, cx) = world(&["mira"], &[]);
+        let json = format!(r#"{{"steps":[{{"go":"{word}"}}]}}"#);
+        decided(&mut st, &cx, "mira", &json, 60.0);
+        assert_eq!(told(&st, "mira"), "Done as you decided.", "{word}");
+    }
+}

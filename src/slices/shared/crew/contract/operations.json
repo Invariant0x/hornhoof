@@ -18,13 +18,6 @@
     "output": { "outcome": "enrolled | exists | collision | unchanged | refused", "name": "final name, when enrolled", "status": "when refused", "message": "when refused" },
     "rule": "exists = idempotent repeat (nothing written); collision = the id belongs to someone else; unchanged = the crew record is unusable"
   },
-  "remove_unsubscribed_agent": {
-    "callers": ["directions/ship/ark"],
-    "caller": "the owner",
-    "input": { "id": "member id", "promptPrefix": "the agent's prompt must start with this" },
-    "output": { "outcome": "removed | not_removable | refused", "status": "when refused", "message": "when refused" },
-    "rule": "removes only an agent without a subscription whose prompt starts with promptPrefix; the people it managed lose managerId"
-  },
   "join_plan": {
     "callers": ["shared/plan-start"],
     "caller": "the start of an approved plan",

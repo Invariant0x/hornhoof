@@ -745,8 +745,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     return why[agent.code as keyof typeof why];
   };
 
+  // A member writes to the officer as to any agent of theirs; the mission's turns are the captain's.
+  const member = !!server?.session.user && !canLink;
   const missionReply =
-    mission.thread && mira && seat === "present"
+    mission.thread && mira && seat === "present" && !member
       ? async (input: string, told?: (receipt: Receipt) => void) => {
           if (paused) throw Object.assign(Error(t.paused), { code: "paused" });
           if (officerBusyRef.current && !confirmed) chances.renew();

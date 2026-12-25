@@ -340,6 +340,19 @@ async fn scenario() {
     })
     .unwrap();
     let (crew, board) = (record("shared/crew"), record("shared/assignments"));
+    // The letter of t-6 is handed out, asked the same way before the wreck and after it.
+    let sent = || {
+        operations::call(
+            "shared/assignments",
+            &documents::crew_principal("task-turns", "task-turns"),
+            "due",
+            json!({}),
+            super::resource_grants::grant("shared/task-turns"),
+        )
+        .unwrap()["letters"]
+            .as_array()
+            .is_some_and(|l| l.iter().any(|letter| letter["taskId"] == "t-6"))
+    };
     documents::commit_as("shared/goals", &owner(), |_| {
         Some(json!({
             "name": "Hornhoof", "title": "Sell", "onboarded": true, "confirmed": true,
@@ -347,6 +360,7 @@ async fn scenario() {
         }))
     })
     .unwrap();
+    assert!(sent(), "the task is due before the wreck");
     let failed = operations::call(
         "shared/goals",
         &owner(),
@@ -361,70 +375,23 @@ async fn scenario() {
     assert!(app_core::ship_crew::lost_ids().contains(&agent_id));
     assert_eq!(record("shared/crew"), crew);
     assert_eq!(record("shared/assignments"), board);
-    let due = operations::call(
-        "shared/assignments",
-        &documents::crew_principal("task-turns", "task-turns"),
-        "due",
-        json!({}),
-        super::resource_grants::grant("shared/task-turns"),
+    assert!(sent(), "the work goes on after the wreck");
+
+    // The same goal approved again brings the same crew back, and the work is as it was.
+    let again = operations::call(
+        "shared/goals",
+        &owner(),
+        "approved",
+        json!({ "title": "Sell", "result": "" }),
+        super::resource_grants::grant("shared/plan-start"),
     )
     .unwrap();
-    assert!(
-        due["letters"]
-            .as_array()
-            .is_some_and(|l| l.iter().any(|letter| letter["taskId"] == "t-6")),
-        "{due}"
-    );
-
-    // The next goal brings the same crew back, and the work is as it was.
-    documents::commit_as("shared/goals", &owner(), |old| {
-        let mut goal = old.clone();
-        goal["title"] = json!("Sell more");
-        Some(goal)
-    })
-    .unwrap();
+    assert_eq!(again, json!({}));
     let (_, ark) = call(&app, "GET", "/api/directions/ship/ark", None).await;
     assert!(ark["wreck"].is_null(), "{ark}");
     assert!(!app_core::ship_crew::lost_ids().contains(&agent_id));
     assert_eq!(record("shared/crew"), crew);
     assert_eq!(record("shared/assignments"), board);
-
-    // The first colonist is lost: the agent leaves, the people it managed lose the manager.
-    documents::commit_as("shared/crew", &owner(), |old| {
-        let mut crew = old.clone();
-        let list = crew["members"].as_array_mut()?;
-        // A loss removes only an agent without a subscription.
-        list.iter_mut()
-            .find(|m| m["id"] == agent_id.as_str())?
-            .as_object_mut()?
-            .remove("subscriptionId");
-        list.push(json!({
-            "id": "deputy", "name": "Deputy", "kind": "agent", "role": "Guest", "prompt": "Deputy", "skills": [], "managerId": agent_id
-        }));
-        Some(crew)
-    })
-    .unwrap();
-    let (status, answer) = call(
-        &app,
-        "POST",
-        "/api/directions/ship/ark/record-loss",
-        Some(json!({ "personId": agent_id })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
-    let left = members();
-    assert!(
-        left.iter().all(|m| m["id"] != json!(agent_id)),
-        "the agent left the crew: {left:?}"
-    );
-    let deputy = left
-        .iter()
-        .find(|m| m["id"] == "deputy")
-        .expect("the deputy stays");
-    assert!(
-        deputy.get("managerId").is_none(),
-        "the manager is gone: {deputy}"
-    );
 }
 
 #[test]

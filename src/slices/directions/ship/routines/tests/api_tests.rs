@@ -375,3 +375,42 @@ fn a_broken_file_is_kept_aside_and_a_new_world_starts() {
 
 #[path = "visibility_tests.rs"]
 mod visibility_tests;
+
+#[test]
+fn a_letter_that_cannot_be_looked_after_is_still_out_and_a_decision_does_not_take_it_back() {
+    let dir = Dir::new();
+    let calls: Calls = Arc::new(|_, _, op, _| match op {
+        "send" => Ok(json!({"state": "waiting"})),
+        _ => Err((StatusCode::SERVICE_UNAVAILABLE, "down".into())),
+    });
+    let shared = service(&dir, calls);
+    let now = Instant::now();
+    let tick = |second: u64, decided| {
+        let at = now + Duration::from_secs(second);
+        let effects = {
+            let mut s = shared.lock().unwrap();
+            s.observe(at, 0, false);
+            s.poll(Some(context(1)), at, 0, false, decided)
+        };
+        service::dispatch(&shared, effects);
+    };
+    tick(0, vec![]);
+    let letter = || {
+        shared
+            .lock()
+            .unwrap()
+            .state
+            .person("m0")
+            .unwrap()
+            .letter
+            .clone()
+    };
+    let sent = letter().expect("a moment for somebody who has just come aboard");
+    let decided = app_core::living::Decision {
+        who: "m0".into(),
+        act: r#"{"steps":[{"pose":"sit-floor"}]}"#.into(),
+    };
+    tick(10, vec![decided]);
+    tick(20, vec![]);
+    assert_eq!(letter(), Some(sent));
+}

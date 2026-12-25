@@ -126,9 +126,6 @@ pub struct ArkStore {
     pub journey_log: Vec<JourneyLogEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wreck: Option<Wreck>,
-    /// The time of the last failure this voyage has answered.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub failed_at: Option<u64>,
     /// The company's clock when the flight now counted began.
     #[serde(default)]
     pub flight_from_ms: u64,
@@ -264,7 +261,6 @@ impl ArkStore {
             processed_awaken_requests: VecDeque::new(),
             journey_log: Vec::new(),
             wreck: None,
-            failed_at: None,
             flight_from_ms: 0,
         };
         push_log(

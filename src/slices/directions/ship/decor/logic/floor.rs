@@ -5,16 +5,12 @@ use super::{
     CELL_PITCH, DOOR_CLEARANCE, GATE_MESS_HALL, Layout, Placement, ROOM_MESS_HALL, WORLD,
     boxes_overlap, deck_variant, footprint,
 };
+use app_platform::documents::cabin_alone;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 /// The smallest free rectangle worth naming, in cells of the deck grid.
 const SPOT: usize = 6;
-
-/// A ship of the pilot's cabin alone is drawn as one whole: its furniture is part of it and does not move.
-pub(in super::super) fn fixed(built: &BTreeSet<u8>) -> bool {
-    built.len() == 1
-}
 
 /// Every piece aboard where it stands now, with whether the captain put it there.
 fn standing(layout: &Value, built: &BTreeSet<u8>) -> Vec<(usize, Placement, bool)> {
@@ -26,7 +22,7 @@ fn standing(layout: &Value, built: &BTreeSet<u8>) -> Vec<(usize, Placement, bool
         .iter()
         .enumerate()
         .filter(|(_, f)| {
-            !fixed(built)
+            !cabin_alone(built)
                 && built.contains(&f.room)
                 && !(f.gate == GATE_MESS_HALL && built.contains(&ROOM_MESS_HALL))
         })

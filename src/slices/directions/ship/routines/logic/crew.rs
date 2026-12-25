@@ -65,11 +65,13 @@ impl Context {
     }
     /// Lays the places out; after the modules and the furniture are filled in.
     pub fn settle(mut self) -> Self {
+        // The cabin is always there.
+        self.modules.insert(1);
         self.places = self.catalog.there(&self.modules, &self.layout);
         self
     }
     pub fn built(&self, room: u8) -> bool {
-        room == 1 || self.modules.contains(&room)
+        self.modules.contains(&room)
     }
     pub fn place(&self, id: &str) -> Option<&Place> {
         self.places.iter().find(|p| p.id == id)
@@ -188,7 +190,6 @@ fn leave(st: &mut State, cx: &Context) {
 /// The things of every built compartment are brought aboard once, by their ids.
 fn install(st: &mut State, cx: &Context) {
     for kit in cx.catalog.kits.iter().filter(|k| cx.built(k.room)) {
-        st.installed.insert(kit.room);
         let mut count = BTreeMap::<&str, usize>::new();
         for spec in &kit.things {
             let n = count.entry(&spec.kind).or_default();

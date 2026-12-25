@@ -40,7 +40,7 @@ fn crew_move(who: &Principal, input: &Value) -> Result<Value, OperationError> {
     }
     // The built modules are read at the moment of writing: the owner checks the edit against its own data.
     let records = documents::read_records(&[]).ok_or(OperationError::Internal)?;
-    if floor::fixed(&records.modules) {
+    if documents::cabin_alone(&records.modules) {
         let message = "Nothing moves in the pilot's cabin until another compartment is aboard.";
         return Ok(json!({ "outcome": "refused", "message": message }));
     }

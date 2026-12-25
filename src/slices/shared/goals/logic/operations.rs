@@ -51,29 +51,26 @@ fn confirmed(old: &Value, input: &Value) -> Option<Value> {
     };
     let (title, result) = (clip("title", 140), clip("result", 1200));
     if old["confirmed"] == true
+        && old["failed"].is_null()
         && old["title"] == title.as_str()
         && old["result"] == result.as_str()
     {
         return None;
     }
-    let mut goal = json!({
+    Some(json!({
         "title": title,
         "result": result,
         "board": { "v": 2, "label": "", "glyph": "overview", "blocks": [] },
         "name": old["name"].as_str().unwrap_or("Hornhoof"),
         "onboarded": true,
         "confirmed": true,
-    });
-    if let Some(failure) = old.get("failed") {
-        goal["failed"] = failure.clone();
-    }
-    Some(goal)
+    }))
 }
 
 /// The goal marked as failed for good; None when there is no goal or it is marked already.
 fn failed(old: &Value, now: u64) -> Option<Value> {
     let title = old["title"].as_str().filter(|title| !title.is_empty())?;
-    if old["confirmed"] == false || old["failed"]["title"] == title {
+    if old["confirmed"] == false || old["failed"].is_object() {
         return None;
     }
     let mut goal = old.clone();
@@ -109,7 +106,13 @@ mod tests {
         assert_eq!(kept.value["failed"], lost["failed"]);
         let forged = super::super::document::save(&page, &goal, lost.clone()).unwrap();
         assert!(forged.value.get("failed").is_none());
-        let next = confirmed(&lost, &json!({ "title": "Next", "result": "r" })).unwrap();
-        assert_eq!(next["failed"], lost["failed"]);
+        // The same goal tried again, or another one, is written without the failure.
+        let again = confirmed(&lost, &input).unwrap();
+        assert!(again.get("failed").is_none());
+        assert_eq!(confirmed(&again, &input), None);
+        let mut renamed = lost.clone();
+        renamed["title"] = json!("Next");
+        let renamed = super::super::document::save(&page, &lost, renamed).unwrap();
+        assert!(renamed.value.get("failed").is_none());
     }
 }

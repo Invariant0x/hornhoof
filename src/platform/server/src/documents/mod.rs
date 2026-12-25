@@ -336,6 +336,11 @@ pub fn agent_owner<'a>(
     own["ownerId"].as_str()
 }
 
+/// A ship of the pilot's cabin alone: it is drawn as one whole, so its furniture is part of it and does not move.
+pub fn cabin_alone(modules: &BTreeSet<u8>) -> bool {
+    modules.len() == 1
+}
+
 pub fn ship_modules(store: &Store) -> BTreeSet<u8> {
     cache::load(store)
         .ok()

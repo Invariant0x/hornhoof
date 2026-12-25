@@ -76,13 +76,8 @@ pub fn snapshot(st: &State, cx: &Context, paused: bool) -> Value {
         "people": st.people.iter().filter(|p| p.absent_since.is_none()).map(|p| person(cx, p)).collect::<Vec<_>>(),
         "things": things, "places": places, "events": events,
     });
-    if let Some(a) = &st.alarm {
-        out["alarm"] = json!({
-            "id": a.id, "rooms": a.rooms, "safe": a.safe, "reason": a.reason, "by": a.by,
-        });
-        if a.safe.is_none() {
-            out["alarm"].as_object_mut().map(|o| o.remove("safe"));
-        }
+    if let Some(alarm) = &st.alarm {
+        out["alarm"] = json!(alarm);
     }
     out
 }

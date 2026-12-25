@@ -252,10 +252,6 @@ impl Service {
     fn settled(&mut self, effect: &Effect, answer: Result<Value, Failure>) {
         match effect {
             Effect::Move { who, from, to, .. } => match answer {
-                Ok(a) if a["outcome"] == "refused" => {
-                    let why = a["message"].as_str().unwrap_or("It does not fit there.");
-                    self.refused(who, why.to_owned());
-                }
                 Ok(a) if a["outcome"] == "written" => self.moved(who, from.as_ref(), to),
                 Ok(a) if a["outcome"] == "unchanged" => {}
                 Ok(a) => {
@@ -275,12 +271,19 @@ impl Service {
                 Err((_, why)) => self.refused(who, why),
             },
             Effect::Send { who, .. } | Effect::Check { who, .. } => {
-                // A letter that could not be put is not tried again until something else happens.
-                if answer.is_ok_and(|a| a["state"] == "waiting") {
+                // A letter that could not be put is not tried again until something else happens; one that
+                // could not be looked after is still out.
+                let over = match &answer {
+                    Ok(a) => a["state"] != "waiting",
+                    Err(_) => matches!(effect, Effect::Send { .. }),
+                };
+                if !over {
                     return;
                 }
                 if let Some(p) = self.state.people.iter_mut().find(|p| p.id == *who) {
+                    // Answered without a word of it, or lost: they are asked again later.
                     p.letter = None;
+                    p.until.get_or_insert(self.state.t + moments::LATER);
                 }
             }
         }
