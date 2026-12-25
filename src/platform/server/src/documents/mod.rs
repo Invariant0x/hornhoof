@@ -85,6 +85,9 @@ pub struct Change {
     pub grants: Vec<(String, u32)>,
     pub cost: u32,
     pub expected_modules: Option<BTreeSet<u8>>,
+    /// Rows that leave the record for a file of their own, `state/<folder>/<revision>.json`, written before the
+    /// record is saved without them and never again.
+    pub aside: Option<(&'static str, Vec<Value>)>,
 }
 
 impl Change {
@@ -585,6 +588,7 @@ fn apply_checked(
     let mut revisions = BTreeMap::new();
     let mut sent = Vec::new();
     let mut expected = Vec::new();
+    let mut aside = Vec::new();
     for (record, update) in batch {
         let doc = project.records.entry(record.key.to_owned()).or_default();
         if doc.revision != update.revision {
@@ -598,6 +602,7 @@ fn apply_checked(
         let next = (record.rule)(user, &doc.value, update.value)
             .map_err(|text| ApplyError::Other(fail(StatusCode::UNPROCESSABLE_ENTITY, text)))?;
         expected.extend(next.expected_modules);
+        aside.extend(next.aside);
         for (id, amount) in next.grants {
             let entry = doc.grants.entry(id).or_insert(0);
             *entry = amount.max(*entry);
@@ -637,6 +642,12 @@ fn apply_checked(
             project.revision,
             receipt.clone(),
         );
+    }
+    for (folder, rows) in aside {
+        let path = format!("state/{folder}/{}.json", project.revision);
+        store
+            .write_json(&path, &rows)
+            .map_err(|error| ApplyError::Other(not_saved(error)))?;
     }
     // The journal has the receipt without values; a failed write throws this one away.
     for (key, value) in sent {

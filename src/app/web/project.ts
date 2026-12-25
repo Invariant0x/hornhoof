@@ -5,12 +5,12 @@ import type { Ship } from "./world";
 
 export type Records = {
   "shared/crew": Directory;
-  "shared/goals": Omit<Purpose, "tasks" | "subgoals"> & {
+  "shared/goals": Omit<Purpose, "tasks" | "subgoals" | "past"> & {
     name: string;
     onboarded?: boolean;
     confirmed?: boolean;
   };
-  "shared/assignments": { scope: string; items: WorkItem[]; subgoals?: Subgoal[] };
+  "shared/assignments": { scope: string; items: WorkItem[]; subgoals?: Subgoal[]; past?: Record<string, number> };
   "directions/ship/shipyard": Ship;
   "directions/ship/decor": FurnitureLayout;
 };

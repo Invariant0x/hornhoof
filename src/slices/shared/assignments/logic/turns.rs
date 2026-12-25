@@ -285,15 +285,15 @@ pub(super) fn team<'a>(crew: &'a Value, excluded: &BTreeSet<String>) -> Vec<&'a 
         .collect()
 }
 
-/// F07: what the first officer is asked about the board itself. Its number follows why he is asked and how many
-/// tasks there are, not the words: his answer is read though the board moved on, and tasks once added are not
-/// added again.
+/// F07: what the first officer is asked about the board itself. Its number follows why he is asked and which
+/// task was added last, not the words: his answer is read though the board moved on, and tasks once added are
+/// not added again. A count of the tasks would come round again once old ones leave the board.
 pub(super) fn board_letter(board: &Value, officer: &str, team: &[&Value]) -> Option<Value> {
     let (reason, text) = super::officer_board::letter(board, team)?;
-    let tasks = rows(board, "items").count() as u64;
+    let last = rows(board, "items").last().and_then(|t| t["id"].as_str());
     Some(json!({
         "agent": officer,
-        "id": letter_id("", &reason, tasks, 0),
+        "id": letter_id(last.unwrap_or_default(), &reason, 0, 0),
         "text": text,
         "send": "free",
     }))

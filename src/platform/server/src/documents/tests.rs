@@ -139,6 +139,18 @@ fn panicking_rule(_: &Principal, _: &Value, _: Value) -> Result<Change, &'static
     panic!("simulated slice validator panic");
 }
 
+fn shedding_rule(_: &Principal, _: &Value, mut value: Value) -> Result<Change, &'static str> {
+    let rows: Vec<Value> = value["rows"]
+        .as_array_mut()
+        .map(std::mem::take)
+        .unwrap_or_default();
+    Ok(Change {
+        aside: (!rows.is_empty()).then_some(("left", rows)),
+        value,
+        ..Change::default()
+    })
+}
+
 fn resolve_test_rule(id: &str) -> Option<(&'static str, Rule)> {
     match id {
         "shared/a" => Some(("shared/a", counted_rule)),
@@ -1831,4 +1843,31 @@ async fn a_receipt_names_the_stored_value_only_when_it_differs_from_the_sent_one
             .iter()
             .all(|entry| entry.receipt.values.is_empty())
     );
+}
+
+#[test]
+fn rows_that_leave_a_record_are_in_a_file_before_the_record_is_without_them() {
+    let dir = TempDir::new();
+    let store = Store::new(dir.dir.clone(), 4 * 1024 * 1024);
+    let owner = counted_owner("shed");
+    let record = Record {
+        key: "shared/a",
+        rule: shedding_rule,
+    };
+    let save = |value: Value| commit_with(&store, record, &owner, |_| Some(value.clone())).unwrap();
+    let file = |revision: u64| dir.dir.join(format!("state/left/{revision}.json"));
+    let read = |path: PathBuf| serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(save(json!({"rows": [1, 2]})), Some(1));
+    assert_eq!(read(file(1)), json!([1, 2]));
+    assert_eq!(
+        read(dir.dir.join(PATH))["records"]["shared/a"]["value"],
+        json!({"rows": []})
+    );
+    // Nothing leaves, nothing is written.
+    save(json!({"rows": [], "n": 1}));
+    assert!(!file(2).exists());
+    // Killed after its file and before the record: the same save writes the file again.
+    fs::write(file(3), b"[3]").unwrap();
+    save(json!({"rows": [3, 4]}));
+    assert_eq!(read(file(3)), json!([3, 4]));
 }

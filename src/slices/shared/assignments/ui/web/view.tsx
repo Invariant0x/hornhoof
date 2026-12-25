@@ -41,6 +41,7 @@ import {
   localToday,
   MAX_CRITERIA_CHARS,
   nameOf,
+  pastOf,
   progressOf,
   replaceItem,
   responsible,
@@ -850,6 +851,7 @@ export default function View({
   items = [],
   goal,
   subgoals = [],
+  past = {},
   onGoal,
   paused,
   owner,
@@ -891,7 +893,7 @@ export default function View({
   // The goals and their graph show the whole board: no filters, no strip of the goal, no button of a new task.
   const whole = mode === "goals" || mode === "graph";
   const rows = visibleRows(items, index, whole ? clean : filters, language);
-  const { done, total } = progressOf(items);
+  const { done, total } = progressOf(items, pastOf(past));
   const active = Boolean(filters.owner || filters.status || filters.subscription);
   const narrowed = active || Boolean(filters.query.trim());
   // The host's onSave answers whether the project took the list; an older host has only the canon onChange.
@@ -1087,13 +1089,14 @@ export default function View({
             goal={goal}
             rows={rows}
             subgoals={subgoals}
+            past={past}
             onGoal={onGoal}
             open={open}
             paused={paused}
             add={write ? add : undefined}
           />
         ) : mode === "graph" ? (
-          <Graph goal={goal} subgoals={subgoals} rows={rows} open={open} toGoals={() => show("goals")} />
+          <Graph goal={goal} subgoals={subgoals} rows={rows} past={past} open={open} toGoals={() => show("goals")} />
         ) : !items.length ? (
           <section className={s.welcome}>
             <img className={s.orbit} src={orbit} alt="" draggable={false} />

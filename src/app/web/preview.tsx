@@ -1557,6 +1557,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                 items={items}
                 goal={confirmedTitle(purpose, confirmed)}
                 subgoals={purpose.subgoals}
+                past={purpose.past}
                 onTalk={workConversation}
                 onSendToPhone={server?.session.user ? openTaskPhone : undefined}
                 onGoal={

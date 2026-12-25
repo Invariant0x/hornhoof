@@ -34,7 +34,6 @@
   "Only the owner sets the goal": { "ru": "Цель задаёт владелец", "pt-BR": "Somente o proprietário define a meta" },
   "Only the owner changes subgoals": { "ru": "Подцели меняет владелец", "pt-BR": "Somente o proprietário altera as submetas" },
   "Check the subgoal's code, name and purpose": { "ru": "Проверьте код, название и назначение подцели", "pt-BR": "Verifique o código, o nome e a finalidade da submeta" },
-  "Too many tasks": { "ru": "Слишком много задач", "pt-BR": "Tarefas demais" },
   "The task's subgoal is not found": { "ru": "Подцель для задачи не найдена", "pt-BR": "A submeta da tarefa não foi encontrada" },
   "Check the name, status and assignees": { "ru": "Проверьте название, статус и исполнителей", "pt-BR": "Verifique o nome, o status e os responsáveis" },
   "Give the reason for waiting": { "ru": "Укажите причину ожидания", "pt-BR": "Informe o motivo da espera" },
