@@ -2,7 +2,7 @@
 //! Archives stream directly between the verified Hornhoof image and host files
 //! with SHA-256 integrity checks and owner-only permissions.
 
-use crate::docker::{self, Docker, LABEL};
+use crate::docker::{self, Docker, LABEL, SERVICE_RUN};
 use crate::integrity;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -221,20 +221,8 @@ pub fn allocate_backup_dir(instance: &str, prefix: &str) -> crate::Result<PathBu
 /// The helper container that writes a volume to stdout. `without_caches` leaves out every folder marked
 /// with CACHEDIR.TAG: it holds what can be fetched again (the tar is the server image's GNU one).
 fn export_args<'a>(mount: &'a str, image_id: &'a str, without_caches: bool) -> Vec<&'a str> {
-    let mut args = vec![
-        "run",
-        "--pull",
-        "never",
-        "--rm",
-        "--network",
-        "none",
-        "--read-only",
-        "--cap-drop",
-        "ALL",
-        "--security-opt",
-        "no-new-privileges",
-        "--label",
-        LABEL,
+    let mut args = SERVICE_RUN.to_vec();
+    args.extend([
         "-v",
         mount,
         "--entrypoint",
@@ -242,7 +230,7 @@ fn export_args<'a>(mount: &'a str, image_id: &'a str, without_caches: bool) -> V
         image_id,
         "-cf",
         "-",
-    ];
+    ]);
     if without_caches {
         args.push("--exclude-caches-all");
     }
@@ -328,24 +316,11 @@ rmdir -- "$stage""#
 );
 
 /// `docker run` of a shell script over one volume, mounted at /data.
-fn script_args<'a>(mount: &'a str, image_id: &'a str, script: &'a str) -> [&'a str; 23] {
-    [
-        "run",
-        "--pull",
-        "never",
-        "--rm",
+fn script_args<'a>(mount: &'a str, image_id: &'a str, script: &'a str) -> Vec<&'a str> {
+    let own = [
         "-i",
-        "--network",
-        "none",
-        "--read-only",
         "--tmpfs",
         "/tmp:rw,nosuid,nodev,noexec,size=16m",
-        "--cap-drop",
-        "ALL",
-        "--security-opt",
-        "no-new-privileges",
-        "--label",
-        LABEL,
         "-v",
         mount,
         "--entrypoint",
@@ -353,7 +328,8 @@ fn script_args<'a>(mount: &'a str, image_id: &'a str, script: &'a str) -> [&'a s
         image_id,
         "-c",
         script,
-    ]
+    ];
+    [&SERVICE_RUN[..], &own[..]].concat()
 }
 
 /// Refuse a restore while everything still stands: each of `volumes`, which it is about to replace, must
