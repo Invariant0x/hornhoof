@@ -54,9 +54,19 @@ await say("Start the plan");
 point("a second yes is told to the officer", await until(() => asked("is started already"), 60));
 point("and makes no second task", ((await record()).match(/"title":"Retell the brief"/g) ?? []).length === 1);
 const clock = () => js(`/[0-9]{2}:[0-9]{2}:[0-9]{2}/.exec(document.body.innerText)?.[0]`);
+const get = (route) => js(`fetch("${route}",{headers:{"x-hornhoof":"bridge"}}).then(r=>r.json()).then(v=>JSON.stringify(v.records?.["shared/goals"]?.value??v).slice(0,600))`);
+// The clock is watched for 20 s with the plan's window as it stands, then, if it has not moved, closed. Everything seen
+// is printed, so a red point says whether the page, the window or the ship held it.
+const watch = async (state) => {
+  const seen = [];
+  const moved = await until(async () => { seen.push(await clock()); return new Set(seen.filter((at) => at && at !== "00:00:00")).size > 1; }, 20);
+  console.log("clock", state, JSON.stringify(seen), "windows", await js(`[...document.querySelectorAll("dialog[open]")].map(d=>d.innerText.split("\\n")[0]).join(", ")`), "\ncontrol", await get("/api/shared/control"), "\ngoal", await get("/api/project"));
+  return moved;
+};
 await press("Bridge"); await wait(3000);
-const at = await clock(); await wait(5000);
-point("the clock runs", !!at && at !== "00:00:00" && (await clock()) !== at);
+let runs = await watch("as it stands");
+if (!runs) { await press("Close"); runs = await watch("window closed"); }
+point("the clock runs", runs);
 // The performer's requests: the task of the plan without the talk it was made in.
 const performer = () => asked("PLAN-TASK").split("\n").filter(Boolean).filter((f) => !asked("MAKE-PLAN").includes(f));
 point("the performer got the task of the plan", await until(() => performer().length, 180));

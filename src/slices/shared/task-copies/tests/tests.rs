@@ -1928,6 +1928,7 @@ fn an_address_named_later_gets_the_base_and_every_task_branch() {
 /// that receives an address moves there with its copies, and the common one's copies stay.
 #[test]
 fn a_departments_repository_takes_new_tasks_and_moves_with_its_own_copies() {
+    super::super::ensure_catalog();
     let w = World::new("department-named");
     let board = json!({ "items": [
         { "id": "begun", "ownerIds": ["anna", "mira"] },
