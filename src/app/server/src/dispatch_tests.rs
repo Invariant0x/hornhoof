@@ -4,7 +4,7 @@ use super::*;
 use app_platform::{
     catalog,
     work::{
-        Dispatch, pause_test_guard,
+        DeliveryError, Dispatch, pause_test_guard,
         testing::{TempStore, sample_crew},
     },
 };
@@ -36,11 +36,16 @@ fn compilers(ids: &[&str]) -> bool {
     missing.is_empty()
 }
 
-/// A turn with nothing but its text, told by its status.
-async fn say(d: &Dispatch, agent: &str, binding: &str, text: &str) -> Result<String, StatusCode> {
-    d.deliver(agent, binding, text, &[], "r1")
+/// A turn with nothing but its text.
+async fn say(
+    d: &Dispatch,
+    agent: &str,
+    binding: &str,
+    text: &str,
+) -> Result<String, DeliveryError> {
+    d.deliver(agent, binding, text, &[], "r1", "", None)
         .await
-        .map_err(|err| err.status())
+        .map(|reply| reply.text)
 }
 
 fn capture() -> (Router, Arc<Mutex<Vec<Value>>>) {
@@ -93,7 +98,7 @@ async fn a_crew_prompt_over_the_bound_fails_before_charging() {
         say(&dispatch, &worker.id, &worker.binding, "Check status")
             .await
             .unwrap_err(),
-        axum::http::StatusCode::UNPROCESSABLE_ENTITY
+        DeliveryError::Status(StatusCode::UNPROCESSABLE_ENTITY)
     );
     assert!(captured.lock().unwrap().is_empty());
 }

@@ -138,19 +138,10 @@ impl OffTabRunner for DispatchRunner {
             if !bindings_match(binding, &binding_from_agent(&bound)) {
                 return Err(DeliveryError::Status(StatusCode::CONFLICT));
             }
-            let (worker, binding) = (&self.worker, &bound.binding);
-            if let Some(task) = task {
-                return worker
-                    .deliver_task(agent_id, binding, text, history, request_id, context, task)
-                    .await;
-            }
-            worker
-                .deliver_with_context(agent_id, binding, text, history, request_id, context)
+            let binding = &bound.binding;
+            self.worker
+                .deliver(agent_id, binding, text, history, request_id, context, task)
                 .await
-                .map(|text| TaskReply {
-                    text,
-                    hand_in: None,
-                })
         })
     }
 }
