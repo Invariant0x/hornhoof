@@ -133,9 +133,12 @@ export function formatDueOn(
   }).format(date);
 }
 
-export function progressOf(items: readonly Pick<WorkItem, "status">[]) {
-  let done = 0;
-  let total = 0;
+/** The done tasks of every sub-goal that have left the board. */
+export const pastOf = (past: Readonly<Record<string, number>>) => Object.values(past).reduce((sum, n) => sum + n, 0);
+
+export function progressOf(items: readonly Pick<WorkItem, "status">[], past = 0) {
+  let done = past;
+  let total = past;
   for (const item of items) {
     if (item.status === "cancelled") continue;
     total++;

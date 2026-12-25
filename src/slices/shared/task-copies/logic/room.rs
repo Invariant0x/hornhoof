@@ -4,6 +4,7 @@
 //! `remove_entry` alone, the one way there is, each in a step of its own with every check inside it, so the lock
 //! is never held over the whole pass.
 
+use super::target::task_of;
 use super::*;
 use app_platform::documents::crew_principal;
 use app_platform::storage::OverLimit;
@@ -137,22 +138,31 @@ fn may_go(asked: &Asked, place: &Place, data: &Copies, task: &str) -> bool {
     !not_sent
         && matches!(place.kept_of(task), Ok((0, _)))
         && (finished(asked, task) || matches!(place.waits_in_repository(&entry.target), Ok(true)))
-        && (asked.resolve)(&crew_principal("task-copies", "Task copies"), task)
-            .is_ok_and(|now| now == entry.target)
+        // A task off the board has no repository to ask about: what is removed is still only what the base or
+        // the repository the copy was made from holds.
+        && (left_the_board(asked, task)
+            || (asked.resolve)(&crew_principal("task-copies", "Task copies"), task)
+                .is_ok_and(|now| now == entry.target))
 }
 
-/// Whether the board says the task is done or cancelled; a board that cannot be read says neither.
+/// Whether the board says the task is over ([`finished_in`]); a board that cannot be read says nothing.
 fn finished(asked: &Asked, task: &str) -> bool {
     (asked.board)().is_some_and(|board| finished_in(&board, task))
 }
 
+/// Done, cancelled, or no longer on the board: deleted, or closed long ago.
 pub(super) fn finished_in(board: &Value, task: &str) -> bool {
-    board["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|t| t["id"].as_str() == Some(task))
-        .is_some_and(|t| matches!(t["status"].as_str(), Some("done" | "cancelled")))
+    board["items"].as_array().is_some_and(|items| {
+        items
+            .iter()
+            .find(|t| t["id"].as_str() == Some(task))
+            .is_none_or(|t| matches!(t["status"].as_str(), Some("done" | "cancelled")))
+    })
+}
+
+/// The board is read and has no such task.
+fn left_the_board(asked: &Asked, task: &str) -> bool {
+    (asked.board)().is_some_and(|board| board["items"].is_array() && task_of(&board, task).is_err())
 }
 
 /// The tasks of the copies that stand, the one longest left alone first; the same age, by id.

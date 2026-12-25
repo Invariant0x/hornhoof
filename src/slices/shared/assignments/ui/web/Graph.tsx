@@ -3,7 +3,7 @@ import type { Subgoal, WorkItem } from "@contract";
 import { CutFrame } from "#controls";
 import { useCopy } from "#locale";
 import { Portrait } from "../../../crew/ui/web";
-import { progressOf, type Row } from "./model";
+import { pastOf, progressOf, type Row } from "./model";
 import { State } from "./TaskParts";
 import { copy } from "./copy";
 import g from "./graph.module.css";
@@ -52,21 +52,21 @@ function layout(root: Item, open: ReadonlySet<string>, tall: (id: string) => num
 const busy = (item: Item): boolean => item.row?.item.status === "active" || item.kids.some(busy);
 
 /** The goal as a graph: its sub-goals, and a press opens their tasks to the right. What is open is not stored. */
-export default function Graph({ goal, subgoals, rows, open: show, toGoals }: {
-  goal?: string; subgoals: readonly Subgoal[]; rows: Row[]; open: (item: WorkItem) => void; toGoals: () => void;
+export default function Graph({ goal, subgoals, rows, past = {}, open: show, toGoals }: {
+  goal?: string; subgoals: readonly Subgoal[]; rows: Row[]; past?: Readonly<Record<string, number>>; open: (item: WorkItem) => void; toGoals: () => void;
 }) {
   const t = useCopy(copy);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(subgoals.length === 1 ? [subgoals[0]!.id] : []));
   const task = (row: Row): Item => ({ id: row.item.id, title: row.item.title, row, kids: [] });
-  const count = (of: Row[]) => progressOf(of.map((r) => r.item));
+  const count = (of: Row[], gone = 0) => progressOf(of.map((r) => r.item), gone);
   const root: Item = {
     id: "goal",
     title: goal || t.noGoal,
-    ...count(rows),
+    ...count(rows, pastOf(past)),
     kids: [
       ...subgoals.map((x) => {
         const of = rows.filter((r) => r.item.goalId === x.id);
-        return { id: x.id, title: x.title, kids: of.map(task), ...count(of) };
+        return { id: x.id, title: x.title, kids: of.map(task), ...count(of, past[x.id]) };
       }),
       ...rows.filter((r) => !subgoals.some((x) => x.id === r.item.goalId)).map(task),
     ],

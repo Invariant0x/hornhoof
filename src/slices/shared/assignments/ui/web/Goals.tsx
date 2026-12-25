@@ -2,21 +2,21 @@ import { ArrowUpRight, ChevronRight, Pencil, Plus, Target } from "lucide-react";
 import type { AssignmentsProps, Subgoal, WorkItem } from "@contract";
 import { Button } from "#controls";
 import { useCopy } from "#locale";
-import { progressOf, type Row } from "./model";
+import { pastOf, progressOf, type Row } from "./model";
 import { DifficultyBadge, State, Who } from "./TaskParts";
 import { copy } from "./copy";
 import s from "./goals.module.css";
 
-type Props = Pick<AssignmentsProps, "goal" | "onGoal" | "paused"> & {
+type Props = Pick<AssignmentsProps, "goal" | "onGoal" | "paused" | "past"> & {
   subgoals: readonly Subgoal[];
   rows: Row[];
   open: (item: WorkItem) => void;
   add?: (id?: string) => void;
 };
 
-function Progress({ rows }: { rows: Row[] }) {
+function Progress({ rows, past }: { rows: Row[]; past?: number }) {
   const t = useCopy(copy);
-  const { done, total } = progressOf(rows.map((r) => r.item));
+  const { done, total } = progressOf(rows.map((r) => r.item), past);
   if (!total) return null;
   return (
     <span className={s.progress} data-finished={done === total}>
@@ -42,7 +42,7 @@ function GoalTaskTitle({ item }: { item: WorkItem }) {
   );
 }
 
-export default function Goals({ goal, subgoals, rows, onGoal, open, add, paused }: Props) {
+export default function Goals({ goal, subgoals, rows, past = {}, onGoal, open, add, paused }: Props) {
   const t = useCopy(copy);
   const branches = new Map(subgoals.map((g) => [g.id, [] as Row[]]));
   const common: Row[] = [];
@@ -114,7 +114,7 @@ export default function Goals({ goal, subgoals, rows, onGoal, open, add, paused 
           {goal && <small>{t.mainGoal}</small>}
           <h2>{goal || t.noGoal}</h2>
         </div>
-        <Progress rows={rows} />
+        <Progress rows={rows} past={pastOf(past)} />
         {onGoal && (
           <Button variant="primary" disabled={paused} onClick={() => onGoal()}>
             {t.addGoal}

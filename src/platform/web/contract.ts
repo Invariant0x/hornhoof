@@ -382,6 +382,8 @@ export type AssignmentsProps = Partial<Feature> & {
   /** Retry delivery of the existing work without sending a second prompt. */
   retryHandIn?: (task: WorkItem) => Promise<HandIn>;
   subgoals?: readonly Subgoal[];
+  /** How many done tasks of each sub-goal ("" without one) are no longer among `items`: closed long ago. */
+  past?: Readonly<Record<string, number>>;
   onGoal?: (selected?: Subgoal) => void;
   onRun?: (taskId: string, agentId: string) => Promise<void>;
   /** Gives a task's result back to the agent with the owner's remark. */

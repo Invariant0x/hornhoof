@@ -4,6 +4,8 @@ import { emptyBoard, normaliseBoard, type Board } from "./display";
 
 export type Purpose = {
   subgoals?: Subgoal[];
+  /** Read from the board: the done tasks of each sub-goal that have left it. */
+  past?: Record<string, number>;
   result?: string;
   title: string;
   board: Board;
@@ -27,7 +29,7 @@ export function remember(value: Purpose) {
 /** The purpose of a project from its goal and assignments records. */
 export function purposeFrom(
   goal: { title?: string; result?: string; board?: unknown } | undefined,
-  work: { items?: WorkItem[]; subgoals?: Subgoal[] } | undefined,
+  work: { items?: WorkItem[]; subgoals?: Subgoal[]; past?: Record<string, number> } | undefined,
   title: string,
 ): Purpose {
   return {
@@ -36,6 +38,7 @@ export function purposeFrom(
     board: normaliseBoard(goal?.board),
     tasks: work?.items ?? [],
     subgoals: work?.subgoals ?? [],
+    past: work?.past,
   };
 }
 

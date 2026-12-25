@@ -79,6 +79,45 @@ struct Task {
     _remark: Option<String>,
 }
 
+/// The board holds no more closed tasks than the first number; past it, all but the newest of the second
+/// leave for a file of the ship.
+const CLOSED_MOST: usize = 300;
+const CLOSED_KEPT: usize = 200;
+
+/// Takes the longest closed tasks off a board that holds too many and counts the done ones by sub-goal in
+/// `past`, so the numbers of a goal stay. A task that an open one follows stays.
+fn retire(value: &mut Value) -> Vec<Value> {
+    let closed = |row: &Value| matches!(row["status"].as_str(), Some("done" | "cancelled"));
+    let age = |row: &Value| {
+        let id = row["id"].as_str().unwrap_or_default().to_owned();
+        (row["since"].as_u64().unwrap_or(0), id)
+    };
+    let Some(items) = value["items"].as_array_mut() else {
+        return Vec::new();
+    };
+    let mut ages: Vec<_> = items.iter().filter(|r| closed(r)).map(age).collect();
+    if ages.len() <= CLOSED_MOST {
+        return Vec::new();
+    }
+    ages.sort_unstable();
+    let kept_from = ages.swap_remove(ages.len() - CLOSED_KEPT);
+    let followed: Vec<Value> = items
+        .iter()
+        .filter(|r| !closed(r))
+        .flat_map(|r| r["after"].as_array().into_iter().flatten().cloned())
+        .collect();
+    let (left, stay): (Vec<_>, Vec<_>) = std::mem::take(items)
+        .into_iter()
+        .partition(|r| closed(r) && age(r) < kept_from && !followed.contains(&r["id"]));
+    *items = stay;
+    for row in left.iter().filter(|row| row["status"] == "done") {
+        let goal = row["goalId"].as_str().unwrap_or_default();
+        let had = value["past"][goal].as_u64().unwrap_or(0);
+        value["past"][goal] = Value::from(had + 1);
+    }
+    left
+}
+
 /// The principal a reported turn is written as.
 pub(super) const TICK_ACTOR: &str = "assignments";
 
@@ -208,6 +247,9 @@ struct Record {
     items: Vec<Task>,
     #[serde(default)]
     subgoals: Vec<Subgoal>,
+    /// How many done tasks of each sub-goal have left the board (see [`retire`]). Server's own.
+    #[serde(default, rename = "past")]
+    _past: Option<Value>,
     /// Accepted only so clients echoing stored boards pass `deny_unknown_fields`;
     /// the server always reloads and overwrites this ledger from `old`.
     #[serde(default, rename = "retiredAcceptances")]
@@ -407,9 +449,11 @@ fn save_with(
     // What the server counts and notes is its own: whatever another writer sends is not taken.
     if actor.id != TICK_ACTOR {
         if let Some(fields) = value.as_object_mut() {
-            match old.get("look") {
-                Some(kept) => drop(fields.insert("look".to_owned(), kept.clone())),
-                None => drop(fields.remove("look")),
+            for key in ["look", "past"] {
+                match old.get(key) {
+                    Some(kept) => drop(fields.insert(key.to_owned(), kept.clone())),
+                    None => drop(fields.remove(key)),
+                }
             }
         }
         for row in value["items"].as_array_mut().into_iter().flatten() {
@@ -494,9 +538,6 @@ fn save_with(
         {
             return Err("Check the subgoal's code, name and purpose");
         }
-    }
-    if record.items.len() > 500 {
-        return Err("Too many tasks");
     }
     if circles(old, &value) {
         return Err("Tasks cannot wait for each other");
@@ -649,7 +690,9 @@ fn save_with(
     }
     pass.apply(&mut value);
     value["scope"] = Value::from(scope);
+    let left = retire(&mut value);
     Ok(Change {
+        aside: (!left.is_empty()).then_some(("tasks-done", left)),
         value,
         grants,
         ..Change::default()
@@ -687,6 +730,46 @@ mod tests {
 
     fn board(items: Value) -> Value {
         json!({"scope":"site","items":items})
+    }
+
+    #[test]
+    fn the_longest_closed_tasks_leave_a_full_board_and_its_numbers_stay() {
+        let mut rows: Vec<Value> = (0..301)
+            .map(|n| {
+                json!({"id":format!("t{n}"),"goalId":"launch","title":"Design","detail":"","ownerIds":[],
+                    "status": if n == 0 { "cancelled" } else { "done" },"since":1000 + n})
+            })
+            .collect();
+        let mut open = task();
+        // An open task follows one of the oldest: that one stays.
+        open["after"] = json!(["t5"]);
+        rows.push(open);
+        let mut old = json!({"scope":"site","items":rows,"subgoals":[goal()]});
+        old["past"] = json!({"launch": 7});
+        // What a client says of the past is not taken.
+        let mut sent = old.clone();
+        sent["past"] = json!({"launch": 9000});
+        let change = save(&user(true), &old, sent).unwrap();
+        let (folder, left) = change.aside.unwrap();
+        let ids: Vec<_> = left.iter().map(|row| row["id"].as_str().unwrap()).collect();
+        assert_eq!(folder, "tasks-done");
+        assert_eq!(ids.len(), 100);
+        assert!(!ids.contains(&"t5") && ids.contains(&"t100") && !ids.contains(&"t101"));
+        assert_eq!(left[1], old["items"][1]);
+        assert_eq!(change.value["items"].as_array().unwrap().len(), 202);
+        // 99 done ones left (one was cancelled), beside the 7 of before.
+        assert_eq!(change.value["past"], json!({"launch": 106}));
+        let again = save(&user(true), &change.value, change.value.clone()).unwrap();
+        assert!(again.aside.is_none());
+        assert_eq!(again.value["past"], change.value["past"]);
+    }
+
+    #[test]
+    fn open_tasks_have_no_limit() {
+        let rows: Vec<Value> = (0..600)
+            .map(|n| json!({"id":format!("t{n}"),"title":"Design","detail":"","ownerIds":[],"status":"pending"}))
+            .collect();
+        assert!(save(&user(true), &board(json!([])), board(json!(rows))).is_ok());
     }
 
     #[test]

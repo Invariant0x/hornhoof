@@ -444,6 +444,12 @@ fn the_officers_letter_keeps_its_number_until_the_reason_changes() {
         asked,
         "his tasks are on the board: the old answer is not applied again"
     );
+    added["items"].as_array_mut().unwrap().remove(0);
+    assert_ne!(
+        number(&added),
+        asked,
+        "as many tasks as before, but not the same board"
+    );
 }
 
 #[test]
