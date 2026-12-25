@@ -1,6 +1,6 @@
 //! Room for one more line: the answer about memory is handed in.
 
-use super::{LINE, Lines, Starts, Step, make_room};
+use super::{LINE, Lines, Starts, Step, make_room, relieve};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
@@ -127,4 +127,16 @@ async fn with_nothing_running_a_task_starts_while_a_person_waits() {
     let at_work: Vec<Arc<dyn Lines>> = vec![Arc::new(Fake(Mutex::new(vec![None])))];
     assert!(starts.take(&at_work, || Some(0), true).await.is_none());
     assert!(starts.take(&[], || Some(0), false).await.is_some());
+}
+
+#[tokio::test]
+async fn a_short_memory_ends_one_idle_line_and_waits_before_the_next() {
+    let fake = Arc::new(Fake(Mutex::new(vec![Some(9), None, Some(1)])));
+    let lines: [Arc<dyn Lines>; 1] = [fake.clone()];
+    let mut last = None;
+    relieve(&lines, Some(LINE), &mut last).await;
+    assert_eq!(fake.0.lock().unwrap().len(), 3, "there is room");
+    relieve(&lines, Some(LINE - 1), &mut last).await;
+    relieve(&lines, Some(0), &mut last).await;
+    assert_eq!(*fake.0.lock().unwrap(), vec![None, Some(1)]);
 }

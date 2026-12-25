@@ -68,6 +68,12 @@ pub fn held() -> Vec<std::path::PathBuf> {
     held
 }
 
+/// Marks a line's program as what the kernel takes first when memory runs out, before any server; what it
+/// starts from then on inherits it. Raising the number needs no rights.
+pub fn expendable(pid: u32) {
+    let _ = std::fs::write(format!("/proc/{pid}/oom_score_adj"), "500");
+}
+
 /// The terminal session of a process and when it started: the 4th and the 20th field after its name in `stat`.
 fn stat(pid: i32) -> Option<(i32, u64)> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;

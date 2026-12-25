@@ -28,6 +28,9 @@ const GROWING: Duration = Duration::from_secs(120);
 /// How long a person who found no room goes first: two tries of a waiting letter.
 const PERSON_FIRST: Duration = Duration::from_secs(12);
 
+/// How long the memory of an ended line has to come back before the next one ends for it.
+const COMING_BACK: Duration = Duration::from_secs(10);
+
 pub(super) type Step<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// The lines of one kind. With `task`, only those that hold a task's copy are idle ones.
@@ -122,13 +125,32 @@ pub(super) async fn room(for_person: bool) -> Option<Place> {
         return Some(Place::default());
     }
     static STARTS: Starts = Starts::new();
-    let lines: Vec<_> = {
-        let all = ALL.lock().unwrap_or_else(|e| e.into_inner());
-        all.iter().filter_map(|held| held()).collect()
-    };
     STARTS
-        .take(&lines, app_platform::memory::free, for_person)
+        .take(&all(), app_platform::memory::free, for_person)
         .await
+}
+
+/// Every kind of line of this server.
+pub(super) fn all() -> Vec<Arc<dyn Lines>> {
+    let all = ALL.lock().unwrap_or_else(|e| e.into_inner());
+    all.iter().filter_map(|held| held()).collect()
+}
+
+/// Memory is short, here or on the whole computer, and no start of ours asks: the longest idle line still
+/// ends, for whoever waits, in this ship or in a neighbouring one. One, then time for its memory to come back.
+pub(super) async fn relieve(
+    lines: &[Arc<dyn Lines>],
+    free: Option<u64>,
+    last: &mut Option<Instant>,
+) {
+    if free.is_none_or(|free| free >= LINE) || last.is_some_and(|at| at.elapsed() < COMING_BACK) {
+        return;
+    }
+    if let (_, Some(of_a_kind)) = longest(lines, false).await
+        && of_a_kind.end_idlest(false).await
+    {
+        *last = Some(Instant::now());
+    }
 }
 
 /// When one more does not fit, the longest idle line of whatever kind ends for it, one and no more: the

@@ -331,6 +331,7 @@ async fn keep_lines(
     mut stopping: tokio::sync::watch::Receiver<bool>,
 ) {
     let mut over = app_platform::storage::over_limit();
+    let mut relieved = None;
     // An exclusion made while the server was down or by another slice takes effect within a moment.
     loop {
         let Some(state) = weak.upgrade() else { return };
@@ -355,6 +356,11 @@ async fn keep_lines(
             state.close_old_lines(&crew).await;
         }
         state.reap_lines().await;
+        // A test keeps its lines whatever the machine that runs it has free.
+        if !cfg!(test) {
+            let free = app_platform::memory::free();
+            capacity::relieve(&capacity::all(), free, &mut relieved).await;
+        }
         drop(state);
         // Once after each check of the disk, not on every round.
         if over.has_changed().unwrap_or(false) && over.borrow_and_update().bytes > 0 {

@@ -989,6 +989,20 @@ async fn a_paste_drawn_after_its_time_is_delivered_once_by_a_fresh_line() {
     lanes.revoke_profile(&rig.target.id).await;
 }
 
+/// When memory runs out the kernel takes an agent's program, never the server or the tmux that holds it.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_lines_program_is_taken_before_the_server() {
+    let rig = Rig::new("expendable");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    let score = |of: String| fs::read_to_string(format!("/proc/{of}/oom_score_adj")).unwrap();
+    let pid = lane.pid().await.expect("pane pid");
+    assert_eq!(score(pid.to_string()).trim(), "500");
+    assert_ne!(score("self".into()).trim(), "500");
+    lanes.revoke_profile(&rig.target.id).await;
+}
+
 /// A turn broken off between the paste and its Enter leaves the words in the input of the CLI, and no answer of
 /// theirs will ever be written: the line is at no turn and goes without waiting for the next letter.
 #[tokio::test]

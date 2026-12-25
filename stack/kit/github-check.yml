@@ -192,3 +192,61 @@ jobs:
             target
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - run: npm run check -- configs
+
+  # The long runs on a machine that holds nobody's data: ships made by the installer itself, only for check/ships*.
+  # Figures and logs are the artefact of each.
+  ships:
+    name: ships-${{ matrix.name }}
+    if: startsWith(github.ref, 'refs/heads/check/ships')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: five
+          - name: fill-2
+            gb: 2
+          - name: fill-5
+            gb: 5
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: The kit
+        run: |
+          KIT_PLATFORM=linux-arm64 bash stack/kit/build-kit.sh
+          cp -r target/kit/channel "$RUNNER_TEMP/kit"
+      # Point 7 takes a newer version: the same source under the next number.
+      - name: A newer kit
+        if: matrix.name == 'five'
+        run: |
+          rustup toolchain install 1.92 --profile minimal
+          rustup default 1.92
+          old=$(sed -nE 's/^version = "([0-9.]+)"$/\1/p' Cargo.toml | head -1)
+          sed -i "s/^version = \"$old\"$/version = \"${old%.*}.$((${old##*.} + 1))\"/" Cargo.toml
+          cargo update --workspace
+          KIT_PLATFORM=linux-arm64 bash stack/kit/build-kit.sh
+          cp -r target/kit/channel "$RUNNER_TEMP/newer"
+      - name: The run
+        env:
+          SHIPS_IO: ${{ runner.temp }}/figures
+          GB: ${{ matrix.gb }}
+        run: |
+          df -h /var/lib
+          mkdir -p "$SHIPS_IO"
+          old="$RUNNER_TEMP/kit/kits/linux-arm64"
+          if [ -z "$GB" ]; then
+            node stack/kit/ships/five.mjs "$old" "$RUNNER_TEMP/newer/kits/linux-arm64"
+          else
+            node stack/kit/ships/fill.mjs "$old" "$GB"
+          fi
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ships-${{ matrix.name }}
+          path: ${{ runner.temp }}/figures

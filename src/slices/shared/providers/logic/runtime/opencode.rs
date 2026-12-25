@@ -374,6 +374,10 @@ impl Session {
         let mut serve = s.command(&["serve", "--hostname", "127.0.0.1", "--port", "0"]);
         serve.stdout(Stdio::piped());
         let mut child = serve.spawn().map_err(|_| bad("OpenCode did not start"))?;
+        child
+            .id()
+            .into_iter()
+            .for_each(app_platform::processes::expendable);
         let out = child.stdout.take();
         *s.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
         let Some(mut out) = out else {

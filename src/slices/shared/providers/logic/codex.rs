@@ -955,6 +955,10 @@ impl Server {
             .stderr(Stdio::null());
         // On a failure the socket folder goes with `socket`.
         let child = cmd.spawn().map_err(|_| MSG_START_FAILED.to_string())?;
+        child
+            .id()
+            .into_iter()
+            .for_each(app_platform::processes::expendable);
 
         let (life_tx, life_rx) = watch::channel(false);
         let (out_tx, mut out_rx) = mpsc::channel::<Message>(64);
