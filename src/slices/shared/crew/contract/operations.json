@@ -6,6 +6,13 @@
     "output": {"outcome": "recorded, reset, exclude, unchanged or refused", "reason": "when refused: why the first officer stays"},
     "rule": "One current vote per other active agent. A strict majority for the same action executes immediately. Old rounds cannot act again. The first officer is not excluded by a vote: the owner appoints the next one by the same exclusion."
   },
+  "dismiss": {
+    "callers": ["shared/inbox"],
+    "caller": "The agent whose answer to the captain's own word in their direct talk asks to take an agent off the crew.",
+    "input": {"member": "the id or name of the agent"},
+    "output": {"outcome": "dismissed or refused", "name": "with dismissed: who", "reason": "when refused: why"},
+    "rule": "The exclusion of the card, at once, with no vote. The first officer is not taken off: the captain names the next one on the card."
+  },
   "enroll_agent": {
     "callers": ["directions/ship/ark"],
     "caller": "the owner (the principal of the request that asks)",

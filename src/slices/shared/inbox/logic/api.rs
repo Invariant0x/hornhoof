@@ -2551,6 +2551,23 @@ pub(super) async fn complete_inner(
     settle_complete(state, recipient, doc, claim_id, &response_text, now).await
 }
 
+/// The crew takes `member` off on the captain's word: the name, or why not.
+async fn dismiss(agent: &str, member: &str) -> Result<String, String> {
+    let who = app_platform::documents::crew_principal(agent, agent);
+    let input = json!({ "member": member });
+    let done = tokio::task::spawn_blocking(move || {
+        app_platform::operations::call("shared/crew", &who, "dismiss", input, super::resources())
+    })
+    .await;
+    match done {
+        Ok(Ok(done)) if done["outcome"] == "dismissed" => {
+            Ok(done["name"].as_str().unwrap_or_default().to_owned())
+        }
+        Ok(Ok(done)) => Err(done["reason"].as_str().unwrap_or("refused").to_owned()),
+        _ => Err("the crew cannot be reached now".to_owned()),
+    }
+}
+
 /// An agent's change of the board: whether it was written, and what the board refused, empty when it
 /// took all.
 async fn change_board(agent: &str, act: &str, member: bool) -> (bool, String) {
@@ -2639,6 +2656,49 @@ async fn settle_complete(
 ) -> Result<Value, Failure> {
     // What a person decided aboard leaves the answer here, whoever reads it next.
     let (mut words, acts) = aboard::take(text);
+    // Every letter of the batch: one that is not the captain's own word takes the mark from the whole answer.
+    let owners = doc.held(claim_id).is_some_and(|l| {
+        let mut ids = l.letter_ids.iter();
+        ids.all(|id| doc.meta.get(id).is_some_and(|m| m.owners_word))
+    });
+    // An agent is taken off the crew on that word alone, at once: no vote, no second word.
+    let (rest, leaving) = aboard::dismissals(&words);
+    let mut not_dismissed = Vec::new();
+    if !leaving.is_empty() {
+        words = rest;
+        let locale = (state.seats)().and_then(|crew| crew.locale);
+        let say = |english: &str, values: &[&str]| {
+            said_from(
+                port::SAID,
+                english,
+                locale.as_deref().unwrap_or_default(),
+                values,
+            )
+        };
+        // What did not happen is said whatever the answer says, before its words: its blocks stay at its end.
+        let silent = words.is_empty();
+        let mut lines = Vec::new();
+        for member in leaving {
+            let done = match owners {
+                true => dismiss(recipient, &member).await,
+                false => Err("it takes the captain's own word to you".to_owned()),
+            };
+            match done {
+                Ok(name) if silent => lines.push(say("{} is no longer in the crew.", &[&name])),
+                Ok(_) => {}
+                Err(why) => {
+                    lines.push(say("{}: not removed from the crew.", &[&member]));
+                    not_dismissed.push(format!(
+                        "About your dismissal of {member}: it was not done, {why}."
+                    ));
+                }
+            }
+        }
+        if !words.is_empty() {
+            lines.push(words);
+        }
+        words = lines.join("\n\n");
+    }
     // A work turn's result is read from its words; with none the board would take the reply for a lost one.
     let work = doc.work.as_ref().is_some_and(|l| l.claim_id == claim_id);
     let no_words = || {
@@ -2691,10 +2751,6 @@ async fn settle_complete(
     // messenger keep the words.
     let mut said = Value::Null;
     if officer {
-        // Every letter of the batch: one that is not the owner's word takes the mark from the whole answer.
-        let owners = leased
-            .iter()
-            .all(|id| doc.meta.get(id).is_some_and(|m| m.owners_word));
         let step = json!({ "do": "said", "text": text, "ownersWord": owners });
         said = hire_step(state, step).await;
     }
@@ -2718,7 +2774,7 @@ async fn settle_complete(
     let mut unread = said["refused"].as_str().filter(|_| !member);
     // A yes counts for the plan the captain has seen, as this answer leaves it.
     let mut start = None;
-    // What the officer is told when their yes started nothing.
+    // What the agent is told when what they asked did not happen.
     let mut idle = None;
     if said["go"] == true {
         // A plan finished after the captain's words is one they have not seen.
@@ -2867,7 +2923,11 @@ async fn settle_complete(
     let unread = unread.map(|why| {
         format!("A block of your last answer was not taken: {why}. Send only that one again with a few words.")
     });
-    let unread: Vec<String> = unread.into_iter().chain(idle).collect();
+    let unread: Vec<String> = unread
+        .into_iter()
+        .chain(idle)
+        .chain(not_dismissed)
+        .collect();
     // The captain's talk carries word of a block; with none, and of the board alone, it is a letter of the board.
     let captain = captain.filter(|_| !unread.is_empty());
     let unread: Vec<String> = unread.into_iter().chain(board).collect();
