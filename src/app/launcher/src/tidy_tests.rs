@@ -11,8 +11,8 @@ const OWN: &str = r#""labels":{"app.hornhoof.kit":"hornhoof-trading"}"#;
 struct Fake {
     /// What stands: `kind name`.
     stands: RefCell<BTreeSet<String>>,
-    /// The node says nothing of the ship is left.
-    gone: bool,
+    /// What the node says yes to: `gone`, nothing of the ship is left; `joined`, it is in a ship's fleet.
+    says: &'static str,
     /// Another installation's container is there.
     other: bool,
     /// The command whose next run fails.
@@ -32,7 +32,7 @@ impl Fake {
         ];
         Self {
             stands: RefCell::new(stands.into()),
-            gone,
+            says: if gone { "gone" } else { "" },
             other,
             fails: RefCell::new(None),
             calls: RefCell::default(),
@@ -65,7 +65,7 @@ impl Docker for Fake {
             done(0, String::new(), "")
         };
         match args {
-            ["exec", ..] => done(i32::from(!self.gone), String::new(), ""),
+            ["exec", .., word] => done(i32::from(*word != self.says), String::new(), ""),
             [kind, "inspect", "--format", "{{.Image}}", _] if *kind == "container" => {
                 done(0, "sha256:ours\n".into(), "")
             }
@@ -117,6 +117,13 @@ fn without_the_nodes_word_nothing_is_touched() {
 #[test]
 fn all_of_this_installation_goes_and_a_run_cut_off_goes_on() {
     let (d, data) = (Fake::new(true, false), data("goes"));
+    let backup = data
+        .join("backups")
+        .join(docker::instance())
+        .join("pre-update-1");
+    std::fs::create_dir_all(&backup).unwrap();
+    std::fs::write(backup.join("private.tar"), "sign-ins").unwrap();
+    std::fs::write(host_os::lock_file(&data, docker::instance()), "").unwrap();
     *d.fails.borrow_mut() = Some("volume rm");
     assert!(run(&d, &data, &|| {}, &off).is_err());
     assert!(going(&data).exists());
@@ -127,7 +134,12 @@ fn all_of_this_installation_goes_and_a_run_cut_off_goes_on() {
     };
     run(&d, &data, &|| {}, &last).unwrap();
     assert!(d.stands.borrow().is_empty(), "{:?}", d.stands.borrow());
-    assert!(!data.join("kits").exists() && !folder(&data).exists());
+    // Neither a backup nor the lock is left, and the folder they were in is gone with them.
+    assert!(
+        !data.exists(),
+        "{:?}",
+        std::fs::read_dir(&data).map(|d| d.collect::<Vec<_>>())
+    );
     let asked = d
         .calls
         .borrow()
@@ -135,13 +147,15 @@ fn all_of_this_installation_goes_and_a_run_cut_off_goes_on() {
         .filter(|c| c.starts_with("exec"))
         .count();
     assert_eq!(asked, 1, "the container is gone: it is not asked again");
-    std::fs::remove_dir_all(data).unwrap();
 }
 
 #[test]
 fn what_another_installation_uses_stays() {
     let (d, data) = (Fake::new(true, true), data("shared"));
+    let other = data.join("backups").join("hornhoof-my-ship");
+    std::fs::create_dir_all(&other).unwrap();
     run(&d, &data, &|| {}, &off).unwrap();
+    assert!(other.exists());
     assert_eq!(*d.stands.borrow(), ["image sha256:ours".to_owned()].into());
     assert!(data.join("kits").join("a".repeat(64)).exists());
     std::fs::remove_dir_all(data).unwrap();
@@ -155,15 +169,19 @@ fn a_network_that_does_not_go_holds_no_volume_back() {
     assert!(d.stands.borrow().is_empty(), "{:?}", d.stands.borrow());
     let calls = d.calls.borrow().join("\n");
     assert!(calls.find("volume rm").unwrap() < calls.rfind("network rm").unwrap());
-    std::fs::remove_dir_all(data).unwrap();
 }
 
 #[test]
-fn a_disconnected_computer_installed_by_hand_is_never_cleared() {
-    let (d, data) = (Fake::new(true, false), data("by-hand"));
+fn an_install_by_hand_gives_the_clearing_to_a_joined_node_and_keeps_it_on_a_silent_one() {
+    let (mut d, data) = (Fake::new(true, false), data("by-hand"));
     assert!(disarm(&data));
-    rearm(&d, &data);
-    assert!(!folder(&data).exists(), "no entry: no run");
-    assert_eq!(d.stands.borrow().len(), 5);
+    // The ship has put it out: it is the person's to make into something else.
+    assert!(!wanted(&d, true));
+    d.says = "joined";
+    assert!(wanted(&d, false));
+    // The install failed and the node answers nothing.
+    d.says = "";
+    assert!(wanted(&d, true));
+    assert!(!wanted(&d, false));
     std::fs::remove_dir_all(data).unwrap();
 }

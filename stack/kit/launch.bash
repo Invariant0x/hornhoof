@@ -99,6 +99,7 @@ calc_sha256() {
   fi
 }
 
+# 0: Docker answers. 124: it had not answered within the limit. Anything else: it said no.
 docker_probe() {
   local bin="$1" limit="$2" pid i=0
   "$bin" info >/dev/null 2>&1 &
@@ -107,7 +108,7 @@ docker_probe() {
     if [ "$i" -ge "$limit" ]; then
       kill -9 "$pid" 2>/dev/null
       wait "$pid" 2>/dev/null
-      return 1
+      return 124
     fi
     sleep 1
     i=$((i + 1))
@@ -208,21 +209,28 @@ fi
 DEADLINE=$(( $(now) + DOCKER_DEADLINE_SECONDS ))
 OPENED=0
 READY=0
+LIMIT=10
 while :; do
   LEFT=$(( DEADLINE - $(now) ))
   [ "$LEFT" -gt 0 ] || break
-  LIMIT=10
   if [ "$LEFT" -lt "$LIMIT" ]; then LIMIT="$LEFT"; fi
-  if docker_probe "$DOCKER_BIN" "$LIMIT"; then READY=1; break; fi
+  docker_probe "$DOCKER_BIN" "$LIMIT"
+  PROBE=$?
+  if [ "$PROBE" -eq 0 ]; then READY=1; break; fi
   if [ "${1-}" = login ]; then
     fail "Sign-in needs a running instance. Start Docker and run open first."
+  fi
+  if [ "$PROBE" -eq 124 ]; then
+    # A busy computer: the next question waits as long as there is time, and nothing is called missing.
+    info 'Docker is slow to answer.\n'
+    LIMIT="$DOCKER_DEADLINE_SECONDS"
   fi
   if [ "$OS_NAME" = "Darwin" ] && [ "$OPENED" -eq 0 ] && [ -d "$DOCKER_APP" ]; then
     info 'Starting Docker Desktop. Waiting up to %d seconds.\n' "$DOCKER_DEADLINE_SECONDS"
     /usr/bin/open -a "$DOCKER_APP" || fail "Cannot open Docker Desktop."
     OPENED=1
   else
-    if [ "$OPENED" -eq 0 ]; then
+    if [ "$OPENED" -eq 0 ] && [ "$PROBE" -ne 124 ]; then
       print_docker_guide
       OPENED=1
     fi

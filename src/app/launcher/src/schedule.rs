@@ -1,5 +1,6 @@
-//! "Run this every N minutes" for the user of this computer, and its taking away: launchd on a Mac, cron on
-//! Linux, the task scheduler on Windows.
+//! "Run this every N minutes" for the user of this computer, and its taking away: launchd on a Mac, a systemd
+//! user timer on Linux, the task scheduler on Windows. It runs while that user is logged in; no linger or
+//! other system setting is changed, so on a Linux nobody is logged in to it goes on at the next login.
 use crate::host_os::HostOs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -14,7 +15,8 @@ fn tool(real: &'static str) -> &'static str {
     }
 }
 
-/// Runs `program args…` every `minutes`. `data` is the folder of application data the run must see.
+/// Runs `program args…` every `minutes`. `data` is the folder of application data the run must see. It is
+/// done only when the scheduler, asked afterwards, has it.
 pub fn every(
     label: &str,
     program: &Path,
@@ -23,38 +25,37 @@ pub fn every(
     data: &Path,
 ) -> Result<(), String> {
     let program = program.to_string_lossy();
+    let all: Vec<&str> = std::iter::once(&*program)
+        .chain(args.iter().copied())
+        .collect();
     let done = match HostOs::current() {
         HostOs::MacOs => {
-            let all: Vec<&str> = std::iter::once(&*program)
-                .chain(args.iter().copied())
-                .collect();
-            launchd_load(
-                &home()?,
-                Path::new(tool("/bin/launchctl")),
-                label,
-                &all,
-                minutes * 60,
-            )
+            let home = home()?;
+            let ctl = Path::new(tool("/bin/launchctl"));
+            launchd_load(&home, ctl, label, &all, minutes * 60).and_then(|loaded| {
+                let service = format!("{}/{label}", launch_domain(&home)?);
+                Ok(loaded && launchctl(ctl, &["print", &service]))
+            })
         }
         HostOs::Linux => {
-            let quoted = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
-            // Cron has no environment of the person: the data folder is found by what the line says.
-            let base = data.parent().unwrap_or(data).to_string_lossy();
-            let line = format!(
-                "*/{minutes} * * * * XDG_DATA_HOME={} {} {} # {label}",
-                quoted(&base),
-                quoted(&program),
-                args.join(" "),
-            )
-            .replace('%', r"\%");
-            crontab(label, Some(&line)).map(|()| true)
+            // The user's systemd has no environment of the shell: the data folder is told to the unit.
+            let base = data.parent().unwrap_or(data);
+            systemd_load(&home()?, label, &all, minutes, base).and_then(|stands| {
+                // 2.0.25 made a crontab entry instead.
+                if stands {
+                    uncron(label)?;
+                }
+                Ok(stands)
+            })
         }
         HostOs::Windows => {
             let run = format!("conhost.exe --headless \"{program}\" {}", args.join(" "));
             let minutes = minutes.to_string();
-            quiet(Command::new(tool("schtasks")).args([
+            let task = |args: &[&str]| quiet(Command::new(tool("schtasks")).args(args));
+            task(&[
                 "/create", "/f", "/sc", "minute", "/mo", &minutes, "/tn", label, "/tr", &run,
-            ]))
+            ])
+            .and_then(|made| Ok(made && task(&["/query", "/tn", label])?))
         }
     };
     match done {
@@ -64,11 +65,24 @@ pub fn every(
     }
 }
 
+/// Whether an entry stops running once its person logs out: a Linux user without linger.
+pub fn only_while_logged_in() -> bool {
+    if !matches!(HostOs::current(), HostOs::Linux) {
+        return false;
+    }
+    let user = std::env::var("USER").unwrap_or_default();
+    let args = ["show-user", &user, "-p", "Linger", "--value"];
+    !Command::new(tool("loginctl"))
+        .args(args)
+        .output()
+        .is_ok_and(|out| out.stdout.starts_with(b"yes"))
+}
+
 /// Takes it away; one that is not there is taken away already.
 pub fn never(label: &str) -> Result<(), String> {
     match HostOs::current() {
         HostOs::MacOs => launchd_unload(&home()?, Path::new(tool("/bin/launchctl")), label),
-        HostOs::Linux => crontab(label, None),
+        HostOs::Linux => systemd_unload(&home()?, label).and_then(|()| uncron(label)),
         HostOs::Windows => {
             quiet(Command::new(tool("schtasks")).args(["/delete", "/f", "/tn", label])).map(drop)
         }
@@ -87,21 +101,88 @@ fn quiet(command: &mut Command) -> std::io::Result<bool> {
     command.output().map(|out| out.status.success())
 }
 
-/// The table of the person without the line of `label`, and with `line`; nothing of another is touched.
-fn crontab(label: &str, line: Option<&str>) -> std::io::Result<()> {
-    let program = tool("crontab");
-    let listed = Command::new(program).arg("-l").output()?;
-    let said = String::from_utf8_lossy(&listed.stderr).to_lowercase();
-    if !listed.status.success() && !said.contains("no crontab") {
-        // A table that cannot be read is not written over.
-        return Err(std::io::Error::other("the crontab cannot be read"));
+fn unit_dir(home: &Path) -> PathBuf {
+    home.join(".config/systemd/user")
+}
+
+/// One word of a unit file as systemd reads it.
+fn unit_word(text: &str) -> String {
+    let text = text
+        .replace('\\', r"\\")
+        .replace('"', "\\\"")
+        .replace('%', "%%");
+    format!("\"{text}\"")
+}
+
+fn systemctl(args: &[&str]) -> std::io::Result<bool> {
+    quiet(Command::new(tool("systemctl")).arg("--user").args(args))
+}
+
+/// Writes the timer of `label` and its service and starts it; `false`: the user's systemd does not have it.
+fn systemd_load(
+    home: &Path,
+    label: &str,
+    args: &[&str],
+    minutes: u32,
+    base: &Path,
+) -> std::io::Result<bool> {
+    // Only `ExecStart` reads `$`.
+    let start: Vec<String> = args
+        .iter()
+        .map(|arg| unit_word(&arg.replace('$', "$$")))
+        .collect();
+    let service = format!(
+        "[Unit]\nDescription={label}\n\n[Service]\nType=oneshot\nEnvironment={}\nExecStart={}\n",
+        unit_word(&format!("XDG_DATA_HOME={}", base.display())),
+        start.join(" "),
+    );
+    let timer = format!(
+        "[Unit]\nDescription={label}\n\n[Timer]\nOnActiveSec={minutes}min\nOnUnitActiveSec={minutes}min\n\n\
+         [Install]\nWantedBy=timers.target\n"
+    );
+    let dir = unit_dir(home);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join(format!("{label}.service")), service)?;
+    let name = format!("{label}.timer");
+    std::fs::write(dir.join(&name), timer)?;
+    Ok(systemctl(&["daemon-reload"])?
+        && systemctl(&["enable", &name])?
+        && systemctl(&["restart", &name])?
+        && systemctl(&["is-active", &name])?)
+}
+
+fn systemd_unload(home: &Path, label: &str) -> std::io::Result<()> {
+    let dir = unit_dir(home);
+    let name = format!("{label}.timer");
+    if !dir.join(&name).exists() {
+        return Ok(());
     }
+    // Where systemd does not answer nothing was started; the files go all the same.
+    let _ = systemctl(&["disable", "--now", &name]);
+    let _ = std::fs::remove_file(dir.join("timers.target.wants").join(&name));
+    std::fs::remove_file(dir.join(&name))?;
+    std::fs::remove_file(dir.join(format!("{label}.service")))?;
+    let _ = systemctl(&["daemon-reload"]);
+    Ok(())
+}
+
+/// Takes out the entry 2.0.25 made in the person's crontab; a table without it is not written, and nothing of
+/// another line is touched.
+fn uncron(label: &str) -> std::io::Result<()> {
+    let program = tool("crontab");
+    let listed = match Command::new(program).arg("-l").output() {
+        Ok(listed) if listed.status.success() => listed,
+        // No cron, no table, or one that cannot be read: not written over.
+        _ => return Ok(()),
+    };
     let now = String::from_utf8_lossy(&listed.stdout);
     let mark = format!("# {label}");
+    if !now.lines().any(|line| line.ends_with(&mark)) {
+        return Ok(());
+    }
     let mut next: String = now
         .lines()
-        .filter(|old| !old.ends_with(&mark))
-        .chain(line)
+        .filter(|line| !line.ends_with(&mark))
         .flat_map(|line| [line, "\n"])
         .collect();
     if next.is_empty() {
@@ -112,8 +193,7 @@ fn crontab(label: &str, line: Option<&str>) -> std::io::Result<()> {
         .stdin(Stdio::piped())
         .spawn()?;
     if let Some(mut input) = child.stdin.take() {
-        // A stand-in that reads nothing is no failure; the status says.
-        let _ = input.write_all(next.as_bytes());
+        input.write_all(next.as_bytes())?;
     }
     match child.wait()?.success() {
         true => Ok(()),
@@ -202,4 +282,30 @@ pub fn launchd_unload(home: &Path, program: &Path, label: &str) -> std::io::Resu
     std::fs::remove_file(&path)?;
     launchctl(program, &["bootout", &format!("{domain}/{label}")]);
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_linux_timer_is_two_files_of_the_user_and_both_go() {
+        let home = std::env::temp_dir().join(format!("hornhoof-timer-{}", std::process::id()));
+        let args = ["/a b/50% $HOME/launcher", "tidy", "hornhoof-node-1"];
+        assert!(systemd_load(&home, "app.test.tidy", &args, 5, Path::new("/a b")).unwrap());
+        let read = |name: &str| std::fs::read_to_string(unit_dir(&home).join(name)).unwrap();
+        let service = read("app.test.tidy.service");
+        assert!(
+            service.contains("\nEnvironment=\"XDG_DATA_HOME=/a b\"\n"),
+            "{service}"
+        );
+        let start = "\nExecStart=\"/a b/50%% $$HOME/launcher\" \"tidy\" \"hornhoof-node-1\"\n";
+        assert!(service.contains(start), "{service}");
+        let timer = read("app.test.tidy.timer");
+        assert!(timer.contains("OnUnitActiveSec=5min"), "{timer}");
+        assert!(timer.contains("WantedBy=timers.target"), "{timer}");
+        systemd_unload(&home, "app.test.tidy").unwrap();
+        assert_eq!(std::fs::read_dir(unit_dir(&home)).unwrap().count(), 0);
+        std::fs::remove_dir_all(home).unwrap();
+    }
 }

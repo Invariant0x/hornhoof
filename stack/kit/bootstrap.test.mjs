@@ -911,8 +911,6 @@ case "$1" in query) [ "$RESTART" = 1 ]; exit ;; add) while [ $# -gt 1 ]; do [ "$
         LOCALAPPDATA: join(home, "local"), ProgramFiles: join(home, "programs"), PROCESSOR_ARCHITECTURE: "AMD64",
         HORNHOOF_KIT_ORIGIN: "https://release.example", ...more } });
     };
-    const digest = sha256(readFileSync(zip));
-    const installed = (name) => readFileSync(join(dir, name, "local/Hornhoof Trading/kits", digest, top, "manifest.json"), "utf8");
     const log = () => readFileSync(join(state, "windows.log"), "utf8");
 
     // Docker Desktop is missing: it is installed under one prompt and started.
@@ -982,7 +980,7 @@ printf 'echo "from %s zip=$HORNHOOF_KIT_URL"\\n' "$url" > "$out"
     assert.notEqual(windows.status, 0);
     assert.ok(windows.stdout.includes(`asked ${release}windows-amd64.ps1`), windows.stdout);
     // PowerShell colours an error and wraps it to the width of the window.
-    const said = (windows.stderr + windows.stdout).replace(/\x1b\[[0-9;]*m/g, "").replace(/\s*\n\s*\|\s*/g, " ");
+    const said = (windows.stderr + windows.stdout).replace(new RegExp(String.fromCharCode(27) + "\\[[0-9;]*m", "g"), "").replace(/\s*\n\s*\|\s*/g, " ");
     assert.match(said, /there is no kit for this system \(windows-amd64\) yet, or GitHub does not answer\./);
 
     // An emulated PowerShell on an ARM Windows calls itself AMD64. The registry names the machine.
@@ -1208,6 +1206,31 @@ exit 22
     // By structure only: no PowerShell here.
     assert.ok(readFileSync(INSTALL_PS1_IN, "utf8").includes(
       "https://github.com/Invariant0x/hornhoof/releases/download/v$HH_VERSION/hornhoof-$HH_VERSION-windows-$HH_ARCH.zip"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("launch.bash waits for a Docker that is slow to answer and does not call it missing", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hh-slow-docker-"));
+  try {
+    mkdirSync(join(dir, "bin"));
+    cpSync(LAUNCH_BASH, join(dir, "launch.bash"));
+    const launcher = "#!/bin/sh\necho launched\n";
+    writeFileSync(join(dir, "bin", "hornhoof-launcher"), launcher, { mode: 0o755 });
+    writeFileSync(join(dir, "manifest.json"), `{"launcher_sha256": "${sha256(launcher)}"}\n`);
+    // Every answer takes longer than the first question waits.
+    const docker = join(dir, "docker");
+    writeFileSync(docker, "#!/bin/sh\nsleep 12\n", { mode: 0o755 });
+    // As on Linux everywhere: nothing of this computer is opened.
+    writeFileSync(join(dir, "uname"), "#!/bin/sh\n[ \"$1\" = -m ] && echo x86_64 || echo Linux\n", { mode: 0o755 });
+    const run = spawnSync("/bin/bash", [join(dir, "launch.bash"), "status"], {
+      env: { ...process.env, HOME: dir, HORNHOOF_EXTRA_PATH: dir, HORNHOOF_DOCKER_BIN: docker, HORNHOOF_DOCKER_DEADLINE: "60", DOCKER_CONTEXT: "" },
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.match(run.stdout, /Docker is slow to answer[\s\S]*launched/);
+    assert.doesNotMatch(run.stderr, /missing/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

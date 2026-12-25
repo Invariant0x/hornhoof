@@ -1,10 +1,10 @@
 //! A computer the ship put out clears itself. At the join the installation keeps a copy of this program of
 //! its own and asks the computer to run it every few minutes; once the node says that nothing of the ship is
-//! left (`app-server machines gone`), everything of this installation goes, its schedule entry last, so that a
-//! run cut off anywhere goes on at the next one. Each installation has its own entry and copy: up to several
+//! left (`app-server machines gone`), everything of this installation goes, also its backups, which hold the
+//! node's private folder, and its schedule entry last, so that a run cut off anywhere goes on at the next one. Each installation has its own entry and copy: up to several
 //! stand on one computer, and the going of one takes nothing another needs.
 use crate::docker::{self, Docker};
-use crate::{lifecycle, schedule, storage_cmd};
+use crate::{backup, host_os, lifecycle, schedule, storage_cmd};
 use std::path::{Path, PathBuf};
 
 const EVERY_MINUTES: u32 = 5;
@@ -44,27 +44,30 @@ pub fn arm(data: &Path) {
             let args = ["tidy", docker::instance()];
             schedule::every(&label(), &copy, &args, EVERY_MINUTES, data)
         });
-    if let Err(why) = made {
-        println!(
-            "This computer cannot clear itself when the ship disconnects it ({why}). Then run: {} tidy {}",
-            copy.display(),
-            docker::instance()
-        );
+    let by_hand = format!("{} tidy {}", copy.display(), docker::instance());
+    match made {
+        Err(why) => println!(
+            "This computer cannot clear itself when the ship disconnects it ({why}). Then run: {by_hand}"
+        ),
+        Ok(()) if schedule::only_while_logged_in() => println!(
+            "After a disconnect this computer clears itself only while you are logged in to it: at your next login, or run: {by_hand}"
+        ),
+        Ok(()) => {}
     }
 }
 
 /// The node's own word, and nothing else: no answer is no.
-fn gone(d: &dyn Docker) -> bool {
-    d.run(&["exec", docker::instance(), APP, "machines", "gone"])
+fn node_says(d: &dyn Docker, word: &str) -> bool {
+    d.run(&["exec", docker::instance(), APP, "machines", word])
         .is_ok_and(|out| out.status.success())
 }
 
-/// After a manual install on a computer that had an entry: it gets one again, unless the ship has put it out
-/// already. That one is being made into something else by the person, and nothing of it is cleared.
-pub fn rearm(d: &dyn Docker, data: &Path) {
-    if !gone(d) {
-        arm(data);
-    }
+/// After a manual install, also one that failed: whether the entry is made. A node in a ship's fleet gets it,
+/// also one joined before there were entries. One that had it keeps it while the node does not answer. A
+/// person's own ship gets none, nor does a node the ship has put out: that one is being made into something
+/// else by the person.
+pub fn wanted(d: &dyn Docker, had: bool) -> bool {
+    node_says(d, "joined") || (had && !node_says(d, "gone"))
 }
 
 /// Before a manual install or removal; whether there was an entry.
@@ -89,7 +92,7 @@ pub fn run(
     let going = going(data);
     let container = docker::instance();
     if !going.exists() {
-        if !gone(d) {
+        if !node_says(d, "gone") {
             return Ok(());
         }
         let image = ["container", "inspect", "--format", "{{.Image}}", container];
@@ -110,14 +113,30 @@ pub fn run(
         let _ = std::fs::remove_dir(data.join("kits"));
     }
     after_remove();
-    // The folder before the entry: launchd ends the run that takes its own entry away.
+    forget(data)?;
+    // The folders before the entry: launchd ends the run that takes its own entry away.
     leave(&folder(data));
     unschedule(&label())
 }
 
+/// The backups and the lock of this installation; another's stay.
+fn forget(data: &Path) -> crate::Result<()> {
+    if let Some(backups) = backup::existing_backup_root_in(data, docker::instance())? {
+        std::fs::remove_dir_all(&backups)
+            .map_err(|e| format!("Cannot delete {}: {e}", backups.display()))?;
+    }
+    let _ = std::fs::remove_dir(data.join("backups"));
+    let _ = std::fs::remove_file(host_os::lock_file(data, docker::instance()));
+    Ok(())
+}
+
+/// The tidy folder, and the application's folder when nothing else is in it.
 #[cfg(unix)]
 fn leave(folder: &Path) {
     let _ = std::fs::remove_dir_all(folder);
+    if let Some(data) = folder.parent() {
+        let _ = std::fs::remove_dir(data);
+    }
 }
 
 /// Windows keeps a running program: the folder goes a few seconds after this one has ended.
@@ -126,8 +145,9 @@ fn leave(folder: &Path) {
     use std::os::windows::process::CommandExt;
     // As cmd reads it: the quoting of `args` is not its own.
     let line = format!(
-        "/c ping -n 6 127.0.0.1 >nul & rmdir /s /q \"{}\"",
-        folder.display()
+        "/c ping -n 6 127.0.0.1 >nul & rmdir /s /q \"{}\" & rmdir \"{}\"",
+        folder.display(),
+        folder.parent().unwrap_or(folder).display()
     );
     let _ = std::process::Command::new("cmd").raw_arg(line).spawn();
 }
