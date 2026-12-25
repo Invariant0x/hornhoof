@@ -1,9 +1,10 @@
 //! S6 and S10: channels and threads, for each person alone; and the live client against a Slack on 127.0.0.1.
 
-use super::super::web::WebError;
+use super::super::{model::State, web::WebError};
 use super::helpers::{loopback, queue_line, reach_of};
 use super::stand::*;
 use serde_json::{Value, json};
+use std::sync::atomic::Ordering;
 
 // ---------- S6: channels ----------
 
@@ -382,6 +383,117 @@ async fn a_right_lost_while_the_ship_is_silent_removes_before_anything_is_taken_
     let looks = stand.fake.count("conversations.members");
     let _ = stand.engine.poll_once().await;
     assert_eq!(stand.fake.count("conversations.members"), looks);
+}
+
+// ---------- the move is long: a pause or another app in the middle of it ----------
+
+#[tokio::test]
+async fn a_pause_in_the_middle_of_the_move_holds_the_rest_until_it_is_lifted() {
+    let stand = two_departments();
+    stand
+        .fake
+        .set("conversations.invite", refused("user_is_restricted"));
+    let paused = stand.paused.clone();
+    stand.fake.on_call(move |method| {
+        if method == "conversations.create" {
+            paused.store(true, Ordering::Relaxed);
+        }
+    });
+    assert_eq!(press(&stand).await, (200, json!({ "created": 1 })));
+    assert_eq!(stand.fake.count("conversations.create"), 1);
+    assert_eq!(stand.posted().len(), 0);
+    let bob = json!({ "name": "bob", "reason": "user_is_restricted" });
+    assert_eq!(refused_on_panel(&stand).await, json!([bob]));
+    // Lifted, and paused again at the first thread.
+    let paused = stand.paused.clone();
+    stand.fake.on_call(move |method| {
+        if method == "chat.postMessage" {
+            paused.store(true, Ordering::Relaxed);
+        }
+    });
+    stand.paused.store(false, Ordering::Relaxed);
+    stand.advance(61_000);
+    let _ = stand.engine.poll_once().await;
+    assert_eq!(stand.fake.count("conversations.create"), 2);
+    assert_eq!(stand.posted().len(), 1);
+    stand.fake.on_call(|_| {});
+    stand.paused.store(false, Ordering::Relaxed);
+    stand.advance(61_000);
+    let _ = stand.engine.poll_once().await;
+    assert_eq!(stand.fake.count("conversations.create"), 2);
+    assert_eq!(stand.posted().len(), 3, "nothing is posted twice");
+    assert_eq!(
+        refused_on_panel(&stand).await,
+        json!([bob, { "name": "anna", "reason": "user_is_restricted" }])
+    );
+}
+
+/// Presses the button while `then` happens at the first call of `method`.
+async fn press_while(stand: &Stand, method: &'static str, then: fn(&mut State)) {
+    let engine = stand.engine.clone();
+    stand.fake.on_call(move |called| {
+        if called == method {
+            let _ = engine.change(then);
+        }
+    });
+    assert_eq!(press(stand).await.0, 200);
+}
+
+fn disconnected(s: &mut State) {
+    s.app = None;
+    s.forget_workspace();
+}
+
+/// Connected again, to the workspace named.
+fn connected(s: &mut State, team: &str) {
+    let mut app = s.app.clone().unwrap_or_default();
+    app.team_id = team.into();
+    s.set_app(app, START + 1_000);
+}
+
+#[tokio::test]
+async fn a_move_stops_when_its_app_is_gone_and_writes_nothing_of_it() {
+    let changes: [fn(&mut State); 3] = [
+        disconnected,
+        |s| connected(s, "T2"),
+        // The same workspace, disconnected and connected again.
+        |s| {
+            let app = s.app.clone().unwrap_or_default();
+            disconnected(s);
+            s.set_app(app, START + 1_000);
+        },
+    ];
+    for change in changes {
+        let stand = two_departments();
+        press_while(&stand, "conversations.create", change).await;
+        assert_eq!(stand.fake.count("conversations.create"), 1);
+        assert_eq!(stand.fake.count("conversations.invite"), 0);
+        assert_eq!(stand.posted().len(), 0);
+        assert!(state_of(&stand).channels.is_empty());
+        assert_eq!(refused_on_panel(&stand).await, json!([]));
+
+        let stand = two_departments();
+        press_while(&stand, "chat.postMessage", change).await;
+        assert_eq!(stand.posted().len(), 1);
+        let links = state_of(&stand).links;
+        assert!(links.values().all(|l| l.threads.is_empty()), "{links:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_new_token_for_the_same_workspace_does_not_stop_the_move() {
+    for method in ["conversations.create", "chat.postMessage"] {
+        let stand = two_departments();
+        press_while(&stand, method, |s| connected(s, "T1")).await;
+        stand.advance(61_000);
+        let _ = stand.engine.poll_once().await;
+        assert_eq!(stand.fake.count("conversations.create"), 2, "{method}");
+        assert_eq!(stand.posted().len(), 3, "{method}");
+        let state = state_of(&stand);
+        assert_eq!(state.channels.len(), 2, "{method}");
+        let threads: usize = state.links.values().map(|l| l.threads.len()).sum();
+        assert_eq!(threads, 3, "{method}");
+    }
 }
 
 // ---------- the live client against a Slack on 127.0.0.1 ----------

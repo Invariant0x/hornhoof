@@ -107,6 +107,7 @@ async fn groups(
 async fn private_topics(
     engine: &Engine,
     api: &dyn BotApi,
+    bot_id: i64,
     member: &str,
     link: &Link,
 ) -> Result<(), &'static str> {
@@ -126,6 +127,9 @@ async fn private_topics(
         if !missing {
             continue;
         }
+        if !engine.goes_on(bot_id) {
+            break;
+        }
         let name: String = agent.name.chars().take(128).collect();
         let created = api
             .call(
@@ -139,7 +143,11 @@ async fn private_topics(
         if let Some(thread) = thread {
             engine
                 .change(|s| {
-                    if let Some(l) = s.links.get_mut(member) {
+                    // Another bot, or another account of the person, has other chats.
+                    let same_bot = s.is_bot(bot_id);
+                    let linked = s.links.get_mut(member);
+                    let linked = linked.filter(|l| same_bot && l.telegram_id == link.telegram_id);
+                    if let Some(l) = linked {
                         l.topics.insert(agent.id.clone(), thread);
                     }
                 })
@@ -172,10 +180,10 @@ pub(super) async fn bring(engine: &Engine) -> Result<(), &'static str> {
         .read(|s| (s.bot.as_ref().map(|b| b.id), s.links.clone()))
         .map_err(|_| "storage_unavailable")?;
     let bot_id = bot_id.ok_or("no_bot")?;
-    turn_out(engine, api.as_ref(), &links).await;
+    turn_out(engine, api.as_ref(), bot_id, &links).await;
     let common = common_chat(engine, api.as_ref(), bot_id, &links).await;
     // A private chat needs no group: its topics are made whatever the group lacks.
-    if !links.is_empty() {
+    if !links.is_empty() && engine.goes_on(bot_id) {
         let me = api
             .call("getMe", json!({}))
             .await
@@ -187,7 +195,7 @@ pub(super) async fn bring(engine: &Engine) -> Result<(), &'static str> {
                 .map_err(|_| "private_topics_off")?;
         }
         for (member, link) in &links {
-            private_topics(engine, api.as_ref(), member, link).await?;
+            private_topics(engine, api.as_ref(), bot_id, member, link).await?;
         }
     }
     common
@@ -195,7 +203,7 @@ pub(super) async fn bring(engine: &Engine) -> Result<(), &'static str> {
 
 /// Takes who left the project out of the groups with our topics, as Slack's channels do. Who could not be
 /// taken out is kept by name for the owner and tried again the next time.
-async fn turn_out(engine: &Engine, api: &dyn BotApi, links: &BTreeMap<String, Link>) {
+async fn turn_out(engine: &Engine, api: &dyn BotApi, bot_id: i64, links: &BTreeMap<String, Link>) {
     let Ok(chats) = engine.read(|s| {
         let ours = s.groups.iter().filter(|(_, g)| !g.topics.is_empty());
         ours.filter_map(|(c, g)| Some((c.parse::<i64>().ok()?, g.added_by)))
@@ -224,6 +232,10 @@ async fn turn_out(engine: &Engine, api: &dyn BotApi, links: &BTreeMap<String, Li
         }
         if link.owner || link.out || chats.is_empty() {
             continue;
+        }
+        // Broken off, the list of who is still in stays as it was.
+        if !engine.goes_on(bot_id) {
+            return;
         }
         let (mut out, mut refused) = (true, false);
         for (chat, added_by) in &chats {
@@ -317,6 +329,9 @@ async fn common_chat(
         })
         .map_err(|_| "storage_unavailable")?;
     for (conversation, name) in listed {
+        if !engine.goes_on(bot_id) {
+            break;
+        }
         let missing = engine
             .change(|s| {
                 let Some(g) = s.groups.get_mut(&chat) else {
@@ -370,7 +385,14 @@ impl Engine {
             return;
         }
         self.brought.store(now, Ordering::Relaxed);
-        self.note_lacking(bring(self).await);
+        let Ok(Some(bot_id)) = self.read(|s| s.bot.as_ref().map(|b| b.id)) else {
+            return;
+        };
+        let result = bring(self).await;
+        // A walk broken off does not know what is lacking.
+        if self.goes_on(bot_id) {
+            self.note_lacking(result);
+        }
     }
 
     pub(super) fn note_lacking(&self, result: Result<(), &'static str>) {

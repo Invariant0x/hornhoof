@@ -164,6 +164,14 @@ impl Engine {
             .then(|| (self.bots)(&token))
     }
 
+    /// Whether the walk that brings Telegram up to date may start anything more: the company is not paused
+    /// and the bot it began with is still connected.
+    pub(super) fn goes_on(&self, bot_id: i64) -> bool {
+        !(self.paused)()
+            && self.keep.token().is_some()
+            && self.read(|s| s.is_bot(bot_id)) == Ok(true)
+    }
+
     pub fn api_for(&self, token: &str) -> Arc<dyn BotApi> {
         (self.bots)(token)
     }

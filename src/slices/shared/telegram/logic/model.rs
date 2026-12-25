@@ -336,6 +336,10 @@ impl State {
             .find(|(_, l)| l.telegram_id == telegram_id)
     }
 
+    pub fn is_bot(&self, id: i64) -> bool {
+        self.bot.as_ref().is_some_and(|b| b.id == id)
+    }
+
     /// Another bot means other chats: links stay (they are people), the rest of the old bot is dropped, the
     /// topics of the private chats with it (E1, R7).
     pub fn set_bot(&mut self, id: i64, username: &str) {

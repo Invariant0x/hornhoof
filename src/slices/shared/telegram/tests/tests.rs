@@ -57,6 +57,9 @@ impl Keep for MemKeep {
     }
 }
 
+/// A method, and what happens during its call.
+type Meanwhile = (&'static str, Box<dyn FnOnce() + Send>);
+
 #[derive(Default)]
 struct FakeBot {
     calls: Mutex<Vec<(String, Value)>>,
@@ -76,6 +79,8 @@ struct FakeBot {
     slow: AtomicBool,
     /// Runs right after Telegram accepted a `sendMessage`, before the engine can keep that it did.
     after_send: Mutex<Option<Box<dyn FnMut() + Send>>>,
+    /// Runs once, while the first call of this method is still on its way back.
+    meanwhile: Mutex<Option<Meanwhile>>,
 }
 
 impl FakeBot {
@@ -101,6 +106,9 @@ impl FakeBot {
                 retry_after,
             },
         ));
+    }
+    fn meanwhile(&self, method: &'static str, f: impl FnOnce() + Send + 'static) {
+        *self.meanwhile.lock().unwrap() = Some((method, Box::new(f)));
     }
     fn result(&self, method: &str, value: Value) {
         self.results.lock().unwrap().insert(method.into(), value);
@@ -182,6 +190,10 @@ impl BotApi for BotRef {
                 && let Some(hook) = self.0.after_send.lock().unwrap().as_mut()
             {
                 hook();
+            }
+            let due = self.0.meanwhile.lock().unwrap().take_if(|m| m.0 == method);
+            if let Some((_, f)) = due {
+                f();
             }
             answer
         })
@@ -2038,6 +2050,133 @@ async fn a_lost_topic_of_a_department_that_is_gone_does_not_hold_the_group() {
     assert!(!w.state().groups["-100"].topics.contains_key("group:gone"));
     assert!(w.bot.sent().iter().any(|m| m["text"] == "g2"));
     assert!(w.state().outgoing.is_empty());
+}
+
+// ----- what happens while the topics are being made -----
+
+/// The company is paused, or the bot is disconnected, while the first topic is on its way.
+fn stop_at_the_first_topic(w: &World, how: &str) {
+    let (paused, keep) = (Arc::clone(&w.paused), Arc::clone(&w.keep));
+    let pause = how == "pause";
+    w.bot.meanwhile("createForumTopic", move || {
+        if pause {
+            paused.store(true, Ordering::SeqCst);
+        } else {
+            keep.set_token(None).unwrap();
+        }
+    });
+}
+
+#[tokio::test]
+async fn a_pause_or_a_disconnect_starts_no_further_topic_and_keeps_the_one_made() {
+    for how in ["pause", "disconnect"] {
+        let w = world();
+        a_supergroup_of_the_owner(&w);
+        topics_on(&w);
+        stop_at_the_first_topic(&w, how);
+        w.engine.keep_up().await;
+        assert_eq!(w.bot.of("createForumTopic").len(), 1, "{how}");
+        let topic = &w.state().groups["-100"].topics["group:eng"];
+        assert!(topic.thread_id.is_some(), "{how}: made by the same bot");
+
+        w.paused.store(false, Ordering::SeqCst);
+        w.keep.set_token(Some(TOKEN)).unwrap();
+        press(&w).await;
+        // Two groups and three agents of the owner, each once.
+        assert_eq!(w.bot.of("createForumTopic").len(), 5, "{how}");
+        assert_eq!(private_topics_made(&w), 3, "{how}");
+    }
+}
+
+#[tokio::test]
+async fn a_pause_or_a_disconnect_starts_no_further_private_topic() {
+    for how in ["pause", "disconnect"] {
+        let w = world();
+        w.link("eve", 501);
+        topics_on(&w);
+        stop_at_the_first_topic(&w, how);
+        w.engine.keep_up().await;
+        assert_eq!(w.bot.of("createForumTopic").len(), 1, "{how}");
+        assert_eq!(private_topics_made(&w), 1, "{how}: made by the same bot");
+        assert_eq!(*w.engine.lacking.lock().unwrap(), None, "{how}");
+    }
+}
+
+#[tokio::test]
+async fn an_answer_of_the_former_bot_does_not_reach_the_new_one() {
+    for refused in [false, true] {
+        let w = world();
+        w.link("eve", 501);
+        topics_on(&w);
+        if refused {
+            w.bot
+                .fail("createForumTopic", Some(400), "not enough rights", None);
+            w.bot.fail("createForumTopic", None, "timeout", None);
+        }
+        let engine = Arc::clone(&w.engine);
+        w.bot.meanwhile("createForumTopic", move || {
+            engine.change(|s| s.set_bot(1234, "otherbot")).unwrap();
+        });
+        w.engine.keep_up().await;
+        assert_eq!(w.bot.of("createForumTopic").len(), 1, "{refused}");
+        assert!(w.state().links["eve"].topics.is_empty(), "{refused}");
+        assert_eq!(*w.engine.lacking.lock().unwrap(), None, "{refused}");
+    }
+}
+
+/// The walk broken off says nothing about what is lacking: what was said before stands.
+#[tokio::test]
+async fn a_walk_broken_off_does_not_say_what_is_lacking() {
+    let w = world();
+    a_supergroup_of_the_owner(&w);
+    w.bot.fail("createForumTopic", None, "timeout", None);
+    stop_at_the_first_topic(&w, "pause");
+    w.engine.keep_up().await;
+    assert_eq!(*w.engine.lacking.lock().unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_topic_of_the_former_account_is_not_written_to_the_new_one() {
+    let w = world();
+    w.link("eve", 501);
+    topics_on(&w);
+    let engine = Arc::clone(&w.engine);
+    w.bot.meanwhile("createForumTopic", move || {
+        engine
+            .change(|s| {
+                let nick = s.nicks["eve"].clone();
+                s.unlink("eve");
+                s.bind(&nick.nick, 502, 2_000_000);
+            })
+            .unwrap();
+    });
+    press(&w).await;
+    let link = &w.state().links["eve"];
+    assert_eq!(link.telegram_id, 502);
+    assert!(link.topics.is_empty(), "{:?}", link.topics);
+}
+
+#[tokio::test]
+async fn a_pause_takes_nobody_further_out_of_the_group() {
+    let w = world();
+    a_supergroup_of_the_owner(&w);
+    w.link("eve", 2);
+    w.link("oz", 3);
+    w.bot.members.lock().unwrap().extend([2, 3]);
+    assert_eq!(press(&w).await, Value::Null);
+    for member in ["eve", "oz"] {
+        let gone = person(false, false);
+        w.dir.people.lock().unwrap().insert(member.into(), gone);
+    }
+    let paused = Arc::clone(&w.paused);
+    w.bot.meanwhile("unbanChatMember", move || {
+        paused.store(true, Ordering::SeqCst);
+    });
+    press(&w).await;
+    assert_eq!(w.bot.of("banChatMember").len(), 1);
+    w.paused.store(false, Ordering::SeqCst);
+    press(&w).await;
+    assert_eq!(w.bot.of("banChatMember").len(), 2);
 }
 
 // ----- private topics (R1) -----
