@@ -1248,7 +1248,8 @@ impl MailboxFile {
         let mut unread = 0usize;
         let mut pending = 0usize;
         let mut abandoned = 0usize;
-        for (lid, m) in self.meta.iter().filter(|(id, _)| self.within(id, only)) {
+        let counted = |id: &str| self.within(id, only) && !self.of_the_world(id);
+        for (lid, m) in self.meta.iter().filter(|(id, _)| counted(id)) {
             if !m.human_read {
                 unread += 1;
             }
@@ -2221,10 +2222,6 @@ async fn claim_inner(
                 "Could not get the letter queue",
             )
         })?;
-        // A moment of one's own stands before nothing: while another letter is due, it waits.
-        if pending_letters.iter().any(|l| !doc.of_the_world(&l.id)) {
-            pending_letters.retain(|l| !doc.of_the_world(&l.id));
-        }
         // A letter only a tab can deliver keeps its place and stands in nobody's way.
         // Each place takes its own letters, and only when it is free.
         let free = [doc.lease.is_none(), doc.work.is_none()];
@@ -2248,6 +2245,10 @@ async fn claim_inner(
             {
                 state.off_tab.observe_seat(recipient, seat, false);
             }
+        }
+        // A moment of one's own goes after every letter this claim could take; one that cannot go holds none.
+        if pending_letters.iter().any(|l| !doc.of_the_world(&l.id)) {
+            pending_letters.retain(|l| !doc.of_the_world(&l.id));
         }
         // Nothing is due: the worker does not read the box again before the next try.
         if worker && !unheard && pending_letters.is_empty() {
@@ -3132,7 +3133,7 @@ async fn page(
     let only = only.as_deref();
 
     let _guard = state.locks.lock(&recipient).await?;
-    let mut doc = state.load_doc(&recipient).await?;
+    let doc = state.load_doc(&recipient).await?;
     let mut mailbox = doc.load_mailbox()?;
     // The screen is of talks and work: the world's letters are neither.
     let moments: HashSet<String> = doc
@@ -3142,7 +3143,6 @@ async fn page(
         .cloned()
         .collect();
     mailbox.remove(&moments);
-    doc.meta.retain(|id, _| !moments.contains(id));
     let now = state.now();
     let mailbox_page = load_page_selection(&doc, &mailbox, query.queue, before, limit, now, only)
         .map_err(|code| {
