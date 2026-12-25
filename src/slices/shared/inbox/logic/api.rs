@@ -636,6 +636,8 @@ struct Retry {
     at_ms: Option<u64>,
     epoch: u64,
     failures: u32,
+    /// Of them, turns that never reached a client: none of the three tries, though the pause grows with them.
+    unsent: u32,
     /// The turn may have begun: `turn_outcome` is asked before the letter is given again.
     check: bool,
     /// Whoever ran the turn said a restart broke it off (its computer, not this server).
@@ -2267,7 +2269,7 @@ async fn claim_inner(
             let lost = meta.retry.lost;
             // A turn on a task, or on a colleague's question, is tried three times.
             let spent = (work_task(head).is_some() || meta.step % 2 == 1)
-                && meta.retry.failures >= TASK_TRIES;
+                && meta.retry.failures.saturating_sub(meta.retry.unsent) >= TASK_TRIES;
             let moment = doc.of_the_world(&head.id);
             match recover::ask(state, recipient, &doc, &ids).await {
                 recover::Turn::Answered(reply) => {
@@ -2323,7 +2325,7 @@ async fn claim_inner(
                             });
                             m.retry.epoch = pause_epoch;
                             if matches!(turn, recover::Turn::NotSent) {
-                                m.retry.failures = m.retry.failures.saturating_sub(1);
+                                m.retry.unsent = m.retry.unsent.saturating_add(1);
                             }
                             if matches!(turn, recover::Turn::Unknown) {
                                 m.retry.again = m.retry.again.saturating_add(1);

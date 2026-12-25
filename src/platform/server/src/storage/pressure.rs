@@ -2,7 +2,6 @@
 //!
 //! Exposes no paths or file names. The monitor runs on real server time, not game time.
 
-use super::full;
 use std::io;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -10,6 +9,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 use super::coord::coordinator_for;
+use super::full::{self, Full};
 use super::{MaintenanceInfo, Store};
 #[cfg(test)]
 pub use app_core::storage_pressure::LEVEL_WARNING;
@@ -38,12 +38,15 @@ pub struct OverLimit {
     pub bytes: u64,
     /// `false` before the first measure and after a partial or failed one.
     pub complete: bool,
+    /// What is short while something is over: said to the agents, who decide what of theirs goes.
+    pub short: Option<Full>,
 }
 
 impl OverLimit {
     const UNKNOWN: Self = Self {
         bytes: 0,
         complete: false,
+        short: None,
     };
 }
 
@@ -74,9 +77,12 @@ fn limit_of(info: &MaintenanceInfo) -> u64 {
 }
 
 pub(super) fn over_of(info: &MaintenanceInfo) -> OverLimit {
+    let bytes = bytes_over_ok(limit_of(info), info.total_used_bytes);
+    let complete = !info.incomplete;
     OverLimit {
-        bytes: bytes_over_ok(limit_of(info), info.total_used_bytes),
-        complete: !info.incomplete,
+        bytes,
+        complete,
+        short: (complete && bytes > 0).then(|| full::short_of(info)),
     }
 }
 
@@ -160,7 +166,6 @@ impl Store {
         // Until a walk has finished nobody knows how much is too much: nothing goes.
         let unmeasured = coordinator_for(&self.dir).last(None).incomplete;
         if before.level == LEVEL_OK || unmeasured {
-            full::tell(&info);
             return Ok((before, over_of(&info)));
         }
         let need = needed_for_ok(&info);
@@ -170,12 +175,10 @@ impl Store {
         let roots: Vec<_> = roots.into_iter().flatten().collect();
         let fetched = super::room::make(&roots, full::worth_fetching_again(&info, left));
         if !report.removed_any() && fetched == 0 {
-            full::tell(&info);
             return Ok((before, over_of(&info)));
         }
         let left = self.maintenance_info()?;
         let after = pressure_from_info(&left, report.freed_bytes.saturating_add(fetched));
-        full::tell(&left);
         Ok((after, over_of(&left)))
     }
 }
@@ -300,12 +303,15 @@ mod pressure_tests {
 
     #[test]
     fn a_partial_measure_gives_what_was_counted_over_the_threshold() {
-        let over = |bytes, complete| OverLimit { bytes, complete };
-        assert_eq!(over_of(&measured(95, false)), over(11, true));
-        assert_eq!(over_of(&measured(95, true)), over(11, false));
+        let over = |info| {
+            let over = over_of(&info);
+            (over.bytes, over.complete)
+        };
+        assert_eq!(over(measured(95, false)), (11, true));
+        assert_eq!(over(measured(95, true)), (11, false));
         // `critical` alone proves no bytes.
-        assert_eq!(over_of(&measured(50, true)), over(0, false));
-        assert_eq!(over_of(&measured(50, false)), over(0, true));
+        assert_eq!(over(measured(50, true)), (0, false));
+        assert_eq!(over(measured(50, false)), (0, true));
     }
 
     #[test]
@@ -341,6 +347,7 @@ mod pressure_tests {
         let same = OverLimit {
             bytes: 7,
             complete: true,
+            short: None,
         };
         // Nobody listens yet: the value is kept all the same.
         publish(&to, Some(same));
@@ -361,7 +368,8 @@ mod pressure_tests {
             first,
             OverLimit {
                 bytes: 0,
-                complete: false
+                complete: false,
+                short: None
             }
         );
     }
@@ -379,7 +387,11 @@ mod pressure_tests {
             over,
             OverLimit {
                 bytes: 51,
-                complete: true
+                complete: true,
+                short: Some(Full::Share {
+                    used: 900,
+                    quota: 1000
+                })
             }
         );
     }

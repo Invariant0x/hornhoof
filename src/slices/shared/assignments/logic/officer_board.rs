@@ -178,26 +178,14 @@ fn row_of(add: &Add, crew: &Value, excluded: &BTreeSet<String>) -> Option<Value>
     Some(row)
 }
 
-/// The tasks the answer on a task adds, and whether it named somebody who is not there. What they follow
-/// is kept as written.
-pub(super) fn asked(
-    crew: &Value,
-    excluded: &BTreeSet<String>,
-    reply: &str,
-    stamp: u64,
-) -> (Vec<Value>, bool) {
+/// The tasks the answer on a task adds, and whether it named somebody who is not there.
+pub(super) fn asked(crew: &Value, excluded: &BTreeSet<String>, reply: &str) -> (Vec<Value>, bool) {
     let adds = answered(reply).map(|a| a.add).unwrap_or_default();
     let (mut rows, mut unknown) = (Vec::new(), false);
-    for mut add in adds.into_iter().filter(|add| !add.title.trim().is_empty()) {
+    for add in adds.into_iter().filter(|add| !add.title.trim().is_empty()) {
         let known = |word: &String| super::turns::named(crew, excluded, word).is_some();
         unknown |= add.owner_ids.is_empty() || !add.owner_ids.iter().all(known);
-        if let Some(mut row) = row_of(&add, crew, excluded) {
-            numbered(&mut add.after, stamp, 0);
-            if add.after.as_array().is_some_and(|after| !after.is_empty()) {
-                row["after"] = add.after;
-            }
-            rows.push(row);
-        }
+        rows.extend(row_of(&add, crew, excluded));
     }
     (rows, unknown)
 }

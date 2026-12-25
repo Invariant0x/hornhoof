@@ -2468,8 +2468,8 @@ impl Lanes {
         self.turn_of(key).try_lock_owned().ok()
     }
 
-    /// The longest idle line that may be ended now: no reply running, nothing starting under its key, and
-    /// nobody looking at its terminal.
+    /// The longest idle line that may be ended now: no reply running, not even one its request left behind,
+    /// nothing starting under its key, and nobody looking at its terminal.
     fn idlest(
         &self,
         map: &HashMap<Key, Arc<NativeLane>>,
@@ -2477,7 +2477,10 @@ impl Lanes {
     ) -> Option<(Duration, Key, tokio::sync::OwnedMutexGuard<()>)> {
         map.iter()
             .filter(|(k, l)| {
-                (!task || k.3.is_some()) && !l.busy() && !terminal::watched(l.as_ref())
+                (!task || k.3.is_some())
+                    && !l.busy()
+                    && !terminal::watched(l.as_ref())
+                    && !l.unfinished()
             })
             .filter_map(|(k, l)| Some((l.idle_for(), k.clone(), self.hold(k)?)))
             .max_by_key(|(idle, ..)| *idle)

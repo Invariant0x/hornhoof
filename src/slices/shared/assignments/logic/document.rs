@@ -34,6 +34,9 @@ struct Task {
     _left: Option<Vec<String>>,
     #[serde(default, rename = "late")]
     _late: Option<Value>,
+    /// F102: the people told that the task is theirs. Server's own.
+    #[serde(default, rename = "told")]
+    _told: Option<Vec<String>>,
     status: String,
     priority: Option<String>,
     due_on: Option<String>,
@@ -345,10 +348,12 @@ fn note_left(was: &Value, row: &mut Value) {
 /// a dropped one says its own.
 fn drop_reason(was: &Value, row: &mut Value) {
     let moved = !was.is_null() && was["status"] != row["status"];
-    if moved && row["status"] != "blocked" && row["reason"] == was["reason"] {
-        if let Some(fields) = row.as_object_mut() {
-            fields.remove("reason");
-        }
+    if moved
+        && row["status"] != "blocked"
+        && row["reason"] == was["reason"]
+        && let Some(fields) = row.as_object_mut()
+    {
+        fields.remove("reason");
     }
 }
 
@@ -359,6 +364,8 @@ fn stamp_changes(old: &Value, value: &mut Value) {
         let mut row = row.clone();
         if let Some(fields) = row.as_object_mut() {
             fields.remove("since");
+            // Telling somebody is no change of the task.
+            fields.remove("told");
         }
         row
     };
@@ -410,7 +417,7 @@ fn save_with(
             let Some(fields) = row.as_object_mut() else {
                 continue;
             };
-            for key in ["tries", "helped", "left", "late"] {
+            for key in ["tries", "helped", "left", "late", "told"] {
                 match was.get(key) {
                     Some(kept) => drop(fields.insert(key.to_owned(), kept.clone())),
                     None => drop(fields.remove(key)),

@@ -115,7 +115,10 @@ report.unanswered = sent.filter((s) => s.status > 0 && s.status < 300 && !seen.h
 report.letterLine = [...new Set(notes("turns.jsonl").map((t) => t.full).filter(Boolean))];
 report.workFiles = Object.keys(work).length;
 report.stillThere = candidates.filter((c) => exists(c.at)).map((c) => c.at);
+const asked = notes("turns.jsonl").filter((t) => t.phase === "asked").map((t) => t.token);
+report.paidTwice = asked.length - new Set(asked).size;
 report.storageLog = sh("sh", ["-c", `docker logs -t ${ship} 2>&1`]).split("\n").filter((l) => /Storage|removed the copy|panic/.test(l));
 save();
 console.log(JSON.stringify({ turns: report.turns, unanswered: report.unanswered.length, lost: report.lost.length, workFiles: report.workFiles, installs: report.installs.length, letterLine: report.letterLine }));
-process.exit(0);
+const bad = report.lost.length || report.unanswered.length || report.refusedSends.length || report.paidTwice || !report.turns;
+process.exit(bad ? 1 : 0);

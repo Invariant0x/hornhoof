@@ -78,15 +78,6 @@ fn due(input: &Value) -> Result<Value, OperationError> {
         board["goal"] = title.clone();
     }
     board["now"] = json!(app_core::clock::now_ms());
-    // Who headed what, for the letter about somebody gone; without the departments it says less.
-    let departments = app_platform::operations::call(
-        "shared/departments",
-        &tick(),
-        "roster",
-        json!({}),
-        super::resources(),
-    );
-    board["departments"] = departments.unwrap_or_default();
     let board = &board;
     if input["taskId"].is_null() {
         let letters = turns::due(board, crew, &excluded, officer.as_deref());
@@ -150,6 +141,7 @@ fn told(input: &Value) -> Result<Value, OperationError> {
             Some(&input["handIn"]).filter(|h| h.is_object()),
         ),
         Some("late") => turns::End::Late(input["answer"].as_str()),
+        Some("told") => turns::End::Told,
         // `turns_lost`: the mailbox has had its three tries. Any other `why`: the turn did not start.
         Some("gone") => match input["why"].as_str().filter(|why| *why != "turns_lost") {
             Some(why) => turns::End::NoCopy(turns::no_copy(why)),

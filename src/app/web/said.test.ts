@@ -20,7 +20,7 @@ const rust = import.meta.glob<string>(["../../{slices,platform}/**/*.rs", "../se
 const unseen: readonly [RegExp, string][] = [
   [/^platform\/core\/src\/(\w+_words|ship_crew)\.rs|^slices\/shared\/inbox\/logic\/(crew_turn|memory)\.rs|^slices\/shared\/crew\/logic\/hire\.rs/, "what an agent is told"],
   [/^slices\/shared\/inbox\/logic\/(api|port|off_tab_worker)\.rs: (This letter|A restart|Your yes|The board did|A block of|About your|The start|A word for)/, "what an agent is told"],
-  [/^slices\/shared\/(assignments\/logic\/(officer_board\.rs|turns\.rs: (Another|The ship's branch|Do the|Result so|No result|The task "|If somebody|What you asked|Nobody here|It is the time|The sub-goals now|\{\} \{\}\. Decide who))|operations\/logic\/api\.rs: \{\} is stopped|goals\/logic\/operations\.rs: There is no confirmed|task-copies\/logic\/api\.rs: Task)/, "what an agent is told"],
+  [/^slices\/shared\/(assignments\/logic\/(officer_board\.rs|turns\.rs: (Another|The ship's branch|Do the|Result so|No result|The task "|If somebody|What you asked|Nobody here|It is the time|The sub-goals now|\{\} \{\}\. Decide who))|operations\/logic\/api\.rs: \{\} is stopped|goals\/logic\/operations\.rs: There is no confirmed|providers\/logic\/chat\.rs: The (ship|computer)'s disk|task-copies\/logic\/api\.rs: Task)/, "what an agent is told"],
   [/^slices\/directions\/ship\/(shipyard|decor)\/logic\/operations\.rs/, "what an agent is told"],
   [/^slices\/directions\/ship\/routines\/logic\/(crew|hands|rearrange|scene|service|ship|state|steps)\.rs/, "what a person aboard is told"],
   [/\/logic\/lines\.rs|^slices\/shared\/machines\/logic\/\w+\.rs: The ship/, "an agent's own command line"],

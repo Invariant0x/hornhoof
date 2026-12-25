@@ -795,10 +795,12 @@ async fn a_removed_copy_is_prepared_again_on_the_tasks_branch() {
 const ALL: OverLimit = OverLimit {
     bytes: u64::MAX,
     complete: true,
+    short: None,
 };
 const NOTHING: OverLimit = OverLimit {
     bytes: 0,
     complete: true,
+    short: None,
 };
 
 #[tokio::test]

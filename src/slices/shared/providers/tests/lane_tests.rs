@@ -799,6 +799,8 @@ async fn a_reply_that_overlaps_a_new_message_is_waited_for_not_mixed() {
     // The caller gives up while the CLI is still writing.
     let abandoned = tokio::time::timeout(Duration::from_millis(900), lane.ask("SLOW первое")).await;
     assert!(abandoned.is_err());
+    // Short memory does not end it either: the turn would be paid twice.
+    assert!(!super::super::capacity::Lines::end_idlest(&lanes, false).await);
     let answer = lane.ask("второе").await.unwrap();
     assert_eq!(answer, "ответ #2: второе");
     assert_eq!(rig.count(), 2);
@@ -999,7 +1001,17 @@ async fn a_lines_program_is_taken_before_the_server() {
     let score = |of: String| fs::read_to_string(format!("/proc/{of}/oom_score_adj")).unwrap();
     let pid = lane.pid().await.expect("pane pid");
     assert_eq!(score(pid.to_string()).trim(), "500");
-    assert_ne!(score("self".into()).trim(), "500");
+    // The parent of the pane's program is tmux: it keeps the number of the server, whatever that is here (the
+    // jobs of GitHub already run at 500).
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let tmux = stat
+        .rsplit(')')
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap();
+    assert_eq!(score(tmux.into()), score("self".into()));
     lanes.revoke_profile(&rig.target.id).await;
 }
 

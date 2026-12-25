@@ -110,6 +110,10 @@ pub(super) fn named<'a>(
 /// it follows.
 const LETTER: usize = 15_000;
 const BEFORE: usize = 1_500;
+/// A result given back to its agent: what follows it in the letter stays whole.
+const PREVIOUS: usize = 6_000;
+/// The details and the criteria of a task whose result is decided on: the result keeps its room.
+const BRIEF: usize = 4_000;
 
 /// `text` cut to `room` bytes, saying where the rest is.
 fn shortened(text: &str, room: usize) -> String {
@@ -221,16 +225,20 @@ fn letter_text(board: &Value, task: &Value, remark: Option<&str>) -> String {
             facts.insert(name.into(), value.clone());
         }
     }
-    let mut text = format!(
-        "Do the task in your copy of the project's repository, on the branch checked out there. Your answer is its result, the files you hand in lie beside it.\n{}\nThe work is done when it is committed and pushed to your branch (git push origin HEAD): that is what gets accepted. If the push is refused, `git pull --no-rebase origin` your branch first: what was handed in lies there. Then report what you did.",
+    // What a long letter loses is its end: the remark stands first, the previous result last.
+    let mut text = "Do the task in your copy of the project's repository, on the branch checked out there. Your answer is its result, the files you hand in lie beside it.".to_owned();
+    if let Some(remark) = remark {
+        text.push_str(&format!(
+            "\nIt is returned to you with this remark, redo it:\n{remark}"
+        ));
+    }
+    text.push_str(&format!(
+        "\n{}\nThe work is done when it is committed and pushed to your branch (git push origin HEAD): that is what gets accepted. If the push is refused, `git pull --no-rebase origin` your branch first: what was handed in lies there. Then report what you did.",
         Value::Object(facts)
-    );
-    match (remark, task["output"]["text"].as_str()) {
-        (Some(remark), Some(result)) => text.push_str(&format!(
-            "\nYour previous result:\n{result}\nIt is returned to you with this remark, redo it:\n{remark}"
-        )),
-        (Some(remark), None) => text.push_str(&format!("\n{remark}")),
-        (None, _) => {}
+    ));
+    if let (Some(_), Some(result)) = (remark, task["output"]["text"].as_str()) {
+        let result = shortened(result, PREVIOUS);
+        text.push_str(&format!("\nYour previous result:\n{result}"));
     }
     text
 }
@@ -366,17 +374,10 @@ fn events(
                 format!("{} \"{}\"", part("id"), part("title"))
             })
             .collect();
-        let headed: Vec<&str> = rows(board, "departments")
-            .filter(|department| department["leadId"] == who)
-            .filter_map(|department| department["name"].as_str())
-            .collect();
-        let mut what = format!(
+        let what = format!(
             "{name} {how}. Decide who takes their open tasks and what they answered for ({}); until then the usual person answers. Work of theirs that was not pushed stays in their copy.",
             theirs.join(", ")
         );
-        if !headed.is_empty() {
-            what.push_str(&format!(" They headed {}.", headed.join(", ")));
-        }
         events.push((letter_id(who, "gone", 0, 0), what));
     }
     if let Some(at) = board["look"].as_u64()
@@ -449,10 +450,10 @@ pub(super) fn result_letters(
             aboard(crew, reader, excluded)?;
             let part = |key: &str| task[key].as_str().unwrap_or_default();
             let text = format!(
-                "A result of your team: decide what happens to it.\nTask {id}: {}\nDetails: {}\nReadiness criteria: {}\nBy: {}\nResult:\n{result}\nStatus done accepts a result; \"remark\" gives it back to its executor with what to fix or what was missing.",
+                "A result of your team: decide what happens to it. Status done accepts a result; \"remark\" gives it back to its executor with what to fix or what was missing.\nTask {id}: {}\nDetails: {}\nReadiness criteria: {}\nBy: {}\nResult:\n{result}",
                 part("title"),
-                part("detail"),
-                part("acceptanceCriteria"),
+                shortened(part("detail"), BRIEF),
+                shortened(part("acceptanceCriteria"), BRIEF),
                 rows(crew, "members")
                     .find(|m| m["id"] == task["output"]["agentId"])
                     .and_then(|m| m["name"].as_str())
@@ -462,7 +463,7 @@ pub(super) fn result_letters(
             Some(json!({
                 "agent": reader,
                 "id": letter_id(id, &turn, over(task), returns(task)),
-                "text": text,
+                "text": shortened(&text, LETTER),
                 "send": "free",
             }))
         })
@@ -552,7 +553,7 @@ pub(super) fn asks(
     answer: &str,
     now: u64,
 ) -> Option<(Vec<Value>, Option<String>)> {
-    let (mut added, unknown) = super::officer_board::asked(crew, excluded, answer, now);
+    let (mut added, unknown) = super::officer_board::asked(crew, excluded, answer);
     for (number, task) in added.iter_mut().enumerate() {
         task["id"] = json!(format!("help-{now}-{}", number + 1));
     }
@@ -591,9 +592,11 @@ pub(super) fn tells(
             .filter(|who| {
                 rows(crew, "members").any(|m| m["id"] == *who && m["kind"] == "human")
                     && present(crew, who, excluded)
+                    && !rows(task, "told").any(|told| told == who)
             });
         for person in people {
             tells.push(json!({
+                "taskId": id,
                 "agent": keeper,
                 "person": person,
                 "id": letter_id(id, &format!("tell\n{person}"), 0, 0),
@@ -615,6 +618,8 @@ pub(super) enum End<'a> {
     Asked(&'a [Value], Option<&'a str>),
     /// The letter of somebody taken off the task: what they answered, if anything came.
     Late(Option<&'a str>),
+    /// The person `agent` has the word that the task is theirs: not to be told again.
+    Told,
     /// The mailbox gave it up: three turns failed, or the owner took it out.
     Gone,
     /// The turn did not start, and why in words for the card.
@@ -718,6 +723,17 @@ pub(super) fn turn(
         }
         return Some(next);
     }
+    if let End::Told = end {
+        let rows = next["items"].as_array_mut()?;
+        let row = rows.iter_mut().find(|row| row["id"] == task)?;
+        let mut told = row["told"].as_array().cloned().unwrap_or_default();
+        if told.iter().any(|who| who == agent) {
+            return None;
+        }
+        told.push(json!(agent));
+        row["told"] = json!(told);
+        return Some(next);
+    }
     let row = next["items"]
         .as_array_mut()?
         .iter_mut()
@@ -730,11 +746,6 @@ pub(super) fn turn(
     match end {
         End::Started if row["status"] == "pending" => row["status"] = json!("active"),
         End::Started => return None,
-        // The wrong name three times over: the captain or the keeper looks.
-        End::Asked(added, Some(note)) if added.is_empty() && helped(row) >= 3 => {
-            row["status"] = json!("blocked");
-            row["reason"] = json!(format!("{REFUSED}: {note}"));
-        }
         End::Asked(added, note) => {
             // A result already there is not run again by itself: with a remark it is.
             if let Some(note) = note {
@@ -777,7 +788,7 @@ pub(super) fn turn(
                 }
             }
         }
-        End::Late(_) => return None,
+        End::Late(_) | End::Told => return None,
         // The mailbox has already tried three times.
         End::Gone => failed(row, 0),
         End::NoCopy(why) => not_copied(row, why),
