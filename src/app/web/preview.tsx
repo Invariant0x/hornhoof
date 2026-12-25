@@ -749,7 +749,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const waitsFor = (id: string) => {
     const agent = resolveBinding(directory, id);
     if (agent.available) return undefined;
-    const why = { machine_offline: t.computerAway, subscription_disabled: t.subscriptionOff, subscription_missing: t.subscriptionGone, no_subscription: t.subscriptionGone };
+    const why = { machine_offline: t.computerAway, subscription_disabled: t.subscriptionOff, subscription_missing: t.subscriptionGone, no_subscription: t.subscriptionGone, machine_mismatch: t.subscriptionElsewhere };
     return why[agent.code as keyof typeof why];
   };
 

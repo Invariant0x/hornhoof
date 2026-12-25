@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { useCentreGroups } from "./centreGroups";
 import centreGroupsSrc from "./centreGroups.ts?raw";
-import { useCommsHost } from "./delivery";
+import { unlistedGroups, useCommsHost } from "./delivery";
 import deliverySrc from "./delivery.ts?raw";
 import * as chats from "../../slices/shared/inbox/ui/web";
 import previewSrc from "./preview.tsx?raw";
@@ -269,6 +269,14 @@ describe("useCommsHost: the groups of the Communications centre", () => {
     };
     expect(probe(true)).toMatchObject({ list: undefined, ids: undefined, id: "ops" });
     expect(probe(false)).toMatchObject({ list: undefined, ids: [], id: "ops" });
+  });
+
+  it("a group the summary names and the list lacks makes the list old; agents and known groups do not", () => {
+    const list = { ops: {} };
+    expect(unlistedGroups({ kai: 2, "group:ops": 1 }, list)).toBe("");
+    expect(unlistedGroups({ kai: 2, "group:new": 1 }, list)).toBe("group:new");
+    // Before the first read the list is not old, it is not there yet.
+    expect(unlistedGroups({ "group:new": 1 }, undefined)).toBe("");
   });
 
   it("Preview gives the centre its conversation, contacts and groups, and WorkChat its selection only through useCommsHost", () => {
