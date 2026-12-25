@@ -852,7 +852,7 @@ pub(in super::super) async fn bounce(state: &InboxState, reader: &str) {
             let Ok(mut mailbox) = doc.load_mailbox() else {
                 return;
             };
-            if super::super::close(&mut doc, &mut mailbox, &ids, now).is_err()
+            if super::super::close(&mut doc, &mut mailbox, &ids, now, None).is_err()
                 || state.save_doc(reader, doc).await.is_err()
             {
                 return;

@@ -87,7 +87,7 @@ async fn the_card_the_history_background_work_and_another_chat_write_nothing_off
     assert_eq!(before["latest"]["id"], first.as_str());
     assert_eq!(before["latest"]["unread"], true);
 
-    // The card and the loaded history: the page of the conversation, and the queue's own read mark.
+    // The card and the loaded history: the page of the conversation.
     let page = h
         .call(
             Method::GET,
@@ -97,11 +97,6 @@ async fn the_card_the_history_background_work_and_another_chat_write_nothing_off
         )
         .await;
     assert_eq!(page.0, StatusCode::OK);
-    let mark = json!({ "all": true });
-    assert_eq!(
-        post(&h, owner_access(), "/nav/read", mark).await.0,
-        StatusCode::OK
-    );
     // Background work in another conversation, and that conversation shown and written off.
     let other = exchange(&h, "eng", "e1", "Status?", "All green.").await;
     let (status, shown) = read_through(&h, owner_access(), "direct:eng", &other).await;

@@ -505,8 +505,7 @@ async fn a_moment_waits_for_no_letter_the_server_cannot_give_and_is_in_no_count(
     let tabs = json!({ "id": "meeting", "text": "Public label", "deliveryKind": "command", "hasOverride": true,
         "instruction": { "kind": "command", "prompt": "private" }, "binding": binding_a() });
     let access = || Some(super::tests::owner_access());
-    let (_, sent) = fx
-        .call(axum::http::Method::POST, "/mira/send", access(), Some(tabs))
+    fx.call(axum::http::Method::POST, "/mira/send", access(), Some(tabs))
         .await;
     let moment = json!({ "agent": "mira", "id": "m-1", "text": "A moment of your own." });
     op(&fx, "world", "send", moment).await.unwrap();
@@ -514,9 +513,9 @@ async fn a_moment_waits_for_no_letter_the_server_cannot_give_and_is_in_no_count(
     let asked = json!({ "agent": "mira", "requestIds": ["m-1"] });
     let told = op(&fx, "world", "answer", asked).await.unwrap();
     assert_eq!(told["answers"][0]["state"], "completed", "{told}");
-    let read = json!({ "ids": [sent["letter"]["id"]] });
+    // Unread is the tab's letter alone.
     let (_, body) = fx
-        .call(axum::http::Method::POST, "/mira/read", access(), Some(read))
+        .call(axum::http::Method::GET, "/mira/page", access(), None)
         .await;
-    assert_eq!(body["unreadCount"], 0, "{body}");
+    assert_eq!(body["unreadCount"], 1, "{body}");
 }

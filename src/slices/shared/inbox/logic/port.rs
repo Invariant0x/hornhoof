@@ -479,7 +479,7 @@ async fn drop_waiting(state: &InboxState, agent: &str, id: &str) -> Result<bool,
             .is_some_and(|m| doc.shown_state(id, m, now) == DeliveryState::Pending);
     if waits {
         let mut mailbox = doc.load_mailbox().map_err(failed)?;
-        close(&mut doc, &mut mailbox, &[id.to_owned()], now).map_err(failed)?;
+        close(&mut doc, &mut mailbox, &[id.to_owned()], now, None).map_err(failed)?;
         state.save_doc(agent, doc).await.map_err(failed)?;
     }
     drop(_guard);
