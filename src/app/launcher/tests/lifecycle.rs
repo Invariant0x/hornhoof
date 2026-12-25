@@ -580,7 +580,7 @@ case "$1" in
 " ;;
           esac
           shift 2 ;;
-        --pull|--network|--tmpfs|--cap-drop|--security-opt|--stop-timeout|--pids-limit|--log-opt|--label|--restart|--cpus|--memory|--memory-swap|--add-host)
+        --user|--pull|--network|--tmpfs|--cap-drop|--security-opt|--stop-timeout|--pids-limit|--log-opt|--label|--restart|--cpus|--memory|--memory-swap|--add-host)
           shift 2 ;;
         -d|--rm|-i|--read-only|--init) shift ;;
         *) break ;;

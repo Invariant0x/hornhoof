@@ -57,6 +57,24 @@ pub const LABEL_VALUE: &str = "hornhoof-trading";
 pub const LABEL: &str = "app.hornhoof.kit=hornhoof-trading";
 pub const CONTAINER_PORT: &str = "8080/tcp";
 
+/// How every service container of the launcher's own begins: it goes when it ends, reaches nothing, and one that a
+/// crash leaves behind is known as ours.
+pub const SERVICE_RUN: [&str; 13] = [
+    "run",
+    "--pull",
+    "never",
+    "--rm",
+    "--network",
+    "none",
+    "--read-only",
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges",
+    "--label",
+    LABEL,
+];
+
 const APP_BIN: &str = "/Applications/Docker.app/Contents/Resources/bin";
 const STDERR_LINES: usize = 12;
 

@@ -3412,6 +3412,19 @@ async fn start_is_greeted_and_the_captain_without_a_group_gets_the_button_that_c
 }
 
 #[tokio::test]
+async fn a_ship_with_no_language_names_its_lounge_as_the_captains_telegram_speaks() {
+    let w = world();
+    w.link("cap", 1);
+    w.feed(vec![private(1, 1, "/start")]).await;
+    w.run().await;
+    // The group comes after «Start», which gave the button that chooses it.
+    a_supergroup_of_the_owner(&w);
+    with_the_lounge(&w);
+    press(&w).await;
+    assert_eq!(w.bot.of("editGeneralForumTopic")[0]["name"], "Курилка");
+}
+
+#[tokio::test]
 async fn typing_is_shown_while_an_agent_has_a_turn_and_no_longer() {
     let w = world();
     w.link("cap", 1);

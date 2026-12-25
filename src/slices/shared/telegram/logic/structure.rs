@@ -354,8 +354,7 @@ async fn common_chat(
             name = conversation.trim_start_matches("group:").to_owned();
         }
         if conversation == LOUNGE {
-            let locale = engine.locale().unwrap_or_default();
-            name = app_platform::words::said(&name, &locale, &[]);
+            name = app_platform::words::said(&name, &engine.tongue(), &[]);
         }
         let params = json!({ "chat_id": chat_id, "name": name });
         let thread = if conversation == LOUNGE {

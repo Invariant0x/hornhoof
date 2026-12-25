@@ -358,7 +358,12 @@ impl Engine {
     fn greet(&self, s: &mut State, item: &Incoming) {
         let captain = s
             .member_by_telegram(item.from_id)
-            .is_some_and(|(_, l)| l.owner);
+            .filter(|(_, l)| l.owner)
+            .map(|(member, _)| member.clone());
+        if let Some(link) = captain.as_ref().and_then(|m| s.links.get_mut(m)) {
+            link.lang.clone_from(&item.lang);
+        }
+        let captain = captain.is_some();
         // The ship's language is the captain's; anybody else is greeted in the one their Telegram says.
         let ship = self.directory.locale().filter(|_| captain);
         let lang = ship.unwrap_or_else(|| item.lang.clone());
@@ -951,7 +956,7 @@ impl Engine {
             return got.ok();
         }
         let now = self.now();
-        let russian = self.locale().is_some_and(|l| l.starts_with("ru"));
+        let russian = self.tongue().starts_with("ru");
         let lost = match russian {
             true => "⚠ Файл не отправлен: в этом разговоре его нет.",
             false => "⚠ A file was not sent: this conversation does not have it.",
@@ -1055,8 +1060,18 @@ impl Engine {
         topic.and_then(|t| t.thread_id).ok_or(Some("topic_gone"))
     }
 
-    pub(super) fn locale(&self) -> Option<String> {
-        self.directory.locale()
+    /// The language of the bot's own words about the ship: the one somebody chose for it, else the one the
+    /// captain's Telegram names, else English.
+    pub(super) fn tongue(&self) -> String {
+        let captains = || {
+            self.read(|s| s.links.values().find(|l| l.owner).map(|l| l.lang.clone()))
+                .ok()
+                .flatten()
+        };
+        self.directory
+            .locale()
+            .or_else(captains)
+            .unwrap_or_default()
     }
 
     pub(super) fn directory_agents(&self) -> Option<Vec<Agent>> {

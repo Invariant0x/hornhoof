@@ -1,7 +1,7 @@
 //! Storage ownership, quota, usage, and backup footprint inspection for an instance (I3).
 
 use crate::backup;
-use crate::docker::{self, Docker, LABEL};
+use crate::docker::{self, Docker, SERVICE_RUN};
 use crate::lifecycle;
 use std::path::Path;
 
@@ -143,23 +143,8 @@ fn measure_volumes_bytes(
     data_volume: Option<&str>,
     private_volume: Option<&str>,
 ) -> crate::Result<(u64, u64)> {
-    let mut args = vec![
-        "run".to_string(),
-        "--pull".to_string(),
-        "never".to_string(),
-        "--rm".to_string(),
-        "--network".to_string(),
-        "none".to_string(),
-        "--read-only".to_string(),
-        "--cap-drop".to_string(),
-        "ALL".to_string(),
-        "--security-opt".to_string(),
-        "no-new-privileges".to_string(),
-        "--label".to_string(),
-        LABEL.to_string(),
-        "--entrypoint".to_string(),
-        "du".to_string(),
-    ];
+    let mut args: Vec<String> = SERVICE_RUN.map(String::from).to_vec();
+    args.extend(["--entrypoint".to_string(), "du".to_string()]);
     let mut targets = Vec::new();
     if let Some(v) = data_volume {
         args.push("-v".to_string());

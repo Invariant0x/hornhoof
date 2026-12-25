@@ -144,6 +144,44 @@ fn healthy(port: u16) -> bool {
     head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200")
 }
 
+/// The kernel's guard against thrashing: what was used in the last second stays in memory and what does not fit is
+/// killed at once, where the whole computer (on a Mac or Windows: Docker's) would otherwise stand for minutes. The
+/// kernel forgets it when it restarts, so every start of the ship sets it. Where the kernel has no such thing or
+/// refuses, the ship runs all the same.
+fn hold_working_set(d: &dyn Docker) {
+    let set = docker::exec(
+        d,
+        &[
+            "inspect",
+            "--type",
+            "container",
+            "-f",
+            "{{.Image}}",
+            docker::instance(),
+        ],
+    )
+    .and_then(|image| {
+        // A container of the ship's own image that is given this one file of the kernel and nothing else.
+        let own = [
+            "--user",
+            "0",
+            "-v",
+            "/sys/kernel/mm/lru_gen/min_ttl_ms:/min_ttl_ms",
+            "--entrypoint",
+            "/bin/sh",
+            &image,
+            "-c",
+            "echo 1000 > /min_ttl_ms",
+        ];
+        docker::exec(d, &[&docker::SERVICE_RUN[..], &own[..]].concat())
+    });
+    if set.is_err() {
+        println!(
+            "Note: this kernel keeps no memory in place under pressure; the ship runs all the same."
+        );
+    }
+}
+
 /// Wait for a successful /api/health response and return the local port.
 fn wait_healthy(d: &dyn Docker) -> crate::Result<u16> {
     let container = docker::instance();
@@ -156,6 +194,7 @@ fn wait_healthy(d: &dyn Docker) -> crate::Result<u16> {
             ));
         }
         if let Some(p) = docker::port(d).ok().filter(|p| healthy(*p)) {
+            hold_working_set(d);
             return Ok(p);
         }
         if Instant::now() >= deadline {
@@ -1579,6 +1618,10 @@ mod tests {
                         Ok(Self::ok(""))
                     }
                     ["port", _, "8080/tcp"] => Ok(Self::ok(&format!("127.0.0.1:{}\n", self.port))),
+                    // The kernel's guard is asked for and refused here: the ship starts all the same.
+                    ["inspect", "--type", "container", "-f", "{{.Image}}", _] => {
+                        Ok(Self::ok("sha256:ship\n"))
+                    }
                     _ => Ok(Output {
                         status: ExitStatus::from_raw(1 << 8),
                         stdout: Vec::new(),
@@ -1600,6 +1643,7 @@ mod tests {
         assert!(*d.running.lock().unwrap());
         let calls = d.log.lock().unwrap().join("\n");
         assert!(calls.contains("stop hornhoof-trading"), "{calls}");
+        assert!(calls.contains("echo 1000 > /min_ttl_ms"), "{calls}");
         assert_eq!(
             calls.matches("start hornhoof-trading").count(),
             2,

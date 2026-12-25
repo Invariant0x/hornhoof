@@ -18,7 +18,9 @@ const until = async (check, seconds) => { for (let i = 0; i < seconds; i++) { if
 // The requests the model stub got that hold the words.
 const asked = (words) => execFileSync("docker", ["exec", "walk-stub", "sh", "-c", `grep -l -- '${words}' /tmp/model-*.json 2>/dev/null || true`], { encoding: "utf8" }).trim();
 const say = async (words) => {
-  await page.locator("textarea").first().fill(words);
+  // The value is set and the button clicked from the page itself: the plan's window lies over the composer and lets no
+  // pointer or keyboard through to it.
+  await js(`(()=>{const t=document.querySelector("textarea"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(t,${JSON.stringify(words)}); t.dispatchEvent(new Event("input",{bubbles:true}))})()`);
   await wait(500);
   // The send button of this composer; a letter that left empties the field.
   await until(() => js(`(()=>{const t=document.querySelector("textarea"); if(!t.value) return true; t.parentElement.querySelector("button[aria-label=Send]")?.click(); return false})()`), 30);

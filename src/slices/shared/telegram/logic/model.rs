@@ -64,6 +64,9 @@ pub(crate) struct Link {
     /// The Telegram name of the account, as it was at linking; a link made before this has none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub account: String,
+    /// The language the captain's Telegram named at «Start».
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lang: String,
     /// Topics of the private chat, one per agent, when the bot has topics in private chats.
     #[serde(default)]
     pub topics: BTreeMap<String, i64>,
@@ -316,6 +319,7 @@ impl State {
             owner: nick.owner,
             linked_at: now,
             account: username,
+            lang: String::new(),
             topics: BTreeMap::new(),
             heard: Default::default(),
             out: false,
