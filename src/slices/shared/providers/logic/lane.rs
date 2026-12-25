@@ -1677,17 +1677,20 @@ impl NativeLane {
     async fn submit(&self, text: &str, entering: impl FnOnce()) -> Result<(), String> {
         let size = super::consent::size(self).await;
         let before = super::consent::picture(self).await;
-        // Dropped from here to the Enter, the words may stand in the input, where the next letter would go
-        // after them: the line serves no further turn.
+        // Dropped from here until the Enter is written, the words may stand in the input, where the next letter
+        // would go after them: the line serves no further turn. A return, also with an error, takes this back.
         let unsent = OnDrop(&self.spent, true);
-        let shown = self.show(text, size, &before).await;
+        let done = async {
+            self.show(text, size, &before).await?;
+            entering();
+            // Enter as the pane's own byte, not `send-keys` through a read-only view (F66).
+            terminal::keys(self, b"\r")
+                .await
+                .map_err(|why| self.failed(&format!("Enter did not go: {why}")))
+        }
+        .await;
         std::mem::forget(unsent);
-        shown?;
-        entering();
-        // Enter as the pane's own byte, not `send-keys` through a read-only view (F66).
-        terminal::keys(self, b"\r")
-            .await
-            .map_err(|why| self.failed(&format!("Enter did not go: {why}")))
+        done
     }
 
     /// The paste of [`NativeLane::submit`], until the screen shows it.
