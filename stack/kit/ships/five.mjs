@@ -18,10 +18,10 @@ const tell = (point, record) => {
 };
 
 const exec = (i, command) => docker("exec", container(i), "sh", "-c", command).trim();
-/** A line of the kernel that names no victim, or a victim that is the stand's build: Node with the mark of a line's programs. */
-const build = /oom-kill:|\(MainThread\).*oom_score_adj:500$/;
+/** A killed program that is the stand's build: Node with the mark of a client's command (the client's own is 500). */
+const build = /\(MainThread\).*oom_score_adj:800$/;
 // The journal keeps every line with its time of day; the ring `dmesg` reads keeps only the last of the long reports.
-const kernelKills = () => { try { return sh("sudo", ["journalctl", "-k", "-b", "-o", "short-precise", "--no-pager"]).split("\n").filter((l) => /Out of memory: Killed|oom-kill:/.test(l)); } catch { return ["the kernel's journal is not readable"]; } };
+const kernelKills = () => { try { return sh("sudo", ["journalctl", "-k", "-b", "-o", "short-precise", "--no-pager"]).split("\n").filter((l) => /out of memory: Killed/i.test(l)); } catch { return ["the kernel's journal is not readable"]; } };
 const state = (i) => { try { return docker("inspect", "-f", "{{.State.Running}} restarts={{.RestartCount}} oom={{.State.OOMKilled}}", container(i)).trim(); } catch { return "gone"; } };
 const lines = (i) => +exec(i, "ps -eo args= | grep -c '[o]pencode serve' || true");
 
