@@ -1,0 +1,20 @@
+{
+  "Crew member ID «{}» is already held by another crew member.": { "ru": "Идентификатор «{}» уже занят другим членом экипажа.", "pt-BR": "O identificador «{}» já pertence a outro membro da tripulação." },
+  "The crew record is unavailable.": { "ru": "Запись экипажа недоступна.", "pt-BR": "O registro da tripulação está indisponível." },
+  "The crew record refused the change.": { "ru": "Запись экипажа отклонила изменение.", "pt-BR": "O registro da tripulação recusou a alteração." },
+  "Not enough storage space to save ark state.": { "ru": "Не хватает места, чтобы сохранить состояние ковчега.", "pt-BR": "Falta espaço para salvar o estado da arca." },
+  "Failed to persist ark cryo-archive state.": { "ru": "Не удалось сохранить крио-архив ковчега.", "pt-BR": "Não foi possível salvar o arquivo criogênico da arca." },
+  "Failed to read saved ark state.": { "ru": "Не удалось прочитать сохранённое состояние ковчега.", "pt-BR": "Não foi possível ler o estado salvo da arca." },
+  "Ark actions are disabled while the ship is paused.": { "ru": "Действия с ковчегом выключены, пока корабль на паузе.", "pt-BR": "As ações da arca ficam desativadas enquanto a nave está em pausa." },
+  "Sign in to manage the ark cryo-archive.": { "ru": "Войдите, чтобы управлять крио-архивом.", "pt-BR": "Entre para gerenciar o arquivo criogênico." },
+  "Only the ship owner can issue ark commands.": { "ru": "Командовать ковчегом может только владелец корабля.", "pt-BR": "Só o dono da nave pode dar comandos à arca." },
+  "Ark state was updated concurrently (expected revision {}, current {}). Refresh and try again.": { "ru": "Ковчег уже изменён (ожидалась версия {}, сейчас {}). Обновите и повторите.", "pt-BR": "A arca mudou (versão esperada {}, atual {}). Atualize e tente de novo." },
+  "Explicit captain confirmation with the matching pod code is required to awaken a colonist.": { "ru": "Чтобы разбудить колониста, нужно явное подтверждение капитана с кодом капсулы.", "pt-BR": "Para despertar um colono é preciso a confirmação explícita do capitão com o código da cápsula." },
+  "This awakening request was already processed.": { "ru": "Этот запрос на пробуждение уже выполнен.", "pt-BR": "Este pedido de despertar já foi processado." },
+  "Cryo pod «{}» was not found in the archive.": { "ru": "Капсулы «{}» нет в архиве.", "pt-BR": "A cápsula «{}» não está no arquivo." },
+  "Confirmation pod code does not match the selected cryo pod.": { "ru": "Код подтверждения не совпадает с выбранной капсулой.", "pt-BR": "O código de confirmação não corresponde à cápsula escolhida." },
+  "No free berth available ({}/{} occupied). Build Living Quarters (10) or Crew Quarters (25) first.": { "ru": "Свободных мест нет (занято {}/{}). Сначала постройте жилой отсек (10) или кубрик экипажа (25).", "pt-BR": "Não há vaga ({}/{} ocupadas). Construa antes os Aposentos (10) ou o Alojamento da tripulação (25)." },
+  "This person is already recorded as lost.": { "ru": "Этот человек уже записан погибшим.", "pt-BR": "Esta pessoa já consta como perdida." },
+  "Active crew member «{}» was not found on board.": { "ru": "Члена экипажа «{}» на борту нет.", "pt-BR": "O membro «{}» não está a bordo." },
+  "Valid slice, kind, and summary are required.": { "ru": "Нужны срез, вид и краткое описание.", "pt-BR": "São necessários fatia, tipo e resumo válidos." }
+}

@@ -1,0 +1,9 @@
+{
+  "id": "shared/departments",
+  "screen": false,
+  "title": "Create a department for a specific task",
+  "acceptance": [
+    "When a task needs a department, the first officer creates it without a manual form; a repeat uses existing departments. They may share a room. Work rights do not depend on places on the ship.",
+    "A person can move an agent to another department without touching the subscription. Moving between subscriptions changes access and keeps the department."
+  ]
+}

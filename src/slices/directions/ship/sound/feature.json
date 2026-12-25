@@ -1,0 +1,9 @@
+{
+  "id": "directions/ship/sound",
+  "screen": true,
+  "title": "Radio",
+  "acceptance": [
+    "On press an original recording plays and the next track follows. Pause and volume are available.",
+    "Music and ambience are adjusted separately; position and settings are kept on re-entry."
+  ]
+}

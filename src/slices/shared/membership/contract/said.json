@@ -1,0 +1,19 @@
+{
+  "Could not access the team data.": { "ru": "Не удалось получить доступ к данным команды.", "pt-BR": "Não foi possível acessar os dados da equipe." },
+  "Check the form fields.": { "ru": "Проверьте заполнение формы.", "pt-BR": "Verifique o preenchimento do formulário." },
+  "Sign out of the current profile first.": { "ru": "Сначала выйдите из текущего профиля.", "pt-BR": "Primeiro saia do perfil atual." },
+  "Not enough space to save.": { "ru": "Недостаточно места для сохранения.", "pt-BR": "Espaço insuficiente para salvar." },
+  "Check the address and the link. If they are right, ask for a new invitation.": { "ru": "Проверьте адрес и ссылку. Если они верны, попросите новое приглашение.", "pt-BR": "Verifique o endereço e o link. Se estiverem certos, peça um novo convite." },
+  "Open the invitation at the ship's public address.": { "ru": "Откройте приглашение по публичному адресу корабля.", "pt-BR": "Abra o convite pelo endereço público da nave." },
+  "Only the owner can do this.": { "ru": "Действие доступно только владельцу.", "pt-BR": "Somente o proprietário pode fazer isso." },
+  "Too many attempts. Try again in a minute.": { "ru": "Слишком много попыток. Попробуйте через минуту.", "pt-BR": "Tentativas demais. Tente de novo em um minuto." },
+  "Give an email address.": { "ru": "Укажите адрес электронной почты.", "pt-BR": "Informe um endereço de e-mail." },
+  "Give a name of up to 64 characters.": { "ru": "Укажите имя до 64 символов.", "pt-BR": "Informe um nome de até 64 caracteres." },
+  "Confirm the new email with the link.": { "ru": "Подтвердите новую почту по ссылке.", "pt-BR": "Confirme o novo e-mail pelo link." },
+  "This address is already in use.": { "ru": "Этот адрес уже используется.", "pt-BR": "Este endereço já está em uso." },
+  "A member with this address is already in the team.": { "ru": "Сотрудник с этим адресом уже в команде.", "pt-BR": "Um membro com este endereço já está na equipe." },
+  "A link is already issued. To create a new one, revoke the current one.": { "ru": "Ссылка уже выдана. Чтобы создать новую, отзовите действующую.", "pt-BR": "Um link já foi emitido. Para criar outro, revogue o atual." },
+  "Too many invitations. Revoke the links you do not need.": { "ru": "Слишком много приглашений. Отзовите ненужные ссылки.", "pt-BR": "Convites demais. Revogue os links desnecessários." },
+  "The owner is already registered. Sign in to the profile.": { "ru": "Владелец уже зарегистрирован. Войдите в профиль.", "pt-BR": "O proprietário já está registrado. Entre no perfil." },
+  "A link is already issued. Revoke it before creating a new one.": { "ru": "Ссылка уже выдана. Отзовите её перед созданием новой.", "pt-BR": "Um link já foi emitido. Revogue-o antes de criar outro." }
+}

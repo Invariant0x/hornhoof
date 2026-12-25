@@ -1,0 +1,15 @@
+{
+  "id": "directions/ship/flight",
+  "screen": true,
+  "title": "Keel · Cockpit",
+  "acceptance": [
+    "After baking the relief and contact shadows and retopology of cockpit 01 and the terminal, reimporting the final GLBs keeps airlock axes, passability and separate nodes. The shadow atlas has no overlaps. Toggling the roof loses no interior details.",
+    "Until the first goal is agreed, cockpit 01 stands at the orbital terminal. The far airlock is joined to the dock by an extending passage. After agreement the clamps open, the passage retracts and thrust starts. Returning to a project already in flight does not repeat undocking. The roof toggle opens and closes the deck.",
+    "On the 3D map the cockpit has three airlocks, the nose is always free. The first choice fixes the port, movement changes the gap from 0 to 5 m. Clicking the outline submits the order only when there are no intersections.",
+    "After rotation the docking points coincide on a common line. Composition, coordinates and entrances are restored from the saved sequence.",
+    "In the cutaway the near side keeps the threshold and railing. The top of the far wall stays visible in any compartment orientation. Closing the roof restores the walls.",
+    "Selecting a character shows open arcs, the cursor marks the destination. Clicking the character again opens their chat.",
+    "With a second matching airlock the connection can be broken by a chain. After loading the actual fixed pairs are checked. The plasma jet does not pass through another compartment.",
+    "The clock shows real active time, with mileage below; counting starts when the first approved plan is launched. Both counters stop on pause."
+  ]
+}
