@@ -145,6 +145,48 @@ pub fn to_place(place: &Place) -> Goal {
     }
 }
 
+/// The spots of a table, a counter or a window: side by side along it, all within reach of its middle.
+fn side_by_side(place: &Place) -> [[f64; 2]; 5] {
+    let (dx, dy) = (
+        place.at[0] - place.approach[0],
+        place.at[1] - place.approach[1],
+    );
+    let far = dx.hypot(dy);
+    let along = if far > 0.01 {
+        [-dy / far, dx / far]
+    } else {
+        [1.0, 0.0]
+    };
+    [0.0, 0.55, -0.55, 1.1, -1.1].map(|k| {
+        [
+            place.approach[0] + along[0] * k,
+            place.approach[1] + along[1] * k,
+        ]
+    })
+}
+
+/// Whether somebody there already stands at one of its spots.
+pub fn at_spot(place: &Place, room: u8, at: [f64; 2]) -> bool {
+    room == place.room
+        && side_by_side(place)
+            .iter()
+            .any(|s| places::apart(*s, at) < 0.01)
+}
+
+/// The first spot of a shared place where nobody stands or is on the way to.
+pub fn free_spot(st: &State, me: &str, place: &Place) -> [f64; 2] {
+    let taken = |spot: &[f64; 2]| {
+        st.people.iter().filter(|p| p.id != me).any(|p| {
+            let end = p.step.as_ref().and_then(|s| s.end.as_ref());
+            let (room, at) = end.map_or((p.room, p.at), |e| (e.room, e.at));
+            room == place.room && places::apart(at, *spot) < 0.5
+        })
+    };
+    let spots = side_by_side(place);
+    let free = spots.iter().find(|s| !taken(s));
+    *free.unwrap_or(&place.approach)
+}
+
 /// Next to somebody, on the side one comes from.
 pub fn beside(cx: &Context, me: &Person, other: &Person) -> Goal {
     let from = if me.room == other.room {
