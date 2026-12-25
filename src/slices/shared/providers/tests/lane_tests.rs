@@ -912,6 +912,74 @@ async fn a_turn_cut_during_its_paste_leaves_the_next_one_a_clean_line() {
     lanes.revoke_profile(&rig.target.id).await;
 }
 
+/// tmux for a test that holds the lane's Enter: while `@HOLD@` stands, keys that are no bracketed paste are
+/// never written, and `@HOLD@.held` says that one waits.
+const HOLDING_TMUX: &str = r#"#!/bin/sh
+case " $* " in
+  *" -p ") ;;
+  *" paste-buffer "*)
+    if [ -e "@HOLD@" ]; then
+      : >"@HOLD@.held"
+      exec sleep 30
+    fi
+    ;;
+esac
+exec "@TMUX@" "$@"
+"#;
+
+/// A turn broken off while its Enter is being written: the words stand in the input with no Enter, so the next
+/// letter gets a new line instead of waiting for an answer to them.
+#[tokio::test]
+async fn a_turn_cut_at_its_enter_leaves_the_next_one_a_clean_line() {
+    const MARK: &str = "HORNHOOF_HELD_ENTER_CHILD";
+    let Some(hold) = std::env::var_os(MARK).map(PathBuf::from) else {
+        let real = system_tmux();
+        let dir = super::super::staging::Scratch::temporary().unwrap();
+        let tmux = dir.0.join("tmux");
+        let hold = dir.0.join("hold");
+        let script = HOLDING_TMUX
+            .replace("@TMUX@", &real.to_string_lossy())
+            .replace("@HOLD@", &hold.to_string_lossy());
+        fs::write(&tmux, script).unwrap();
+        fs::set_permissions(&tmux, fs::Permissions::from_mode(0o700)).unwrap();
+        let name = std::thread::current().name().unwrap().to_owned();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--nocapture"])
+            .env(MARK, &hold)
+            .env("HORNHOOF_TMUX_BIN", &tmux)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    };
+    let rig = Rig::new("cut-enter");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    lane.ask("первое").await.unwrap();
+    fs::write(&hold, "").unwrap();
+    let held = hold.with_extension("held");
+    let waits = async {
+        while !held.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::select! {
+        answer = lane.ask("письмо") => panic!("the Enter was not held: {answer:?}"),
+        _ = waits => {}
+    }
+    fs::remove_file(&hold).unwrap();
+    let (next, fresh) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    assert!(fresh, "the line with the words in its input serves on");
+    // The new stand-in counts from its own start.
+    assert_eq!(next.ask("второе").await, Ok("ответ #1: второе".into()));
+    lanes.revoke_profile(&rig.target.id).await;
+}
+
 /// The window changes its size while the letter is pasted into an open menu: the menu drawn anew is not the paste.
 #[tokio::test]
 async fn a_window_resized_during_a_paste_sends_no_enter_into_a_menu() {
