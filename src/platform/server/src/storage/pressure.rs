@@ -4,11 +4,10 @@
 
 use std::io;
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
 
-use super::coord::coordinator_for;
 use super::full::{self, Full};
 use super::{MaintenanceInfo, Store};
 #[cfg(test)]
@@ -160,12 +159,9 @@ impl Store {
     /// Measures first; only at warning or critical runs one existing safe maintenance pass, which removes the
     /// oldest files until the level is `ok`, and measures again. The second value is what remains over.
     pub(super) fn check(&self) -> io::Result<(Pressure, OverLimit)> {
-        super::room::tmp();
         let info = self.maintenance_info()?;
         let before = pressure_from_info(&info, 0);
-        // Until a walk has finished nobody knows how much is too much: nothing goes.
-        let unmeasured = coordinator_for(&self.dir).last(None).incomplete;
-        if before.level == LEVEL_OK || unmeasured {
+        if before.level == LEVEL_OK {
             return Ok((before, over_of(&info)));
         }
         let need = needed_for_ok(&info);
@@ -183,23 +179,38 @@ impl Store {
     }
 }
 
-/// Background monitor: checks at once, then every 60 s, backing off (up to 5 min) while pressure persists and
-/// cleanup frees nothing. Disk work runs in `spawn_blocking`. Errors do not stop the loop; messages are printed
-/// only on a state change, without paths.
+/// How long the monitor rests after a check. A check walks every file, so a large ship rests longer:
+/// counting takes about a tenth of a processor at most.
+fn rest_after(delay: Duration, took: Duration) -> Duration {
+    delay.max(took.saturating_mul(10))
+}
+
+/// Background monitor: checks at once, then every 60 s or ten times what the last check took, backing off
+/// (up to 5 min) while pressure persists and cleanup frees nothing. `/tmp` is seen to every 60 s whatever a
+/// check takes. Disk work runs in `spawn_blocking`. Errors do not stop the loop; messages are printed only on
+/// a state change, without paths.
 #[allow(dead_code)]
 pub fn start_pressure_monitor() -> tokio::task::JoinHandle<()> {
     const MAX_BACKOFF: Duration = Duration::from_secs(300);
+    tokio::spawn(async {
+        loop {
+            let _ = tokio::task::spawn_blocking(super::room::tmp).await;
+            tokio::time::sleep(MONITOR_PERIOD).await;
+        }
+    });
     tokio::spawn(async move {
         let store = Store::configured();
         let mut last_state: Option<&'static str> = None;
         let mut delay = MONITOR_PERIOD;
         loop {
             let worker = store.clone();
+            let started = Instant::now();
             let outcome = tokio::task::spawn_blocking(move || worker.check()).await;
             let checked = match &outcome {
                 Ok(Ok((_, over))) => Some(*over),
                 _ => None,
             };
+            let took = started.elapsed();
             publish(signal(), checked);
             let (state, steady_unreclaimable): (&'static str, bool) = match &outcome {
                 Ok(Ok((p, _))) => (p.level, p.level != LEVEL_OK && p.freed_bytes == 0),
@@ -225,7 +236,7 @@ pub fn start_pressure_monitor() -> tokio::task::JoinHandle<()> {
             } else {
                 delay = MONITOR_PERIOD;
             }
-            tokio::time::sleep(delay).await;
+            tokio::time::sleep(rest_after(delay, took)).await;
         }
     })
 }
@@ -359,6 +370,14 @@ mod pressure_tests {
         assert_eq!(*reader.borrow_and_update(), same);
         publish(&to, None);
         assert_eq!(*reader.borrow_and_update(), OverLimit::UNKNOWN);
+    }
+
+    #[test]
+    fn a_long_walk_makes_the_next_one_wait() {
+        let secs = Duration::from_secs;
+        assert_eq!(rest_after(secs(60), secs(1)), secs(60));
+        assert_eq!(rest_after(secs(60), secs(90)), secs(900));
+        assert_eq!(rest_after(secs(300), secs(6)), secs(300));
     }
 
     #[test]

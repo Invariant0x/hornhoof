@@ -19,9 +19,8 @@ pub(super) const DEFAULT_MIN_ATOMIC_RESERVE_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug, Default)]
 pub(super) struct AccountingState {
-    // The bytes of the last finished walks, the private one with the folder it was of.
-    data: Option<u64>,
-    private: Option<(PathBuf, u64)>,
+    // What the last walk counted, with the private folder it was of.
+    last: Option<(Option<PathBuf>, MeasuredTotals)>,
     pub(super) last_cleanup: Option<CleanupReport>,
     // Set only when an actual operation could not fit. Shared by stores of this root.
     pub(super) pending_bytes: u64,
@@ -33,7 +32,7 @@ pub(super) struct AccountingState {
 pub(super) struct MeasuredTotals {
     pub(super) data_bytes: u64,
     pub(super) private_bytes: u64,
-    /// The count is partial: the private folder cannot be read, or no walk has finished yet.
+    /// The count is partial: the private folder cannot be read, or nothing has been walked yet.
     pub(super) incomplete: bool,
 }
 
@@ -62,75 +61,54 @@ impl RootCoordinator {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Walks with no lock held, so that no write waits for it. The lock is taken only to keep a finished walk,
-    /// or to read the last one, which answers for a walk that ran out of time.
+    /// Walks with no lock held, so that no write waits for it. The lock is taken only to keep what it counted.
     pub(super) fn measure(
         &self,
         data_dir: &Path,
         private_dir: Option<&Path>,
     ) -> io::Result<MeasuredTotals> {
         let walked = measure_dir_usage(data_dir)?;
-        let data = {
-            let mut state = self.lock();
-            if !walked.unfinished {
-                state.data = Some(walked.bytes);
-            }
-            state.data
-        };
         let (private_bytes, private_partial) = match private_dir {
             None => (0, false),
-            Some(path) => self.measure_private(data_dir, path, &walked.seen_inodes),
+            Some(path) => measure_private(data_dir, path, &walked.seen_inodes),
         };
-        Ok(MeasuredTotals {
-            data_bytes: data.unwrap_or(0),
+        let totals = MeasuredTotals {
+            data_bytes: walked.bytes,
             private_bytes,
-            incomplete: data.is_none() || private_partial,
-        })
+            incomplete: private_partial,
+        };
+        self.lock().last = Some((private_dir.map(normalize_root_key), totals));
+        Ok(totals)
     }
 
-    /// What the last finished walks counted, with no walk now.
+    /// What the last walk counted, with no walk now.
     pub(super) fn last(&self, private_dir: Option<&Path>) -> MeasuredTotals {
         let key = private_dir.map(normalize_root_key);
+        let none = MeasuredTotals {
+            data_bytes: 0,
+            private_bytes: 0,
+            incomplete: true,
+        };
         let state = self.lock();
-        let private = state
-            .private
-            .as_ref()
-            .filter(|(of, _)| Some(of) == key.as_ref());
-        MeasuredTotals {
-            data_bytes: state.data.unwrap_or(0),
-            private_bytes: private.map_or(0, |(_, bytes)| *bytes),
-            incomplete: state.data.is_none(),
-        }
+        let last = state.last.as_ref().filter(|(of, _)| *of == key);
+        last.map_or(none, |(_, totals)| *totals)
     }
+}
 
-    /// The private folder's bytes, and whether that count is partial.
-    fn measure_private(
-        &self,
-        data_dir: &Path,
-        priv_path: &Path,
-        seen_inodes: &HashSet<InodeId>,
-    ) -> (u64, bool) {
-        if fs::symlink_metadata(priv_path).is_ok_and(|m| m.file_type().is_symlink()) {
-            return (0, true);
-        }
-        if paths_overlap_within(data_dir, priv_path) {
-            return (0, false);
-        }
-        let walked = measure_private_usage(priv_path, Some(seen_inodes), Some(data_dir));
-        if walked.unreadable {
-            return (walked.bytes, true);
-        }
-        let key = normalize_root_key(priv_path);
-        let mut state = self.lock();
-        if !walked.unfinished {
-            state.private = Some((key, walked.bytes));
-            return (walked.bytes, false);
-        }
-        match &state.private {
-            Some((of, bytes)) if *of == key => (*bytes, false),
-            _ => (0, true),
-        }
+/// The private folder's bytes, and whether that count is partial.
+fn measure_private(
+    data_dir: &Path,
+    priv_path: &Path,
+    seen_inodes: &HashSet<InodeId>,
+) -> (u64, bool) {
+    if fs::symlink_metadata(priv_path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return (0, true);
     }
+    if paths_overlap_within(data_dir, priv_path) {
+        return (0, false);
+    }
+    let walked = measure_private_usage(priv_path, Some(seen_inodes), Some(data_dir));
+    (walked.bytes, walked.unreadable)
 }
 
 impl AccountingState {
