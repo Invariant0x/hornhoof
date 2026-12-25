@@ -38,6 +38,7 @@ pub(super) const FACTS: Facts = Facts {
         Route::new(Sub::Pattern("/*/letters/*"), Methods::Only(&[Method::GET])).who(Who::Member),
         Route::new(Sub::Exact("/read-through"), Methods::Only(&[Method::POST])).who(Who::Member),
         Route::new(Sub::Exact("/summary"), Methods::Only(&[Method::GET])).who(Who::Member),
+        Route::new(Sub::Exact("/writing"), Methods::Only(&[Method::GET])).who(Who::Member),
         Route::new(Sub::Exact("/groups"), Methods::Any).who(Who::Member),
         Route::new(Sub::Prefix("/groups/"), Methods::Any).who(Who::Member),
         Route::new(Sub::Prefix(""), Methods::Any)
@@ -99,6 +100,17 @@ pub(super) const FACTS: Facts = Facts {
             max_body: 32 * 1024,
             max_response: BODY_BYTES,
             allow: Some(from_service),
+            headers: None,
+        },
+        // F89: who is at work on the person's own talks, for the messenger to show it.
+        PortRoute {
+            method: Method::GET,
+            sub: PortSub::Exact("writing"),
+            body: PortBody::Absent,
+            acting: Acting::Caller,
+            max_body: 0,
+            max_response: BODY_BYTES,
+            allow: None,
             headers: None,
         },
         // F89, F90: the groups the linked person sees on the ship, for the messenger to repeat them.

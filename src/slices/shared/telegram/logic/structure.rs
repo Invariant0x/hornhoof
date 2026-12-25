@@ -3,9 +3,9 @@
 //! here by itself, and what appears later is added by the worker.
 
 use super::bot::{BotApi, BotError};
-use super::engine::{Engine, INBOX, in_chat, items};
+use super::engine::{Engine, GENERAL, INBOX, in_chat, items};
 use super::model::{Link, Outgoing};
-use app_core::relay;
+use app_core::relay::{self, LOUNGE};
 use app_platform::ports::company::principal;
 use axum::http::Method;
 use serde_json::{Value, json};
@@ -130,7 +130,12 @@ async fn private_topics(
         if !engine.goes_on(bot_id) {
             break;
         }
-        let name: String = agent.name.chars().take(128).collect();
+        // The role is kept in the captain's language already.
+        let name = match agent.role.as_str() {
+            "" => agent.name.clone(),
+            role => format!("{} · {role}", agent.name),
+        };
+        let name: String = name.chars().take(128).collect();
         let created = api
             .call(
                 "createForumTopic",
@@ -273,7 +278,7 @@ async fn remove(api: &dyn BotApi, chat: i64, user: i64) -> Result<(), BotError> 
     Ok(())
 }
 
-/// A topic per group in the supergroup of the owner.
+/// A topic per group in the supergroup of the owner; the lounge is its General.
 async fn common_chat(
     engine: &Engine,
     api: &dyn BotApi,
@@ -348,14 +353,24 @@ async fn common_chat(
         if name.trim().is_empty() {
             name = conversation.trim_start_matches("group:").to_owned();
         }
+        if conversation == LOUNGE {
+            let locale = engine.locale().unwrap_or_default();
+            name = app_platform::words::said(&name, &locale, &[]);
+        }
         let params = json!({ "chat_id": chat_id, "name": name });
-        let made = api
-            .call("createForumTopic", params)
-            .await
-            .map_err(|e| topic_refused(&e))?;
-        let thread = made["message_thread_id"]
-            .as_i64()
-            .ok_or("telegram_unreachable")?;
+        let thread = if conversation == LOUNGE {
+            // Only its name: a General that keeps the old one carries the talk all the same.
+            let _ = api.call("editGeneralForumTopic", params).await;
+            GENERAL
+        } else {
+            let made = api
+                .call("createForumTopic", params)
+                .await
+                .map_err(|e| topic_refused(&e))?;
+            made["message_thread_id"]
+                .as_i64()
+                .ok_or("telegram_unreachable")?
+        };
         engine
             .change(|s| {
                 let Some(g) = s.groups.get_mut(&chat) else {
@@ -363,9 +378,10 @@ async fn common_chat(
                 };
                 if let Some(t) = g.topics.get_mut(&conversation) {
                     t.thread_id = Some(thread);
-                    // A topic just made gets the last lines of its group, once.
+                    // A topic just made gets the last lines of its group, once. The lounge starts empty: its
+                    // history is the ship's own working talk.
                     t.after = None;
-                    t.feed_started = true;
+                    t.feed_started = conversation != LOUNGE;
                 }
                 g.blocked = None;
                 s.carried.remove(&format!("{chat}/{conversation}"));

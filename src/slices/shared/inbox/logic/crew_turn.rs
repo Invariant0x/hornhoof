@@ -57,8 +57,7 @@ fn voice(crew: &Value, agent: &str) -> String {
     }
 }
 
-pub(in super::super) const PUBLIC_REPLY: &str =
-    "Public crew lounge. Everyone in the crew reads your answer.";
+pub(in super::super) const PUBLIC_REPLY: &str = "Public crew lounge. Everyone in the crew reads your answer. The line you answer went to everybody here, or to those it names, and \"groups\" shows what has been said since: stay silent unless you add something. Write a line, not a page, in the language that line is written in.";
 
 fn direct(scope: &str, source: &str, sender: &str, kind: DeliveryKind) -> bool {
     matches!(kind, DeliveryKind::Plain | DeliveryKind::Dialogue)
@@ -123,7 +122,7 @@ pub(in super::super) async fn context(
             continue;
         };
         let mut messages:Vec<_>=file.lines.iter().rev().filter(|line|line.at>since && !line.body.is_empty())
-            .take(4).map(|line|json!({"author":line.author.name,"text":line.body.chars().take(240).collect::<String>()})).collect();
+            .take(if active.is_some() { 16 } else { 4 }).map(|line|json!({"author":line.author.name,"text":line.body.chars().take(240).collect::<String>()})).collect();
         messages.reverse();
         if !messages.is_empty() {
             groups.push(json!({"name":source.name,"messages":messages}));
@@ -1072,7 +1071,8 @@ fn names(crew: &Value, ids: &[String], but: &str) -> String {
 fn acts() -> String {
     "Your answer ends the turn: nothing you write after it reaches anyone, not even when a command you left running ends.
 To say something to the captain from any turn: {\"action\":\"captain\",\"text\":\"…\"}.
-To write to anybody privately, a colleague or a person: {\"action\":\"direct\",\"to\":\"name, several names or @all\",\"text\":\"…\"}; a colleague's answer comes back to you, a person writes when they do."
+To write to anybody privately, a colleague or a person: {\"action\":\"direct\",\"to\":\"name, several names or @all\",\"text\":\"…\"}; a colleague's answer comes back to you, a person writes when they do.
+Where nothing needs saying (a reaction, a thanks, a line others have answered), answer with only {\"action\":\"silent\"} and nobody gets a message."
         .to_owned()
 }
 

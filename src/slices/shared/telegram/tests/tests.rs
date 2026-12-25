@@ -822,17 +822,10 @@ async fn strangers_and_hints_are_bounded() {
             for n in 0..205 {
                 s.push_notice(super::model::Outgoing {
                     id: format!("o{n}"),
-                    member_id: None,
-                    agent_id: None,
                     conversation: "notice".into(),
                     chat_id: 1,
-                    thread_id: None,
                     text: "t".into(),
-                    bold: 0,
-                    file: None,
-                    sent_parts: 0,
-                    attempts: 0,
-                    next_at: 0,
+                    ..Default::default()
                 });
             }
         })
@@ -1220,13 +1213,8 @@ fn answer_for(w: &World, member: &str, agent: &str, chat: i64, text: &str) {
                 agent_id: Some(agent.into()),
                 conversation: format!("direct:{agent}"),
                 chat_id: chat,
-                thread_id: None,
                 text: text.into(),
-                bold: 0,
-                file: None,
-                sent_parts: 0,
-                attempts: 0,
-                next_at: 0,
+                ..Default::default()
             })
         })
         .unwrap();
@@ -1356,13 +1344,8 @@ async fn unlinking_stops_everything_that_waits_for_the_person() {
                 agent_id: Some("mira".into()),
                 conversation: "direct:mira".into(),
                 chat_id: 501,
-                thread_id: None,
                 text: "t".into(),
-                bold: 0,
-                file: None,
-                sent_parts: 0,
-                attempts: 0,
-                next_at: 0,
+                ..Default::default()
             })
         })
         .unwrap();
@@ -1387,13 +1370,8 @@ async fn a_blocked_chat_closes_the_item_and_retry_after_is_kept() {
                     agent_id: Some("mira".into()),
                     conversation: "direct:mira".into(),
                     chat_id: 500,
-                    thread_id: None,
                     text: id.into(),
-                    bold: 0,
-                    file: None,
-                    sent_parts: 0,
-                    attempts: 0,
-                    next_at: 0,
+                    ..Default::default()
                 })
             })
             .unwrap();
@@ -1684,17 +1662,11 @@ fn group_line(w: &World) {
         .change(|s| {
             s.outgoing.push(super::model::Outgoing {
                 id: "g1".into(),
-                member_id: None,
-                agent_id: None,
                 conversation: "group:eng".into(),
                 chat_id: -100,
-                thread_id: None,
                 text: "Ada: plan".into(),
                 bold: 3,
-                file: None,
-                sent_parts: 0,
-                attempts: 0,
-                next_at: 0,
+                ..Default::default()
             })
         })
         .unwrap();
@@ -2742,17 +2714,11 @@ async fn review_held_group_lines_do_not_crowd_out_a_personal_answer() {
             for i in 0..super::model::MAX_GROUP_HELD * 10 {
                 s.outgoing.push(super::model::Outgoing {
                     id: format!("g-{i}"),
-                    member_id: None,
-                    agent_id: None,
                     conversation: "group:eng".into(),
                     chat_id: -100,
-                    thread_id: None,
                     text: "line".into(),
-                    bold: 0,
-                    file: None,
-                    sent_parts: 0,
-                    attempts: 0,
                     next_at: later,
+                    ..Default::default()
                 });
             }
             s.awaiting.push(super::model::Awaiting {
@@ -2990,7 +2956,7 @@ fn letters(w: &World) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn a_members_photo_arrives_with_its_caption_content_and_metadata() {
+async fn a_members_photo_arrives_as_its_caption_and_the_line_of_its_file() {
     let w = world();
     w.link("eve", 501);
     w.feed(vec![holding(1, 501, photo())]).await;
@@ -3003,17 +2969,9 @@ async fn a_members_photo_arrives_with_its_caption_content_and_metadata() {
     assert_eq!(w.bot.of("getFile"), [json!({"file_id": "large"})]);
     let text = letters(&w).remove(0);
     let parts: Vec<&str> = text.split("\n\n").collect();
-    assert_eq!(parts[0], "look");
-    assert!(parts[1].starts_with(r#"[Telegram] {"photo":["#), "{text}");
-    assert!(
-        !text.contains("file_id") && !text.contains("large"),
-        "{text}"
-    );
     let id = format!("{:032x}", 1);
-    assert_eq!(
-        parts[2],
-        format!("[[hh-file:{id}:3:image/jpeg:file_7.jpg]]")
-    );
+    let line = format!("[[hh-file:{id}:3:image/jpeg:file_7.jpg]]");
+    assert_eq!(parts, ["look", line.as_str()], "{text}");
 }
 
 #[tokio::test]
@@ -3028,7 +2986,7 @@ async fn a_kind_nobody_named_arrives_without_words_and_plain_words_arrive_as_the
     w.run().await;
     assert_eq!(
         letters(&w),
-        [r#"[Telegram] {"hologram":{"depth":3}}"#, "plain words"]
+        ["[Telegram] hologram (depth: 3)", "plain words"]
     );
 }
 
@@ -3133,7 +3091,7 @@ async fn a_file_telegram_will_not_give_leaves_with_the_reason() {
     w.run().await;
     let text = letters(&w).remove(0);
     assert!(
-        text.contains(r#""content":"not received: Bad Request: file is too big""#),
+        text.contains("content: not received: Bad Request: file is too big"),
         "{text}"
     );
     assert!(w.brought.lock().unwrap().is_empty());
@@ -3322,4 +3280,228 @@ async fn a_round_of_sending_stops_once_its_token_is_no_longer_the_bots() {
         w.engine.send_ready().await;
         assert_eq!(w.bot.sent().len(), 1, "{token:?}: {:?}", w.bot.sent());
     }
+}
+
+/// What the inbox lists on a real ship: the lounge first.
+fn with_the_lounge(w: &World) {
+    w.company.respond(|m, sub, body| {
+        if sub == "groups" {
+            return Ok((
+                200,
+                json!({"groups": [{"id": "crew", "name": "Crew lounge"}, {"id": "eng", "name": "Dept eng"}]}),
+            ));
+        }
+        default_company(m, sub, body)
+    });
+}
+
+#[tokio::test]
+async fn the_lounge_is_the_general_topic_and_what_is_said_there_reaches_it() {
+    let w = world();
+    a_supergroup_of_the_owner(&w);
+    with_the_lounge(&w);
+    press(&w).await;
+    assert_eq!(w.bot.of("editGeneralForumTopic").len(), 1);
+    let made: Vec<Value> = w.bot.of("createForumTopic");
+    assert_eq!(made.iter().filter(|p| p["chat_id"] == -100).count(), 1);
+    w.feed(vec![in_group(1, -100, None, 1, "hello all")]).await;
+    w.run().await;
+    assert_eq!(w.company.calls_to("groups/crew/messages").len(), 1);
+    // A lounge made before as a topic of its own takes it too.
+    w.engine
+        .change(|s| {
+            let lounge = s
+                .groups
+                .get_mut("-100")
+                .unwrap()
+                .topics
+                .get_mut("group:crew");
+            lounge.unwrap().thread_id = Some(55);
+        })
+        .unwrap();
+    w.feed(vec![in_group(2, -100, None, 1, "again")]).await;
+    w.run().await;
+    assert_eq!(w.company.calls_to("groups/crew/messages").len(), 2);
+}
+
+#[tokio::test]
+async fn a_line_of_the_lounge_goes_to_general_without_a_topic_id() {
+    let w = world();
+    w.link("cap", 1);
+    w.group(-100, "group:crew", &[1]);
+    w.engine
+        .change(|s| {
+            let lounge = s
+                .groups
+                .get_mut("-100")
+                .unwrap()
+                .topics
+                .get_mut("group:crew");
+            lounge.unwrap().thread_id = Some(1);
+        })
+        .unwrap();
+    w.company.respond(|m, sub, body| {
+        if sub.ends_with("/feed") {
+            let line = feed_line("l1", "morning", app_core::relay::LineAuthor::Agent("ada"));
+            return Ok((200, json!({"messages": [line], "cursor": "l1"})));
+        }
+        default_company(m, sub, body)
+    });
+    w.run().await;
+    let sent = w.bot.sent();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].get("message_thread_id").is_none(), "{sent:?}");
+}
+
+#[tokio::test]
+async fn start_is_greeted_and_the_captain_without_a_group_gets_the_button_that_chooses_one() {
+    let w = world();
+    w.link("cap", 1);
+    w.link("eve", 501);
+    w.bot.members.lock().unwrap().insert(1);
+    w.feed(vec![
+        private(1, 1, "/start ship"),
+        private(2, 501, "/start"),
+    ])
+    .await;
+    w.run().await;
+    let sent = w.bot.sent();
+    let to = |chat: i64| sent.iter().find(|m| m["chat_id"] == chat).unwrap();
+    // The language of the message stands in for a ship that has none written.
+    assert!(
+        to(1)["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Здравствуйте, капитан")
+    );
+    let button = &to(1)["reply_markup"]["keyboard"][0][0];
+    assert_eq!(button["request_chat"]["chat_is_forum"], true);
+    assert_eq!(
+        button["request_chat"]["bot_administrator_rights"]["can_manage_topics"],
+        true
+    );
+    assert!(to(501).get("reply_markup").is_none());
+    assert!(w.company.calls_to("/send").is_empty());
+
+    // What the button gives is the captain's own group, whoever had brought the bot there.
+    w.feed(vec![json!({"update_id": 3, "message": {
+        "message_id": 3, "chat": {"id": 1, "type": "private"},
+        "from": {"id": 1, "is_bot": false, "first_name": "Name"},
+        "chat_shared": {"request_id": 1, "chat_id": -100, "title": "Ship"},
+    }})])
+    .await;
+    w.run().await;
+    assert_eq!(w.state().groups["-100"].added_by, Some(1));
+    assert!(!w.state().groups["-100"].topics.is_empty());
+    assert!(w.company.calls_to("/send").is_empty());
+}
+
+#[tokio::test]
+async fn typing_is_shown_while_an_agent_has_a_turn_and_no_longer() {
+    let w = world();
+    w.link("cap", 1);
+    w.group(-100, "group:eng", &[1]);
+    w.engine
+        .change(|s| {
+            let link = s.links.get_mut("cap").unwrap();
+            link.topics.insert("ada".into(), 31);
+        })
+        .unwrap();
+    let busy = Arc::new(AtomicBool::new(true));
+    let now = Arc::clone(&busy);
+    w.company.respond(move |m, sub, body| {
+        let writing: &[&str] = if now.load(Ordering::SeqCst) {
+            &["ada"]
+        } else {
+            &[]
+        };
+        if sub == "writing" {
+            return Ok((200, json!({"writing": writing})));
+        }
+        if sub.ends_with("/feed") {
+            return Ok((200, json!({"messages": [], "writing": writing})));
+        }
+        default_company(m, sub, body)
+    });
+    let typed = || w.bot.of("sendChatAction");
+    w.engine.work_once().await;
+    assert_eq!(
+        typed(),
+        [
+            json!({"chat_id": 1, "message_thread_id": 31, "action": "typing"}),
+            json!({"chat_id": -100, "message_thread_id": 77, "action": "typing"}),
+        ]
+    );
+    w.advance(1_000);
+    w.engine.work_once().await;
+    assert_eq!(typed().len(), 2, "said again only when it runs out");
+    w.advance(4_000);
+    w.engine.work_once().await;
+    assert_eq!(typed().len(), 4);
+    busy.store(false, Ordering::SeqCst);
+    w.advance(4_000);
+    w.engine.work_once().await;
+    assert_eq!(typed().len(), 4);
+}
+
+#[tokio::test]
+async fn the_lounge_starts_empty_and_a_department_brings_its_last_lines() {
+    let w = world();
+    a_supergroup_of_the_owner(&w);
+    let said = Arc::new(AtomicBool::new(false));
+    let later = Arc::clone(&said);
+    w.company.respond(move |m, sub, body| {
+        if sub == "groups" {
+            return Ok((
+                200,
+                json!({"groups": [{"id": "crew", "name": "Crew lounge"}, {"id": "eng", "name": "Dept eng"}]}),
+            ));
+        }
+        if sub.ends_with("/feed") {
+            let id = if later.load(Ordering::SeqCst) { "new" } else { "old" };
+            let after = body.as_ref().and_then(|b| b["after"].as_str());
+            let line = feed_line(id, id, app_core::relay::LineAuthor::Agent("ada"));
+            let lines = if after == Some(id) { vec![] } else { vec![line] };
+            return Ok((200, json!({"messages": lines, "cursor": id})));
+        }
+        default_company(m, sub, body)
+    });
+    press(&w).await;
+    w.run().await;
+    said.store(true, Ordering::SeqCst);
+    w.advance(60_000);
+    w.run().await;
+    let sent = w.bot.sent();
+    let group = sent.iter().filter(|m| m["chat_id"] == -100);
+    let in_lounge: Vec<&str> = group
+        .clone()
+        .filter(|m| m.get("message_thread_id").is_none())
+        .filter_map(|m| m["text"].as_str())
+        .collect();
+    assert_eq!(in_lounge, ["Agent ada\nnew"]);
+    assert_eq!(
+        group.count(),
+        3,
+        "the department had its last line too: {sent:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_personal_topic_is_named_by_the_name_and_the_role() {
+    let w = world();
+    w.dir.agents.lock().unwrap()[1].role = "дежурный инженер".into();
+    a_supergroup_of_the_owner(&w);
+    press(&w).await;
+    let names: Vec<Value> = w
+        .bot
+        .of("createForumTopic")
+        .into_iter()
+        .filter(|p| p["chat_id"] == 1)
+        .map(|p| p["name"].clone())
+        .collect();
+    assert!(
+        names.contains(&json!("Agent ada · дежурный инженер")),
+        "{names:?}"
+    );
+    assert!(names.contains(&json!("Agent bo")), "{names:?}");
 }

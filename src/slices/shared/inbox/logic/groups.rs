@@ -51,7 +51,7 @@ const DEFAULT_LIMIT: usize = 50;
 const MAX_LIMIT: usize = 200;
 /// The scope of every letter of a group, and the key of the group in WorkChat and Telegram.
 pub(super) const SCOPE_PREFIX: &str = "group:";
-pub(super) const LOUNGE: &str = "group:crew";
+pub(super) use app_core::relay::LOUNGE;
 /// The owner of the departments and of their rosters.
 const DEPARTMENTS: &str = "shared/departments";
 
@@ -867,6 +867,17 @@ async fn history(
         .iter()
         .map(|w| json!({ "agentId": w.agent, "replyTo": w.reply_to }))
         .collect();
+    let writing = writing(&state, &id, &file).await;
+    Ok(Json(json!({
+        "messages": lines.into_iter().map(|l| view(l, Some(&user.id))).collect::<Vec<_>>(),
+        "more": more,
+        "waiting": waiting,
+        "writing": writing,
+    })))
+}
+
+/// Who has a turn on this group right now.
+async fn writing<'a>(state: &InboxState, id: &str, file: &'a GroupFile) -> Vec<&'a str> {
     let (scope, now) = (format!("{SCOPE_PREFIX}{id}"), state.now());
     let mut writing: Vec<&str> = Vec::new();
     for wait in &file.waiting {
@@ -879,12 +890,7 @@ async fn history(
             writing.push(&wait.agent);
         }
     }
-    Ok(Json(json!({
-        "messages": lines.into_iter().map(|l| view(l, Some(&user.id))).collect::<Vec<_>>(),
-        "more": more,
-        "waiting": waiting,
-        "writing": writing,
-    })))
+    writing
 }
 
 /// The port `groups/<id>/feed` of the Telegram slice: what came after its cursor, every person with a name.
@@ -922,6 +928,7 @@ async fn feed(
     Ok(Json(json!({
         "messages": lines.iter().map(|l| view(l, None)).collect::<Vec<_>>(),
         "cursor": cursor,
+        "writing": writing(&state, &id, &file).await,
     })))
 }
 

@@ -4,6 +4,9 @@
 
 use std::{collections::BTreeSet, future::Future, sync::Mutex};
 
+/// The key of the group that is the whole crew's: the inbox keeps its talk, a service gives it its own place.
+pub const LOUNGE: &str = "group:crew";
+
 // ---------- state that is kept only after it was saved ----------
 
 /// The state or its place of keeping cannot be used (a lock was poisoned, or the save failed).

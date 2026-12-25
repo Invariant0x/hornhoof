@@ -1538,3 +1538,18 @@ async fn what_was_said_before_groups_were_counted_is_read() {
     h.answer("mira", "Aye").await;
     assert_eq!(unread(&h, "boris").await, Value::Null);
 }
+
+#[tokio::test]
+async fn an_agent_that_stays_silent_adds_no_line_and_is_told_it_may() {
+    let h = Harness::new("crew-silent");
+    let path = "/groups/crew/messages";
+    let question = json!({"text":"@MIRA hi","clientId":"hi-mira"});
+    let (status, sent) = h
+        .call(Method::POST, path, who("anna", false), Some(question))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{sent}");
+    h.answer("mira", r#"{"action":"silent"}"#).await;
+    let (_, group) = h.call(Method::GET, path, who("anna", false), None).await;
+    assert_eq!(group["messages"].as_array().unwrap().len(), 1, "{group}");
+    assert_eq!(group["waiting"], json!([]));
+}

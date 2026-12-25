@@ -30,6 +30,11 @@ pub fn notice_text(key: &str, lang: &str, messenger: &str) -> String {
             "No agent takes this message. Write in the thread of an agent."
         }
         "not_allowed" if messenger == "Slack" => "You may not write to this agent.",
+        "greeting" => "Hello! Write here or in an agent's topic, and the team will answer.",
+        "greeting_group" => {
+            "Hello, captain. Choose or create your group with the button below: the ship's talks go there, and everyone you add to it reads them."
+        }
+        "choose_group" => "Choose the group",
         "link_requested" => "Code accepted. Confirm {m} in the Hornhoof app.",
         "too_many_attempts" => "Too many attempts. Try again in an hour.",
         "slack_taken" => "This {m} account is already linked to another profile.",

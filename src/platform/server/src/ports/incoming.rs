@@ -338,7 +338,63 @@ fn drop_told(rest: &mut Value, files: &[File]) {
     }
 }
 
-/// The words, then `[<service>] <what else the message held, as one line of JSON>`, then
+/// Of the object a file came in, only what says something beyond the file's line stays: sizes, flags, the name and
+/// the type go, and with them what is then empty. Whether anything is left.
+fn told(value: &mut Value) -> bool {
+    match value {
+        Value::Object(object) => {
+            object.retain(|key, inner| {
+                !matches!(key.as_str(), "file_name" | "mime_type") && told(inner)
+            });
+            !object.is_empty()
+        }
+        Value::Array(items) => {
+            items.retain_mut(told);
+            !items.is_empty()
+        }
+        Value::Number(_) | Value::Bool(_) => false,
+        _ => true,
+    }
+}
+
+/// A file of Telegram that came has its object in the metadata under its own kind (`photo`, `voice`).
+fn drop_shown(rest: &mut Value, files: &[File]) {
+    let Some(object) = rest.as_object_mut() else {
+        return;
+    };
+    for file in files
+        .iter()
+        .filter(|f| f.line.is_some() && f.lost.is_none())
+    {
+        let kind = file.at.split('/').nth(1).unwrap_or_default();
+        // Slack's list of files is told apart file by file (`drop_told`).
+        if kind == "files" {
+            continue;
+        }
+        if object.get_mut(kind).is_some_and(|held| !told(held)) {
+            object.remove(kind);
+        }
+    }
+}
+
+/// Metadata in plain words, for agents and people: `location (latitude: 1, longitude: 2)`.
+fn plain(value: &Value) -> String {
+    match value {
+        Value::Object(object) => object
+            .iter()
+            .map(|(key, inner)| match inner {
+                Value::Object(_) | Value::Array(_) => format!("{key} ({})", plain(inner)),
+                _ => format!("{key}: {}", plain(inner)),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+        Value::Array(items) => items.iter().map(plain).collect::<Vec<_>>().join("; "),
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// The words, then `[<service>] <what else the message held, as one line of plain words>`, then
 /// the lines of its files. A message of words alone is its words.
 fn text(words: &str, service: &str, rest: &Value, files: &[File]) -> String {
     let lines: Vec<&str> = files
@@ -355,21 +411,21 @@ fn text(words: &str, service: &str, rest: &Value, files: &[File]) -> String {
         }
     }
     drop_told(&mut rest, files);
+    drop_shown(&mut rest, files);
     let mut meta = String::new();
     if rest.as_object().is_some_and(|o| !o.is_empty()) {
         meta = format!("[{service}] ");
         let room = MAX_LETTER.saturating_sub(words.len() + lines.len() + 4);
-        // JSON escapes line ends itself; the other control characters the inbox refuses.
-        let json: String = rest
-            .to_string()
+        // One line: the inbox refuses control characters.
+        let line: String = plain(&rest)
             .chars()
             .map(|c| if c.is_control() { ' ' } else { c })
             .collect();
-        if json.chars().count() <= MAX_META && meta.len() + json.len() <= room {
-            meta.push_str(&json);
+        if line.chars().count() <= MAX_META && meta.len() + line.len() <= room {
+            meta.push_str(&line);
         } else {
             // What is cut ends with a mark, so the reader knows there was more.
-            for c in json.chars().take(MAX_META) {
+            for c in line.chars().take(MAX_META) {
                 if meta.len() + c.len_utf8() + CUT.len() > room {
                     break;
                 }
@@ -418,7 +474,7 @@ mod tests {
     #[test]
     fn metadata_that_is_cut_ends_with_a_mark_and_whole_metadata_does_not() {
         let whole = text("hi", "Slack", &json!({"a": "b"}), &[]);
-        assert_eq!(whole, "hi\n\n[Slack] {\"a\":\"b\"}");
+        assert_eq!(whole, "hi\n\n[Slack] a: b");
         let long = json!({"a": "я".repeat(MAX_META)});
         let cut = text("hi", "Slack", &long, &[]);
         assert!(cut.ends_with("я…"));

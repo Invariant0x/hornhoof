@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
 /// Keys that say who, where and in reply to what, or are the words: not the content.
-const ENVELOPE: [&str; 23] = [
+const ENVELOPE: [&str; 24] = [
     "message_id",
     "message_thread_id",
     "is_topic_message",
@@ -30,6 +30,7 @@ const ENVELOPE: [&str; 23] = [
     "has_protected_content",
     "is_from_offline",
     "effect_id",
+    "media_group_id",
 ];
 /// Beginnings of the keys of a line about the chat itself: who came or left, its name, picture, pin, topics.
 const SERVICE: [&str; 13] = [

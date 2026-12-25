@@ -24,7 +24,25 @@ pub(super) fn routes() -> Router<InboxState> {
     Router::new()
         .route("/read-through", post(read_through))
         .route("/summary", get(summary))
+        .route("/writing", get(writing))
         .route("/{recipient}/recent", get(recent))
+}
+
+/// Which agents are at a letter of the person's own talk right now: the summary's `writing` alone, for a
+/// messenger that asks every few seconds.
+async fn writing(
+    State(state): State<InboxState>,
+    access: Option<Extension<Access>>,
+) -> Result<Json<Value>, Failure> {
+    let person = signed_in(access)?;
+    let (own, now) = (format!("direct:{}", person.id), state.now());
+    let mut writing = Vec::new();
+    for agent in recipients(&state).await? {
+        if may_reach(&state, &person, &agent) && state.load_doc(&agent).await?.writing(&own, now) {
+            writing.push(agent);
+        }
+    }
+    Ok(Json(json!({ "writing": writing })))
 }
 
 /// The person's own talk with the agent, and the box it was read from.
