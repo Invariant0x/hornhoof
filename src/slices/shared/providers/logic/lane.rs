@@ -1710,7 +1710,7 @@ impl NativeLane {
                 return Ok(());
             }
             if Instant::now() >= deadline {
-                super::consent::ignored(self.dir().path());
+                super::consent::ignored(self.dir().path(), before, size);
                 return Err(super::consent::refusal("other"));
             }
         }
@@ -2640,7 +2640,11 @@ impl Lanes {
             // So does the address of the ship's repository in its environment; a reply still running keeps it.
             let moved =
                 !existing.unfinished() && existing.vault.as_ref().is_some_and(|v| v.moved(agent));
-            let fit = same_copy && !moved && !existing.spent.load(Ordering::SeqCst);
+            // A line with a late paste in its input takes no more letters either: the next would go after it.
+            let fit = same_copy
+                && !moved
+                && !existing.spent.load(Ordering::SeqCst)
+                && !super::consent::drawn_late(existing.as_ref()).await;
             if fit && existing.alive().await {
                 // H2b: this turn's token is the lane's from now on; its earlier mark ends after that.
                 if let Some(work) = task {
