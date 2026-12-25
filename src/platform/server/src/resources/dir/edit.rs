@@ -1,7 +1,8 @@
 //! What changes a folder: atomic writes, folders, modes, renames and removals. Every one needs a writable `Dir`.
 
-use super::{Dir, Kind, mode_of};
+use super::{Dir, Kind, Stat, mode_of};
 use crate::resources::{denied, errno, unique};
+use crate::storage::store_temp_target;
 use rustix::fs::{self as sys, AtFlags, Mode, OFlags, RawMode};
 use std::{
     ffi::OsStr,
@@ -12,7 +13,61 @@ use std::{
         unix::{ffi::OsStrExt, fs::PermissionsExt},
     },
     path::Path,
+    time::Duration,
 };
+
+/// How long a temporary file lies untouched before its writer is taken for dead: a process killed between the
+/// write and the rename leaves the file behind, a private one too. The process ID in the name does not tell, it
+/// repeats in a container, and a second process may be writing now.
+pub(crate) const STALE_TEMP_AGE: Duration = Duration::from_secs(10 * 60);
+
+/// The part of a name that goes into the name of its temporary file.
+fn stem(name: &str) -> String {
+    name.chars().take(24).collect()
+}
+
+/// Whether `file` is a temporary file of a write of `name`: of a `Store`, `.<start of name>.<pid>.<n>.<nanos>.tmp`
+/// of a [`Dir`], `.<name>.<pid>.<n>.tmp` of the system store of earlier versions.
+fn is_left_of(file: &str, name: &str) -> bool {
+    let dotted = |stem: &str, count: usize| {
+        let numbers = file.strip_prefix('.').and_then(|rest| {
+            rest.strip_prefix(stem)?
+                .strip_prefix('.')?
+                .strip_suffix(".tmp")
+        });
+        numbers.is_some_and(|numbers| {
+            let mut parts = numbers.split('.');
+            parts.clone().count() == count
+                && parts.all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        })
+    };
+    store_temp_target(file) == Some(name) || dotted(name, 2) || dotted(&stem(name), 3)
+}
+
+/// Removes what killed processes left of writes of `name` in this folder, and nothing else. Every write and
+/// removal of a name calls it. Best effort: the caller's own work goes on whatever happens here.
+pub(crate) fn remove_left(folder: BorrowedFd<'_>, name: &OsStr) {
+    let (Some(name), Ok(entries)) = (name.to_str(), sys::Dir::read_from(folder)) else {
+        return;
+    };
+    for entry in entries.map_while(Result::ok) {
+        let file = entry.file_name();
+        if !file.to_str().is_ok_and(|file| is_left_of(file, name)) {
+            continue;
+        }
+        let stale = sys::statat(folder, file, AtFlags::SYMLINK_NOFOLLOW).is_ok_and(|st| {
+            let st = Stat::of(&st);
+            st.is_file()
+                && st
+                    .modified
+                    .and_then(|then| then.elapsed().ok())
+                    .is_some_and(|age| age >= STALE_TEMP_AGE)
+        });
+        if stale {
+            let _ = sys::unlinkat(folder, file, AtFlags::empty());
+        }
+    }
+}
 
 impl Dir {
     fn stage(
@@ -22,7 +77,7 @@ impl Dir {
         fill: impl FnOnce(&mut File) -> io::Result<()>,
         mode: u32,
     ) -> io::Result<String> {
-        let tag = unique(&last.to_string_lossy().chars().take(24).collect::<String>());
+        let tag = unique(&stem(&last.to_string_lossy()));
         let fd = sys::openat(
             parent,
             tag.as_str(),
@@ -67,6 +122,7 @@ impl Dir {
         if there.is_ok_and(|st| Kind::of(st.st_mode as RawMode) == Kind::Symlink) {
             return Err(denied("a link stands at the name"));
         }
+        remove_left(parent.as_fd(), last);
         let tag = self.stage(parent.as_fd(), last, fill, mode)?;
         sys::renameat(parent.as_fd(), tag.as_str(), parent.as_fd(), last).map_err(|e| {
             let _ = sys::unlinkat(parent.as_fd(), tag.as_str(), AtFlags::empty());
@@ -79,6 +135,7 @@ impl Dir {
     pub fn write_new(&self, rel: impl AsRef<Path>, bytes: &[u8], mode: u32) -> io::Result<()> {
         self.may_write()?;
         let (parent, last) = self.parent_of(rel.as_ref(), Some(0o700))?;
+        remove_left(parent.as_fd(), last);
         let tag = self.stage(parent.as_fd(), last, |file| file.write_all(bytes), mode)?;
         let linked = sys::linkat(
             parent.as_fd(),
@@ -122,6 +179,7 @@ impl Dir {
     pub fn remove_file(&self, rel: impl AsRef<Path>) -> io::Result<()> {
         self.may_write()?;
         let (parent, last) = self.parent_of(rel.as_ref(), None)?;
+        remove_left(parent.as_fd(), last);
         sys::unlinkat(parent.as_fd(), last, AtFlags::empty()).map_err(errno)
     }
 

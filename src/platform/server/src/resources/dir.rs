@@ -18,6 +18,7 @@ use std::{
 mod edit;
 mod lent;
 mod lock;
+pub(crate) use edit::{STALE_TEMP_AGE, remove_left};
 pub use lent::{FolderId, Lent};
 pub use lock::Lock;
 
@@ -116,7 +117,7 @@ impl Dir {
     /// The platform opens a root by its trusted path (the path itself may pass through links, e.g. `/tmp`).
     /// The path is made canonical first, so `path()` and `join()` are the real names (on a Mac `/var` is
     /// `/private/var`): a program that trusts a folder by its real path asks again for nothing.
-    pub(super) fn open_root(
+    pub(crate) fn open_root(
         path: &Path,
         write: bool,
         only: &'static [&'static str],

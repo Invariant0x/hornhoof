@@ -1,13 +1,12 @@
 //! The system's own store, `APP_SYSTEM_DIR`: outside every project and never written by a slice of a project or an agent.
 //! It holds the owner of the system (`owner.json`) and the canon (`canon/`: releases, approvals, active edition, history).
 //! The owner is bound only from this side, by the command line on the machine; no web request can create or change it.
+use crate::resources::Dir;
 use app_core::access::Principal;
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
-    io::Write,
     path::{Component, Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
 const OWNER: &str = "owner.json";
@@ -257,65 +256,16 @@ fn canonicalize_existing_prefix_once(path: &Path) -> PathBuf {
     }
 }
 
-fn sync_dir(path: &Path) -> io::Result<()> {
-    match path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        Some(parent) => fs::File::open(parent)?.sync_all(),
-        None => Ok(()),
-    }
-}
-
-/// Replaces the file whole through a sibling and a rename: a reader sees the old file or the new one, never half.
+/// Replaces the file whole: a reader sees the old file or the new one, never half.
 fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    const MAX_TMP_ATTEMPTS: usize = 64;
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-
-    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
-    if let Some(dir) = parent {
-        fs::create_dir_all(dir)?;
-    }
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid file path"))?;
-    let pid = std::process::id();
-    let mut opened = None;
-    for _ in 0..MAX_TMP_ATTEMPTS {
-        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-        let tmp_name = format!(".{name}.{pid}.{seq}.tmp");
-        let candidate = match parent {
-            Some(dir) => dir.join(tmp_name),
-            None => PathBuf::from(tmp_name),
-        };
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(file) => {
-                opened = Some((candidate, file));
-                break;
-            }
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(err) => return Err(err),
-        }
-    }
-    let (sibling, mut file) = opened.ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "could not create a temporary file",
-        )
-    })?;
-    let result = (|| {
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&sibling, path)?;
-        sync_dir(path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&sibling);
-    }
-    result
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid file path",
+        ));
+    };
+    fs::create_dir_all(folder)?;
+    Dir::open_root(folder, true, &[])?.write(name, bytes, 0o644)
 }
 
 #[cfg(test)]
@@ -473,6 +423,19 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
+    }
+
+    #[test]
+    fn a_write_takes_the_temporary_file_an_earlier_version_left_for_that_name() {
+        let temp = temp("left-temp");
+        let left = temp.0.join("canon/.sources.json.4242.7.tmp");
+        fs::create_dir_all(temp.0.join("canon")).unwrap();
+        fs::write(&left, b"old").unwrap();
+        let file = fs::File::options().write(true).open(&left).unwrap();
+        file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+            .unwrap();
+        System::at(&temp.0).change_source("proj", true).unwrap();
+        assert!(!left.exists());
     }
 
     #[test]

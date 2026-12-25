@@ -52,7 +52,7 @@ const MAX_WALK_DEPTH: usize = 64;
 
 /// Default age after which a `Store` temp file (`.<name>.tmp-<pid>-<n>`) is
 /// treated as stale and eligible for retention cleanup (10 minutes).
-pub(super) const DEFAULT_STALE_TEMP_AGE: Duration = Duration::from_secs(10 * 60);
+pub(super) const DEFAULT_STALE_TEMP_AGE: Duration = crate::resources::STALE_TEMP_AGE;
 
 /// Default age after which rotated diagnostic files in `diagnostics/` or
 /// `logs/` become eligible for retention cleanup (14 days).
@@ -966,34 +966,23 @@ fn record_inode(seen: &mut HashSet<InodeId>, meta: &Metadata) -> bool {
     }
 }
 
-/// Matches the exact temp filename pattern produced by `Store::write_json`:
-/// `.<target_name>.tmp-<pid>-<counter>`.
-pub(super) fn is_store_temp_name(name: &str) -> bool {
-    let Some(rest) = name.strip_prefix('.') else {
-        return false;
-    };
-    let Some((stem, suffix)) = rest.rsplit_once(".tmp-") else {
-        return false;
-    };
-    if stem.is_empty()
-        || stem.starts_with('.')
-        || stem.contains('/')
-        || stem.contains('\\')
-        || stem.chars().any(|c| c.is_control())
-    {
-        return false;
-    }
-    let Some((pid, counter)) = suffix.split_once('-') else {
-        return false;
-    };
-    if pid.is_empty()
-        || counter.is_empty()
-        || !pid.bytes().all(|b| b.is_ascii_digit())
-        || !counter.bytes().all(|b| b.is_ascii_digit())
-    {
-        return false;
-    }
-    pid.parse::<u32>().is_ok() && counter.parse::<u64>().is_ok()
+/// The name a temporary file of a `Store` was written for: `<name>` of `.<name>.tmp-<pid>-<counter>`.
+pub(crate) fn store_temp_target(file: &str) -> Option<&str> {
+    let (name, suffix) = file.strip_prefix('.')?.rsplit_once(".tmp-")?;
+    let (pid, counter) = suffix.split_once('-')?;
+    let digits = |text: &str| text.bytes().all(|b| b.is_ascii_digit());
+    let numbers = digits(pid)
+        && digits(counter)
+        && pid.parse::<u32>().is_ok()
+        && counter.parse::<u64>().is_ok();
+    (numbers && !name.is_empty()).then_some(name)
+}
+
+/// Whether the cleanup takes the file for a temporary one of a `Store`: one of a hidden name stays.
+fn is_store_temp_name(file: &str) -> bool {
+    store_temp_target(file).is_some_and(|name| {
+        !name.starts_with('.') && !name.contains(['/', '\\']) && !name.chars().any(char::is_control)
+    })
 }
 
 fn has_protected_name(name: &str) -> bool {

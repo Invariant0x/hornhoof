@@ -40,6 +40,7 @@ mod dir;
 mod rules;
 mod temp;
 pub use dir::{Dir, Entry, FolderId, Kind, Lent, Lock, Stat};
+pub(crate) use dir::{STALE_TEMP_AGE, remove_left};
 pub use rules::Root;
 use temp::private_dirs;
 pub use temp::{SOCKET_PATH_MAX, TempDir};

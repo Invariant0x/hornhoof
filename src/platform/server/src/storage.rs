@@ -37,6 +37,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(unix)]
+use std::os::fd::AsFd;
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
 use app_core::FeatureId;
@@ -44,6 +46,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use coord::{MeasuredTotals, coordinator_for, is_space_error};
+pub(crate) use retention::store_temp_target;
 #[allow(unused_imports)]
 pub use retention::{CleanupReport, RetentionPolicy};
 
@@ -594,6 +597,7 @@ impl Store {
         let name = &parts[parts.len() - 1];
         let mut target = parent.join(name);
         inspect_target(rel, &target)?;
+        remove_left_of(&parent, name);
 
         let mut retried_after_enospc = false;
         let mut collision_retries = 0usize;
@@ -1183,6 +1187,14 @@ fn inspect_target(rel: &str, target: &Path) -> Result<(), StoreError> {
         Ok(_) => Ok(()),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
         Err(e) => Err(StoreError::Io(e)),
+    }
+}
+
+/// [`remove_left`](crate::resources::remove_left) for a folder whose way the store has checked.
+fn remove_left_of(folder: &Path, name: &str) {
+    #[cfg(unix)]
+    if let Ok(folder) = File::open(folder) {
+        crate::resources::remove_left(folder.as_fd(), name.as_ref());
     }
 }
 

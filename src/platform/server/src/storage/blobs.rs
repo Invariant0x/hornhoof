@@ -12,7 +12,7 @@ use std::os::unix::fs::MetadataExt;
 
 use super::{
     RESERVED_TOP_DIRS, SliceStore, Store, StoreError, coordinator_for, not_dir_error,
-    slice_storage_prefix, symlink_error, sync_dir, validate_rel, write_atomic,
+    remove_left_of, slice_storage_prefix, symlink_error, sync_dir, validate_rel, write_atomic,
 };
 
 /// What tells one version of a file from another without reading it. An atomic replacement is another
@@ -87,7 +87,8 @@ impl Store {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e.into()),
         }
-        if let Some(parent) = path.parent() {
+        if let (Some(parent), Some(name)) = (path.parent(), parts.last()) {
+            remove_left_of(parent, name);
             sync_dir(parent);
         }
         Ok(true)
