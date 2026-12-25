@@ -16,7 +16,8 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// What the `origin` of a copy of the ship's own repository is: a bare repository inside its `.git`.
+/// What an earlier version made the `origin` of a copy of the ship's own repository: a bare repository
+/// inside its `.git`.
 const ORIGIN_REPOSITORY: &str = ".git/origin.git";
 
 // Decision B, by responsibility: making the agent's clone, taking its work from a bundle, removing a
@@ -567,6 +568,10 @@ impl Place {
     /// Outside a step, a config not as kept is looked at again inside a step taken without waiting
     /// ([`Place::kept_or_told`]).
     fn config_kept(&self, mirror_rel: &Path) -> Result<(), Refusal> {
+        // Everybody in the ship writes into its own repository: its config is theirs too.
+        if mirror_rel.file_name() == Some("own.git".as_ref()) {
+            return Ok(());
+        }
         self.kept_or_told(self.config_kept_now(mirror_rel), || {
             self.config_kept_now(mirror_rel)
         })
@@ -661,7 +666,11 @@ impl Place {
     fn take_mirror(&self, target: &Target) -> Result<(), Refusal> {
         let mirror_rel = self.mirror_rel(target)?;
         let (seal, alarm) = config_notes(&mirror_rel);
-        if !self.root.exists(&mirror_rel) || self.root.exists(&seal) || self.root.exists(&alarm) {
+        if target.is_own()
+            || !self.root.exists(&mirror_rel)
+            || self.root.exists(&seal)
+            || self.root.exists(&alarm)
+        {
             return Ok(());
         }
         if let Some(print) = self.config_print(&mirror_rel)?
@@ -895,6 +904,14 @@ impl Place {
                     "mirror_mismatch",
                     "the department's folder already holds another repository",
                 ));
+            }
+        }
+        // The lines push straight into the ship's own repository: where its branches stood is kept, so that
+        // a push over another's work loses nothing.
+        if target.is_own() {
+            let kept = ["config", "--get", "core.logAllRefUpdates"];
+            if !self.own(&mirror, &kept)?.ok() {
+                self.own_must(&mirror, &["config", "core.logAllRefUpdates", "true"])?;
             }
         }
         Ok(mirror)

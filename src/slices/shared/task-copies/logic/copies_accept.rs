@@ -68,8 +68,8 @@ impl Place {
     /// objects, writes none of them): every object of it is checked as `transfer.fsckObjects` checks a
     /// push (`index-pack --strict`), the commit's history must be whole, and every prerequisite must be in
     /// the mirror. Only then do the objects the commit needs move into the mirror and the branch move;
-    /// no config, hook or other ref of the bundle or the clone ever reaches it, but one: the ship's own
-    /// repository has no other way to its base, so a base in the bundle that continues the mirror's (the
+    /// no config, hook or other ref of the bundle or the clone ever reaches it, but one: a computer of the
+    /// fleet has no other way to the base of the ship's own repository, so a base in the bundle that continues the mirror's (the
     /// team merged) moves it forward; one that went apart from it is `base_moved`, with the branch taken. A refusal leaves the mirror
     /// as it was: `wrong_commit`, `invalid_bundle`, `not_on_base`.
     pub(in super::super) fn accept(

@@ -40,6 +40,7 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
                 .ok_or(OperationError::Invalid("taskId"))?;
             Ok(super::api::head_of(who, task))
         }
+        "own" => super::api::own(),
         "accept_work" => super::api::accept_work(who, &input),
         "drop_received" => super::api::drop_received(who, &input),
         "keep_result" => super::api::keep_result(&input),

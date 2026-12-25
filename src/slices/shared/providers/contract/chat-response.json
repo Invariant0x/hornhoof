@@ -30,6 +30,7 @@
         "invalid_bundle",
         "not_on_base",
         "base_moved",
+        "branch_moved",
         "unsafe_path",
         "storage",
         "copies_unavailable"

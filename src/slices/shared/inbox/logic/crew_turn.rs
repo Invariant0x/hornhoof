@@ -82,6 +82,10 @@ pub(in super::super) async fn context(
         Some(crew) => waiting_for(state, crew).await,
         None => Default::default(),
     };
+    let doc = state.load_doc(agent).await.ok();
+    let at_work = doc
+        .as_ref()
+        .and_then(|doc| doc.at_work(&batch.claim_id, state.now()));
     let (project, team) = tokio::task::spawn_blocking(move || {
         let records =
             app_platform::documents::read_records(&["shared/goals", "shared/assignments"])?;
@@ -90,6 +94,7 @@ pub(in super::super) async fn context(
             &agent_id,
             get("shared/goals"),
             get("shared/assignments"),
+            at_work.as_deref(),
         );
         let team = officers
             .map(|crew| super::super::memory::team(&crew, get("shared/assignments"), &waits));
@@ -106,7 +111,7 @@ pub(in super::super) async fn context(
     let since = app_core::exclusion::memory_reset_at(agent);
     let mut notes = Vec::new();
     if private {
-        let doc = state.load_doc(agent).await.ok()?;
+        let doc = doc?;
         notes = doc.recall(&batch.scope, &first.text);
     }
     let mut groups = Vec::new();

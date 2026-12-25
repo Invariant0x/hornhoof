@@ -28,6 +28,8 @@ fn returns(task: &Value) -> u64 {
 const REFUSED: &str = "The agent's answer was not accepted";
 /// To the agent whose push of the own repository's base came after another's: said as git says it.
 const BASE_MOVED: &str = "Another task was merged into main before your push, so main did not take it; your task's branch is kept. Run `git fetch origin`, then `git checkout main && git merge origin/main`, and `git push origin main`, and return to your task with `git checkout task-";
+/// To the agent whose branch in the own repository holds commits that theirs does not continue.
+const BRANCH_MOVED: &str = "The ship's branch of your task holds commits that yours do not continue, so yours were not taken; your copy keeps them. If you rewrote your own commits, run `git fetch origin` and `git push --force-with-lease origin HEAD`. If a colleague pushed there, run `git pull --no-rebase origin task-";
 const UNKEPT: &str = "The result was not written to the repository";
 /// Why a task's copy was not prepared (`path_of`), in words for the card.
 const NO_COPY: [(&str, &str); 5] = [
@@ -483,9 +485,16 @@ pub(super) fn turn(
             if let Some(hand_in) = hand_in {
                 row["handIn"] = hand_in.clone();
                 // Back to the agent by itself, three times at most: then the card says it.
-                if hand_in["reason"] == "base_moved" && returns(row) < 3 {
+                let remark = match hand_in["reason"].as_str() {
+                    Some("base_moved") => Some(format!("{BASE_MOVED}{task}`.")),
+                    Some("branch_moved") => Some(format!(
+                        "{BRANCH_MOVED}{task}`, then `git push origin HEAD`."
+                    )),
+                    _ => None,
+                };
+                if let Some(remark) = remark.filter(|_| returns(row) < 3) {
                     row["status"] = json!("pending");
-                    row["remark"] = json!(format!("{BASE_MOVED}{task}`."));
+                    row["remark"] = json!(remark);
                     count_return(row);
                 }
             }

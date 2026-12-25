@@ -8,7 +8,7 @@
       "branch": "when ready: task-<taskId>",
       "reason": "when refused: forbidden | no_task | storage | no_copy | removed | unsafe_path | busy | copy_key | copy_not_found | copy_branch | copy_silent"
     },
-    "rule": "a copy that was never made, or was removed for room, is prepared at this first use, from the ship's repository: the one the owner named, or, with none named, the ship's own, which is the mirror itself (made with an empty first commit on main); one removed for another reason than room (an earlier version's removal by the owner) is not; ready only for a prepared, not removed copy whose folder exists under the slice's own root and is not a link; the answer holds no path: the folder itself is handed over held (F91, decision A, through the platform), the copy and nothing above it; the copy is the agent's own clone (decision B: its .git a folder; origin is the repository itself, or for the ship's own repository a bare repository inside its .git with every branch, written anew at every open_copy; no alternates, no worktree of the mirror) and the server never runs Git in it once it stands in its place; the agent's work reaches the mirror only as a bundle of task-<taskId>, taken through a quarantine (only that branch, at the commit named, every object checked, on the base); a copy made by an earlier version (a worktree of the mirror) is never lent (unsafe_path); the copy is on the task's own branch task-<taskId> (else unsafe_path) with a head there (else no_copy); a refused turn does not fall back to another folder. The agent commits on the task branch only, and hands it in as a bundle: how the branch is merged is the team's to decide. F91: a turn waits for nothing else: neither readiness criteria nor a manager."
+    "rule": "a copy that was never made, or was removed for room, is prepared at this first use, from the ship's repository: the one the owner named, or, with none named, the ship's own, which is the mirror itself (made with an empty first commit on main); one removed for another reason than room (an earlier version's removal by the owner) is not; ready only for a prepared, not removed copy whose folder exists under the slice's own root and is not a link; the answer holds no path: the folder itself is handed over held (F91, decision A, through the platform), the copy and nothing above it; the copy is the agent's own clone (decision B: its .git a folder; origin is the repository itself, for the ship's own repository its mirror, which the agent fetches and pushes directly; no alternates, no worktree of the mirror) and the server never runs Git in it once it stands in its place; at the end of a work turn the branch is also handed in as a bundle of task-<taskId>, taken through a quarantine (only that branch, at the commit named, every object checked, on the base); a copy made by an earlier version (a worktree of the mirror) is never lent (unsafe_path); the copy is on the task's own branch task-<taskId> (else unsafe_path) with a head there (else no_copy); a refused turn does not fall back to another folder. The agent commits on the task branch only, and hands it in as a bundle: how the branch is merged is the team's to decide. F91: a turn waits for nothing else: neither readiness criteria nor a manager."
   },
   "head": {
     "callers": ["shared/providers"],
@@ -17,10 +17,19 @@
     "output": {
       "outcome": "ready | refused",
       "commit": "when ready: the head commit of branch task-<taskId>",
-      "base": "when ready and the task works in the ship's own repository: the base branch, handed in beside the task's",
       "reason": "when refused: forbidden | storage | no_copy | removed | unsafe_path"
     },
     "rule": "read only"
+  },
+  "own": {
+    "callers": ["shared/providers"],
+    "caller": "a new line of an agent on the ship's computer",
+    "input": {},
+    "output": {
+      "url": "the ship's own repository; absent once an outside address is named",
+      "branch": "its main branch"
+    },
+    "rule": "makes the empty repository when there is none"
   },
   "open_copy": {
     "callers": ["shared/providers"],
@@ -75,7 +84,7 @@
       "Invalid(\"repository_changed\")": "the task's repository or base is not the one its copy was made from",
       "Invalid(\"busy\")": "another hand-in of the task is being taken (A5)",
       "Invalid(\"no_room\")": "less room on the file system of the copies' own root than the bundle and twice its size (A3, B2)",
-      "Invalid(\"no_bundle\"|\"unsafe_path\"|\"wrong_commit\"|\"invalid_bundle\"|\"not_on_base\")": "as Place::accept_from and accept: nothing of the bundle reaches the mirror; `base_moved` (the ship's own repository: the bundle's base went apart from the mirror's): the branch is taken and the base is not, accept_kept the same",
+      "Invalid(\"no_bundle\"|\"unsafe_path\"|\"wrong_commit\"|\"invalid_bundle\"|\"not_on_base\")": "as Place::accept_from and accept: nothing of the bundle reaches the mirror; `base_moved` (the ship's own repository: the bundle's base went apart from the mirror's): the branch is taken and the base is not, accept_kept the same; for the ship's own repository accept_work takes the branch forward only, as accept_kept does (`branch_moved`: somebody else pushed into it)",
       "Invalid(<gate>)": "every refusal of open_copy (no_copy, removed, unsafe_path)",
       "Internal": "the record or the board cannot be read or written"
     },

@@ -5290,6 +5290,41 @@ async fn a_turn_that_names_another_model_or_effort_ends_the_idle_line_and_no_oth
     lanes.revoke_profile(&rig.target.id).await;
 }
 
+/// The captain names a repository in the middle of the talk: the next turn gets a line that is told its
+/// address, and a turn that is running is left to its end.
+#[tokio::test]
+async fn a_line_told_an_address_that_moved_is_started_anew() {
+    use super::super::vault_line::ADDRESSES;
+    let rig = Rig::new("moved-address");
+    let lanes = Lanes::default();
+    let agent = "moved-address";
+    let name = |url: &str| {
+        ADDRESSES
+            .lock()
+            .unwrap()
+            .insert(agent.to_owned(), url.to_owned())
+    };
+    let line = || async { lanes.ensure(&rig.target, agent, rig.spec()).await.unwrap() };
+    let told = |lane: &super::super::NativeLane| {
+        let env = lane.vault.iter().flat_map(|line| line.env());
+        env.filter(|(key, _)| key == "HORNHOOF_REPOSITORY")
+            .map(|(_, url)| url)
+            .collect::<Vec<_>>()
+    };
+    name("/own.git");
+    let (first, _) = line().await;
+    assert_eq!(told(&first), ["/own.git"]);
+    assert!(Arc::ptr_eq(&first, &line().await.0));
+    name("https://example.com/ship.git");
+    first.busy.store(true, Ordering::SeqCst);
+    assert!(Arc::ptr_eq(&first, &line().await.0));
+    first.busy.store(false, Ordering::SeqCst);
+    let (second, fresh) = line().await;
+    assert!(fresh && !Arc::ptr_eq(&first, &second));
+    assert_eq!(told(&second), ["https://example.com/ship.git"]);
+    lanes.revoke_profile(&rig.target.id).await;
+}
+
 /// The trust of a task's copy is written, and the skip-permissions warning is answered too.
 #[tokio::test]
 async fn a_lane_asks_the_owner_nothing() {
