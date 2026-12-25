@@ -11,6 +11,7 @@
     "The «Цели» tab shows the main goal, subgoal assignment, progress and tasks with performers. A task can be shared. Only the owner changes the set of subgoals.",
     "The user starts a saved task with the chosen agent with a connected profile on an available machine. The result is saved with author and time. Finishing the task requires separate confirmation.",
     "A finished task keeps its reward key on first goal approval, project rename and move to another subgoal.",
-    "The architecture reviewer stays advice: the program does not assign one or hold work without one; the agent team decides how to merge."
+    "The architecture reviewer stays advice: the program does not assign one or hold work without one; the agent team decides how to merge.",
+    "A department with no task waiting or under way does not wait for the whole board: its head, or without one the first officer, is asked for tasks, once until a new one is theirs."
   ]
 }

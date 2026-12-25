@@ -1785,3 +1785,18 @@ async fn words_from_outside_the_department_stay_with_the_captain() {
     let lounge = lounge["messages"].to_string();
     assert!(!lounge.contains("For you only"), "{lounge}");
 }
+
+#[test]
+fn where_a_department_works_is_for_its_head_or_the_first_officer_to_say() {
+    let rows = [ops()];
+    assert_eq!(
+        super::headed(&rows, " ops ", "mira", false),
+        Ok("dept-1".into())
+    );
+    assert_eq!(
+        super::headed(&rows, "Ops", "lev", true),
+        Ok("dept-1".into())
+    );
+    assert!(super::headed(&rows, "Ops", "zed", false).is_err());
+    assert!(super::headed(&rows, "Design", "mira", true).is_err());
+}

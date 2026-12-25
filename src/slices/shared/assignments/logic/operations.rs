@@ -80,7 +80,19 @@ fn due(input: &Value) -> Result<Value, OperationError> {
     board["now"] = json!(app_core::clock::now_ms());
     let board = &board;
     if input["taskId"].is_null() {
-        let letters = turns::due(board, crew, &excluded, officer.as_deref());
+        let mut letters = turns::due(board, crew, &excluded, officer.as_deref());
+        // A build without departments asks none of them.
+        let departments = app_platform::operations::call(
+            "shared/departments",
+            &tick(),
+            "roster",
+            json!({}),
+            super::resources(),
+        )
+        .unwrap_or_default();
+        let asked = officer.as_deref();
+        let idle = turns::department_letters(board, crew, &excluded, asked, &departments);
+        letters.extend(idle);
         let held = turns::held(board, crew, &excluded);
         let left = turns::left(board, crew, &excluded);
         let members = crew["members"].as_array().into_iter().flatten();

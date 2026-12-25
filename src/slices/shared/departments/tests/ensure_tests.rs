@@ -1,6 +1,6 @@
 //! F55: a department the first officer organises for a task. `POST /` with `reuse: true` creates it (201,
 //! `created: true`) or, when a department of that name is there, answers it untouched (200, `created: false`):
-//! nothing is changed or written, so the lead, group and repositories are the department's own. Without `reuse` an existing name is still refused (409).
+//! nothing is changed or written, so the lead and group are the department's own. Without `reuse` an existing name is still refused (409).
 use super::*;
 
 /// The bytes of the stored file, wherever the store keeps it under the rig's folder.
@@ -43,7 +43,7 @@ async fn a_new_department_with_reuse_needs_no_lead() {
     assert_eq!(st, StatusCode::CREATED, "{out}");
     assert_eq!(out["created"], true);
     let dept = &read(&rig).departments[0];
-    assert!(dept.lead_id.is_none() && dept.repositories.is_empty());
+    assert!(dept.lead_id.is_none());
 }
 
 #[tokio::test]

@@ -67,7 +67,7 @@ fn stopped_by_turns(why: &str) -> bool {
         .any(|said| why.starts_with(said))
 }
 
-fn open(task: &Value) -> bool {
+pub(super) fn open(task: &Value) -> bool {
     matches!(task["status"].as_str(), Some("active" | "pending"))
 }
 
@@ -290,13 +290,47 @@ pub(super) fn team<'a>(crew: &'a Value, excluded: &BTreeSet<String>) -> Vec<&'a 
 /// not added again. A count of the tasks would come round again once old ones leave the board.
 pub(super) fn board_letter(board: &Value, officer: &str, team: &[&Value]) -> Option<Value> {
     let (reason, text) = super::officer_board::letter(board, team)?;
-    let last = rows(board, "items").last().and_then(|t| t["id"].as_str());
-    Some(json!({
-        "agent": officer,
-        "id": letter_id(last.unwrap_or_default(), &reason, 0, 0),
+    let last = rows(board, "items").last();
+    Some(asking(officer, last, &reason, text))
+}
+
+/// The letter that asks `agent` for tasks, numbered by why and by the task added last.
+fn asking(agent: &str, last: Option<&Value>, reason: &str, text: String) -> Value {
+    let last = last.and_then(|task| task["id"].as_str());
+    json!({
+        "agent": agent,
+        "id": letter_id(last.unwrap_or_default(), reason, 0, 0),
         "text": text,
         "send": "free",
-    }))
+    })
+}
+
+/// F103: each department with nothing waiting or under way, asked of its head, or of the officer when no
+/// agent aboard heads it. Its number follows the task last added for it, so it is asked once.
+pub(super) fn department_letters(
+    board: &Value,
+    crew: &Value,
+    excluded: &BTreeSet<String>,
+    officer: Option<&str>,
+    departments: &Value,
+) -> Vec<Value> {
+    let aboard_team = team(crew, excluded);
+    let officer = officer.filter(|id| aboard(crew, id, excluded).is_some());
+    let letter = |department: &Value| {
+        let members: Vec<&Value> = aboard_team
+            .iter()
+            .filter(|m| rows(department, "agentIds").any(|id| *id == m["id"]))
+            .copied()
+            .collect();
+        let (reason, text) = super::officer_board::department_letter(board, department, &members)?;
+        let head = department["leadId"].as_str();
+        let head = head.filter(|id| aboard(crew, id, excluded).is_some());
+        let theirs =
+            rows(board, "items").filter(|item| super::officer_board::owned_by(item, &members));
+        Some(asking(head.or(officer)?, theirs.last(), &reason, text))
+    };
+    let all = departments.as_array().into_iter().flatten();
+    all.filter_map(letter).collect()
 }
 
 /// Aboard at all: a member of the crew who was not excluded, agent or person.

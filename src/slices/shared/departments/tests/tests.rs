@@ -163,11 +163,11 @@ async fn what_an_earlier_version_stored_survives_a_write() {
     let dev = &read(&rig).departments[0];
     assert_eq!(dev.rest["queue"], json!([{ "id": "ord-1" }]));
     assert_eq!(dev.rest["history"], json!([{ "id": "ev-1" }]));
-    assert_eq!(dev.repositories.len(), 1);
+    assert_eq!(dev.rest["repositories"], json!([repository()]));
 }
 
 #[tokio::test]
-async fn a_department_written_before_repositories_reads_with_none() {
+async fn a_department_of_an_earlier_version_reads_with_its_people() {
     let rig = Rig::new("repos-legacy");
     store_of(&rig)
         .write_json(
@@ -182,7 +182,6 @@ async fn a_department_written_before_repositories_reads_with_none() {
         .call(Method::GET, "/", Some(member_access()), None)
         .await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(state["departments"][0]["repositories"], json!([]));
     // The list an earlier version stored is kept as written and no longer read.
     assert_eq!(state["departments"][0]["agentIds"], json!(["a1"]));
     assert_eq!(state["departments"][0]["personIds"], json!([]));

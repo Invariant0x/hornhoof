@@ -69,12 +69,52 @@ fn text<'a>(row: &'a Value, key: &str) -> &'a str {
 /// task: it is told in the words only.
 pub(super) fn letter(board: &Value, team: &[&Value]) -> Option<(String, String)> {
     rows(board, "subgoals").next()?;
-    if rows(board, "items").any(|item| matches!(text(item, "status"), "pending" | "active")) {
+    if rows(board, "items").any(super::turns::open) {
         return None;
     }
-    let goals: Vec<&str> = rows(board, "subgoals")
+    let words = format!(
+        "No task is waiting in the queue.\nYour team:\n{}Add tasks with the board's {{\"action\":\"tasks\"}} JSON. When nothing is to be done, say so in words.",
+        standing(board, team)
+    );
+    Some((json!(goals(board)).to_string(), words))
+}
+
+/// F103: the same for one department while others have work: it does not wait for the whole board. `None`
+/// while it has a task waiting or under way, and while nobody has (the officer's letter is for that).
+pub(super) fn department_letter(
+    board: &Value,
+    department: &Value,
+    members: &[&Value],
+) -> Option<(String, String)> {
+    rows(board, "subgoals").next()?;
+    let waiting = || rows(board, "items").filter(|item| super::turns::open(item));
+    if members.is_empty()
+        || waiting().any(|item| owned_by(item, members))
+        || waiting().next().is_none()
+    {
+        return None;
+    }
+    let words = format!(
+        "No task is waiting or under way in the department {}.\nIts agents:\n{}Add tasks for it with {{\"action\":\"tasks\",\"add\":[{{\"goalId\":\"sub-goal id\",\"title\":\"…\",\"detail\":\"…\",\"ownerIds\":[\"member id\"]}}]}}. When nothing is to be done, say so in words.",
+        text(department, "name"),
+        standing(board, members)
+    );
+    Some((json!([department["id"], goals(board)]).to_string(), words))
+}
+
+/// Whether the task is one of these members'.
+pub(super) fn owned_by(task: &Value, members: &[&Value]) -> bool {
+    rows(task, "ownerIds").any(|owner| members.iter().any(|m| m["id"] == *owner))
+}
+
+fn goals(board: &Value) -> Vec<&str> {
+    rows(board, "subgoals")
         .map(|goal| text(goal, "id"))
-        .collect();
+        .collect()
+}
+
+/// Who may take a task, the sub-goals and the tasks, as a letter tells them.
+fn standing(board: &Value, team: &[&Value]) -> String {
     let listed = |key: &str| -> String {
         rows(board, key)
             .map(|row| {
@@ -88,8 +128,8 @@ pub(super) fn letter(board: &Value, team: &[&Value]) -> Option<(String, String)>
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let words = format!(
-        "No task is waiting in the queue.\nYour team:\n{}\nThe owner agreed to these sub-goals:\n{}\nTasks on the board:\n{}\nAdd tasks with the board's {{\"action\":\"tasks\"}} JSON. When nothing is to be done, say so in words.",
+    format!(
+        "{}\nThe owner agreed to these sub-goals:\n{}\nTasks on the board:\n{}\n",
         team.iter()
             .map(|m| format!(
                 "- {} «{}» {}",
@@ -101,8 +141,7 @@ pub(super) fn letter(board: &Value, team: &[&Value]) -> Option<(String, String)>
             .join("\n"),
         listed("subgoals"),
         listed("items")
-    );
-    Some((json!(goals).to_string(), words))
+    )
 }
 
 /// Every change of the board an answer carries, as one.

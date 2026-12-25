@@ -227,9 +227,12 @@ pub(super) async fn follow_ship() {
             rest -= 1;
         } else if !app_core::pause::is_paused() {
             let failed = tokio::task::spawn_blocking(|| {
-                let (from, to) = target::named_later()?;
                 let (store, place, _) = configured_step().ok()?;
-                adopted(&store, &place, &from, &to).err()
+                let pairs = target::named_later().into_iter();
+                // One that fails holds none of the others.
+                let failed =
+                    pairs.filter_map(|(from, to)| adopted(&store, &place, &from, &to).err());
+                failed.collect::<Vec<_>>().pop()
             })
             .await;
             if !matches!(failed, Ok(None)) {
@@ -250,7 +253,7 @@ fn adopted(
         place.adopt(from, to).map_err(refused)?;
         let mut moved = false;
         for (task, entry) in &mut data.copies {
-            if !entry.target.is_own() {
+            if !entry.target.is_own() || entry.target.department_id != from.department_id {
                 continue;
             }
             entry.target = Target {
@@ -422,15 +425,24 @@ fn path_answer(place: &Place, data: &Copies, task: &str, who: &Principal, turn: 
     }
 }
 
-/// Operation `own`: the address and branch of the ship's own repository for a line of the ship's computer,
-/// its mirror made when there is none; nothing once an outside address is named.
-pub(super) fn own() -> Result<Value, OperationError> {
+/// Where a task's copy was made from, when it has one.
+fn begun(task: &str) -> Option<Target> {
+    let (data, _) = configured_data()?;
+    data.copies.get(task).map(|entry| entry.target.clone())
+}
+
+/// Operation `own`: the address and branch of the repository kept on the ship that `input` names, as operation
+/// `source` of the repository takes it, its mirror made when there is none; nothing when that has an outside
+/// address. With `pathOnly` the mirror is only named: no git, no wait for a step.
+pub(super) fn own(input: &Value) -> Result<Value, OperationError> {
     let place = production_place().map_err(|_| OperationError::Internal)?;
     let failed = |_| OperationError::Internal;
-    let Some(target) = target::own_target().map_err(failed)? else {
+    let Some(target) = target::own_target(input).map_err(failed)? else {
         return Ok(json!({}));
     };
-    place.fetch(&target).map_err(failed)?;
+    if input["pathOnly"] != true {
+        place.fetch(&target).map_err(failed)?;
+    }
     let url = place.mirror(&target).map_err(failed)?;
     Ok(json!({ "url": url.to_string_lossy(), "branch": target.base }))
 }

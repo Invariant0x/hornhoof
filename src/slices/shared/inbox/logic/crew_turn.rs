@@ -69,6 +69,58 @@ fn direct(scope: &str, source: &str, sender: &str, kind: DeliveryKind) -> bool {
         && scope.strip_prefix("direct:") == Some(sender)
 }
 
+/// Where the departments that have a repository of their own work, and where every other one does; none while
+/// no department has one.
+fn repositories() -> Option<Value> {
+    let who = crew_principal("inbox", "Service");
+    let resources = super::super::super::resources;
+    // One kept on the ship is a path there, of no use on a joined computer.
+    let address = |record: &Value, whose: Value| match record["url"].as_str() {
+        Some(url) if !url.is_empty() => Some(url.to_owned()),
+        _ => {
+            let own = app_platform::operations::call(
+                "shared/task-copies",
+                &who,
+                "own",
+                whose,
+                resources(),
+            );
+            Some(format!("on the ship, {}", own.ok()?["url"].as_str()?))
+        }
+    };
+    let asked = json!({ "all": true });
+    let said =
+        app_platform::operations::call("shared/repository", &who, "source", asked, resources())
+            .ok()?;
+    let mut list = Vec::new();
+    for (id, own) in said["departments"].as_object()? {
+        let Some(name) = own["name"].as_str() else {
+            continue;
+        };
+        let Some(address) = address(own, json!({ "department": id, "pathOnly": true })) else {
+            continue;
+        };
+        let mut row = json!({"department": name, "address": address, "branch": own["branch"]});
+        // What its head is to hear of what was sent to a newly named address.
+        if let Some(why) = own["refused"].as_str() {
+            row["news"] = json!(format!("it did not take what the ship had kept: {why}"));
+        } else if let Some(branch) = own["aside"].as_str() {
+            row["news"] = json!(format!(
+                "its main branch would not take the work, which went to the branch {branch}"
+            ));
+        }
+        list.push(row);
+    }
+    if list.is_empty() {
+        return None;
+    }
+    if let Some(address) = address(&said["ship"], json!({ "pathOnly": true })) {
+        let branch = said["ship"]["branch"].as_str().unwrap_or("main");
+        list.push(json!({"department": "every other", "address": address, "branch": branch}));
+    }
+    Some(json!(list))
+}
+
 /// Only a claim gets this briefing. The same server builds it for a foreground or background turn.
 pub(in super::super) async fn context(
     state: &InboxState,
@@ -107,14 +159,15 @@ pub(in super::super) async fn context(
         };
         let team = officers
             .map(|crew| super::super::memory::team(&crew, get("shared/assignments"), &waits));
-        Some(((project, people), team))
+        Some(((project, (people, repositories())), team))
     })
     .await
     .ok()
     .flatten()
     .unzip();
     let team = team.flatten();
-    let (project, people) = project.unzip();
+    let (project, rest) = project.unzip();
+    let (people, repositories) = rest.unzip();
     let private = batch
         .one_person()
         .is_some_and(|person| batch.scope == format!("direct:{person}"));
@@ -138,6 +191,9 @@ pub(in super::super) async fn context(
         }
     }
     let mut data = json!({"agent":agent,"project":project,"dialogue":notes,"groups":groups});
+    if let Some(repositories) = repositories.flatten() {
+        data["repositories"] = repositories;
+    }
     // What each of the two lines needs of the other: the person asks what the agent is doing, and the crew's
     // line goes by what the captain has said.
     if let Some(doc) = &doc {
@@ -1228,6 +1284,7 @@ To say something to the captain from any turn: {\"action\":\"captain\",\"text\":
 To write to anybody privately, a colleague or a person: {\"action\":\"direct\",\"to\":\"name, several names or @all\",\"text\":\"…\"}; a colleague's answer comes back to you, a person writes when they do.
 What only a person can do goes on the board as their task: {\"action\":\"tasks\",\"add\":[{\"title\":\"…\",\"detail\":\"…\",\"ownerIds\":[\"the person's name\"]}]}, and their word that it is done closes it: {\"action\":\"tasks\",\"change\":[{\"id\":\"id from peopleTasks\",\"status\":\"done\"}]}; both go beside your words.
 When the captain tells you to take an agent off the crew: {\"action\":\"dismiss\",\"member\":\"name\"}. It is done at once on their word to you in their private talk with you, nowhere else: no vote, no confirmation.
+The head of a department, or the first officer, may give it a git repository of its own: {\"action\":\"repository\",\"department\":\"name\"} keeps one on the ship; \"url\" with \"entry\" (the id of the vault entry with its key) and \"branch\" puts it at an address.
 Where nothing needs saying (a reaction, a thanks, a line others have answered), answer with only {\"action\":\"silent\"} and nobody gets a message."
         .to_owned()
 }

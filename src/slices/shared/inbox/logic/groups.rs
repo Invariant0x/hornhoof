@@ -173,6 +173,102 @@ fn person(access: &Access) -> Result<Principal, Failure> {
     })
 }
 
+/// The id of the department `name` as `agent` may say where it works: its head, or the first officer.
+fn headed(
+    departments: &[Department],
+    name: &str,
+    agent: &str,
+    officer: bool,
+) -> Result<String, &'static str> {
+    let name = name.trim().to_lowercase();
+    let found = departments.iter().find(|d| d.name.to_lowercase() == name);
+    let found = found.ok_or("there is no department of that name")?;
+    if officer || found.lead_id.as_deref() == Some(agent) {
+        Ok(found.id.clone())
+    } else {
+        Err("only the department's head or the first officer says where it works")
+    }
+}
+
+/// The answer without its `{"action":"repository",…}` blocks, and what the agent is to be told about them.
+pub(super) async fn name_repositories(
+    state: &InboxState,
+    agent: &str,
+    officer: bool,
+    member: bool,
+    answer: &str,
+) -> Option<(String, Option<String>)> {
+    let ours = |v: &Value| v["action"] == "repository";
+    let (words, blocks) = app_platform::blocks::cut(answer, ours, &["\"repository\""])?;
+    let mut told = Vec::new();
+    for block in blocks {
+        let done = match block {
+            Ok(mut block) => {
+                // The vault's entry is the captain's to name.
+                if let Some(block) = block.as_object_mut().filter(|_| member) {
+                    block.remove("entry");
+                }
+                name_repository(state, agent, officer, block).await
+            }
+            Err(_) => Err("the repository block is not valid JSON".to_owned()),
+        };
+        match done {
+            Ok(None) => {}
+            Ok(Some(note)) => told.push(note),
+            Err(why) => told.push(format!("A repository block of your last answer was not taken: {why}. Send only that one again.")),
+        }
+    }
+    Some((words, (!told.is_empty()).then(|| told.join(" "))))
+}
+
+async fn name_repository(
+    state: &InboxState,
+    agent: &str,
+    officer: bool,
+    block: Value,
+) -> Result<Option<String>, String> {
+    let who = app_platform::documents::crew_principal(agent, agent);
+    let rows = departments(state, &who)
+        .await
+        .map_err(|_| "the departments cannot be read now")?;
+    let name = block["department"].as_str().unwrap_or_default().to_owned();
+    let mut input = block.clone();
+    let id = headed(&rows, &name, agent, officer)?;
+    input["department"] = json!(id);
+    let done = tokio::task::spawn_blocking(move || {
+        let who = app_platform::documents::crew_principal("inbox", "Service");
+        app_platform::operations::call(
+            "shared/repository",
+            &who,
+            "name",
+            input,
+            super::super::resources(),
+        )
+    })
+    .await;
+    let Ok(Ok(said)) = done else {
+        return Err("the repository cannot be named now".to_owned());
+    };
+    if let Some(why) = said["message"].as_str() {
+        return Err(why.to_owned());
+    }
+    // Made now if it is kept on the ship: another department may push into it before its own line has. Not
+    // waited for, since a step on the mirrors can be long.
+    tokio::task::spawn_blocking(move || {
+        let who = app_platform::documents::crew_principal("inbox", "Service");
+        let _ = app_platform::operations::call(
+            "shared/task-copies",
+            &who,
+            "own",
+            json!({ "department": id }),
+            super::super::resources(),
+        );
+    });
+    Ok((said["outcome"] == "keyless").then(|| format!(
+        "The address for {name} has no key, so it is not taken up: until then the department works in the repository it had, or in one of its own on the ship. The captain adds the key: then name the address again with the id of the vault entry."
+    )))
+}
+
 async fn departments(state: &InboxState, user: &Principal) -> Result<Vec<Department>, Failure> {
     let (roster, user) = (state.groups.roster.clone(), user.clone());
     tokio::task::spawn_blocking(move || roster(&user))

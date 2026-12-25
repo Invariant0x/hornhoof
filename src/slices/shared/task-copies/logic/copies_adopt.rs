@@ -83,6 +83,8 @@ impl Place {
         if !moved.ok() {
             return Err(refuse("git", first_line(&moved.err)));
         }
+        // The base is joined when every branch is in its place: the join asks which of them stand on ours.
+        let mut joined = None;
         for (commit, name) in moved.out.lines().filter_map(|line| line.split_once(' ')) {
             let is_base = name == format!("refs/heads/{}", own.base);
             let name = if is_base {
@@ -105,8 +107,11 @@ impl Place {
             }
             self.must(&mirror, &["update-ref", &name, commit])?;
             if is_base && let Some(old) = old {
-                self.join_base(&mirror, &name, commit, &old)?;
+                joined = Some((name, commit, old));
             }
+        }
+        if let Some((name, commit, old)) = joined {
+            self.join_base(&mirror, &name, commit, &old)?;
         }
         self.root
             .remove_dir_all(&own_rel)
@@ -229,6 +234,23 @@ impl Place {
         theirs: &str,
     ) -> Result<(), Refusal> {
         if self.is_ancestor(mirror, theirs, ours)? {
+            return Ok(());
+        }
+        // The empty first commit of a repository no branch began on is not carried into theirs.
+        let stand = [
+            "for-each-ref",
+            "--format=%(refname)",
+            "--contains",
+            ours,
+            "refs/heads",
+        ];
+        if self.run(mirror, Reach::Local, &stand)?.out.trim() == base
+            && self.must(mirror, &["rev-list", "--count", ours])? == "1"
+            && self
+                .must(mirror, &["ls-tree", "--name-only", ours])?
+                .is_empty()
+        {
+            self.must(mirror, &["update-ref", base, theirs, ours])?;
             return Ok(());
         }
         let merged = self.run(

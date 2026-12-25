@@ -1,4 +1,4 @@
-//! Slice shared/departments (F55): departments the first officer creates, their groups and allowed repositories.
+//! Slice shared/departments (F55): departments the first officer creates, and their groups.
 
 #[path = "model.rs"]
 pub(super) mod model;

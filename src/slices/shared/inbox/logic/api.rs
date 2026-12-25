@@ -2853,6 +2853,16 @@ async fn settle_complete(
         asking = format!("{text}\n{adds}");
         text = asking.trim();
     }
+    // A head or the officer says where a department works.
+    let named = groups::name_repositories(state, recipient, officer, member, text).await;
+    let (unnamed, no_text);
+    if let Some((words, why)) = &named {
+        unnamed = why.clone();
+        no_text = words.is_empty().then(no_words);
+        text = no_text.as_deref().unwrap_or(words);
+    } else {
+        unnamed = None;
+    }
     // Blocks alone that nothing above could tell of still answer.
     let silent;
     // To a letter of the machinery itself nobody waits for a word.
@@ -2927,6 +2937,7 @@ async fn settle_complete(
         .into_iter()
         .chain(idle)
         .chain(not_dismissed)
+        .chain(unnamed)
         .collect();
     // The captain's talk carries word of a block; with none, and of the board alone, it is a letter of the board.
     let captain = captain.filter(|_| !unread.is_empty());

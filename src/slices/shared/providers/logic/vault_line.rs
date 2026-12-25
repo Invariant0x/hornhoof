@@ -26,20 +26,21 @@ fn address(answer: Value) -> Option<(String, String)> {
     Some((said("url")?, said("token")?))
 }
 
-/// The variables of a line of `agent` for the ship's repository: the address named for the ship or, with
-/// none, the ship's own; `None` when the ship cannot say. A `peer_` line runs for another computer's ship and
+/// The variables of a line of `agent` for its repository, the department's or else the ship's: the address
+/// named for it or, with none, the one kept on the ship; `None` when the ship cannot say. A `peer_` line runs for another computer's ship and
 /// is not told of this one's.
 fn project(agent: &str) -> Option<Vec<(String, String)>> {
     #[cfg(test)]
     if let Some(url) = ADDRESSES.lock().unwrap().get(agent) {
         return Some(vec![("HORNHOOF_REPOSITORY".into(), url.clone())]);
     }
-    let mut env = repository()?;
+    let mut env = repository(agent)?;
     if env.iter().any(|(k, _)| k == "HORNHOOF_REPOSITORY") || agent.starts_with("peer_") {
         return Some(env);
     }
     let resources = super::super::resources();
-    let own = app_platform::operations::call(COPIES, &itself(), "own", json!({}), resources);
+    let asked = json!({ "agent": agent });
+    let own = app_platform::operations::call(COPIES, &itself(), "own", asked, resources);
     if let Ok(own) = own {
         let names = [("url", ""), ("branch", "_BRANCH")];
         env.extend(names.into_iter().filter_map(|(key, end)| {
@@ -51,11 +52,11 @@ fn project(agent: &str) -> Option<Vec<(String, String)>> {
 }
 
 /// What the repository says of a line; none when the ship has no such slice.
-fn repository() -> Option<Vec<(String, String)>> {
+fn repository(agent: &str) -> Option<Vec<(String, String)>> {
     let who = itself();
     let resources = super::super::resources();
-    let answer =
-        app_platform::operations::call(REPOSITORY, &who, "line", json!({}), resources).ok()?;
+    let asked = json!({ "agent": agent });
+    let answer = app_platform::operations::call(REPOSITORY, &who, "line", asked, resources).ok()?;
     let env = answer["env"].as_object()?.iter();
     Some(
         env.filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))

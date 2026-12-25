@@ -150,14 +150,19 @@ async fn git_of_a_line_takes_the_key_from_the_vault_when_it_asks() {
         }),
     ))
     .await;
-    let env = env_of(&Record {
-        url: "https://git.example/o/r.git".into(),
+    let record = |url: &str, entry: &str| Record {
+        url: url.into(),
         branch: "main".into(),
-        entry: "ab12".into(),
+        entry: entry.into(),
         aside: None,
         refused: None,
-    });
-    let fill = |host: &str| {
+    };
+    let records = [
+        record("https://git.example/o/r.git", "ab12"),
+        record("https://git.example/o/design.git", "cd34"),
+    ];
+    let env = env_of(&json!(records[0]), records.iter());
+    let fill = |host: &str, path: &str| {
         let mut git = std::process::Command::new("git");
         git.args(["credential", "fill"])
             .env_clear()
@@ -179,17 +184,25 @@ async fn git_of_a_line_takes_the_key_from_the_vault_when_it_asks() {
         let mut child = git.spawn().unwrap();
         write!(
             child.stdin.take().unwrap(),
-            "protocol=https\nhost={host}\n\n"
+            "protocol=https\nhost={host}\npath={path}\n\n"
         )
         .unwrap();
         child.wait_with_output().unwrap()
     };
-    let got = fill("git.example");
+    let got = fill("git.example", "o/r.git");
     let said = String::from_utf8_lossy(&got.stdout);
     assert!(said.contains("username=ship\npassword=good\n"), "{got:?}");
-    assert!(!fill("other.example").status.success());
+    assert!(!fill("other.example", "o/r.git").status.success());
+    // Anything else of the host is asked with the first record's key; an address with or without `.git`.
+    for path in ["o/other.git", "o/design", "o/design.git/info/lfs"] {
+        assert!(fill("git.example", path).status.success(), "{path}");
+    }
     let asked = asked.lock().unwrap();
-    assert_eq!(asked.len(), 1);
+    let names: Vec<_> = asked
+        .iter()
+        .map(|a| a.1["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["ab12", "ab12", "cd34", "cd34"]);
     assert_eq!(asked[0].0, "Bearer of-this-line");
     assert_eq!(
         asked[0].1,
@@ -235,4 +248,52 @@ fn what_the_ship_told_signs_and_else_hornhoof_does() {
     store.write_json(AUTHOR, &told).unwrap();
     let signs = account_of(&store).unwrap();
     assert_eq!(signs.0, "mira");
+}
+
+#[tokio::test]
+async fn a_department_keeps_a_repository_of_its_own_on_the_ship_or_at_an_address() {
+    let url = remote().await;
+    let _ = ship("departments");
+    let ship = Ship {
+        store: Arc::new(shelf("departments")),
+        accounts: |_| None,
+        keys: |_, _| Some(("ship".to_owned(), "good".to_owned())),
+    };
+    let record = |url: &str| Record {
+        url: url.to_owned(),
+        branch: "main".to_owned(),
+        entry: "a".to_owned(),
+        aside: None,
+        refused: None,
+    };
+    assert!(name(&ship, "d-1", record("")).await.is_ok());
+    // No entry, none put in; the same address keeps the one it had.
+    let keyless = |url: &str| Record {
+        entry: String::new(),
+        ..record(url)
+    };
+    let private = "https://git.example/o/private.git";
+    assert!(name(&ship, "d-4", keyless(private)).await.is_ok_and(|k| k));
+    let good = format!("{url}/repo.git");
+    assert!(name(&ship, "d-2", record(&good)).await.is_ok());
+    assert!(name(&ship, "d-2", keyless(&good)).await.is_ok_and(|k| !k));
+    // A new address with no key leaves the one that works.
+    assert!(name(&ship, "d-2", keyless(private)).await.is_ok_and(|k| k));
+    let nothing = format!("{url}/other");
+    assert!(name(&ship, "d-3", record(&nothing)).await.is_err());
+    let asked = |input: Value| {
+        source_in(&ship.store, &input, || {
+            Some(json!([{ "id": "d-2", "name": "Marketing", "agentIds": ["mira"] }]))
+        })
+        .unwrap()
+    };
+    let kept = json!({ "url": "", "branch": "main", "entry": "", "department": "d-1" });
+    assert_eq!(asked(json!({ "department": "d-1" })), kept);
+    assert_eq!(asked(json!({ "agent": "mira" }))["url"], good.as_str());
+    // A department with none of its own, and an agent of no department, work in the ship's.
+    assert_eq!(asked(json!({ "department": "d-3" })), json!({}));
+    assert_eq!(asked(json!({ "agent": "zed" })), json!({}));
+    assert_eq!(asked(json!({ "department": "d-4" }))["url"], "");
+    let all = asked(json!({ "all": true }));
+    assert_eq!(all["departments"]["d-2"]["name"], "Marketing");
 }
