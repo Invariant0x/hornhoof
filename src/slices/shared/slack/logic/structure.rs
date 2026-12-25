@@ -268,7 +268,7 @@ pub(super) async fn admit(
             // Slack archives a private channel no person is left in: it is gone, and the next look makes
             // another.
             if e.error.as_deref() == Some("is_archived") {
-                let blocked = engine.block(channel, "is_archived");
+                let blocked = engine.change(|s| s.block(channel, "is_archived"));
                 blocked.map_err(|_| WebError::unreachable())?;
                 return Err(e);
             }
@@ -371,41 +371,29 @@ fn reason(error: &WebError) -> String {
 /// Brings Slack to what the Centre of communication holds now: a channel for every group a linked person sees,
 /// with exactly its readers, and a thread for every agent of each person. What is there already is left as it
 /// is. What Slack refuses for one group or person holds up none of the others, only a limit or a refused app
-/// stops at once; what was refused is kept by name and tried again the next time. Gives back how many
-/// channels were made.
-async fn bring(engine: &Engine, api: &dyn WebApi) -> usize {
+/// stops at once; what was refused is kept by name and tried again the next time.
+async fn bring(engine: &Engine, api: &dyn WebApi) {
     // Taken before the wait below: `api` belongs to it.
     let started = engine.read(connection).ok().flatten();
     let _setup = engine.setup.lock().await;
-    let mut made = 0usize;
     // A refused invitation stays on the list until its channel is admitted again, however far a round gets.
     let mut invitations: Vec<Refusal> = engine.refused.lock().map_or_else(
         |_| Vec::new(),
         |r| r.iter().filter(|r| r.channel.is_some()).cloned().collect(),
     );
     let mut refused = Vec::new();
-    let _ = attempt(
-        engine,
-        api,
-        &started,
-        &mut made,
-        &mut refused,
-        &mut invitations,
-    )
-    .await;
+    let _ = attempt(engine, api, &started, &mut refused, &mut invitations).await;
     refused.extend(invitations);
     let same = engine.read(connection).is_ok_and(|now| now == started);
     if let Some(mut kept) = engine.refused.lock().ok().filter(|_| same) {
         *kept = refused;
     }
-    made
 }
 
 async fn attempt(
     engine: &Engine,
     api: &dyn WebApi,
     started: &Connection,
-    made: &mut usize,
     refused: &mut Vec<Refusal>,
     invitations: &mut Vec<Refusal>,
 ) -> Result<(), ()> {
@@ -454,7 +442,6 @@ async fn attempt(
         }
         let group = async {
             let (id, new) = channel(engine, api, started, &conversation, &name).await?;
-            *made += usize::from(new);
             // A blocked channel is tried again: admitted, it is read once more.
             let blocked = channels.get(&id).is_some_and(|c| c.blocked.is_some());
             if new
@@ -538,7 +525,6 @@ pub(super) async fn repeat(
             }
         })
         .map_err(|_| storage())?;
-    Ok(Json(
-        json!({ "created": bring(&engine, api.as_ref()).await }),
-    ))
+    bring(&engine, api.as_ref()).await;
+    Ok(Json(json!({})))
 }

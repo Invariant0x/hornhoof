@@ -35,8 +35,7 @@ impl State {
         self.bad_tries.retain(|_, times| !times.is_empty());
     }
 
-    /// A new code (16 random bytes in base64url) for this person and when it expires: any older one of theirs
-    /// stops working.
+    /// A new code (16 random bytes in base64url) for this person: any older one of theirs stops working.
     pub fn issue_code(
         &mut self,
         member: &str,
@@ -44,19 +43,18 @@ impl State {
         owner: bool,
         now: u64,
         random: [u8; 16],
-    ) -> (String, u64) {
+    ) -> String {
         self.prune_codes(now);
         self.codes.retain(|c| c.member_id != member);
         let code = URL_SAFE_NO_PAD.encode(random);
-        let expires_at = now + CODE_TTL_MS;
         self.codes.push(Code {
             digest: digest(&code),
             member_id: member.to_owned(),
             name: name.to_owned(),
             owner,
-            expires_at,
+            expires_at: now + CODE_TTL_MS,
         });
-        (code, expires_at)
+        code
     }
 
     /// Takes the code out (it works once) and returns whose it was.

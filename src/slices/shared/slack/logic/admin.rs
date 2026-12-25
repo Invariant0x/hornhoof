@@ -58,7 +58,7 @@ fn unknown(s: &model::State) -> Vec<Value> {
         .collect()
 }
 
-pub(super) fn panel(engine: &Engine, token: bool) -> Result<Value, ()> {
+pub(super) fn panel(engine: &Engine) -> Result<Value, ()> {
     let refused: Vec<Value> = engine
         .refused
         .lock()
@@ -72,15 +72,14 @@ pub(super) fn panel(engine: &Engine, token: bool) -> Result<Value, ()> {
     engine.read(|s| {
         let links = s.links.iter().filter(|(m, _)| !gone.contains(*m));
         json!({
-            "tokenStored": token,
             "noFiles": s.app.as_ref().is_some_and(|a| a.no_files),
             "privateStorage": engine.keep().can_hold_secret(),
-            "links": links.map(|(m, l)| json!({
-                "memberId": m, "name": l.name, "slackId": l.slack_id, "linkedAt": l.linked_at,
-            })).collect::<Vec<_>>(),
-            "channels": s.channels.iter().map(|(id, c)| json!({
-                "channelId": id, "name": c.name, "reason": c.blocked.as_deref().unwrap_or("working"),
-            })).collect::<Vec<_>>(),
+            "links": links.map(|(m, l)| json!({ "memberId": m, "name": l.name })).collect::<Vec<_>>(),
+            // Only the channels nothing goes to right now.
+            "channels": s.channels.iter().filter_map(|(id, c)| {
+                let reason = c.blocked.as_ref()?;
+                Some(json!({ "channelId": id, "name": c.name, "reason": reason }))
+            }).collect::<Vec<_>>(),
             // Letters that already failed once: a fresh one is only on its way.
             "stuck": {
                 "incoming": s.incoming.iter().filter(|i| i.attempts > 0).count(),
@@ -120,7 +119,6 @@ pub(super) async fn connect(
         .identify(&token)
         .await
         .map_err(|e| slack_failure(&e))?;
-    let shown = json!({ "team": app.team, "botName": app.bot_name });
     let now = engine.now();
     let refused = coded(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -133,7 +131,7 @@ pub(super) async fn connect(
     // The new token may have the right to read reactions that the earlier one was left alone for.
     engine.react_after.store(0, Ordering::Relaxed);
     engine.set_status("idle");
-    Ok(Json(json!({ "app": shown, "replaced": replaced })))
+    Ok(Json(json!({})))
 }
 
 /// [`with_token`] on this slice's keeper and state.
@@ -163,7 +161,7 @@ pub(super) async fn disconnect(
         s.forget_workspace();
     })?;
     engine.forget_refused();
-    Ok(Json(json!({ "app": null })))
+    Ok(Json(json!({})))
 }
 
 pub(super) async fn revoke(
@@ -179,5 +177,5 @@ pub(super) async fn revoke(
         return Err(coded(StatusCode::NOT_FOUND, "not_found"));
     }
     admit_all(&engine).await;
-    Ok(Json(json!({ "state": "none" })))
+    Ok(Json(json!({})))
 }

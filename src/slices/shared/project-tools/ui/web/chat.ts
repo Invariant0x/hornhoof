@@ -359,10 +359,13 @@ export function formatProjectToolOutcome(
 function outcomeFromStoredVersion(
   tool: ProjectTool,
   ver: ProjectTool["versions"][number],
+  paused: boolean,
   t: ProjectToolsWords,
   language: Language,
 ): string {
   const trial = ver.lastTrial;
+  // A trial may also be missing because its request failed: only a pause is named as the reason.
+  if (!trial && !paused) return fillTemplate(t.proposalChat, { name: tool.name });
   const kind: ProjectToolOutcomeKind = !trial
     ? "paused"
     : !trial.passed
@@ -377,12 +380,13 @@ function outcomeFromStoredVersion(
 function storedOutcome(
   tools: readonly ProjectTool[],
   requestId: string,
+  paused: boolean,
   t: ProjectToolsWords,
   language: Language,
 ): string | undefined {
   for (const tool of tools) {
     const ver = tool.versions.find((item) => item.requestId === requestId);
-    if (ver) return outcomeFromStoredVersion(tool, ver, t, language);
+    if (ver) return outcomeFromStoredVersion(tool, ver, paused, t, language);
   }
   return undefined;
 }
@@ -583,11 +587,11 @@ export function useProjectToolChat({
       if (!parsed.ok) return besideWords(raw, t.invalidProposal);
       return besideWords(
         raw,
-        storedOutcome(toolsRef.current, parsed.requestId, t, language) ??
+        storedOutcome(toolsRef.current, parsed.requestId, paused, t, language) ??
           fillTemplate(t.proposalChat, { name: parsed.proposal.name }),
       );
     },
-    [t, language],
+    [paused, t, language],
   );
 
   const takeReply = useCallback(
@@ -603,7 +607,7 @@ export function useProjectToolChat({
       setBusy(true);
       try {
         const synced = await syncLatest();
-        const stored = storedOutcome(synced.tools, parsed.requestId, t, language);
+        const stored = storedOutcome(synced.tools, parsed.requestId, paused, t, language);
         if (stored !== undefined) {
           seenRequests.current.set(parsed.requestId, stored);
           return { handled: true, text: stored };

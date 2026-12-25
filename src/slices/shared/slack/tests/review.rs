@@ -345,7 +345,7 @@ async fn through_a_public_link_a_participant_and_the_owner_link_as_at_home() {
     let anna = || who("anna", false, true);
     let (status, issued) = call(&stand, "POST", "/link", Value::Null, anna()).await;
     assert_eq!(status, 200, "{issued}");
-    let code = issued["code"].as_str().unwrap_or_default();
+    let code = code_of(&issued);
     assert!(send_code(&stand, code, "U1", "D1").is_ok());
     let confirm = json!({ "slackId": "U1" });
     let (status, _) = call(&stand, "POST", "/link/confirm", confirm, anna()).await;
@@ -355,7 +355,7 @@ async fn through_a_public_link_a_participant_and_the_owner_link_as_at_home() {
     let outside = || who("captain", true, true);
     let (status, issued) = call(&stand, "POST", "/link", Value::Null, outside()).await;
     assert_eq!(status, 200, "{issued}");
-    let code = issued["code"].as_str().unwrap_or_default();
+    let code = code_of(&issued);
     assert!(send_code(&stand, code, "U2", "D2").is_ok());
     let confirm = json!({ "slackId": "U2" });
     let (status, _) = call(&stand, "POST", "/link/confirm", confirm, outside()).await;

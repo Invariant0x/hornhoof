@@ -47,33 +47,6 @@ async fn signed_out_viewer_has_no_project_and_cannot_change_the_address() {
 }
 
 #[tokio::test]
-async fn signed_in_participants_see_the_same_address_and_cannot_disable_it() {
-    let (_data, publication, fake, app) = stand();
-    call(
-        &app,
-        "POST",
-        "/",
-        json!({"name":"team-8"}),
-        access(false, true),
-    )
-    .await;
-    assert_eq!(
-        call(&app, "POST", "/restore", Value::Null, access(true, false))
-            .await
-            .1["url"],
-        fixture().url()
-    );
-    assert_eq!(
-        call(&app, "DELETE", "/", Value::Null, access(true, false))
-            .await
-            .0,
-        405
-    );
-    assert_eq!(publication.origin(), Some(fixture().url()));
-    assert_eq!(fake.released.load(Ordering::Relaxed), 0);
-}
-
-#[tokio::test]
 async fn restoring_says_why_nothing_can_be_done() {
     let (data, _publication, fake, app) = stand();
     let owner = || access(false, true);

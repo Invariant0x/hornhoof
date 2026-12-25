@@ -430,7 +430,6 @@ fn validate_spec_and_source(
 
 pub(super) struct PlannedWrite {
     pub tool: ProjectTool,
-    pub deduplicated: bool,
     pub artifact: Option<(String, u32, PreparedSource)>,
 }
 
@@ -502,15 +501,6 @@ pub(super) fn create_tool_plan(
     now: u64,
 ) -> Result<PlannedWrite, ModelError> {
     let request_id = validate_request_id(input.version.request_id.as_deref())?;
-    if let Some(ref rid) = request_id
-        && let Some(existing) = find_by_request_id(store, rid)
-    {
-        return Ok(PlannedWrite {
-            tool: existing.clone(),
-            deduplicated: true,
-            artifact: None,
-        });
-    }
     if store.tools.len() >= MAX_TOOLS {
         return Err(ModelError::Conflict(
             "too_many_tools",
@@ -563,7 +553,6 @@ pub(super) fn create_tool_plan(
     store.tools.push(tool.clone());
     Ok(PlannedWrite {
         tool,
-        deduplicated: false,
         artifact: prepared_source.map(|s| (id, 1, s)),
     })
 }
@@ -577,18 +566,6 @@ pub(super) fn propose_version_plan(
 ) -> Result<PlannedWrite, ModelError> {
     let request_id = validate_request_id(input.request_id.as_deref())?;
     let tool = find_tool_mut(&mut store.tools, tool_id)?;
-    if let Some(ref rid) = request_id
-        && tool
-            .versions
-            .iter()
-            .any(|v| v.request_id.as_deref() == Some(rid.as_str()))
-    {
-        return Ok(PlannedWrite {
-            tool: tool.clone(),
-            deduplicated: true,
-            artifact: None,
-        });
-    }
     if tool.versions.len() >= MAX_VERSIONS {
         return Err(ModelError::Conflict(
             "too_many_versions",
@@ -611,9 +588,8 @@ pub(super) fn propose_version_plan(
     let next_ver = version.version;
     tool.versions.push(version);
     tool.updated_at = now;
-    let mut seq = store.next_seq;
     push_event(
-        &mut seq,
+        &mut store.next_seq,
         tool,
         now,
         actor,
@@ -621,11 +597,9 @@ pub(super) fn propose_version_plan(
         format!("Version v{next_ver} is ready in the sandbox"),
     );
     let out = tool.clone();
-    store.next_seq = seq;
     store.revision += 1;
     Ok(PlannedWrite {
         tool: out,
-        deduplicated: false,
         artifact: prepared_source.map(|s| (tool_id.to_owned(), next_ver, s)),
     })
 }
@@ -920,25 +894,16 @@ pub(super) fn apply_active_run_result(
         ));
     }
     let summary = report.summary.clone();
-    let passed = report.passed;
-    if passed {
-        tool.last_good_result = Some(report);
-        tool.last_run_error = None;
-    } else {
-        tool.last_run_error = Some(summary.clone());
-    }
+    tool.last_good_result = Some(report);
+    tool.last_run_error = None;
     tool.updated_at = now;
     push_event(
         &mut store.next_seq,
         tool,
         now,
         actor,
-        if passed { "run_ok" } else { "run_failed" },
-        if passed {
-            format!("Update of v{active_ver}: {summary}")
-        } else {
-            format!("Update of v{active_ver} failed: {summary}")
-        },
+        "run_ok",
+        format!("Update of v{active_ver}: {summary}"),
     );
     let out = tool.clone();
     store.revision += 1;

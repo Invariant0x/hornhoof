@@ -195,11 +195,6 @@ impl Engine {
             .map_err(|_| ())
     }
 
-    /// Nothing more goes to or from the channel under this code; a gone one is made anew.
-    pub(super) fn block(&self, channel: &str, code: &str) -> Result<(), ()> {
-        self.change(|s| s.block(channel, code))
-    }
-
     /// The refusals of a workspace that was left are not shown for the next one.
     pub(super) fn forget_refused(&self) {
         if let Ok(mut refused) = self.refused.lock() {

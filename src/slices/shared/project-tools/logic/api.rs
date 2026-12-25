@@ -45,7 +45,9 @@ const SLICE_ID: &str = "shared/project-tools";
 const STORE_PATH: &str = "state/project-tools.json";
 const MAX_BODY: usize = 64 * 1024;
 const MAX_CREATE_BODY: usize = 160 * 1024;
-const MAX_TRIAL_BODY: usize = 600 * 1024;
+/// A trial and a run carry the project's data as the screen holds it, so as much as its documents may hold; the module
+/// gets only what it is allowed, and that is bounded on its own.
+const MAX_TRIAL_BODY: usize = app_platform::BODY_BYTES;
 /// The one lock of the production store: every request of this process goes through the same configured store.
 static PROCESS_STORE_LOCK: LazyLock<Arc<Mutex<()>>> = LazyLock::new(|| Arc::new(Mutex::new(())));
 
@@ -221,9 +223,6 @@ where
         return Err(revision_conflict(expected_revision, data.revision));
     }
     let planned = plan_fn(&mut data)?;
-    if planned.deduplicated {
-        return Ok((data.revision, planned.tool));
-    }
     let saved_path = if let Some((tool_id, ver, src)) = planned.artifact {
         Some(
             save_module_artifact(&storage, &tool_id, ver, &src.source, &src.sha256)

@@ -1,13 +1,12 @@
 //! The queues of shared/slack: what is taken from Slack once, in order, what waits to go out and for how long.
 
-use super::model::{App, Consent, Failed, Incoming, State, hex};
+use super::model::{App, Consent, Incoming, State, hex};
 use sha2::{Digest, Sha256};
 
 pub(crate) const MAX_INCOMING: usize = 1000;
 pub(crate) const MAX_PER_SENDER: usize = 200;
 /// How many message keys are remembered to recognise a repeat.
 const MAX_SEEN: usize = 2000;
-const MAX_FAILED: usize = 50;
 
 /// The key a message is known by: the same Slack event always gives the same key.
 pub(crate) fn message_key(team: &str, channel: &str, ts: &str) -> String {
@@ -127,16 +126,5 @@ impl State {
                 .all(|o| !ts_after(&item.ts, &o.ts));
             (first && item.next_at <= now).then_some(at)
         })
-    }
-
-    pub fn record_failure(&mut self, id: &str, channel: &str, code: &str, now: u64) {
-        self.failed.push(Failed {
-            id: id.to_owned(),
-            channel: channel.to_owned(),
-            code: code.to_owned(),
-            at: now,
-        });
-        let extra = self.failed.len().saturating_sub(MAX_FAILED);
-        self.failed.drain(..extra);
     }
 }

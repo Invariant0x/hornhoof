@@ -267,18 +267,13 @@ impl Engine {
         });
     }
 
-    fn linked(&self, slack: &str) -> Option<(String, Link)> {
-        self.read(|s| {
-            s.member_by_slack(slack)
-                .map(|(m, l)| (m.clone(), l.clone()))
-        })
-        .ok()
-        .flatten()
-    }
-
     /// The sender as the company has them: linked, and what the company says, or why they are not served.
     fn served(&self, slack: &str) -> Result<(String, Link, Person), Gate> {
-        let linked = self.linked(slack);
+        let linked = self.read(|s| {
+            let found = s.member_by_slack(slack);
+            found.map(|(m, l)| (m.clone(), l.clone()))
+        });
+        let linked = linked.ok().flatten();
         let person = linked.as_ref().and_then(|(m, _)| self.person(m));
         match (relay::gate(linked.is_some(), person), linked) {
             (Gate::Pass(person), Some((member, link))) => Ok((member, link, person)),

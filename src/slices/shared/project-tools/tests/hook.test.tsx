@@ -180,6 +180,17 @@ test("the overview learns of a draft even when its activation is refused", async
   expect(onChanged).toHaveBeenCalled();
 });
 
+test("a draft whose trial request failed is not called saved because of a pause", async () => {
+  const untried = tool([version(1, { status: "draft", lastTrial: undefined })]);
+  vi.mocked(createProjectTool).mockImplementation(async (_revision, input) => {
+    untried.versions[0]!.requestId = input.requestId;
+    return { revision: 2, tool: untried };
+  });
+  vi.mocked(runToolTrial).mockRejectedValue(new Error("offline"));
+  expect((await chat().handleAssistantReply(reply, asked)).text).toContain("offline");
+  expect(chat().sanitizeAssistantMessage(reply)).toBe('The first officer prepared module "Release tracker".');
+});
+
 test("copy: the Russian and Portuguese lines name the first officer", () => {
   expect(copy.ru.proposalChat).toBe("Старпом подготовил модуль «{name}».");
   expect(copy["pt-BR"].proposalChat).toBe('O imediato preparou o módulo "{name}".');

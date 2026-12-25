@@ -322,3 +322,42 @@ async fn a_long_talk_still_fits_into_the_answer_of_the_port_with_its_newest_turn
     let last = turns.as_array().unwrap().last().unwrap();
     assert!(last["text"].as_str().unwrap().starts_with("23 "));
 }
+
+#[tokio::test]
+async fn i2_one_answer_to_two_waiting_letters_goes_to_the_messenger_once_with_the_last() {
+    let h = Harness::new("tg-once");
+    let ids = [
+        "tg-0123456789abcdef0123456789abcde1",
+        "tg-0123456789abcdef0123456789abcde2",
+    ];
+    for id in ids {
+        let (status, body) = send(&h, owner_access(), from_telegram(id, "direct:liza")).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    let claim = json!({ "binding": binding_a() });
+    let (_, claimed) = h
+        .call(
+            Method::POST,
+            "/nav/claim",
+            Some(owner_access()),
+            Some(claim),
+        )
+        .await;
+    let done = json!({
+        "claimId": claimed["batch"]["claimId"], "responseText": "Both are fine.", "binding": binding_a()
+    });
+    let (status, body) = h
+        .call(
+            Method::POST,
+            "/nav/complete",
+            Some(owner_access()),
+            Some(done),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, first) = by_request(&h, ids[0]).await;
+    let (_, last) = by_request(&h, ids[1]).await;
+    assert_eq!(first["deliveryState"], "completed", "{first}");
+    assert!(first.get("responseText").is_none(), "{first}");
+    assert_eq!(last["responseText"], "Both are fine.", "{last}");
+}

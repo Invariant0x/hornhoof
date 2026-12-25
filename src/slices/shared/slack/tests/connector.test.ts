@@ -64,7 +64,7 @@ test("a working answer gives the connector, and a refusal after it takes it away
   expect(render()).toBeUndefined();
 });
 
-const owner = { ...working, ready: false, status: "idle", sending: false, app: null, admin: { tokenStored: false, privateStorage: true, links: [], channels: [], stuck: { incoming: 0, outgoing: 0 }, unknown: [], refused: [] } };
+const owner = { ...working, ready: false, status: "idle", sending: false, app: null, admin: { privateStorage: true, links: [], channels: [], stuck: { incoming: 0, outgoing: 0 }, unknown: [], refused: [] } };
 
 test("the answer of the owner without an app gives the setup button, and a refusal after it takes it away", async () => {
   const replies = [answer(200, owner), answer(403, { error: "forbidden", code: "forbidden" })];

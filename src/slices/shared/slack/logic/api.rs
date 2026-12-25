@@ -170,12 +170,10 @@ async fn overview(State(engine): State<Arc<Engine>>, access: Option<Extension<Ac
     let mut out = engine
         .read(|s| {
             let link = match (s.links.get(&me.id), s.pending.get(&me.id)) {
-                (_, Some(p)) if p.expires_at > now => json!({
-                    "state": "pending", "slackId": p.slack_id, "expiresAt": p.expires_at,
-                }),
-                (Some(l), _) => json!({
-                    "state": "linked", "slackId": l.slack_id, "linkedAt": l.linked_at, "threads": l.threads.len(),
-                }),
+                (_, Some(p)) if p.expires_at > now => {
+                    json!({ "state": "pending", "slackId": p.slack_id })
+                }
+                (Some(_), _) => json!({ "state": "linked" }),
                 _ => json!({ "state": "none" }),
             };
             json!({
@@ -188,25 +186,21 @@ async fn overview(State(engine): State<Arc<Engine>>, access: Option<Extension<Ac
         })
         .map_err(|_| storage())?;
     if me.owner {
-        out["admin"] = admin::panel(&engine, token).map_err(|_| storage())?;
+        out["admin"] = admin::panel(&engine).map_err(|_| storage())?;
     }
     Ok(Json(out))
 }
 
 async fn issue(State(engine): State<Arc<Engine>>, access: Option<Extension<Access>>) -> Answer {
     let me = person(access)?;
-    let ready =
-        engine.read(|s| s.app.is_some()).map_err(|_| storage())? && engine.keep().token().is_some();
-    if !ready {
+    if engine.api().is_none() {
         return Err(coded(StatusCode::CONFLICT, "no_app"));
     }
     let (now, random) = (engine.now(), engine.random());
-    let (code, expires_at) = engine
+    let code = engine
         .change(|s| s.issue_code(&me.id, &me.name, me.owner, now, random))
         .map_err(|_| storage())?;
-    Ok(Json(
-        json!({ "code": code, "expiresAt": expires_at, "instruction": format!("link {code}") }),
-    ))
+    Ok(Json(json!({ "instruction": format!("link {code}") })))
 }
 
 #[derive(Deserialize)]
@@ -227,9 +221,7 @@ async fn confirm(
         .change(|s| s.confirm_link(&me.id, &input.slack_id, now))
         .map_err(|_| storage())?
         .map_err(|code| coded(StatusCode::CONFLICT, code))?;
-    Ok(Json(
-        json!({ "state": "linked", "slackId": input.slack_id }),
-    ))
+    Ok(Json(json!({})))
 }
 
 async fn unlink_self(
@@ -239,7 +231,7 @@ async fn unlink_self(
     let me = person(access)?;
     engine.change(|s| s.unlink(&me.id)).map_err(|_| storage())?;
     structure::admit_all(&engine).await;
-    Ok(Json(json!({ "state": "none" })))
+    Ok(Json(json!({})))
 }
 
 #[cfg(test)]
