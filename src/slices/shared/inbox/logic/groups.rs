@@ -1135,6 +1135,9 @@ async fn post_as(
     let call = state.media;
     let scope = format!("{SCOPE_PREFIX}{id}");
     let letter_of = |agent: &str| request_id(&id, &client, &user.id, agent);
+    // An agent's files were passed into the thread already, as those of its answers are. Only in the lounge does
+    // message-media let an agent bind them to letters; a department's group would refuse the whole line.
+    let binds = actor.is_none() || id == CREW_ID;
 
     // Under the group lock: the person's line, what the group now waits for, the client id. No mailbox is
     // touched here, so the lock order is always group, then (later and separately) mailbox.
@@ -1155,19 +1158,25 @@ async fn post_as(
             }
             let line = file.lines.iter().find(|l| l.id == seen.line).cloned();
             let pending = seen.pending.clone();
-            let bounds = rebind(call, &user, &scope, line.as_ref(), &pending, letter_of)?;
+            let bounds = match binds {
+                true => rebind(call, &user, &scope, line.as_ref(), &pending, letter_of)?,
+                false => HashMap::new(),
+            };
             (line, pending, StatusCode::OK, bounds)
         } else {
             // The files of the message are bound to each agent's letter first: a refusal writes nothing.
-            let (body, bounds) = attachments::bind_group(
-                call,
-                &user,
-                if to.is_empty() { &members } else { &to },
-                &scope,
-                &file.next_id(),
-                &text,
-                letter_of,
-            )?;
+            let (body, bounds) = match binds {
+                true => attachments::bind_group(
+                    call,
+                    &user,
+                    if to.is_empty() { &members } else { &to },
+                    &scope,
+                    &file.next_id(),
+                    &text,
+                    letter_of,
+                )?,
+                false => (text.clone(), HashMap::new()),
+            };
             let author = Author {
                 kind: if actor.is_some() { "agent" } else { "person" }.into(),
                 id: actor.unwrap_or(&user.id).to_owned(),

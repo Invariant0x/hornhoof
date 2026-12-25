@@ -231,8 +231,8 @@ pub(in super::super) async fn context(
             context.push_str(&format!("\nColleagues in this chat: {others}. To ask one, write @Name in your answer; an answer without @ wakes nobody."));
         }
     }
-    let (step, asked_for, held, in_group) = state.load_doc(agent).await.ok().map_or_else(
-        || (0, false, false, false),
+    let (step, asked_for, held, asked_in) = state.load_doc(agent).await.ok().map_or_else(
+        || (0, false, false, None),
         |doc| {
             let metas = batch.letters.iter().filter_map(|l| doc.meta.get(&l.id));
             let (step, origin) = metas.fold((0, None), |(step, origin), m| {
@@ -241,12 +241,15 @@ pub(in super::super) async fn context(
             let held = origin.as_ref().is_some_and(|id| of_the_board(&doc, id));
             // A group is where a talk returns to, not an answer of this agent's that waits for more words.
             let asked_for = origin.as_ref().is_some_and(|id| !id.starts_with("group:"));
-            let in_group = origin.is_some_and(|id| id.starts_with("group:"));
-            (step, asked_for, held, in_group)
+            let asked_in = origin.and_then(|id| id.strip_prefix("group:").map(str::to_owned));
+            (step, asked_for, held, asked_in)
         },
     );
     context.push_str(&talk(batch, step, asked_for, held, agent));
-    if in_group && step > 0 {
+    if step > 0
+        && let Some(id) = asked_in
+        && group(state, &id, &who).await.is_ok()
+    {
         context.push_str(IN_GROUP);
     }
     if lounge {
@@ -363,7 +366,8 @@ pub(in super::super) struct Post {
     awaits: bool,
     /// What only the captain can help with, said to them by the officer.
     captain: Option<String>,
-    /// The same word from the turn on a task somebody else answers for: it goes to them.
+    /// A message of its own in a person's chat: the same word from the turn on a task somebody else answers for,
+    /// or a word to the captain that no group takes.
     theirs: Option<(String, String)>,
     /// A vote cast outside the lounge, as the agent wrote it.
     vote: Option<String>,
@@ -437,6 +441,16 @@ fn captains_own(meta: &super::super::LetterMeta) -> bool {
             &meta.sender_id,
             meta.effective_kind(),
         )
+}
+
+/// Whether a person wrote any of these letters: the letter says so itself, whoever the crew's records name.
+fn from_a_person(doc: &MailboxFile, ids: &[String]) -> bool {
+    doc.load_mailbox().ok().is_some_and(|mailbox| {
+        let letters = mailbox.chronological_letters();
+        letters
+            .iter()
+            .any(|l| ids.contains(&l.id) && l.sender.kind == "person")
+    })
 }
 
 /// A letter of the board (a task's turn or the officer's), unless it is a decision.
@@ -575,11 +589,7 @@ pub(in super::super) fn split(
     // agents begin themselves stays theirs.
     let carried = if colleague {
         metas.iter().find_map(|m| m.origin.clone())
-    } else if group
-        && metas
-            .iter()
-            .any(|m| people.contains(&m.sender_id.to_lowercase()))
-    {
+    } else if group && from_a_person(doc, letter_ids) {
         metas.first().map(|m| m.scope.clone())
     } else {
         (own || board)
@@ -657,10 +667,9 @@ pub(in super::super) fn split(
         // What goes back, and what the sender's own line keeps of it.
         let (mut back, mut mine) = (Vec::new(), Vec::new());
         // Words to the captain go from this turn too, and who asked hears that they went: they ask no second time.
-        if let Some(said) = joined(of("captain").filter_map(|c| plain(&c["text"])).collect()) {
-            post.tell(doc, &said, room, false, colleague);
-            back.push(format!("I told the captain: {said}"));
-            mine.push(said);
+        let said = joined(of("captain").filter_map(|c| plain(&c["text"])).collect());
+        if let Some(said) = &said {
+            post.tell(doc, said, room, false, colleague);
         }
         for (to, text, whole, files) in questions {
             let lower = to.to_lowercase();
@@ -688,6 +697,11 @@ pub(in super::super) fn split(
             mine.clone_from(&back);
         } else {
             mine = after(words_before, &mine);
+        }
+        // Beside what answers the colleague, never instead of it.
+        if let Some(said) = said {
+            back = after(&back, &format!("I told the captain: {said}"));
+            mine = after(&mine, &said);
         }
         if back.is_empty() {
             back = "No answer came.".to_owned();
@@ -863,6 +877,24 @@ impl Post {
         self.captain = (talked && !own).then(|| said.to_owned());
     }
 
+    /// A group this agent is not in takes no words of theirs: they go to the captain's private talk with the
+    /// agent, begun or not, and never before the whole crew.
+    pub(in super::super) async fn reach(&mut self, state: &InboxState, agent: &str) {
+        let Some((.., room)) = &self.told else {
+            return;
+        };
+        if group(state, room, &crew_principal(agent, agent))
+            .await
+            .is_ok()
+        {
+            return;
+        }
+        if let Some((said, _, files, _)) = self.told.take() {
+            self.files = files;
+            self.theirs = Some(("captain".to_owned(), said));
+        }
+    }
+
     /// The files named beside words to the captain go with those words: their lines are added where the words
     /// stand. `scope` is the conversation of the turn.
     pub(in super::super) fn attach(
@@ -871,7 +903,13 @@ impl Post {
         agent: &str,
         scope: &str,
     ) {
-        let (said, thread) = match self.captain.as_mut() {
+        // Somebody else who answers for a task cannot open them there: theirs stay in the answer.
+        let theirs = self
+            .theirs
+            .as_mut()
+            .filter(|(person, _)| person == "captain");
+        let theirs = theirs.map(|(_, said)| said);
+        let (said, thread) = match self.captain.as_mut().or(theirs) {
             Some(said) => (said, format!("direct:{agent}")),
             None if scope.starts_with("group:") => (&mut self.reply, scope.to_owned()),
             None => (&mut self.reply, format!("direct:{agent}")),
@@ -889,7 +927,7 @@ impl Post {
                 .await
                 .is_err()
             {
-                eprintln!("[inbox] a word to the one who answers for a task was not put");
+                eprintln!("[inbox] a word to a person was not put");
             }
         }
         let note = self.note.map(|(text, answers, files)| {
@@ -901,9 +939,6 @@ impl Post {
         });
         for (client_id, text, answers, files, room) in note.into_iter().chain(told) {
             let who = crew_principal(agent, agent);
-            // With no such room for this agent the words go to the lounge: they are not lost.
-            let there = group(state, &room, &who).await.is_ok();
-            let room = if there { room } else { CREW_ID.to_owned() };
             let thread = format!("group:{room}");
             let message = PostBody {
                 text: with_files(state.media, &who, agent, &files, &thread, &text),

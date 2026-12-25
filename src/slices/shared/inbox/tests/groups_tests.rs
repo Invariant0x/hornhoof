@@ -1687,8 +1687,8 @@ async fn words_to_the_captain_from_an_answer_to_a_colleague_reach_the_group() {
     h.answer("zed", r#"{"action":"direct","to":"Mira","text":"Send it"}"#)
         .await;
     h.mail("mira", "direct:zed", 1).await;
-    h.answer("mira", r#"{"action":"captain","text":"Two sentences"}"#)
-        .await;
+    let answer = "Number 42.\n{\"action\":\"captain\",\"text\":\"Two sentences\"}";
+    h.answer("mira", answer).await;
     let mut group = String::new();
     for _ in 0..500 {
         group = h.history("anna").await["messages"].to_string();
@@ -1705,7 +1705,60 @@ async fn words_to_the_captain_from_an_answer_to_a_colleague_reach_the_group() {
         .await;
     let claimed = claimed.to_string();
     assert!(
-        claimed.contains("I told the captain: Two sentences"),
+        claimed.contains("Number 42.") && claimed.contains("I told the captain: Two sentences"),
         "{claimed}"
     );
+}
+
+/// A colleague outside the department, whom the captain never wrote to, answers a question that began there and
+/// writes to the captain: the words and the file are unread in the captain's talk with them, not before the
+/// department or the whole crew.
+#[tokio::test]
+async fn words_from_outside_the_department_stay_with_the_captain() {
+    let h = Harness::custom("outsider", |s| {
+        let mut three = crew();
+        let kai = json!({ "id": "kai", "kind": "agent", "name": "Kai", "subscriptionId": "sub-1" });
+        let members = three["members"].as_array_mut().unwrap();
+        members.push(kai);
+        members.push(json!({ "id": "captain", "kind": "human", "name": "Captain" }));
+        let seats = app_platform::documents::CrewSnapshot {
+            members: members.clone(),
+            subscriptions: three["subscriptions"].as_array().unwrap().clone(),
+            locale: None,
+        };
+        let mut s = s;
+        s.seats = std::sync::Arc::new(move || Some(seats.clone()));
+        s.with_groups(Sources::fixed(vec![ops()], three))
+            .with_media(|_, _, _| {
+                let id = "0123456789abcdef0123456789abcdef";
+                Ok(json!({ "id": id, "size": 5, "type": "image/png", "name": "a.png" }))
+            })
+    });
+    h.say("anna", "@Mira what is the price", "c-1").await;
+    h.mail("mira", "group:dept-1", 1).await;
+    h.answer("mira", r#"{"action":"direct","to":"Kai","text":"Price?"}"#)
+        .await;
+    h.mail("kai", "direct:mira", 1).await;
+    h.answer(
+        "kai",
+        r#"{"action":"captain","text":"For you only","files":["a.png"]}"#,
+    )
+    .await;
+    // The letter back to who asked leaves after anything said in a group.
+    h.mail("mira", "direct:kai", 1).await;
+    let (_, page) = h
+        .call(Method::GET, "/kai/page", who("captain", true), None)
+        .await;
+    let talk = page["conversation"].to_string();
+    assert!(talk.contains("For you only\\n[[hh-file:"), "{talk}");
+    let (_, summary) = h
+        .call(Method::GET, "/summary", who("captain", true), None)
+        .await;
+    assert_eq!(summary["unreadBy"]["kai"], json!(1), "{summary}");
+    let group = h.history("anna").await["messages"].to_string();
+    assert!(!group.contains("For you only"), "{group}");
+    let path = "/groups/crew/messages";
+    let (_, lounge) = h.call(Method::GET, path, who("captain", true), None).await;
+    let lounge = lounge["messages"].to_string();
+    assert!(!lounge.contains("For you only"), "{lounge}");
 }
