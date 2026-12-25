@@ -209,7 +209,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     lineLive: (id) => inbox?.lineLive(id), open: openAgentTerminal, setPanels: (update) => setPanels((stack) => update(stack) as Panel[]),
   });
   const [workId, selectWorkId] = useState(start?.workId);
-  const groups = useCentreGroups(!!server?.session.user, start?.groupId);
+  const rosterIds = useMemo(() => rosterOf(directory, gone), [directory, gone]);
+  const groups = useCentreGroups(!!server?.session.user, start?.groupId, [...rosterIds, ...(server?.session.members ?? []).map((m) => m.id)].join());
   const [workOpened, mountChat] = useState(false);
   // F76: a chat once shown stays mounted under the terminal and other screens, so its typed text survives.
   if (panel === "chat" && !workOpened) mountChat(true);
@@ -387,7 +388,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       if (thread) mission.stop();
     }
   }, [started, confirmed, panel, seat, owner, !!mission.thread]);
-  const rosterIds = useMemo(() => rosterOf(directory, gone), [directory, gone]);
   const leaderIds = useMemo(() => leaders(directory), [directory]);
   const { contacts, bridgeContacts, workingIds } = buildHostContacts({
     directory,
