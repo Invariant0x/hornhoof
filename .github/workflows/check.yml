@@ -16,7 +16,7 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 jobs:
   rust:
-    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands')"
+    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-')"
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
@@ -138,7 +138,7 @@ jobs:
         run: HORNHOOF_F94_NODE="$(command -v node)" cargo test --locked -p app-server f94_the_real -- --ignored --nocapture
 
   web:
-    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands')"
+    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-')"
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -163,7 +163,7 @@ jobs:
 
   # The reference builds: the project without the ship and other optional parts still builds and passes its tests.
   configs:
-    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands')"
+    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-')"
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -290,9 +290,10 @@ jobs:
           path: ${{ env.SHIPS_IO }}
 
   # The release walks (stack/kit/walks), only for check/stands*: the image is built once, then a job a walk. Red on a
-  # FAIL or SLOW line; the output and the logs are the artefact of each.
+  # FAIL or SLOW line; the output and the logs are the artefact of each. A check/image-* branch takes the image alone,
+  # for a ship of an arm64 machine that does not build it itself.
   image:
-    if: startsWith(github.ref, 'refs/heads/check/stands')
+    if: startsWith(github.ref, 'refs/heads/check/stands') || startsWith(github.ref, 'refs/heads/check/image-')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
