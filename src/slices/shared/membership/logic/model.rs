@@ -270,12 +270,6 @@ impl Membership {
     pub fn invite(&mut self, email: String, now: u64, audience: Option<String>) -> Result<Issued> {
         self.select_audience(audience.as_deref());
         self.invitations.retain(|entry| entry.info.expires_at > now);
-        if self.accounts.iter().any(|a| a.email == email) {
-            return Err(Failure(
-                StatusCode::CONFLICT,
-                "A member with this address is already in the team.",
-            ));
-        }
         if self
             .invitations
             .iter()

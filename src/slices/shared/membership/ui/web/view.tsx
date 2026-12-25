@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowRight, LogOut } from "lucide-react";
-import { ApiError } from "#api";
 import { BrandMark, Button, CutFrame, Field, LanguageMenu, Notice, Loading } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import type { MembershipProps, Session } from "@contract";
-import { currentSession, entry, post, problem, type Entry, type Problem } from "./access";
+import { currentSession, post, problem, type Entry, type Problem } from "./access";
 import { Invitations } from "./invitations";
 import { copy } from "./copy";
 import styles from "./membership.module.css";
@@ -27,12 +26,12 @@ type Ready = MembershipProps & { session: Session; onSession: (current: Session)
 function Login({ session, token, onSession }: Ready) {
   const t = useCopy(copy);
   const { language } = useLocale();
-  const [step, setStep] = useState<Entry>(() => entry(session, token));
+  const [step, setStep] = useState<Entry>(token ? "accept" : "login");
   const [sent, confirm] = useState(false);
   const [busy, wait] = useState(false);
   const [error, fail] = useState<Problem>();
   const running = useRef(false);
-  const creating = step !== "login";
+  const creating = step === "accept";
   const blocked = session.setup && session.external;
 
   // When a mail client opens the link elsewhere, resume this tab at its own address.
@@ -59,7 +58,6 @@ function Login({ session, token, onSession }: Ready) {
     try {
       await fn();
     } catch (e) {
-      if (step === "setup" && e instanceof ApiError && e.status === 409) setStep("login");
       fail(problem(e, step));
     } finally {
       running.current = false;
@@ -82,7 +80,6 @@ function Login({ session, token, onSession }: Ready) {
   }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (blocked || sent) return;
     const form = event.currentTarget;
     const data = new FormData(form);
     const email = String(data.get("email")).trim();
@@ -191,41 +188,13 @@ function Login({ session, token, onSession }: Ready) {
   );
 }
 
-export default function View(props: MembershipProps) {
-  const t = useCopy(copy);
-  const [local, setLocal] = useState<Session>();
-  const [retry, attempt] = useState(0);
-  const [error, fail] = useState<Problem>();
-  useEffect(() => {
-    if (props.session) return;
-    const abort = new AbortController();
-    fail(undefined);
-    currentSession(abort.signal, !!props.token)
-      .then((value) => {
-        if (!abort.signal.aborted) setLocal(value);
-      })
-      .catch((e) => {
-        if (!abort.signal.aborted) fail(problem(e));
-      });
-    return () => abort.abort();
-  }, [props.session, retry]);
-  const session = props.session ?? local;
-  if (!session)
-    return (
-      <Gate>
-        <Loading text={t.loading} error={error && t[error]} onRetry={() => attempt(retry + 1)} />
-      </Gate>
-    );
-  if (props.mode === "invite") return <Invitations {...props} session={session} />;
+export default function View(props: MembershipProps & { session: Session }) {
+  if (props.mode === "invite") return <Invitations {...props} />;
   return (
     <Login
       {...props}
-      key={(props.token ? "join" : "login") + ":" + (session.user?.id ?? "")}
-      session={session}
-      onSession={(value) => {
-        setLocal(value);
-        props.onSession?.(value);
-      }}
+      key={(props.token ? "join" : "login") + ":" + (props.session.user?.id ?? "")}
+      onSession={(value) => props.onSession?.(value)}
     />
   );
 }

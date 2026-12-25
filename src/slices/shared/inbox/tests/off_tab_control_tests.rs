@@ -271,7 +271,15 @@ async fn dispatch_runner_matches_bindings_and_rejects_missing_crew_without_route
     let d = Dispatch::for_test(app, Store::new(tmp.0.clone(), 1024 * 1024));
     assert_eq!(
         DispatchRunner::new(d)
-            .deliver("ghost", &lb, "Hi", &[], "r1", "", None)
+            .deliver(
+                "ghost",
+                &lb,
+                "Hi",
+                &[],
+                "r1",
+                "",
+                app_platform::work::Line::Talk
+            )
             .await
             .unwrap_err(),
         DeliveryError::Status(StatusCode::CONFLICT)

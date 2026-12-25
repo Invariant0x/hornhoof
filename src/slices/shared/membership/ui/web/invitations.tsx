@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Ban, Link2, RefreshCw, UserPlus } from "lucide-react";
 import { api, pollVisible } from "#api";
-import { Back, Badge, Button, Card, ConfirmInline, Field, FieldRow, Notice, Select, Tabs } from "#controls";
+import { Badge, Button, Card, ConfirmInline, Field, FieldRow, Notice, Select, Tabs } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import type { MembershipProps } from "@contract";
 import {
@@ -58,7 +58,7 @@ function ActiveRow({
   );
 }
 
-export function Invitations({ session, onBack, externalLink, publicUrl }: MembershipProps) {
+export function Invitations({ session, externalLink, publicUrl }: MembershipProps) {
   const t = useCopy(copy);
   const owner = session?.user?.owner === true;
   const members = session?.members.filter((member) => !member.owner) ?? [];
@@ -157,9 +157,6 @@ export function Invitations({ session, onBack, externalLink, publicUrl }: Member
   return (
     <section className={styles.invites} aria-label={t.invitations}>
       <div className={styles.content}>
-        {onBack && (
-          <Back className={styles.back} label={t.back} onClick={onBack} />
-        )}
         {!owner ? (
           <Notice error>{t.ownerOnly}</Notice>
         ) : (
