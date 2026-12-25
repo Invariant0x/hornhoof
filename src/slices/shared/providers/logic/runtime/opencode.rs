@@ -271,7 +271,7 @@ impl Session {
         }
         // The words are also shown to people, so the cause and whether the program lives go to the log only.
         let mut res = r.send().await.map_err(|e| {
-            eprintln!("lane: OpenCode call: exited {}: {e:?}", self.exited());
+            eprintln!("lane: OpenCode call: {}: {e:?}", self.ending());
             bad("OpenCode is unreachable")
         })?;
         if !res.status().is_success() {
@@ -514,6 +514,17 @@ impl Session {
             return Err(bad("archive too large"));
         }
         Ok(out)
+    }
+
+    /// For the log: how the program ended, its signal or exit code, and that it is not the server that ended it.
+    fn ending(&self) -> String {
+        let mut child = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        match child.as_mut().map(|c| c.try_wait()) {
+            Some(Ok(Some(status))) => format!("ended, {status}"),
+            Some(Ok(None)) => "still runs".into(),
+            Some(Err(e)) => format!("unknown, {e}"),
+            None => "stopped by the server".into(),
+        }
     }
 
     pub(super) fn exited(&self) -> bool {
