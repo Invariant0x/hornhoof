@@ -20,7 +20,7 @@ use super::{
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct HoldBody {
+pub(super) struct HoldBody {
     id: String,
     hold: bool,
 }
@@ -160,7 +160,7 @@ pub(super) async fn revert(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct MusterBody {
+pub(super) struct MusterBody {
     rooms: Vec<u8>,
     safe: Option<u8>,
 }

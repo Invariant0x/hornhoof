@@ -4,6 +4,7 @@
 use super::super::document::officer::{first_officer, officers_role, officers_skill};
 use super::super::document::{LEGACY_PROVIDERS, PROVIDERS};
 use app_core::access::Principal;
+use app_platform::blocks::{Block, cut};
 use app_platform::{documents, operations, operations::OperationError};
 use axum::http::StatusCode;
 use rand_core::{OsRng, RngCore};
@@ -24,7 +25,7 @@ const PLAN_ORDER: &str = include_str!("../contract/plan-order.txt");
 /// The crew with the hire of `answer` waiting in `hiring` under `id`, or None when the answer orders
 /// none or the hire is already there. `asker`: the member whose word it was, `None` for the captain's.
 pub(super) fn order(crew: &Value, answer: &str, id: &str, asker: Option<&str>) -> Option<Value> {
-    let blocks = cut(answer)?.1.into_iter().filter_map(Result::ok);
+    let blocks = officers(answer)?.1.into_iter().filter_map(Result::ok);
     let mut next = None;
     for (number, block) in blocks.filter(|b| b["action"] == "hire").enumerate() {
         // The first keeps the letter's id.
@@ -267,16 +268,6 @@ fn duty(order: &Value) -> Option<Value> {
     duties.into_iter().find(|d| d["skill"] == order["duty"])
 }
 
-/// A block of an answer that is not for people: read, or the first words of one that cannot be.
-type Block = Result<Value, String>;
-
-/// The JSON value `text` begins with, and the bytes it takes.
-fn leading(text: &str) -> Option<(Value, usize)> {
-    let mut stream = serde_json::Deserializer::from_str(text).into_iter::<Value>();
-    let value = stream.next()?.ok()?;
-    Some((value, stream.byte_offset()))
-}
-
 /// A plan, a yes to it, a hire order or a change of the board.
 fn acts(v: &Value) -> bool {
     v["branches"].is_array()
@@ -286,61 +277,9 @@ fn acts(v: &Value) -> bool {
         || v.get("approve").is_some()
 }
 
-/// Where a block that does not parse ends: its closing fence, the next block, or the answer's end.
-fn broken_end(answer: &str, start: usize) -> usize {
-    let fence = answer[start..].find("\n```");
-    let fence = fence.map_or(answer.len(), |i| start + i);
-    answer[start + 1..fence]
-        .match_indices('{')
-        .map(|(i, _)| start + 1 + i)
-        .find(|&i| leading(&answer[i..]).is_some_and(|(v, _)| acts(&v)))
-        .unwrap_or(fence)
-}
-
-/// The blocks of an answer, and the words around them: nobody is ever shown a brace of a block, read or not.
-fn cut(answer: &str) -> Option<(String, Vec<Block>)> {
-    let marks = ["\"branches\"", "\"action\"", "\"approve\""];
-    let (mut words, mut blocks) = (Vec::new(), Vec::new());
-    let (mut taken, mut at) = (0, 0);
-    while let Some(start) = answer[at..].find('{').map(|i| at + i) {
-        let (block, end) = match leading(&answer[start..]) {
-            Some((v, len)) if acts(&v) => (Ok(v), start + len),
-            Some((_, len)) => {
-                at = start + len;
-                continue;
-            }
-            None => {
-                let end = broken_end(answer, start);
-                let text = &answer[start..end];
-                if !marks.iter().any(|mark| text.contains(mark)) {
-                    at = start + 1;
-                    continue;
-                }
-                (Err(text.chars().take(60).collect()), end)
-            }
-        };
-        words.push(&answer[taken..start]);
-        blocks.push(block);
-        (taken, at) = (end, end);
-    }
-    if blocks.is_empty() {
-        return None;
-    }
-    words.push(&answer[taken..]);
-    // The fences around a block go with it.
-    let words = words.iter().enumerate().map(|(i, part)| {
-        let mut part = part.trim();
-        if i > 0 {
-            part = part.strip_prefix("```").unwrap_or(part);
-        }
-        if i < blocks.len() {
-            let open = part.strip_suffix("```json");
-            part = open.or_else(|| part.strip_suffix("```")).unwrap_or(part);
-        }
-        part.trim()
-    });
-    let words: Vec<&str> = words.filter(|part| !part.is_empty()).collect();
-    Some((words.join("\n"), blocks))
+/// The officer's blocks of an answer, and the words around them.
+fn officers(answer: &str) -> Option<(String, Vec<Block>)> {
+    cut(answer, acts, &["\"branches\"", "\"action\"", "\"approve\""])
 }
 
 /// Two changes of the board in one answer are one change.
@@ -362,7 +301,7 @@ fn gather(board: &mut Option<Value>, more: &Value) {
 /// (`owners`); `refused` is why a block was not taken: it goes back to the officer, not to people, and
 /// `partly` says that others were.
 fn said(answer: &str, owners: bool, locale: &str) -> Value {
-    let Some((words, blocks)) = cut(answer) else {
+    let Some((words, blocks)) = officers(answer) else {
         return json!({});
     };
     let (mut board, mut plan, mut yes, mut lost) = (None, None, false, false);

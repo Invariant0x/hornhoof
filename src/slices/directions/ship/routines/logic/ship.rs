@@ -14,8 +14,9 @@ use super::{
 const DECOR: &str = "directions/ship/decor";
 const YARD: &str = "directions/ship/shipyard";
 const INBOX: &str = "shared/inbox";
-const LETTER: &str = "A moment of your own aboard: no work and no letter waits. \
-Answer with your `aboard` line alone, or with nothing to stay as you are.";
+const LETTER: &str = "A moment of your own: no work and no letter waits. \
+Spend it as you like: act aboard, say something to a colleague with the {\"action\":\"direct\"} block, \
+both, or nothing. Words outside a block are heard by nobody.";
 
 /// Calls an operation of another slice on behalf of a principal.
 pub type Calls = Arc<dyn Fn(&str, &Principal, &str, Value) -> Result<Value, Failure> + Send + Sync>;
@@ -41,7 +42,7 @@ pub fn live_calls() -> Calls {
 
 /// The world's own account for its letters.
 fn world() -> Principal {
-    app_platform::documents::crew_principal("routines", "The world aboard")
+    app_platform::documents::crew_principal("world", "World")
 }
 
 pub fn call(calls: &Calls, effect: &Effect) -> Result<Value, Failure> {
@@ -128,12 +129,15 @@ fn furniture_words(answer: &Value) -> String {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|p| p["captain"] != true)
         .take(4)
         .map(|p| {
             let name = p["name"].as_str().unwrap_or("piece");
+            let by = match p["captain"] == true {
+                true => ", placed by the captain",
+                false => "",
+            };
             format!(
-                "{name} [{}] at {},{} turn {}",
+                "{name} [{}] at {},{} turn {}{by}",
                 p["code"], p["x"], p["y"], p["turn"]
             )
         })

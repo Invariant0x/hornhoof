@@ -1,4 +1,8 @@
 {
+  "Give the steps": { "ru": "Укажите, что сделать", "pt-BR": "Indique o que fazer" },
+  "It cannot be put back": { "ru": "Вернуть на место нельзя", "pt-BR": "Não é possível repor" },
+  "The game is paused: nobody can be sent anywhere": { "ru": "Игра на паузе: никого отправить нельзя", "pt-BR": "O jogo está em pausa: não é possível enviar ninguém" },
+  "There is nothing to put back": { "ru": "Возвращать нечего", "pt-BR": "Não há nada para repor" },
   "Access denied": { "ru": "Доступ закрыт", "pt-BR": "Acesso negado" },
   "The crew life state is unavailable": { "ru": "Состояние быта недоступно", "pt-BR": "O estado da vida a bordo está indisponível" },
   "Give existing rooms; the safe one cannot be on the evacuation list": { "ru": "Укажите существующие помещения; безопасное не может быть в списке эвакуации", "pt-BR": "Indique compartimentos existentes; o seguro não pode estar na lista de evacuação" },
@@ -15,6 +19,5 @@
   "No right to change the arrangement": { "ru": "Нет права менять расстановку", "pt-BR": "Sem direito de mudar a disposição" },
   "Invalid rearrangement": { "ru": "Некорректная перестановка", "pt-BR": "Rearrumação inválida" },
   "The furniture arrangement is unavailable": { "ru": "Расстановка мебели недоступна", "pt-BR": "A disposição dos móveis está indisponível" },
-  "The rearrangement is refused": { "ru": "Перестановка отклонена", "pt-BR": "A rearrumação foi recusada" },
   "The game is paused": { "ru": "Игра на паузе", "pt-BR": "O jogo está em pausa" }
 }

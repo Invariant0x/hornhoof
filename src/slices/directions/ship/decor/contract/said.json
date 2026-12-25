@@ -7,7 +7,6 @@
   "The item blocks the way at a door.": { "ru": "Предмет перекрывает проход у двери.", "pt-BR": "O item bloqueia a passagem junto à porta." },
   "The items overlap each other.": { "ru": "Предметы пересекаются между собой.", "pt-BR": "Os itens se sobrepõem." },
   "The arrangement is written wrongly.": { "ru": "Некорректный формат расстановки.", "pt-BR": "A disposição está escrita de forma inválida." },
-  "The crew cannot change furniture the captain placed.": { "ru": "Экипаж не может менять мебель, расставленную капитаном.", "pt-BR": "A tripulação não pode mudar os móveis colocados pelo capitão." },
   "A crew record must be signed by the one who did it.": { "ru": "Запись экипажа должна быть подписана самим исполнителем.", "pt-BR": "O registro da tripulação deve ser assinado por quem fez." },
   "The crew cannot remove furniture from a compartment.": { "ru": "Экипаж не может убирать мебель из отсека.", "pt-BR": "A tripulação não pode retirar móveis de um compartimento." }
 }

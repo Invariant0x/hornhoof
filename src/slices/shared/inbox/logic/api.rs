@@ -2651,18 +2651,6 @@ async fn settle_complete(
     }
     let text = words.as_str();
     let held = doc.held(claim_id);
-    // A moment of one's own is answered by the decision alone: nothing else in it wakes anybody.
-    if held.is_some_and(|l| l.scope == port::WORLD) {
-        let (_, lease) = doc.settle_lease(claim_id, text, now)?;
-        state.save_doc(recipient, doc).await?;
-        decided(recipient, acts);
-        return Ok(json!({
-            "status": "open",
-            "letterIds": lease.letter_ids,
-            "responseText": text,
-            "completedAtMs": now,
-        }));
-    }
     let leased = held.map_or(&[][..], |l| &l.letter_ids);
     let scope = held.map_or("", |l| l.scope.as_str()).to_owned();
     // A member's own talk changes no board; their word to the officer hires on their own subscription alone.
@@ -2760,7 +2748,9 @@ async fn settle_complete(
     if said["failed"] == true {
         let done = hire_step(state, json!({ "do": "fail" })).await;
         if let Some(why) = done["message"].as_str() {
-            idle = Some(format!("About your word that the goal failed: it was not recorded. {why}"));
+            idle = Some(format!(
+                "About your word that the goal failed: it was not recorded. {why}"
+            ));
         }
     }
     let post = groups::turn::split(&doc, leased, text)?;

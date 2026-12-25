@@ -16,6 +16,8 @@ fn a_compartment_is_told_with_its_pieces_and_free_floor() {
     assert_eq!(names, ["pilot's seat", "pilot's table"]);
     assert!(!told["free"].as_array().unwrap().is_empty());
     assert!(pieces(&Value::Null, &built(), 10).is_none());
+    let alone = pieces(&Value::Null, &BTreeSet::from([1]), 1).unwrap();
+    assert_eq!(alone["pieces"], serde_json::json!([]));
 }
 
 #[test]

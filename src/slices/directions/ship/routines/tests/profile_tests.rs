@@ -7,7 +7,7 @@ use progression::{
 use std::sync::Arc;
 
 fn cat() -> Arc<Catalog> {
-    Arc::new(Catalog::load())
+    Arc::new(Catalog::parse(include_str!("places.json")))
 }
 
 fn member(id: &str, name: &str, _kind: &str) -> Member {

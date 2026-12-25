@@ -8,7 +8,7 @@ def recipe_hash():
     mark = hashlib.sha256(bpy.app.version_string.encode())
     for filename in sorted(here.glob("*.py")):
         mark.update(filename.read_bytes())
-    mark.update((flight.parents[1] / "contract/plan.json").read_bytes())
+    mark.update((flight.parents[2] / "shipyard/contract/plan.json").read_bytes())
     mark.update((flight / "assets/models/steel.png").read_bytes())
     return mark.digest()
 

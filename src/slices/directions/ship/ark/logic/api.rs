@@ -36,8 +36,8 @@ pub(super) struct ProjectContext {
     pub initialized: bool,
     pub modules: BTreeSet<u8>,
     pub active_crew: Vec<ActivePerson>,
-    /// The title of the goal the captain has declared failed for good.
-    pub failed: Option<String>,
+    /// The record of `shared/goals`: the goal, and the one declared failed for good.
+    pub goals: Value,
 }
 
 #[derive(Clone)]
@@ -72,13 +72,47 @@ fn fresh_archive_seed() -> u64 {
 }
 
 /// A goal failed for good ends the voyage, once: the flight stands where it was and nobody of the crew
-/// is aboard. What a goal set after it brings back is decided here.
-fn end_voyage(deps: &Deps, store: &SliceStore, project: &ProjectContext, doc: &mut ArkStore) -> bool {
-    let Some(goal) = project.failed.as_ref().filter(|_| doc.wreck.is_none()) else {
+/// is aboard. A goal confirmed after it sails on.
+fn settle_voyage(
+    deps: &Deps,
+    store: &SliceStore,
+    project: &ProjectContext,
+    doc: &mut ArkStore,
+) -> bool {
+    if doc.wreck.is_some() {
+        return sail_again(deps, store, &project.goals, doc);
+    }
+    let failed = &project.goals["failed"];
+    let (Some(goal), Some(at)) = (failed["title"].as_str(), failed["at"].as_u64()) else {
         return false;
     };
+    // The record keeps a failure for good; the voyage answers each one once.
+    if doc.failed_at == Some(at) {
+        return false;
+    }
     let (active_ms, distance_km) = current_flight(deps, store, doc, (deps.is_paused)());
+    doc.failed_at = Some(at);
     record_wreck(doc, goal, (deps.clock)(), active_ms, distance_km);
+    doc.revision += 1;
+    true
+}
+
+/// What a goal confirmed after a wreck brings back, decided here alone: the same crew and ship, with
+/// the flight counted from zero. The journal keeps the wreck.
+fn sail_again(deps: &Deps, store: &SliceStore, goals: &Value, doc: &mut ArkStore) -> bool {
+    let Some(wreck) = &doc.wreck else {
+        return false;
+    };
+    let title = goals["title"].as_str().unwrap_or_default();
+    if goals["confirmed"] == false || title.is_empty() || title == wreck.goal {
+        return false;
+    }
+    let now = (deps.clock)();
+    let company = (deps.company_elapsed_ms)(store, now, (deps.is_paused)());
+    doc.flight_from_ms = company.unwrap_or_default();
+    doc.active_flight_ms = 0;
+    doc.distance_covered_km = 0;
+    doc.wreck = None;
     doc.revision += 1;
     true
 }
@@ -89,7 +123,8 @@ fn current_flight(deps: &Deps, store: &SliceStore, doc: &ArkStore, paused: bool)
     }
     let now = (deps.clock)();
     let company_ms = (deps.company_elapsed_ms)(store, now, paused);
-    compute_flight_metrics(doc, company_ms)
+    let flown = company_ms.map(|elapsed| elapsed.saturating_sub(doc.flight_from_ms));
+    compute_flight_metrics(doc, flown)
 }
 
 fn role_display_name(role_key: &str) -> &'static str {
@@ -285,10 +320,9 @@ fn read_live_project(_store: &SliceStore) -> Option<ProjectContext> {
             .and_then(|g| g["onboarded"].as_bool())
             .unwrap_or(false);
     let active_crew = crew_from_records(&records, app_core::aboard::people());
-    let failed = records.values.get("shared/goals");
-    let failed = failed.and_then(|g| g["failed"]["title"].as_str());
+    let goals = records.values.get("shared/goals").cloned();
     Some(ProjectContext {
-        failed: failed.map(str::to_owned),
+        goals: goals.unwrap_or_default(),
         initialized,
         modules: records.modules,
         active_crew,
@@ -368,8 +402,11 @@ pub(super) fn start_live() {
 
 /// The boot loop's look: the captain's word reaches the deck with no page open.
 pub(super) fn watch_voyage() {
-    let failed = documents::read_records(&["shared/goals"])
-        .is_some_and(|r| r.values.get("shared/goals").is_some_and(|g| g["failed"].is_object()));
+    let failed = documents::read_records(&["shared/goals"]).is_some_and(|r| {
+        r.values
+            .get("shared/goals")
+            .is_some_and(|g| g["failed"].is_object())
+    });
     if failed {
         start_live();
     }
@@ -459,10 +496,10 @@ fn live_boot(deps: &Deps) {
     if reconciled && let Some(fresh) = (deps.project)(&store) {
         project = fresh;
     }
-    let ended = end_voyage(deps, &store, &project, &mut doc);
+    let turned = settle_voyage(deps, &store, &project, &mut doc);
     let paused = (deps.is_paused)();
     let (_active_ms, distance_km) = current_flight(deps, &store, &doc, paused);
-    if !existed || reconciled || ended {
+    if !existed || reconciled || turned {
         let _ = store.write_json(ARK_STATE_PATH, &doc);
     }
     publish_crew_summary(deps, &project, &doc, distance_km);
@@ -505,7 +542,7 @@ fn load_or_init(
 
 fn current_project(deps: &Deps, store: &SliceStore) -> ProjectContext {
     (deps.project)(store).unwrap_or_else(|| ProjectContext {
-        failed: None,
+        goals: Value::Null,
         initialized: false,
         modules: BTreeSet::from([1]),
         active_crew: Vec::new(),
@@ -544,9 +581,9 @@ async fn get_state(State(deps): State<Deps>) -> Response {
         Ok(d) => d,
         Err(e) => return fail(e),
     };
-    let ended = end_voyage(&deps, &store, &project, &mut doc);
+    let turned = settle_voyage(&deps, &store, &project, &mut doc);
     let paused = (deps.is_paused)();
-    if (!existed || ended)
+    if (!existed || turned)
         && project.initialized
         && let Err(err) = store.write_json(ARK_STATE_PATH, &doc)
     {
@@ -1086,7 +1123,7 @@ mod tests {
         modules: Arc<Mutex<BTreeSet<u8>>>,
         crew: Arc<Mutex<Vec<ActivePerson>>>,
         fail_enroll: Arc<AtomicBool>,
-        failed: Arc<Mutex<Option<String>>>,
+        goals: Arc<Mutex<Value>>,
         deps: Deps,
         app: Router,
     }
@@ -1104,8 +1141,8 @@ mod tests {
             let crew_arc = Arc::new(Mutex::new(crew));
             let fail_enroll = Arc::new(AtomicBool::new(false));
 
-            let failed = Arc::new(Mutex::new(None::<String>));
-            let failed_c = Arc::clone(&failed);
+            let goals = Arc::new(Mutex::new(Value::Null));
+            let goals_c = Arc::clone(&goals);
             let time = Arc::new(Mutex::new(None::<Clock>));
             let clock = Arc::clone(&time);
             let dir_c = dir.clone();
@@ -1125,7 +1162,7 @@ mod tests {
                 }),
                 project: Arc::new(move |_| {
                     Some(ProjectContext {
-                        failed: failed_c.lock().unwrap().clone(),
+                        goals: goals_c.lock().unwrap().clone(),
                         initialized: true,
                         modules: mod_c.lock().unwrap().clone(),
                         active_crew: crew_read_c.lock().unwrap().clone(),
@@ -1175,7 +1212,7 @@ mod tests {
             let app = routes(deps.clone());
             Self {
                 dir,
-                failed,
+                goals,
                 time,
                 now,
                 paused,
@@ -1321,17 +1358,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_failed_goal_ends_the_voyage_once_and_takes_nobody_out_of_the_crew() {
+    async fn a_failed_goal_ends_the_voyage_once_and_a_new_goal_sails_on_with_the_same_crew() {
         let stand = Stand::new(9001, captain_crew(), BTreeSet::from([1]));
         stand.set_clock(0, Some(10_000));
         live_boot(&stand.deps);
-        *stand.failed.lock().unwrap() = Some("Shop".into());
+        let failed = json!({ "title": "Shop", "at": 14_000 });
+        let goal = |title: &str| json!({ "title": title, "confirmed": true, "failed": failed });
+        *stand.goals.lock().unwrap() = goal("Shop");
         stand.now.store(14_000, Ordering::SeqCst);
         let (st, first) = stand.call("GET", "/", None, Some(access(true))).await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(first["wreck"]["goal"], "Shop");
         stand.now.store(60_000, Ordering::SeqCst);
-        *stand.failed.lock().unwrap() = Some("Another".into());
         live_boot(&stand.deps);
         let (_, later) = stand.call("GET", "/", None, Some(access(true))).await;
         assert_eq!(later["wreck"], first["wreck"]);
@@ -1339,6 +1377,19 @@ mod tests {
         assert_eq!(later["voyage"]["distanceCoveredKm"], 412);
         assert_eq!(later["counts"]["lost"], 0);
         assert_eq!(stand.crew.lock().unwrap().len(), captain_crew().len());
+
+        *stand.goals.lock().unwrap() = goal("Next");
+        live_boot(&stand.deps);
+        stand.now.store(63_000, Ordering::SeqCst);
+        live_boot(&stand.deps);
+        let (_, sailing) = stand.call("GET", "/", None, Some(access(true))).await;
+        assert!(sailing["wreck"].is_null());
+        assert_eq!(sailing["flightFromMs"], 50_000);
+        assert_eq!(sailing["voyage"]["activeFlightMs"], 3_000);
+        assert_eq!(sailing["activeCrew"], first["activeCrew"]);
+        let journal = sailing["journeyLog"].as_array().unwrap();
+        let wrecks = journal.iter().filter(|e| e["kind"] == "voyage-ended");
+        assert_eq!(wrecks.count(), 1);
     }
 
     #[tokio::test]

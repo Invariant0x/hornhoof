@@ -1,7 +1,6 @@
 import { labels } from "#locale";
 export const tr = labels({
   "Без подписки": ["No subscription", "Sem assinatura"],
-  "Корабль разбился: цель «{goal}» провалена.": ["The ship is wrecked: the goal “{goal}” has failed.", "A nave foi destruída: o objetivo “{goal}” fracassou."],
   "Сейчас без задания.": ["No task right now.", "Sem tarefa no momento."],
   "Место занято": ["Spot taken", "Lugar ocupado"],
   "Здесь нет прохода": ["No passage here", "Não há passagem aqui"],

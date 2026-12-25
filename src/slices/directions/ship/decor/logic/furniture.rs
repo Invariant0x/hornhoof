@@ -1,9 +1,9 @@
 //! Edits of the decor record that other slices ask for through `operations.rs`: the crew moves one
-//! group. A pure function of the old record; the
+//! group, the owner puts a group back. Pure functions of the old record; the
 //! write itself (revision check, retry, `document::save`) is `documents::commit_as`.
 
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::{cell::Cell, collections::BTreeSet};
 
 /// The decor record with `rooms` set to the built modules (`documents::apply` checks the composition
 /// against them, so a stale list would be a conflict). A missing record becomes a fresh one.
@@ -33,6 +33,58 @@ pub(super) fn crew_move(
     match items.iter_mut().find(|e| e["code"] == code) {
         Some(pose) => *pose = to.clone(),
         None => items.push(to.clone()),
+    }
+    Some(next)
+}
+
+/// Owner edit returning a group to its recorded pose, which makes it the captain's again. `None` with
+/// `mismatch` set means it moved since.
+pub(super) fn revert(
+    old: &Value,
+    modules: &BTreeSet<u8>,
+    code: u64,
+    from: Option<&Value>,
+    to: &Value,
+    mismatch: &Cell<bool>,
+) -> Option<Value> {
+    let mut next = base(old, modules)?;
+    let items = next.get_mut("items")?.as_array_mut()?;
+    match (items.iter().position(|e| e["code"] == code), from) {
+        (Some(k), _) => {
+            let cur = &items[k];
+            let same = cur["x"].as_f64() == to["x"].as_f64()
+                && cur["y"].as_f64() == to["y"].as_f64()
+                && cur["turn"].as_i64() == to["turn"].as_i64();
+            if !same {
+                mismatch.set(true);
+                return None;
+            }
+            match from {
+                Some(f) => {
+                    let mut pose = f.clone();
+                    if let Some(obj) = pose.as_object_mut() {
+                        obj.remove("by");
+                    }
+                    items[k] = pose;
+                }
+                None => {
+                    items.remove(k);
+                }
+            }
+        }
+        (None, None) => return None,
+        // The crew set it to its own place, so the record keeps nothing of it.
+        (None, Some(from)) if super::super::document::at_home(to) => {
+            let mut pose = from.clone();
+            if let Some(obj) = pose.as_object_mut() {
+                obj.remove("by");
+            }
+            items.push(pose);
+        }
+        (None, Some(_)) => {
+            mismatch.set(true);
+            return None;
+        }
     }
     Some(next)
 }

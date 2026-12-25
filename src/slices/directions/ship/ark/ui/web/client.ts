@@ -69,6 +69,8 @@ export type Wreck = { goal: string; atMs: number; activeMs: number; distanceKm: 
 
 export type ArkState = {
   wreck?: Wreck | null;
+  /** The company clock when the flight now counted began. */
+  flightFromMs?: number;
   revision: number;
   archiveSeed?: number;
   phase: VoyagePhase;

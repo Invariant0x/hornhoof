@@ -19,7 +19,7 @@ import { Mark, Clock, CompactFrame } from "./Console";
 import { useConversation } from "./useConversation";
 import { availablePreview, unreadCount, type InboxSummary } from "./radioPreview";
 import { TeamMap } from "./TeamMap";
-import { useWreck } from "../../../../ark/ui/web";
+import { useVoyage } from "../../../../ark/ui/web";
 import type { TeamSource } from "./teamGraph";
 import { BridgeControls } from "./BridgeControls";
 import { Dialog, type Mode } from "./Dialog";
@@ -563,7 +563,12 @@ export default function Bridge({
   const obscuredByForeground = Boolean(
     activePage || meetingIds?.length || yard.open || yard.selection || yard.inspection,
   );
-  const wreck = useWreck(!!account);
+  const { wreck, fromMs } = useVoyage(!!account);
+  // The company's clock runs on; this flight counts from where it began, a wrecked one stands.
+  const flightSeconds = useElapsedSeconds && (() => {
+    const company = useElapsedSeconds();
+    return wreck ? wreck.activeMs / 1000 : Math.max(0, company - fromMs / 1000);
+  });
   const showConnectCta = !hasOfficer && canConnectSubscription && !obscuredByForeground;
   const showOfflineEmptyCrew =
     !hasOfficer && !canConnectSubscription && !account && mode !== "hidden" && !obscuredByForeground;
@@ -575,7 +580,7 @@ export default function Bridge({
       <div className={styles.vignette} />
       {wreck && (
         <p className={styles.wreck} role="status">
-          {tr("Корабль разбился: цель «{goal}» провалена.").replace("{goal}", () => wreck.goal)}
+          {wreck.line}
         </p>
       )}
       {status !== "ready" && (
@@ -793,7 +798,8 @@ export default function Bridge({
         <img className={styles.lower} alt="" src={frame} />
         <CompactFrame />
         <div className={styles.radio}>{radio(paused)}</div>
-        <Clock key={wreck ? "wreck" : "flight"} state={state} paused={paused} useElapsedSeconds={wreck ? () => wreck.activeMs / 1000 : useElapsedSeconds} canPause={canPause} toggle={setPaused && (() => setPaused(!paused))} />
+        {/* Its distance never turns back, so a flight counted anew or wrecked gets a clock of its own. */}
+        <Clock key={`${fromMs}:${!!wreck}`} state={state} paused={paused} useElapsedSeconds={flightSeconds} canPause={canPause} toggle={setPaused && (() => setPaused(!paused))} />
         <div className={styles.summary}>{summary(paused)}</div>
         <BridgeControls
           mapOpen={mapVisible}

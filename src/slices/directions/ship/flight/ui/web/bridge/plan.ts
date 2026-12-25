@@ -1,6 +1,6 @@
 import { tr } from "./labels";
 import type { FurnitureMove } from "@contract";
-import source from "../../../contract/plan.json";
+import source from "../../../../shipyard/contract/plan.json";
 
 // Metres in Blender's XY plane. The renderer owns the conversion to scene coordinates.
 export type Point = [x: number, y: number];

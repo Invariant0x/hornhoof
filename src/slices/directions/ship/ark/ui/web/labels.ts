@@ -362,6 +362,11 @@ export function errorMessage(copy: ArkCopy, code?: string): string {
   return message || copy.errors.generic || "Ark command failed.";
 }
 
+/** The one line of a wreck, for the journey and for the bridge. */
+export function wreckLine(copy: ArkCopy, goal: string): string {
+  return fillTemplate(copy.logTemplates.voyageEnded, { goal });
+}
+
 export function formatJourneyEntry(entry: JourneyLogEntry, copy: ArkCopy, language: Language): string {
   const meta = entry.meta ?? {};
   const str = (key: string, fallback = "") => (typeof meta[key] === "string" ? (meta[key] as string) : fallback);
@@ -384,7 +389,7 @@ export function formatJourneyEntry(entry: JourneyLogEntry, copy: ArkCopy, langua
         total: num("totalLiving"),
       });
     case "voyage-ended":
-      return fillTemplate(copy.logTemplates.voyageEnded, { goal: str("goal") });
+      return wreckLine(copy, str("goal"));
     case "person-lost":
       return fillTemplate(copy.logTemplates.personLost, {
         name: str("name"),

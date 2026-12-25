@@ -1,5 +1,5 @@
 //! What the decor slice offers to other slices (see `contract/operations.json`): a compartment's pieces as they
-//! stand and a crew member's move of one. The decor record stays written only here, through its own rule
+//! stand, a crew member's move of one and the owner putting one back. The decor record stays written only here, through its own rule
 //! (`document::save`, via `documents::commit_as`) as the principal the caller names.
 
 #[path = "furniture.rs"]
@@ -8,6 +8,7 @@ use super::document::{ERR_COLLISION, floor};
 use app_core::access::Principal;
 use app_platform::{documents, operations::OperationError};
 use serde_json::{Value, json};
+use std::cell::Cell;
 
 const KEY: &str = "directions/ship/decor";
 
@@ -20,6 +21,7 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
             floor::pieces(layout, &records.modules, room).ok_or(OperationError::Invalid("room"))
         }
         "crew_move" => crew_move(who, &input),
+        "revert" => revert(who, &input),
         _ => Err(OperationError::UnknownOperation),
     }
 }
@@ -38,6 +40,10 @@ fn crew_move(who: &Principal, input: &Value) -> Result<Value, OperationError> {
     }
     // The built modules are read at the moment of writing: the owner checks the edit against its own data.
     let records = documents::read_records(&[]).ok_or(OperationError::Internal)?;
+    if floor::fixed(&records.modules) {
+        let message = "Nothing moves in the pilot's cabin until another compartment is aboard.";
+        return Ok(json!({ "outcome": "refused", "message": message }));
+    }
     let written = documents::commit_as(KEY, who, |old| {
         furniture::crew_move(old, &records.modules, u64::from(code), &to)
     });
@@ -56,6 +62,45 @@ fn crew_move(who: &Principal, input: &Value) -> Result<Value, OperationError> {
             json!({ "outcome": "refused", "status": status.as_u16(), "message": message })
         }
     })
+}
+
+/// The captain's "put back": `{ outcome: "written" | "unchanged" | "mismatch" | "refused" }`.
+fn revert(who: &Principal, input: &Value) -> Result<Value, OperationError> {
+    let code = input["code"]
+        .as_u64()
+        .ok_or(OperationError::Invalid("code"))?;
+    let from = match &input["from"] {
+        Value::Null => None,
+        other => Some(pose(other, code)?),
+    };
+    let to = pose(&input["to"], code)?;
+    let records = documents::read_records(&[]).ok_or(OperationError::Internal)?;
+    let mismatch = Cell::new(false);
+    let written = documents::commit_as(KEY, who, |old| {
+        furniture::revert(old, &records.modules, code, from.as_ref(), &to, &mismatch)
+    });
+    Ok(match written {
+        Ok(Some(revision)) => json!({ "outcome": "written", "revision": revision }),
+        Ok(None) if mismatch.get() => json!({ "outcome": "mismatch" }),
+        Ok(None) => json!({ "outcome": "unchanged" }),
+        Err((status, message)) => {
+            json!({ "outcome": "refused", "status": status.as_u16(), "message": message })
+        }
+    })
+}
+
+fn pose(value: &Value, code: u64) -> Result<Value, OperationError> {
+    let ok = value.is_object()
+        && value["code"].as_u64() == Some(code)
+        && value["room"].is_u64()
+        && value["x"].is_number()
+        && value["y"].is_number()
+        && value["turn"].is_i64();
+    if ok {
+        Ok(value.clone())
+    } else {
+        Err(OperationError::Invalid("pose"))
+    }
 }
 
 fn small<T: TryFrom<u64>>(value: &Value, field: &'static str) -> Result<T, OperationError> {

@@ -35,6 +35,7 @@ describe("F92: the data for the captain's 2D team map", () => {
     }
     expect(team.members.map((m) => [m.id, m.managerId])).toEqual([["mira", undefined], ["kai", "mira"], ["cap", undefined]]);
     expect(team.members[0]).toMatchObject({ subscriptionId: "sub-1", machineId: "m-1", department: "Bridge", kind: "agent" });
+    expect(team.members[0]!.skills).toEqual(["plan", "c1"]);
     expect(team.subscriptions).toEqual(directory.subscriptions);
     expect(team.machines).toEqual(directory.machines);
   });

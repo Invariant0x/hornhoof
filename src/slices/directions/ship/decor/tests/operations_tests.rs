@@ -4,7 +4,12 @@ use super::*;
 fn unknown_operations_and_malformed_input_are_refused_before_any_write() {
     let crew = documents::crew_principal("m0", "Mira");
     for (op, input, wanted) in [
-        ("revert", json!({}), OperationError::UnknownOperation),
+        ("paint", json!({}), OperationError::UnknownOperation),
+        (
+            "revert",
+            json!({"code": 2, "from": null}),
+            OperationError::Invalid("pose"),
+        ),
         ("crew_move", json!({}), OperationError::Invalid("code")),
         (
             "crew_move",
