@@ -129,6 +129,8 @@ fn legacy_storage() -> Vec<(&'static str, &'static str)> {
 const DEFAULT_PORT: u16 = 3000;
 /// How long a stop waits for programs to end; `docker stop` kills after ten seconds.
 const STOP_PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long a stop waits for the open requests: longer than for the programs, whose turns answer as they end.
+const DRAIN_PATIENCE: std::time::Duration = std::time::Duration::from_secs(8);
 
 fn secured(app: Router, gate: Gate) -> Router {
     app.layer(axum::middleware::from_fn_with_state(gate, sessions::guard))
@@ -486,8 +488,13 @@ async fn run_server() -> io::Result<()> {
             let _ = drain.send(true);
             // Beside the drain, not after it: a turn in flight holds the drain until its line ends.
             let ended = tokio::time::timeout(STOP_PATIENCE, app_platform::work::stopping::stop());
-            let (served, _) = tokio::join!(&mut run, ended);
-            served?;
+            // F96: a track that is paused keeps its connection for ever, so the drain has its limit too. A write
+            // already on its way is still finished: the runtime waits for it as it goes.
+            let served = tokio::time::timeout(DRAIN_PATIENCE, &mut run);
+            let (served, _) = tokio::join!(served, ended);
+            if let Ok(done) = served {
+                done?;
+            }
         }
         () = update::restart_asked() => {
             let _ = drain.send(true);
