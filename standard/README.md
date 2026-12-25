@@ -4,6 +4,8 @@ The canon version is in [`VERSION`](VERSION). Here is everything that makes a pr
 
 The canon is mandatory for every new project the system creates: owner decision M03, `decisions/canon-for-projects.md` in the Hornhoof repository. Generator, checks and memo take the rules from one source.
 
+Two kinds. `project` is every new one: any language, a screen only where people need one, checked by paths (and, in TypeScript, JavaScript and Rust, also by imports and resource access). `web-server` is Hornhoof itself; the sections below describe it. A project of an earlier release is brought to the current one by `project.mjs migrate`; its own files stay.
+
 ## Tree map
 
 ```

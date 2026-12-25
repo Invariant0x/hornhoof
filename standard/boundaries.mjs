@@ -8,7 +8,7 @@ import { inlineModuleDepths, resolvedUses, rustPathErrors, rustTestSpans, tokeni
 import { clientResourceErrors, rustResourceErrors } from "./canon/resources.mjs";
 import { rulesFor } from "./canon/rules.mjs";
 import { directory, discover, locate, sliceFolders } from "./slices.mjs";
-import { targetBranchErrors } from "./tree.mjs";
+import { ignored, targetBranchErrors } from "./tree.mjs";
 
 // The rules of the project being checked (standard/canon/rules.json for its kind), set by the entry points below.
 let R = null;
@@ -597,7 +597,8 @@ function validateSliceJsTsSpecifier(ref, filePath, sliceDir, realSliceDir, polic
   }
 
   // Offline asset builders run on Node. Built-ins never point to another slice.
-  if (filePath.endsWith(".mjs") && rawSpec.startsWith("node:") && isBuiltin(rawSpec)) return;
+  // In a project of any language a slice may run on Node; raw access to files and settings is refused by the resource check.
+  if (isBuiltin(rawSpec) && (rules().open || (filePath.endsWith(".mjs") && rawSpec.startsWith("node:")))) return;
 
   // Exact public imports
   if (rules().deps.publicImports.has(rawSpec)) return;
@@ -1154,6 +1155,32 @@ function validateCoreInternal(root, errors) {
   }
 }
 
+// In a tree of any language a neighbour is recognised by the path alone: a relative path, or one through src/slices/, that
+// leads to a file or folder of another slice. Only its contract/ is open; a shared slice does not look into directions/,
+// a direction not into another. ts, js, rs and css have their own checks; the passport and prose may name a neighbour.
+const PATH_IN_TEXT = /[\w.@~-]*(?:\/[\w.@-]*)+/g;
+function neighbourPathErrors(id, root, files, errors) {
+  const outside = ignored(root);
+  for (const { fullPath, relPath } of files) {
+    if (JS_TS_EXT.test(relPath) || RUST_EXT.test(relPath) || CSS_EXT.test(relPath) || relPath === "feature.json" || relPath.endsWith(".md") || outside(fullPath)) continue;
+    const text = readFileSync(fullPath, "utf8");
+    if (text.includes("\0")) continue;
+    text.split("\n").forEach((line, index) => {
+      for (const [written] of line.matchAll(PATH_IN_TEXT)) {
+        const path = written.replace(/\.+$/, "");
+        const through = path.indexOf("src/slices/");
+        const full = through >= 0 ? join(root, path.slice(through)) : path.startsWith("../") || path.startsWith("./") ? resolve(dirname(fullPath), path) : null;
+        const found = full && locate(relative(root, full), rulesOverride);
+        if (!found || found.name === id || !existsSync(full)) continue;
+        const at = `${directory(id, root, rulesOverride)}/${relPath}:${index + 1}`;
+        const before = errors.length;
+        checkScope(id, found.name, `${at}: ${path}`, errors);
+        if (errors.length === before && found.inner !== "contract" && !found.inner.startsWith("contract/")) errors.push(`${at}: a path into slice ${found.name} outside its contract/: ${path}`);
+      }
+    });
+  }
+}
+
 function validateSliceInternal(id, root, policy, errors) {
   const sliceRel = directory(id, root, rulesOverride);
   const sliceDir = resolve(root, sliceRel);
@@ -1181,9 +1208,15 @@ function validateSliceInternal(id, root, policy, errors) {
   }
 
   const files = walkBoundary(sliceDir, realSliceDir, id, errors);
-  if (!files.some((f) => rules().slice.testFile.test(f.relPath))) {
+  // In a tree of any language a slice of only its passport waits for no test; code or a screen does.
+  const built = !rules().open || files.some((f) => /^(?:logic|ui)[\\/]/.test(f.relPath));
+  // Rust keeps its tests in the file of the code, so there the word in the file counts.
+  const inline = (f) => rules().open && RUST_EXT.test(f.relPath) && /#\[(?:cfg\()?test\b/.test(readFileSync(f.fullPath, "utf8"));
+  if (built && !files.some((f) => rules().slice.testFile.test(f.relPath) || inline(f))) {
     errors.push(`${id}: the slice has no test`);
   }
+
+  if (rules().open) neighbourPathErrors(id, root, files, errors);
 
   const levels = rustModuleLevels(files.filter((f) => RUST_EXT.test(f.relPath)).map((f) => f.fullPath));
   for (const { fullPath, relPath } of files) {
@@ -1450,70 +1483,6 @@ function validateSliceCycles(errors) {
   for (const ring of found) errors.push(`slice cycle (public entries and operation calls): ${ring}`);
 }
 
-// The core of an engine (e.g. src/platform/engine/core) is common math. It is bound by the engine's contract: it exports exactly what
-// the contract lists (name, kind, signature), the contract names no type of a slice, and the core imports no slice and no app.
-// That a listed function is common math and not a rule of a slice is confirmed by the contract and the review of its changes, not by words.
-const squash = (text) => text.replace(/\s+/g, "");
-
-function coreExports(file, source) {
-  const found = new Map();
-  const imports = [];
-  const errors = [];
-  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-  const exported = (node) => node.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
-  for (const node of sf.statements) {
-    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) imports.push(node.moduleSpecifier.text);
-    if (ts.isExportDeclaration(node)) {
-      if (node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) imports.push(node.moduleSpecifier.text);
-      if (!node.exportClause) errors.push("export * in the core is forbidden: core exports must be named in the engine contract");
-      else if (ts.isNamedExports(node.exportClause)) for (const el of node.exportClause.elements) found.set(el.name.text, { kind: null });
-    } else if (ts.isExportAssignment(node)) found.set("default", { kind: null });
-    else if (exported(node) && ts.isFunctionDeclaration(node) && node.name) {
-      if (!node.type) errors.push(`core function without an explicit return type: ${node.name.text}`);
-      found.set(node.name.text, { kind: "function", signature: `(${node.parameters.map((p) => p.getText()).join(", ")}) => ${node.type?.getText() ?? ""}` });
-    } else if (exported(node) && ts.isVariableStatement(node)) for (const d of node.declarationList.declarations) found.set(d.name.getText(), { kind: "value", signature: d.type?.getText() ?? "" });
-    else if (exported(node) && (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) || ts.isClassDeclaration(node) || ts.isEnumDeclaration(node)) && node.name) found.set(node.name.text, { kind: ts.isClassDeclaration(node) ? "class" : "type" });
-  }
-  const walk = (node) => { if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && ts.isStringLiteral(node.arguments[0])) imports.push(node.arguments[0].text); ts.forEachChild(node, walk); };
-  walk(sf);
-  return { found, imports, errors };
-}
-
-function validateEngineCore(root, errors) {
-  const spec = rules().deps.engineCore;
-  const dir = spec && resolve(root, spec.dir);
-  if (!dir || !existsSync(dir)) return;
-  const contractFile = resolve(root, spec.contract);
-  let contract = [];
-  if (!existsSync(contractFile)) errors.push(`${spec.contract}: the engine contract is missing`);
-  else {
-    let raw = "";
-    try { raw = readFileSync(contractFile, "utf8"); contract = JSON.parse(raw).exports; } catch { contract = null; }
-    if (!Array.isArray(contract)) { errors.push(`${spec.contract}: expected {"exports": [{name, kind, signature}]}`); contract = []; }
-    for (const ref of [rules().slice.root, rules().deps.contractAlias]) if (raw.includes(ref)) errors.push(`${spec.contract}: the engine contract references a slice (${ref}): slice types do not go into the core`);
-  }
-  const declared = new Map(contract.map((entry) => [entry.name, entry]));
-  const have = new Map();
-  const walk = (current) => readdirSync(current, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(join(current, entry.name)) : [join(current, entry.name)]));
-  for (const file of walk(dir).filter((name) => JS_TS_EXT.test(name))) {
-    const rel = relative(root, file).replace(/\\/g, "/");
-    const { found, imports, errors: own } = coreExports(file, readFileSync(file, "utf8"));
-    errors.push(...own.map((message) => `${rel}: ${message}`));
-    for (const [name, info] of found) have.set(name, info);
-    for (const spec_ of imports) {
-      const target = spec_.startsWith(".") ? relative(root, resolve(dirname(file), spec_)).replace(/\\/g, "/") : spec_;
-      if (spec.noImportFrom.some((from) => target === from || target.startsWith(`${from}/`)) || spec_ === rules().deps.contractAlias || spec_.startsWith(`${rules().deps.contractAlias}/`)) errors.push(`${rel}: the engine core imports a slice or the application: ${spec_}`);
-    }
-  }
-  for (const [name, info] of have) {
-    const entry = declared.get(name);
-    if (!entry) { errors.push(`${spec.dir}: core export not declared in the engine contract: ${name}`); continue; }
-    if (info.kind && entry.kind !== info.kind) errors.push(`${spec.dir}: core export kind differs from the engine contract: ${name}`);
-    else if (info.kind === "function" && squash(entry.signature ?? "") !== squash(info.signature)) errors.push(`${spec.dir}: core export signature differs from the engine contract: ${name}`);
-  }
-  for (const name of declared.keys()) if (!have.has(name)) errors.push(`${spec.contract}: the engine contract declares an export the core lacks: ${name}`);
-}
-
 function resolveSpecTarget(file, clean) {
   if (clean.startsWith("file://")) {
     try { return { target: resolve(fileURLToPath(clean)), invalidFileUrl: false }; } catch { return { target: null, invalidFileUrl: true }; }
@@ -1599,7 +1568,8 @@ function validateHostWebInternal(absRoot, errors) {
       }
       const sliceName = slice.name;
       const inner = slice.inner.replace(/\.(?:tsx?|jsx?|mjs|cjs)$/, "");
-      if (!isAllowedHostSliceInner(inner, contractDir)) {
+      // Without a screen there is no client entry: the application of an open tree wires the logic itself.
+      if (!isAllowedHostSliceInner(inner, contractDir) && !(rules().open && inner.startsWith("logic/"))) {
         errors.push(`${rel}: the host imports an internal slice module ${sliceName}: ${ref.spec} (allowed: ui/web/index, view, ${contractDir}/ and type)`);
       }
     }
@@ -1670,14 +1640,12 @@ export function validateBoundaries(targets, { root = ".", rules: override } = {}
 
   if (targets[0] === "core") {
     validateCoreInternal(absRoot, errors);
-    validateEngineCore(absRoot, errors);
   } else if (targets[0] === "all") {
     errors.push(...targetBranchErrors({ root: absRoot, rules: override }));
     validateStandardSelf(absRoot, errors);
     validateHostWebInternal(absRoot, errors);
     validateHostRustInternal(absRoot, errors);
     validateCoreInternal(absRoot, errors);
-    validateEngineCore(absRoot, errors);
     validateSharedInternal(absRoot, errors);
     const ids = discover(absRoot, rulesOverride);
     for (const id of ids) validateSliceInternal(id, absRoot, policy, errors);

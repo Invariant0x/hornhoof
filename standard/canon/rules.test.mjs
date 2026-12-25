@@ -51,7 +51,7 @@ test("a project without a valid project.json has no rules: no file, bad id, no o
   assert.throws(() => rulesFor(project(t, "{")), /project\.json: not JSON/);
   assert.throws(() => rulesFor(project(t, { ...good, project_id: "demo" })), /project_id like p-<name>-<6 hex>/);
   assert.throws(() => rulesFor(project(t, { ...good, kind: undefined })), /no kind/);
-  assert.throws(() => rulesFor(project(t, { ...good, kind: "hornhoof" })), /unknown kind "hornhoof" \(kinds: web-server, command, web, multi, no-code\)/);
+  assert.throws(() => rulesFor(project(t, { ...good, kind: "hornhoof" })), /unknown kind "hornhoof" \(kinds: web-server, project\)/);
   assert.throws(() => rulesFor(project(t, { ...good, owner: "" })), /no owner/);
   assert.deepEqual(readProject(project(t, good)).errors, []);
 });

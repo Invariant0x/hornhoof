@@ -2,12 +2,19 @@
 
 Write to the user in Russian unless they chose another language. Before creating a file, find its place in the table below. Do not introduce your own tree variants: only the system owner changes the canon.
 
+Any language and technology: choose what fits; a screen only where people need one. A project without code has no `src/`.
+
 <!-- canon:begin -->
 <!-- canon:end -->
 
 The project is checked outside this folder: `canon-check <project root> --stage feature`. A result inside the project gives no trust.
 
-Project decisions are `decisions/<id>.md`, runs `runs/<id>/README.md`; these folders appear with the first record. `access.json` limits what the tool hands out; real separation is a separate root with separate permissions.
+The folders appear with the first file: a project has no empty folders.
+
+- A decision is a file `decisions/<id>.md`: what was decided, why, what the options were, who approved, what replaced it. The identifier is lowercase Latin letters, digits and hyphen.
+- A run is a file `runs/<id>/README.md`: goal, executor, decisions and skills used, inputs, method, evidence, outcome and what next. Run files go into the subfolders `inputs/`, `drafts/`, `approved/`, `results/`; their state (draft, approved, rejected, replaced) is in `runs/<id>/artifacts.json`: `{"artifacts": [...]}`.
+- The `.history/` index is rebuilt from these files and is not part of the repository: `node standard/history.mjs index . --write`. Checking records: `node standard/history.mjs check .`.
+- `access.json` limits what the tool hands out; real separation is a separate root with separate permissions.
 
 ## Finite iterations (P4)
 

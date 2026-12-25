@@ -1,9 +1,0 @@
-{
-  "id": "shared/place-object",
-  "title": "Object placement",
-  "acceptance": [
-    "An object is placed on the field once: a repeated id changes nothing.",
-    "A point outside the field changes nothing.",
-    "The screen of every chosen target shows the placed objects."
-  ]
-}

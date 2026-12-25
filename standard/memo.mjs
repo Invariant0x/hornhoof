@@ -28,8 +28,10 @@ export function renderMemo(file, rules) {
     const { root, common, directions, screen } = rules.slice;
     out.push("### Slice address and dependencies", "",
       `The public ID repeats the path inside \`${root}/\`. A shared scenario lives in \`${root}/${common}/<name>\`, a direction scenario in \`${root}/${directions}/<direction>/<name>\`. The \`id\` field comes first in \`feature.json\`.`, "",
-      "A direction holds any number of independent slices. A name may repeat in another direction. No nested slices, no empty directions. Keep another look of the same screen in `ui/web/looks/<look>`, make other behaviour its own slice.",
-      "Shared scenarios do not reach into directions. One direction does not depend on another. Within your own area, and from a direction into the shared part, only the public entry, contracts and the owner's declared operations are allowed.", "");
+      `A direction holds any number of independent slices. A name may repeat in another direction. No nested slices, no empty directions.${rules.open ? "" : " Keep another look of the same screen in `ui/web/looks/<look>`, make other behaviour its own slice."}`,
+      rules.open
+        ? "Shared scenarios do not reach into directions. One direction does not depend on another. Within your own area, and from a direction into the shared part, only a slice's contracts are allowed."
+        : "Shared scenarios do not reach into directions. One direction does not depend on another. Within your own area, and from a direction into the shared part, only the public entry, contracts and the owner's declared operations are allowed.", "");
     if (screen) out.push(`For a slice with a screen set \`"${screen.flag}": true\` and implement \`${screen.file}\`. A server scenario needs only a passport, an API and tests. Create it with \`npm run feature -- add ${common}/report --no-screen\` or with \`"${screen.flag}": false\` in the plan.`, "");
   }
   if (section === "places") {
@@ -40,8 +42,15 @@ export function renderMemo(file, rules) {
         "Consult ARCHITECTURE.md first. A technical mechanism for several slices belongs to the platform. Ask the host for access to the slice's data. For every restriction, check refusal on a violating example and success on a correct one.",
       ] : []), "");
     out.push("### Where to put a file", "", table(["Purpose", "The only address"], places(rules)), "",
-      `The root allows only ${list([...rules.root.files])} and the folders ${list([...rules.root.dirs])}. Nothing unused: no empty folders, no empty files.`, "",
+      rules.open
+        ? `The root holds the folders ${list([...rules.root.dirs])} and the files the project and its technology need. What git ignores is not part of the tree; a technology that wants a folder of its own is pointed into \`stack/\` by its setting. Nothing unused: no empty folders, no empty files.`
+        : `The root allows only ${list([...rules.root.files])} and the folders ${list([...rules.root.dirs])}. Nothing unused: no empty folders, no empty files.`, "",
       `History access: ${rules.raw.history.accessNote}.`);
+  } else if (section === "boundaries" && rules.open) {
+    out.push("### Slice boundaries", "",
+      "- A slice reaches another slice only through its `contract/` (a web client's public entry `ui/web/index` too), in any language: a path into its other folders is refused. Wiring the parts together belongs to `src/app/`.",
+      "- In TypeScript, JavaScript and Rust the check also reads imports, cycles between slices and raw access to files, databases and environment variables; in every language it looks only at paths.",
+      "- A mechanism for several scenarios belongs to `src/platform`; domain rules stay with the scenario's owner. Only the owner changes its data.");
   } else if (section === "boundaries") {
     const { deps } = rules;
     out.push("### Shared technical code", "",
@@ -60,7 +69,6 @@ export function renderMemo(file, rules) {
       `- A slice reaches another slice only through ${list([`${deps.entryDir}/index`])} and \`${deps.contractDir}/\` (types through \`export type\`).`,
       `- Common client aliases: ${deps.publicImports.size ? `${list([...deps.publicImports])} and ` : ""}${list([deps.contractAlias])}; others are forbidden.`,
       ...(deps.platformInternal.size ? [`- A slice takes the server platform by crate path: any module except the internal ones${[...deps.platformModulesRestricted].map(([module, ids]) => ` and \`${module}\` (open only to slice ${list([...ids])})`).join("")}; the application (\`crate::\`) is not available to a slice.`] : []),
-      ...(deps.engineCore ? [`- The engine core (\`${deps.engineCore.dir}/\`) exports exactly what \`${deps.engineCore.contract}\` lists; the contract names no slice types, the core imports neither slices nor the application. ${deps.engineCore.boundary}`] : []),
       ...(deps.operations ? ["- In `contract/operations.json` every operation has a non-empty `callers` list of full IDs. For a service call give `serviceActors`. The server checks the calling slice's grant and the user's rights on every call. A `returns` answer of `dir` is available only through `operations::open`."] : []),
       ...(deps.sliceCycles ? ["- Slices form no cycle: an edge is an import of another slice's public entry or a call of its operation (`operations::call`, declared in the owner's `contract/operations.json`). Imports of `contract/` only and reads of others' records (`read_records`) are not edges: the canon does not see a cycle through record reads."] : []),
       `- Only the owner writes data: ${list([...rules.ownership.writers])} take a key equal to the public ID of the authoring slice${rules.ownership.pathWriters.size ? `; file writes (${list([...rules.ownership.pathWriters])}) go only through a \`SliceStore\` bound to the owner (canonical paths are derived from the slice ID, platform service files are forbidden)` : ""}.`,

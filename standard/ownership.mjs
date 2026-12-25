@@ -331,6 +331,7 @@ export function writesOf(file, known, writers, pathWriters = new Set(), meta = e
 /** Errors for writes outside the owner, after the frozen list is applied. A frozen entry that matches nothing is an error. */
 export function ownershipErrors({ root = ".", ids = null, rules: override } = {}) {
   const { ownership } = rulesFor(root, { rules: override });
+  if (!ownership.writers.size) return [];
   const frozen = loadFrozen(root).filter((entry) => entry.kind === "foreign-write");
   const used = new Set();
   const errors = [];

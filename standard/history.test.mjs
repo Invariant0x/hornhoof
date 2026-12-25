@@ -16,7 +16,7 @@ import { buildRelease } from "./release.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const history = await import("./history.mjs").catch(() => ({}));
 const sha = (data) => createHash("sha256").update(data).digest("hex");
-const PROJECT = { project_id: "p-demo-1a2b3c", title: "Demo", owner: "owner-1", kind: "no-code" };
+const PROJECT = { project_id: "p-demo-1a2b3c", title: "Demo", owner: "owner-1", kind: "project" };
 
 const record = (fields, body = "") => `---\n${Object.entries(fields).map(([k, v]) => `${k}: ${v}`).join("\n")}\n---\n${body}`;
 const decision = (id, extra = {}) => record({
@@ -28,7 +28,7 @@ const run = (extra = {}) => record({
   method: "Wrote two variants and kept one.", evidence: "[results/report.txt]", outcome: "done", next: "Nothing open.", at: "2026-12-02T09:00:00Z", ...extra,
 });
 
-/** A valid project of the no-code kind with two campaigns (the second changes one decision of the first), a failed run and a rejected draft. */
+/** A valid project of a code-less project with two campaigns (the second changes one decision of the first), a failed run and a rejected draft. */
 function project(t, { shared = false } = {}) {
   const base = mkdtempSync(join(tmpdir(), "history-"));
   t.after(() => rmSync(base, { recursive: true, force: true }));
@@ -277,13 +277,13 @@ test("the honest boundary is written in the memo of the canon, word for word", (
   }
 });
 
-test("through the generator: a no-code project has no decisions/ or runs/ until the first record, then check is clean", (t) => {
+test("through the generator: a project without code has no decisions/ or runs/ until the first record, then check is clean", (t) => {
   const base = mkdtempSync(join(tmpdir(), "history-gen-"));
   t.after(() => { spawnSync("chmod", ["-R", "u+w", base]); rmSync(base, { recursive: true, force: true }); });
   const systemDir = join(base, "system");
   const built = buildRelease({ sourceRoot: join(HERE, ".."), systemDir, toolchain: join(HERE, "..", "node_modules") });
   const root = join(base, "campaign");
-  const { project: created } = createProject({ kind: "no-code", slug: "campaign", title: "Campaign", owner: "owner-1", targets: [], root, systemDir, releaseId: built.release_id });
+  const { project: created } = createProject({ slug: "campaign", title: "Campaign", owner: "owner-1", root, systemDir, releaseId: built.release_id });
   assert.deepEqual(history.checkHistory(root), []);
   assert.deepEqual(history.buildIndex(root).records, []);
   const put = (path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };

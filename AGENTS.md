@@ -2,7 +2,7 @@
 
 Write to the person in their language: Russian unless they chose another. First read ARCHITECTURE.md and see the current set with `npm run feature -- list`.
 
-**New project.** Every project the system creates follows one canon: [decisions/canon-for-projects.md](decisions/canon-for-projects.md). It says where each file goes (also web + iOS + Android with a shared engine, and projects without code: `decisions/` and `runs/`), what is checked and by whom. Only the owner may deviate from the canon or change it.
+**New project.** Every project the system creates follows one canon: [decisions/canon-for-projects.md](decisions/canon-for-projects.md). It says where each file goes (any language, a screen only where people need one; projects without code keep `decisions/` and `runs/`), what is checked and by whom. Only the owner may deviate from the canon or change it.
 
 ## Main rule: as simple as possible
 

@@ -82,6 +82,8 @@ export function validateRules(raw) {
     if (!object(spec, path, ["title", "root", "tree", "dependencies", "ownership", "sources", "targets", "generate", "notChecked", "branches"])) continue;
     if (!is.str(spec.title)) at(`${path}.title`, "expected a title");
     for (const [key, section] of [["root", "root"], ["tree", "nodes"], ["dependencies", "dependencies"], ["ownership", "ownership"], ["sources", "sources"]]) {
+      // A kind with no platform of its own has no owners of data to check.
+      if (key === "ownership" && spec[key] === undefined) continue;
       if (!is.str(spec[key])) at(`${path}.${key}`, "expected a set name");
       else if (!is.obj(raw[section]) || !(spec[key] in raw[section])) at(`${path}.${key}`, `set "${spec[key]}" not found in $.${section}`);
     }
@@ -103,7 +105,8 @@ export function validateRules(raw) {
   }
   for (const [name, set] of Object.entries(raw.root ?? {})) {
     const path = `$.root.${name}`;
-    if (!object(set, path, ["files", "dirs", "documents", "products", "deprecated"])) continue;
+    if (!object(set, path, ["files", "dirs", "documents", "products", "deprecated", "open"])) continue;
+    if (set.open !== undefined && set.open !== true) at(`${path}.open`, "true or absent");
     strings(set.files, `${path}.files`); strings(set.dirs, `${path}.dirs`); strings(set.documents, `${path}.documents`); strings(set.products, `${path}.products`);
     for (const doc of set.documents ?? []) if (!(set.files ?? []).includes(doc)) at(`${path}.documents`, `"${doc}" is not among files`);
     if (object(set.deprecated, `${path}.deprecated`, ["mentions", "moved"])) {
@@ -123,7 +126,7 @@ export function validateRules(raw) {
     }
     if (object(set.memo, `${path}.memo`)) for (const [file, section] of Object.entries(set.memo)) if (!["places", "boundaries", "map"].includes(section)) at(`${path}.memo.${file}`, "memo section: places, boundaries or map");
     strings(set.scanned, `${path}.scanned`); strings(set.bannedNames, `${path}.bannedNames`);
-    if (object(set.server, path + ".server", ["forbiddenRuleFiles"]))
+    if (set.server !== undefined && object(set.server, path + ".server", ["forbiddenRuleFiles"]))
       regex(set.server.forbiddenRuleFiles, path + ".server.forbiddenRuleFiles");
     if (object(set.decisions, `${path}.decisions`, ["extensions", "role"])) { strings(set.decisions.extensions, `${path}.decisions.extensions`); if (!is.str(set.decisions.role)) at(`${path}.decisions.role`, "role is empty"); }
     const slice = set.slice;
@@ -151,7 +154,7 @@ export function validateRules(raw) {
   }
   for (const [name, set] of Object.entries(raw.dependencies ?? {})) {
     const path = `$.dependencies.${name}`;
-    if (!object(set, path, ["publicImports", "contractAlias", "foreignSlice", "platformModulesRestricted", "platformInternal", "coreDir", "containers", "engineCore", "sliceCycles", "operations"])) continue;
+    if (!object(set, path, ["publicImports", "contractAlias", "foreignSlice", "platformModulesRestricted", "platformInternal", "coreDir", "containers", "sliceCycles", "operations"])) continue;
     strings(set.publicImports, `${path}.publicImports`, { empty: true });
     if (object(set.platformModulesRestricted, `${path}.platformModulesRestricted`)) for (const [module, ids] of Object.entries(set.platformModulesRestricted)) { strings(ids, `${path}.platformModulesRestricted.${module}`, { empty: true }); } strings(set.containers, `${path}.containers`, { empty: true }, { empty: true });
     strings(set.platformInternal, path + ".platformInternal", { empty: true });
@@ -161,10 +164,6 @@ export function validateRules(raw) {
       at(path, "a platform module must have one access level and a valid name");
     if (Array.isArray(raw.resources?.testModules) && services.some((m) => raw.resources.testModules.includes(m)))
       at(path, "a test module cannot be allowed in production code");
-    if (set.engineCore !== undefined && object(set.engineCore, `${path}.engineCore`, ["dir", "contract", "noImportFrom", "boundary"])) {
-      template(set.engineCore.dir, `${path}.engineCore.dir`); template(set.engineCore.contract, `${path}.engineCore.contract`); strings(set.engineCore.noImportFrom, `${path}.engineCore.noImportFrom`);
-      if (!is.str(set.engineCore.boundary)) at(`${path}.engineCore.boundary`, "name the limit of the check honestly");
-    }
     if (set.operations !== undefined && object(set.operations, `${path}.operations`, ["path", "openPath", "file", "ownerArg", "opArg"])) {
       strings(set.operations.path, `${path}.operations.path`); if (Array.isArray(set.operations.path) && set.operations.path.length < 2) at(`${path}.operations.path`, "expected the full function path: crate, module, name");
       strings(set.operations.openPath, `${path}.operations.openPath`);
@@ -347,7 +346,7 @@ export function deriveRules(raw, kind, project = null) {
   const root = raw.root[spec.root];
   const tree = raw.nodes[spec.tree];
   const deps = raw.dependencies[spec.dependencies];
-  const own = raw.ownership[spec.ownership];
+  const own = raw.ownership[spec.ownership] ?? { writers: [] };
   const sources = raw.sources[spec.sources];
   const slice = tree.slice;
   const layout = sliceLayout(raw);
@@ -362,13 +361,15 @@ export function deriveRules(raw, kind, project = null) {
   const entryDir = dirname(entryStem);
   return {
     kind, project, raw, projectTargets: project?.targets ?? null, branches: spec.branches ?? null, notChecked: spec.notChecked, targets: spec.targets, generate: spec.generate, title: spec.title,
+    // An open tree is one of any language: any file in the root, what git ignores is outside, neighbours are checked by path.
+    open: root.open === true,
     root: { files: new Set(root.files), dirs: new Set(root.dirs), documents: root.documents, products: new Set(root.products) },
     deprecated: {
       mentions: root.deprecated.mentions.length ? new RegExp(`(?:^|[^\\w./-])(${mentionPatterns.map((m) => (m.endsWith("\\/") ? m : `${m}\\b`)).join("|")})`) : null,
       moved: root.deprecated.moved,
     },
     srcTree: tree.tree, places: tree.places, memo: tree.memo, scanned: tree.scanned, bannedNames: new Set(tree.bannedNames),
-    appRuleFiles: new RegExp(tree.server.forbiddenRuleFiles),
+    appRuleFiles: tree.server ? new RegExp(tree.server.forbiddenRuleFiles) : null,
     decisionFiles: new RegExp(`(?:${tree.decisions.extensions.map((e) => e.replace(".", "\\.")).join("|")})$`, "i"),
     decisionsRole: tree.decisions.role,
     slice: {
@@ -382,7 +383,7 @@ export function deriveRules(raw, kind, project = null) {
     deps: {
       platformInternal: new Set(deps.platformInternal),
       publicImports: new Set(deps.publicImports), contractAlias: deps.contractAlias, platformModulesRestricted: new Map(Object.entries(deps.platformModulesRestricted).map(([module, ids]) => [module, new Set(ids)])),
-      coreDir: deps.coreDir, containers: deps.containers, engineCore: deps.engineCore ?? null, sliceCycles: deps.sliceCycles, operations: deps.operations ?? null, entryDir, entryPattern: new RegExp(`^${entryStem.replaceAll("/", "\\/")}(?:\\.[cm]?[tj]sx?)?$`),
+      coreDir: deps.coreDir, containers: deps.containers, sliceCycles: deps.sliceCycles, operations: deps.operations ?? null, entryDir, entryPattern: new RegExp(`^${entryStem.replaceAll("/", "\\/")}(?:\\.[cm]?[tj]sx?)?$`),
       entryFolder: entryDir, contractDir: deps.foreignSlice.contract,
     },
     ownership: {

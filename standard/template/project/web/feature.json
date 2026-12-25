@@ -1,8 +1,0 @@
-{
-  "id": "shared/notes",
-  "title": "Notes",
-  "acceptance": [
-    "An empty note is not added.",
-    "An added note is visible in the list."
-  ]
-}

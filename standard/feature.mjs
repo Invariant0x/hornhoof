@@ -87,11 +87,11 @@ try {
       const apiOnly = rest.includes("--no-screen");
       tasks = [{ id: arg, title: rest.filter((s) => s !== "--no-screen").join(" ") || arg.split("/").at(-1),
         screen: apiOnly ? false : undefined,
-        acceptance: [apiOnly ? "The server operation returns a result per the contract." : "The screen gets a correct answer from its API."] }];
+        acceptance: [rulesFor(".").open ? "It does what its title says, and refuses what it must." : apiOnly ? "The server operation returns a result per the contract." : "The screen gets a correct answer from its API."] }];
     } else if (["plan", "apply"].includes(action) && arg && !rest.length) {
       tasks = JSON.parse(readFileSync(arg === "-" ? 0 : arg, "utf8"));
     } else {
-      throw new Error("npm run feature -- add <id> [title] [--no-screen] | project create|add-target … | list | plan <file> | apply <file>");
+      throw new Error("npm run feature -- add <id> [title] [--no-screen] | project create|migrate … | list | plan <file> | apply <file>");
     }
     const waves = plan(tasks);
     if (tasks.some((t) => t.screen !== undefined) && !rulesFor(".").slice.screen) {
@@ -125,7 +125,8 @@ try {
         console.log(`Stage ${index + 1} · in parallel: ${wave.length}`);
         for (const task of wave) {
           if (action !== "plan") create(task);
-          console.log(`  ${task.title} → ${task.path}\n  npm run check -- ${task.id}`);
+          const hint = action !== "plan" && rulesFor(".").open ? "" : `\n  npm run check -- ${task.id}`;
+          console.log(`  ${task.title} → ${task.path}${hint}`);
         }
       }
       if (action !== "plan" && iterationId) {

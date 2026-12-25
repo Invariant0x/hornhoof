@@ -4,14 +4,15 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { validateBoundaries } from "./boundaries.mjs";
 import { completeCanonErrors } from "./canon.mjs";
-import { PROJECT_FILE, loadRules, rulesFor } from "./canon/rules.mjs";
+import { PROJECT_FILE, loadRules } from "./canon/rules.mjs";
 import { listFiles, readRelease, sha256 } from "./canon/launcher.mjs";
 import { writeMemo } from "./memo.mjs";
 import { standardRoot } from "./canon-check.mjs";
 
-// The generator of projects. Everything it creates comes from standard/canon/rules.json (kinds.<kind>.generate: path, template,
-// role, target) and the templates in standard/template/project/; the kinds and their nodes are not listed here. A project is
-// the rules plus a project.json: project_id (permanent), title, owner, kind, targets and the pin of the release of the canon.
+// The generator of projects: any language, a screen only where people need one. What it creates comes from
+// standard/canon/rules.json (kinds.project.generate) and standard/template/project/; it writes no code. A project is
+// the rules plus a project.json: project_id (permanent), title, owner, kind and the pin of the release of the canon.
+const KIND = "project";
 
 const fail = (message) => { throw new Error(message); };
 const render = (text, values) => text.replace(/\{\{(\w+)\}\}/g, (_, key) => values[key] ?? fail(`template: no value for {{${key}}}`));
@@ -54,6 +55,11 @@ function restore({ zone, absent, entries }) {
     if (!entries.has(path)) rmSync(path, { recursive: true, force: true });
     else if (entries.get(path) !== null && !readFileSync(path).equals(entries.get(path))) writeFileSync(path, entries.get(path));
   }
+  for (const [path, content] of entries) {
+    if (existsSync(path)) continue;
+    if (content === null) mkdirSync(path, { recursive: true });
+    else writeFileSync(path, content);
+  }
 }
 function atomic(zones, work) {
   const saved = zones.map(snapshot);
@@ -74,15 +80,13 @@ function releaseOf(systemDir, releaseId) {
 function checkPin(project, release) {
   const pin = project.canon;
   if (pin?.release_id !== release.manifest.release_id || pin?.version !== release.version)
-    fail("the project pin differs from the requested release, a separate migration is required");
+    fail("the project pin differs from the requested release: run project.mjs migrate first");
 }
 
-/** Writes what the rules ask for the given targets; an existing file is never touched. Returns the paths created. */
-function generate({ root, spec, values, targets, only = null, templates }) {
+/** Writes what the rules ask; an existing file is never touched. Returns the paths created. */
+function generate({ root, spec, values, templates }) {
   const created = [];
   for (const entry of spec.generate) {
-    if (entry.target !== undefined ? !targets.includes(entry.target) : only !== null) continue;
-    if (only !== null && entry.target !== only) continue;
     const path = join(root, entry.path);
     if (existsSync(path)) continue;
     mkdirSync(dirname(path), { recursive: true });
@@ -92,13 +96,12 @@ function generate({ root, spec, values, targets, only = null, templates }) {
   return created;
 }
 
-function finish({ root, rules, spec, created, kind }) {
+function finish({ root, rules, spec, created }) {
   writeMemo({ root, rules });
   const errors = completeCanonErrors({ root, rules });
-  if (kind !== "no-code") try { validateBoundaries(["all"], { root, rules }); } catch (error) { errors.push(...String(error.message).split("\n")); }
+  try { validateBoundaries(["all"], { root, rules }); } catch (error) { errors.push(...String(error.message).split("\n")); }
   if (errors.length) fail(`the created project fails the canon:\n${errors.join("\n")}`);
-  const engine = rulesFor(root, { rules }).deps.engineCore;
-  return [`Files created: ${created.length}`, `checked: tree and boundaries; not checked: ${spec.notChecked}`, ...(engine ? [`limit of the check: ${engine.boundary}`] : [])];
+  return [`Files created: ${created.length}`, `checked: tree and boundaries; not checked: ${spec.notChecked}`];
 }
 
 function copyStandard({ repo, release, shared }) {
@@ -112,23 +115,19 @@ function copyStandard({ repo, release, shared }) {
   return [];
 }
 
-/** Creates a project (or completes an existing one of the same kind); returns `{ root, project, created, report }`. */
-export function createProject({ kind, slug, title, owner, targets = [], root, shared = false, systemDir, releaseId, rules: override }) {
+/** Creates a project (or completes an existing one); returns `{ root, project, created, report }`. */
+export function createProject({ slug, title, owner, root, shared = false, systemDir, releaseId, rules: override }) {
   if (!root) fail("--root: give the root (a separate repository: its root; shared: the root of the repository with --shared)");
   const release = releaseOf(systemDir, releaseId);
   const raw = override ?? loadRules(join(release.dir, "standard/canon/rules.json"));
-  const spec = raw.kinds[kind] ?? fail(`unknown kind "${kind}" (kinds: ${Object.keys(raw.kinds).filter((name) => raw.kinds[name].generate.length).join(", ")})`);
-  if (!spec.generate.length) fail(`the generator does not create kind "${kind}"`);
   if (!new RegExp(`^${raw.slices.id.slug}$`).test(slug ?? "")) fail(`slug "${slug}": lowercase letters, digits and hyphen, starting with a letter`);
-  for (const target of targets) if (!spec.targets.includes(target)) fail(`target "${target}" is not part of kind ${kind} (allowed: ${spec.targets.join(", ") || "none"})`);
-  if (spec.targets.length && !targets.length) fail(`kind ${kind}: at least one target is required (${spec.targets.join(", ")})`);
-  if (!spec.targets.length && targets.length) fail(`kind ${kind} has no targets`);
   const base = resolve(root);
   const zones = !shared || !existsSync(base) ? [base] : [join(base, "standard"), join(base, raw.layout.sharedProjects)];
-  return atomic(zones, () => build({ kind, slug, title, owner, targets, shared, raw, spec, release, base }));
+  return atomic(zones, () => build({ slug, title, owner, shared, raw, release, base }));
 }
 
-function build({ kind, slug, title, owner, targets, shared, raw, spec, release, base }) {
+function build({ slug, title, owner, shared, raw, release, base }) {
+  const spec = raw.kinds[KIND];
   const sharedDir = join(base, raw.layout.sharedProjects);
   const existing = shared && existsSync(sharedDir) ? readdirSync(sharedDir).find((name) => name.startsWith(`p-${slug}-`) && existsSync(join(sharedDir, name, PROJECT_FILE))) : null;
   const projectRoot = shared ? join(sharedDir, existing ?? `p-${slug}-${randomBytes(3).toString("hex")}`) : base;
@@ -138,60 +137,57 @@ function build({ kind, slug, title, owner, targets, shared, raw, spec, release, 
   if (existsSync(file)) {
     project = JSON.parse(readFileSync(file, "utf8"));
     checkPin(project, release);
-    if (project.kind !== kind) fail(`${projectRoot} already holds a project of another kind (${project.kind})`);
+    if (project.kind !== KIND) fail(`${projectRoot} already holds a project of another kind (${project.kind})`);
   } else {
-    project = { project_id: shared ? projectRoot.split("/").at(-1) : `p-${slug}-${randomBytes(3).toString("hex")}`, title, owner, kind, targets: [], canon: { version: release.manifest.version, release_id: release.manifest.release_id } };
+    project = { project_id: shared ? projectRoot.split("/").at(-1) : `p-${slug}-${randomBytes(3).toString("hex")}`, title, owner, kind: KIND, canon: { version: release.manifest.version, release_id: release.manifest.release_id } };
     mkdirSync(projectRoot, { recursive: true });
+    writeFileSync(file, `${JSON.stringify(project, null, 2)}\n`);
     created.push(PROJECT_FILE);
   }
-  const added = targets.filter((target) => !project.targets.includes(target));
-  project.targets = [...project.targets, ...added];
-  writeFileSync(file, `${JSON.stringify(project, null, 2)}\n`);
   created.push(...copyStandard({ repo: shared ? base : projectRoot, release, shared }));
-  const values = { title: project.title, slug, project_id: project.project_id, kind, kindTitle: spec.title, version: release.manifest.version };
+  const values = { title: project.title, project_id: project.project_id, version: release.manifest.version };
   const templates = join(release.dir, "standard/template/project");
-  created.push(...generate({ root: projectRoot, spec, values, targets: project.targets, templates }));
-  const rules = raw;
-  const report = finish({ root: projectRoot, rules, spec, created, kind });
-  return { root: projectRoot, project, created: created.filter((rel) => rel !== PROJECT_FILE || added.length || !existsSync(file)).filter((rel) => created.includes(rel)), report };
+  created.push(...generate({ root: projectRoot, spec, values, templates }));
+  return { root: projectRoot, project, created, report: finish({ root: projectRoot, rules: raw, spec, created }) };
 }
 
-/** Adds a target to an existing project: only the nodes of that target are created. */
-export function addTarget({ root, target, rules: override, systemDir = process.env.CANON_SYSTEM_DIR, releaseId }) {
-  const file = join(resolve(root ?? fail("--root: give the project root")), PROJECT_FILE);
+/**
+ * Brings a project begun by an earlier release to this one: standard/, the pin, the kind and the generated memo. The
+ * project's own files stay as they are; what the new canon finds in them is reported, for the team to put right.
+ */
+export function migrateProject({ root, systemDir, releaseId, rules: override }) {
+  const projectRoot = resolve(root ?? fail("migrate: give the project folder"));
+  const file = join(projectRoot, PROJECT_FILE);
   if (!existsSync(file)) fail(`${file}: no project.json; a project is created with project create`);
   const project = JSON.parse(readFileSync(file, "utf8"));
-  const release = releaseOf(systemDir, releaseId ?? project.canon?.release_id);
-  checkPin(project, release);
-  const repo = standardRoot(resolve(root));
-  if (!existsSync(join(repo, "standard"))) fail("standard/ is missing, release files are required");
-  copyStandard({ repo, release, shared: repo !== resolve(root) });
+  if (project.kind === "web-server") fail("a web-server project is Hornhoof itself and takes its canon with its own code");
+  const release = releaseOf(systemDir, releaseId);
   const raw = override ?? loadRules(join(release.dir, "standard/canon/rules.json"));
-  const templates = join(release.dir, "standard/template/project");
-  return atomic([resolve(root)], () => addTargetNow({ root, target, file, project, raw, templates }));
-}
-
-function addTargetNow({ root, target, file, project, raw, templates }) {
-  const spec = raw.kinds[project.kind] ?? fail(`unknown kind "${project.kind}"`);
-  if (!spec.targets.includes(target)) fail(`target "${target}" is not part of kind ${project.kind} (allowed: ${spec.targets.join(", ") || "none"})`);
-  if (project.targets.includes(target)) return { root: resolve(root), project, created: [], report: [`target ${target} already exists: nothing created`] };
-  project.targets = [...project.targets, target];
-  writeFileSync(file, `${JSON.stringify(project, null, 2)}\n`);
-  const values = { title: project.title, slug: project.project_id.replace(/^p-(.*)-[0-9a-f]{6}$/, "$1"), project_id: project.project_id, kind: project.kind, kindTitle: spec.title, version: project.canon.version };
-  const created = generate({ root: resolve(root), spec, values, targets: project.targets, only: target, templates });
-  const report = finish({ root: resolve(root), rules: raw, spec, created, kind: project.kind });
-  return { root: resolve(root), project, created, report };
+  const standard = join(standardRoot(projectRoot), "standard");
+  return atomic([standard, projectRoot], () => {
+    rmSync(standard, { recursive: true, force: true });
+    copyTree(join(release.dir, "standard"), standard);
+    const next = { ...project, kind: KIND, canon: { version: release.manifest.version, release_id: release.manifest.release_id } };
+    delete next.targets;
+    writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
+    const values = { title: next.title, project_id: next.project_id, version: release.manifest.version };
+    generate({ root: projectRoot, spec: raw.kinds[KIND], values, templates: join(release.dir, "standard/template/project") });
+    writeMemo({ root: projectRoot, rules: raw });
+    const errors = completeCanonErrors({ root: projectRoot, rules: raw });
+    try { validateBoundaries(["all"], { root: projectRoot, rules: raw }); } catch (error) { errors.push(...String(error.message).split("\n")); }
+    const report = [`migrated to ${release.manifest.release_id}: commit this`, ...(errors.length ? ["the canon finds in the project's own files:", ...errors] : [])];
+    return { root: projectRoot, project: next, report };
+  });
 }
 
 if (process.argv[1] && pathToFileURL(realpathSync(resolve(process.argv[1]))).href === import.meta.url) {
   const argv = process.argv.slice(2);
   const flag = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
   try {
-    const action = argv[0];
-    const result = action === "create"
-      ? createProject({ kind: flag("--kind"), slug: flag("--slug"), title: flag("--title") ?? flag("--slug"), owner: flag("--owner") ?? "owner", targets: (flag("--targets") ?? "").split(",").filter(Boolean), root: flag("--root"), shared: argv.includes("--shared"), systemDir: flag("--system") ?? process.env.CANON_SYSTEM_DIR, releaseId: flag("--release") })
-      : action === "add-target" ? addTarget({ root: flag("--root"), target: argv[1], systemDir: flag("--system"), releaseId: flag("--release") })
-        : fail("project.mjs create|add-target …");
+    if (!["create", "migrate"].includes(argv[0])) fail("project.mjs create|migrate …");
+    const result = argv[0] === "migrate"
+      ? migrateProject({ root: flag("--root"), systemDir: flag("--system") ?? process.env.CANON_SYSTEM_DIR, releaseId: flag("--release") })
+      : createProject({ slug: flag("--slug"), title: flag("--title") ?? flag("--slug"), owner: flag("--owner") ?? "owner", root: flag("--root"), shared: argv.includes("--shared"), systemDir: flag("--system") ?? process.env.CANON_SYSTEM_DIR, releaseId: flag("--release") });
     console.log(`${result.project.project_id}: ${result.root}`);
     for (const line of result.report) console.log(line);
   } catch (error) { console.error(`project: ${error.message}`); process.exitCode = 1; }

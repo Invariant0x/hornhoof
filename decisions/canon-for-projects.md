@@ -1,12 +1,12 @@
 # The canon for new projects
 
-Binding for every new project the system creates (interface, CLI or agents' command): software (command without a screen; web; web + iOS + Android with a shared engine) and projects without code (marketing, sales, research). Only the owner changes it or allows a deviation. No release is approved yet; only `qa-unapproved` releases exist.
+Binding for every new project the system creates (interface, CLI or agents' command): software in any language and technology (the agents choose), a screen only where people need one, and projects without code (marketing, sales, research). Only the owner changes it or allows a deviation. No release is approved yet; only `qa-unapproved` releases exist.
 
 ## Before and during work
 
 - Read the canon version, rules and project contents. Name the owner of the change and the path. First see whether something existing can be extended, simplified or removed.
 - Agree the result and plan when behaviour changes; then use the one generator and show the diff and check results. A refusal names file, rule and expected place.
-- Create: `node standard/project.mjs create` with a trusted system directory and release id; new platform: `add-target` with the same directory. If versions differ, migrate first.
+- Create: `node standard/project.mjs create` with a trusted system directory and release id. A project is checked by the release it is pinned to; when the system no longer has it, `migrate` brings `standard/`, the pin and the kind to the current one and leaves the project's own files.
 - No trade pages or buttons; no folder nobody uses. Nothing here starts real mailings, publications or moves of client data. The lead proposes a repository, the owner decides; none is created in the owner's name.
 
 ## Git
@@ -37,7 +37,9 @@ For all projects, with code or without. These are words for the team; the progra
 
 The root holds only the approved entry documents and files the technology requires. No ui or empty view.tsx without a screen, no fake API for a standalone client. Build caches, data and secrets are not sources.
 
-**Several clients, one engine.** src/app has a branch per target (web, ios, android, server if needed). The engine is src/platform/engine: `contract`, `core` (math, algorithms), `assets`, `targets/<target>`, `tests`. A business rule lives only in its slice's `logic`; interfaces in `ui/<target>`, a shared one once in `ui/shared`. Third-party libraries are pinned dependencies.
+**Checked by path, in every language.** The root holds `standard/`, `decisions/`, `runs/`, `stack/`, `src/` and the files the project and its technology need; what git ignores is not part of the tree, and a technology that wants a folder of its own is pointed into `stack/` by its setting. A slice is `feature.json`, `contract/`, `logic/`, `ui/<client>/` if there is a screen, and `tests/`; only `feature.json` is required, a folder comes with its first file; a slice with `logic/` or `ui/` has a test (`tests/`, `test_*`, `*_test.*`, `*.test.*`, `*.spec.*`, `*Test.*`, `*Tests.*`, `*.t.sol`, or a Rust file with its own tests). It reaches a neighbour only through the neighbour's `contract/`: a path into its other folders is refused. In TypeScript, JavaScript and Rust the check also reads imports, cycles, raw access to files and settings, and copied code; in other languages it says nothing about them.
+
+The sections on calls between slices and on builds below are about Hornhoof itself (kind `web-server`).
 
 ## Calls between slices
 
@@ -93,7 +95,7 @@ A run copies no program, rules or library; fields of work differ by skills and c
 
 ## Proof required of the generator and history
 
-- From scratch and in isolation: command without UI, one web client, web + ios + android with one engine; then development, marketing and sales projects, in a shared repository and in separate ones; regeneration and add-target create nothing extra. A tree check is not a native build or device test: mark those unverified.
+- From scratch and in isolation: a contract in Solidity, a command in Go and a service on Node, none with a screen; then development, marketing and sales projects, in a shared repository and in separate ones; regeneration creates nothing extra. A tree check is not a native build or device test: mark those unverified.
 - On copies: foreign path, link outside, import alias, foreign data write, double ownership, bypassed interface, empty file, code in documents, sabotaged checks, two correct branches conflicting together. Good passes, each bad stops for its own reason.
 - Two permitted marketing runs without real sends, one decision changed: a new agent without chat history finds both revisions by project ID, explains the change, restores material and the point to continue; a rejected draft did not become approved. Moved to a separate Git, links, rights, history and a from-scratch index hold; refused access, a lost external file, backup and restore are checked, and lost access is not a restore. The interface shows what was done and why without reading commits.
 - Accepted only by an independent check of the same version, with proof, version and register of exceptions.
