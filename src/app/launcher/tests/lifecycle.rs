@@ -567,7 +567,7 @@ case "$1" in
             HORNHOOF_RAM_PERCENT=*) ram_share="${2#HORNHOOF_RAM_PERCENT=}" ;;
           esac
           shift 2 ;;
-        --pull|--network|--tmpfs|--cap-drop|--security-opt|--pids-limit|--log-opt|--label|--restart|--cpus|--memory|--memory-swap|--add-host)
+        --pull|--network|--tmpfs|--cap-drop|--security-opt|--stop-timeout|--pids-limit|--log-opt|--label|--restart|--cpus|--memory|--memory-swap|--add-host)
           shift 2 ;;
         -d|--rm|-i|--read-only|--init) shift ;;
         *) break ;;

@@ -377,6 +377,13 @@ fn the_ship_has_an_init_and_room_for_threads_as_the_box_of_a_task_has() {
 }
 
 #[test]
+fn the_ship_has_time_to_stop_by_itself() {
+    let args = run_args(&limits(), &[], "sha256:img", 20123);
+    let at = args.iter().position(|a| a == "--stop-timeout").unwrap();
+    assert_eq!(args[at + 1], "15");
+}
+
+#[test]
 fn cores_are_counted_by_their_siblings() {
     // Two clusters without threads (2 fast and 6 slow cores): eight cores.
     assert_eq!(cores_of((0..8).map(|n| format!("{n}\n"))), 8);

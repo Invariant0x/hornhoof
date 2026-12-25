@@ -372,6 +372,10 @@ pub(crate) fn run_args(
         // here signal another, so nothing stops in order. The image has no setuid program (its Dockerfile).
         // As PID 1 the server collected none of the closed tmux and CLIs: the init does.
         "--init",
+        // A plain `docker stop`, Docker quitting and the installer give the server this long. Longer than the 8 s it
+        // waits for open requests (`DRAIN_PATIENCE`); without it the engine's default counts, seen as short as 1 s.
+        "--stop-timeout",
+        "15",
         "--pids-limit",
         PIDS_LIMIT,
         "--log-opt",
