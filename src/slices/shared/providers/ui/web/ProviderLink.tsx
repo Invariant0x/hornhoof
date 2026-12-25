@@ -390,9 +390,7 @@ export function LinkForm({
               referrerPolicy="no-referrer"
             >
               {manual ? (
-                <span>
-                  {kind==="antigravity"?extra.signIn:t.signInClaude} · <bdi>{pending.name}</bdi>
-                </span>
+                <SignIn to={kind==="antigravity"?extra.signIn:t.signInClaude} name={pending.name} />
               ) : (
                 <span>{t.open} · <bdi>{new URL(page.url).hostname}</bdi></span>
               )}
@@ -515,4 +513,9 @@ export function LinkForm({
       </footer>
     </form>
   );
+}
+
+/** The words of the sign-in button. The connection's name is said only where the words do not already say it. */
+function SignIn({ to, name }: { to: string; name: string }) {
+  return <span>{to}{!to.includes(name) && <> · <bdi>{name}</bdi></>}</span>;
 }
