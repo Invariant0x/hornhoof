@@ -2814,7 +2814,10 @@ async fn settle_complete(
     let people: Vec<String> = groups::turn::humans(crew.as_ref().unwrap_or(&Value::Null))
         .flat_map(|(id, name)| [id.to_lowercase(), name.to_lowercase()])
         .collect();
-    let post = groups::turn::split(&doc, leased, told.as_deref().unwrap_or(text), &people);
+    let mut post = groups::turn::split(&doc, leased, told.as_deref().unwrap_or(text), &people);
+    if let Some(post) = post.as_mut() {
+        post.attach(state.media, recipient, &scope);
+    }
     let text = post.as_ref().map_or(text, |p| p.reply.trim());
     let (mailbox, lease) = doc.settle_lease(claim_id, text, now)?;
     doc.remember(&mailbox, &lease, text, now);

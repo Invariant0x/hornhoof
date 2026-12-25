@@ -96,7 +96,7 @@ fn seed(dir: &std::path::Path) {
     let entry = |value: Value| json!({ "revision": 1, "value": value, "grants": {}, "spent": 0 });
     std::fs::create_dir_all(dir.join("state")).unwrap();
     let crew = json!({
-        "members": [{ "id": "a-1", "kind": "agent", "name": "Агент" }],
+        "members": [{ "id": "a-1", "kind": "agent", "name": "Агент", "department": "Навигация" }],
         "machines": [],
         "subscriptions": [],
     });
@@ -168,7 +168,7 @@ async fn story() {
     assert_eq!(status, StatusCode::OK, "{state}");
     let draft = json!({
         "expectedRevision": state["revision"],
-        "department": { "name": "Навигация", "agentIds": ["a-1"], "personIds": ["p-1"] },
+        "department": { "name": "Навигация", "personIds": ["p-1"] },
     });
     let (status, created) = call(&app, owner(), "POST", &departments, Some(draft)).await;
     assert_eq!(status, StatusCode::CREATED, "{created}");

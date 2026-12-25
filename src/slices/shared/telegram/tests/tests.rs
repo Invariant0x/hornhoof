@@ -449,18 +449,23 @@ async fn a_file_said_in_the_app_goes_into_the_topic_as_a_file() {
 }
 
 #[tokio::test]
-async fn a_file_that_cannot_be_asked_for_leaves_the_words_and_holds_nothing() {
+async fn a_file_that_cannot_be_asked_for_is_told_after_the_words() {
     let w = world();
     w.link("cap", 500);
     answer_with_files(&w, "Look", &[5]);
     w.feed(vec![private(1, 500, "show")]).await;
     w.run().await;
-    assert_eq!(files_sent(&w).len(), 1);
+    let sent = files_sent(&w);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(
+        sent[1].1["text"].as_str().unwrap().contains('⚠'),
+        "{sent:?}"
+    );
     assert!(w.state().outgoing.is_empty(), "{:?}", w.state().outgoing);
 }
 
 #[tokio::test]
-async fn a_file_too_large_goes_by_its_name_and_a_refused_one_leaves_the_words() {
+async fn a_file_too_large_goes_by_its_name_and_a_refused_one_is_told() {
     let w = world();
     w.link("cap", 500);
     answer_with_files(&w, "", &[3]);
@@ -473,8 +478,14 @@ async fn a_file_too_large_goes_by_its_name_and_a_refused_one_leaves_the_words() 
     w.feed(vec![private(2, 500, "again")]).await;
     w.run().await;
     let sent = files_sent(&w);
-    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent.len(), 3, "{sent:?}");
     assert_eq!(sent[1].1["text"], "Agent mira\nLook");
+    assert!(
+        sent[2].1["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Agent mira\n⚠")
+    );
     assert!(w.state().outgoing.is_empty());
 }
 

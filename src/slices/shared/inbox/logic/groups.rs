@@ -583,6 +583,9 @@ async fn settle(state: &InboxState, dept: &str, file: &mut GroupFile) -> bool {
                 } else {
                     turn::public_answer(raw)
                 };
+                // A file the agent wrote into its words lies in its own talk: it is passed on into the group.
+                let who = crew_principal(&wait.agent, &wait.agent);
+                let body = attachments::placed(state.media, &who, &wait.agent, &scope, &body);
                 let key = (wait.agent.clone(), meta.completed_at_ms, body.clone());
                 let from = file
                     .lines

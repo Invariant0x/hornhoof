@@ -3,7 +3,7 @@
 use super::super::off_tab::Seat;
 use super::super::{ClaimedBatch, DeliveryKind, InboxState, MailboxFile, is_public_direct_source};
 use super::{CREW_ID, PostBody, group, post_as};
-use app_core::standing;
+use app_core::{access::Principal, standing};
 use app_platform::documents::crew_principal;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -29,6 +29,9 @@ fn cut(mut text: String) -> String {
     text.truncate(end);
     text + LONG_LETTER
 }
+
+const IN_GROUP: &str = r#"
+This talk began with a person's words in a group. Words for them reach that group only as {"action":"captain","text":"…"}; plain words here do not."#;
 
 const VOTE: &str = r#"
 To vote on a colleague's work: {"action":"crew_vote","target":"peer id","round":0,"decision":"reset","text":"brief public decision and reason"}, with the peer's id and round from "peers"; decision is reset, exclude or keep. A strict majority of all other active agents takes effect at once."#;
@@ -228,18 +231,24 @@ pub(in super::super) async fn context(
             context.push_str(&format!("\nColleagues in this chat: {others}. To ask one, write @Name in your answer; an answer without @ wakes nobody."));
         }
     }
-    let (step, asked_for, held) = state.load_doc(agent).await.ok().map_or_else(
-        || (0, false, false),
+    let (step, asked_for, held, in_group) = state.load_doc(agent).await.ok().map_or_else(
+        || (0, false, false, false),
         |doc| {
             let metas = batch.letters.iter().filter_map(|l| doc.meta.get(&l.id));
             let (step, origin) = metas.fold((0, None), |(step, origin), m| {
                 (m.step.max(step), origin.or(m.origin.clone()))
             });
             let held = origin.as_ref().is_some_and(|id| of_the_board(&doc, id));
-            (step, origin.is_some(), held)
+            // A group is where a talk returns to, not an answer of this agent's that waits for more words.
+            let asked_for = origin.as_ref().is_some_and(|id| !id.starts_with("group:"));
+            let in_group = origin.is_some_and(|id| id.starts_with("group:"));
+            (step, asked_for, held, in_group)
         },
     );
     context.push_str(&talk(batch, step, asked_for, held, agent));
+    if in_group && step > 0 {
+        context.push_str(IN_GROUP);
+    }
     if lounge {
         context.push('\n');
         context.push_str(PUBLIC_REPLY);
@@ -358,6 +367,24 @@ pub(in super::super) struct Post {
     theirs: Option<(String, String)>,
     /// A vote cast outside the lounge, as the agent wrote it.
     vote: Option<String>,
+    /// Words to the captain that go to the group they last spoke in.
+    told: Option<(String, bool, Vec<String>, String)>,
+    /// The files named beside the words to the captain.
+    files: Vec<String>,
+}
+
+/// `text` with the lines of the files named beside it, passed into `thread`; a file that is not the agent's is
+/// said, never dropped without a word.
+fn with_files(
+    call: super::super::attachments::Call,
+    who: &Principal,
+    agent: &str,
+    files: &[String],
+    thread: &str,
+    text: &str,
+) -> String {
+    super::super::attachments::passed(call, who, agent, files, thread, text.to_owned())
+        .unwrap_or_else(|file| format!("{text}\n(no file «{file}»)"))
 }
 
 /// A letter of the board about no one task: it is the officer's.
@@ -544,14 +571,23 @@ pub(in super::super) fn split(
     let board = letter_ids.first().is_some_and(|id| of_the_board(doc, id));
     let group = metas.iter().all(|m| m.scope.starts_with("group:"));
     let lounge = metas.iter().all(|m| m.scope == super::LOUNGE);
-    // A talk begun on a person's word carries their letter; a talk agents begin themselves stays theirs.
-    let origin = if colleague {
+    // A talk begun on a person's word carries where it came from: their letter, or the group they asked in. A talk
+    // agents begin themselves stays theirs.
+    let carried = if colleague {
         metas.iter().find_map(|m| m.origin.clone())
+    } else if group
+        && metas
+            .iter()
+            .any(|m| people.contains(&m.sender_id.to_lowercase()))
+    {
+        metas.first().map(|m| m.scope.clone())
     } else {
         (own || board)
             .then(|| letter_ids.first().cloned())
             .flatten()
     };
+    let room = carried.as_deref().and_then(|o| o.strip_prefix("group:"));
+    let origin = carried.clone().filter(|_| room.is_none());
     // The talk was begun by a letter of the board, which waits for what comes of it.
     let held = colleague && origin.as_ref().is_some_and(|id| of_the_board(doc, id));
     let heard_back = colleague && step.is_multiple_of(2);
@@ -599,12 +635,14 @@ pub(in super::super) fn split(
         captain: None,
         theirs: None,
         vote: None,
+        told: None,
+        files: of("captain").flat_map(self::files).collect(),
     };
     let ask = |to: String, text: String, step: u8, files: Vec<String>| Ask {
         to,
         text,
         step,
-        origin: origin.clone(),
+        origin: carried.clone(),
         files,
     };
     // Whoever was asked answers who asked, and may ask others on the way.
@@ -618,6 +656,12 @@ pub(in super::super) fn split(
         });
         // What goes back, and what the sender's own line keeps of it.
         let (mut back, mut mine) = (Vec::new(), Vec::new());
+        // Words to the captain go from this turn too, and who asked hears that they went: they ask no second time.
+        if let Some(said) = joined(of("captain").filter_map(|c| plain(&c["text"])).collect()) {
+            post.tell(doc, &said, room, false, colleague);
+            back.push(format!("I told the captain: {said}"));
+            mine.push(said);
+        }
         for (to, text, whole, files) in questions {
             let lower = to.to_lowercase();
             if lower == sender.to_lowercase() || Some(lower) == asker {
@@ -684,16 +728,11 @@ pub(in super::super) fn split(
                 post.theirs = Some((person, said.clone()));
                 shown.push(said);
             } else {
-                // With no talk of the captain's here it is said in the lounge.
-                let talked = doc.meta.values().any(captains_own);
-                if !talked {
-                    post.note = match post.note.take() {
-                        Some((text, to, files)) => Some((after(&text, &said), to, files)),
-                        None => Some((said.clone(), false, Vec::new())),
-                    };
+                // A group turn's words are its line there already.
+                if !group {
+                    post.tell(doc, &said, room, own, colleague);
                 }
                 post.conclusion = held.then(|| said.clone());
-                post.captain = (talked && !own).then(|| said.clone());
                 shown.push(said);
             }
         }
@@ -795,6 +834,53 @@ impl Post {
         }
     }
 
+    /// Words to the captain go back to where the question came from: the group they asked in, else their talk
+    /// here, and with none the lounge.
+    fn tell(
+        &mut self,
+        doc: &MailboxFile,
+        said: &str,
+        room: Option<&str>,
+        own: bool,
+        colleague: bool,
+    ) {
+        if let Some(room) = room {
+            let files = std::mem::take(&mut self.files);
+            self.told = Some((said.to_owned(), colleague, files, room.to_owned()));
+            return;
+        }
+        let talked = doc.meta.values().any(captains_own);
+        if !talked {
+            let mut files = std::mem::take(&mut self.files);
+            self.note = Some(match self.note.take() {
+                Some((text, to, with)) => {
+                    files.extend(with);
+                    (after(&text, said), to, files)
+                }
+                None => (said.to_owned(), false, files),
+            });
+        }
+        self.captain = (talked && !own).then(|| said.to_owned());
+    }
+
+    /// The files named beside words to the captain go with those words: their lines are added where the words
+    /// stand. `scope` is the conversation of the turn.
+    pub(in super::super) fn attach(
+        &mut self,
+        call: super::super::attachments::Call,
+        agent: &str,
+        scope: &str,
+    ) {
+        let (said, thread) = match self.captain.as_mut() {
+            Some(said) => (said, format!("direct:{agent}")),
+            None if scope.starts_with("group:") => (&mut self.reply, scope.to_owned()),
+            None => (&mut self.reply, format!("direct:{agent}")),
+        };
+        let who = crew_principal(agent, agent);
+        let files = std::mem::take(&mut self.files);
+        *said = with_files(call, &who, agent, &files, &thread, said);
+    }
+
     pub(in super::super) async fn publish(self, state: &InboxState, agent: &str, ids: &[String]) {
         let Some(first) = ids.first() else { return };
         if let Some((person, said)) = self.theirs {
@@ -806,31 +892,28 @@ impl Post {
                 eprintln!("[inbox] a word to the one who answers for a task was not put");
             }
         }
-        if let Some((text, answers, files)) = self.note {
+        let note = self.note.map(|(text, answers, files)| {
+            let room = CREW_ID.to_owned();
+            (format!("turn-{first}"), text, answers, files, room)
+        });
+        let told = self.told.map(|(text, answers, files, room)| {
+            (format!("told-{first}"), text, answers, files, room)
+        });
+        for (client_id, text, answers, files, room) in note.into_iter().chain(told) {
             let who = crew_principal(agent, agent);
-            let thread = format!("group:{CREW_ID}");
-            // A file that is not the agent's is left out: the note itself is still worth saying.
-            let text = super::super::attachments::passed(
-                state.media,
-                &who,
-                agent,
-                &files,
-                &thread,
-                text.clone(),
-            )
-            .unwrap_or(text);
+            // With no such room for this agent the words go to the lounge: they are not lost.
+            let there = group(state, &room, &who).await.is_ok();
+            let room = if there { room } else { CREW_ID.to_owned() };
+            let thread = format!("group:{room}");
             let message = PostBody {
-                text,
-                client_id: format!("turn-{first}"),
+                text: with_files(state.media, &who, agent, &files, &thread, &text),
+                client_id,
                 to: None,
                 via: Some("crew".into()),
                 answers,
             };
             // Losing the optional publication must never restart the paid turn or replace its saved answer.
-            if post_as(state.clone(), who, CREW_ID.into(), message)
-                .await
-                .is_err()
-            {
+            if post_as(state.clone(), who, room, message).await.is_err() {
                 eprintln!("[inbox] crew note could not be published");
             }
         }

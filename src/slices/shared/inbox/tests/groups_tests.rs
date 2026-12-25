@@ -1553,3 +1553,159 @@ async fn an_agent_that_stays_silent_adds_no_line_and_is_told_it_may() {
     assert_eq!(group["messages"].as_array().unwrap().len(), 1, "{group}");
     assert_eq!(group["waiting"], json!([]));
 }
+
+/// What a person asked in a group is answered there, once, with its files: the words to the captain of that turn
+/// are not said again in the lounge, and those of a later talk with a colleague follow the person to the group.
+#[tokio::test]
+async fn words_to_the_captain_go_where_the_person_asked() {
+    let h = Harness::custom("asked-there", |s| {
+        s.with_groups(Sources::fixed(vec![ops()], crew()))
+            .with_media(|_, _, _| {
+                let id = "0123456789abcdef0123456789abcdef";
+                Ok(json!({ "id": id, "size": 5, "type": "image/png", "name": "a.png" }))
+            })
+    });
+    h.say("anna", "@Mira three headings, please", "c-1").await;
+    h.mail("mira", "group:dept-1", 1).await;
+    h.answer("mira", r#"{"action":"captain","text":"Which page?"}"#)
+        .await;
+    h.say("anna", "@Mira the first page", "c-2").await;
+    h.mail("mira", "group:dept-1", 2).await;
+    h.answer(
+        "mira",
+        r#"{"action":"direct","to":"Zed","text":"Check it"}"#,
+    )
+    .await;
+    h.mail("zed", "direct:mira", 1).await;
+    h.answer("zed", "Fine").await;
+    h.mail("mira", "direct:zed", 1).await;
+    h.answer(
+        "mira",
+        r#"{"action":"captain","text":"Here it is","files":["a.png"]}"#,
+    )
+    .await;
+    let mut group = String::new();
+    for _ in 0..500 {
+        group = h.history("anna").await["messages"].to_string();
+        if group.contains("Here it is") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(group.contains("Here it is\\n[[hh-file:"), "{group}");
+    assert_eq!(group.matches("Which page?").count(), 1, "{group}");
+    let path = "/groups/crew/messages";
+    let (_, lounge) = h.call(Method::GET, path, who("captain", true), None).await;
+    let lounge = lounge["messages"].to_string();
+    assert!(
+        !lounge.contains("Which page?") && !lounge.contains("Here it is"),
+        "{lounge}"
+    );
+}
+
+/// A private question is answered in private with its files, whatever is written in a group meanwhile.
+#[tokio::test]
+async fn a_private_answer_stays_private_and_keeps_its_files() {
+    let h = Harness::custom("private-answer", |s| {
+        s.with_groups(Sources::fixed(vec![ops()], crew()))
+            .with_media(|_, _, _| {
+                let id = "0123456789abcdef0123456789abcdef";
+                Ok(json!({ "id": id, "size": 5, "type": "image/png", "name": "a.png" }))
+            })
+    });
+    let send = json!({"id":"t-1","text":"Ask Zed, tell me only","binding":binding()});
+    h.call(Method::POST, "/mira/send", who("captain", true), Some(send))
+        .await;
+    h.answer(
+        "mira",
+        r#"{"action":"captain","text":"Here","files":["a.png"]}"#,
+    )
+    .await;
+    let send = json!({"id":"t-2","text":"And ask him","binding":binding()});
+    h.call(Method::POST, "/mira/send", who("captain", true), Some(send))
+        .await;
+    h.answer(
+        "mira",
+        r#"{"action":"direct","to":"Zed","text":"How much?"}"#,
+    )
+    .await;
+    h.mail("zed", "direct:mira", 1).await;
+    h.say("anna", "@Mira hello all", "c-1").await;
+    h.mail("mira", "group:dept-1", 1).await;
+    h.answer("mira", "Hello").await;
+    h.answer("zed", "Ten").await;
+    h.mail("mira", "direct:zed", 1).await;
+    h.answer("mira", r#"{"action":"captain","text":"It is ten"}"#)
+        .await;
+    let (_, page) = h
+        .call(Method::GET, "/mira/page", who("captain", true), None)
+        .await;
+    let talk = page["conversation"].to_string();
+    assert!(talk.contains("Here\\n[[hh-file:"), "{talk}");
+    assert!(talk.contains("It is ten"), "{talk}");
+    let group = h.history("anna").await["messages"].to_string();
+    assert!(!group.contains("It is ten"), "{group}");
+}
+
+/// The report of a task answers no group, however long ago somebody wrote in one.
+#[tokio::test]
+async fn a_task_report_does_not_go_into_an_old_group() {
+    let h = Harness::custom("task-report", |mut s| {
+        let team = crew();
+        let seats = app_platform::documents::CrewSnapshot {
+            members: team["members"].as_array().unwrap().clone(),
+            subscriptions: team["subscriptions"].as_array().unwrap().clone(),
+            locale: None,
+        };
+        s.seats = std::sync::Arc::new(move || Some(seats.clone()));
+        s.with_groups(Sources::fixed(vec![ops()], team))
+    });
+    h.say("anna", "@Mira hello", "c-1").await;
+    h.mail("mira", "group:dept-1", 1).await;
+    h.answer("mira", "Hello").await;
+    let task = json!({ "id": "t-1", "turn": "work" });
+    let letter = json!({ "agent": "mira", "id": "w-1", "text": "Do it", "task": task });
+    let tasks = app_platform::documents::crew_principal("task-turns", "Tasks");
+    super::super::port::run(&h.state, &tasks, "send", &letter)
+        .await
+        .unwrap();
+    h.answer("mira", r#"{"action":"captain","text":"The report"}"#)
+        .await;
+    let group = h.history("anna").await["messages"].to_string();
+    assert!(!group.contains("The report"), "{group}");
+}
+
+/// A colleague's word "send it" is answered with words to the person: they reach the group, and who asked hears
+/// that they went, so they ask no second time.
+#[tokio::test]
+async fn words_to_the_captain_from_an_answer_to_a_colleague_reach_the_group() {
+    let h = Harness::custom("answer-sends", |s| {
+        s.with_groups(Sources::fixed(vec![ops()], crew()))
+    });
+    h.say("anna", "@Zed two sentences, please", "c-1").await;
+    h.mail("zed", "group:dept-1", 1).await;
+    h.answer("zed", r#"{"action":"direct","to":"Mira","text":"Send it"}"#)
+        .await;
+    h.mail("mira", "direct:zed", 1).await;
+    h.answer("mira", r#"{"action":"captain","text":"Two sentences"}"#)
+        .await;
+    let mut group = String::new();
+    for _ in 0..500 {
+        group = h.history("anna").await["messages"].to_string();
+        if group.contains("Two sentences") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(group.contains("Two sentences"), "{group}");
+    h.mail("zed", "direct:mira", 1).await;
+    let body = Some(json!({ "binding": binding() }));
+    let (_, claimed) = h
+        .call(Method::POST, "/zed/claim", who("captain", true), body)
+        .await;
+    let claimed = claimed.to_string();
+    assert!(
+        claimed.contains("I told the captain: Two sentences"),
+        "{claimed}"
+    );
+}
