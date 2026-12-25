@@ -285,3 +285,47 @@ fn the_prefix_of_a_slice_is_the_one_the_storage_gives_it() {
 fn a_text_that_is_not_a_feature_id_has_no_prefix() {
     prefix_of("Workspace/BAD id");
 }
+
+#[test]
+fn a_write_or_removal_takes_the_temporary_files_a_killed_process_left_for_that_name() {
+    let (_world, own) = world_and_own();
+    let plant = |name: &str, age: u64| {
+        own.write(name, b"old secret", 0o600).unwrap();
+        let file = std::fs::File::options()
+            .write(true)
+            .open(own.join(name).unwrap())
+            .unwrap();
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+        file.set_modified(then).unwrap();
+    };
+    // A long name is cut to 24 characters in the temporary name.
+    let name = "k/a-secret-with-a-long-name.json";
+    let left = "k/.a-secret-with-a-long-nam.4242.7.123456.tmp";
+    let kept = [
+        ("k/.a-secret-with-a-long-nam.4242.8.123456.tmp", 0),
+        ("k/.another.4242.7.123456.tmp", 3600),
+        ("k/.a-secret-with-a-long-nam.tmp", 3600),
+    ];
+    for (name, age) in kept {
+        plant(name, age);
+    }
+
+    plant(left, 3600);
+    own.write(name, b"new", 0o600).unwrap();
+    assert!(own.stat(left).is_err(), "a write of the name takes it");
+
+    plant(left, 3600);
+    own.remove_file(name).unwrap();
+    assert!(own.stat(left).is_err(), "a removal of the name takes it");
+
+    plant(left, 3600);
+    own.write_new(name, b"new", 0o600).unwrap();
+    assert!(
+        own.stat(left).is_err(),
+        "a first write of the name takes it"
+    );
+
+    for (name, _) in kept {
+        assert!(own.stat(name).is_ok(), "{name}");
+    }
+}

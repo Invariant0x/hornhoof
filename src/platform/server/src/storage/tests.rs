@@ -658,7 +658,7 @@ fn pressure_cleanup_purges_stale_temp_and_allowlisted_old_diagnostics_and_cache(
     let root = tmp.path().join("data");
 
     write_aged(
-        &root.join("state/.ship.json.tmp-42-9"),
+        &root.join("state/.old.json.tmp-42-9"),
         &[b't'; 100],
         Duration::from_secs(3600),
     );
@@ -1991,4 +1991,35 @@ fn what_is_kept_past_the_quota_is_reported_until_it_is_back_under() {
     assert_eq!(needed, 50);
     assert!(store.remove_file("state/doc.json").unwrap());
     assert!(store.storage_shortfall().is_none());
+}
+
+#[test]
+fn a_write_or_removal_takes_the_temporary_files_a_killed_process_left_for_that_name() {
+    let tmp = TempDir::new("left-temp");
+    let root = tmp.path().to_path_buf();
+    let store = Store::new(root.clone(), 1 << 20);
+    let hour = Duration::from_secs(3600);
+    // `secrets/` is a folder no retention pass enters.
+    let left = root.join("secrets/.token.json.tmp-7-3");
+    let others = [
+        ("secrets/.token.json.tmp-7-4", Duration::ZERO),
+        ("secrets/.other.json.tmp-7-1", hour),
+        ("secrets/.token.json.tmp-7-x", hour),
+        ("secrets/token.json.tmp-7-1", hour),
+    ];
+    write_aged(&left, b"old secret", hour);
+    for (name, age) in others {
+        write_aged(&root.join(name), b"kept", age);
+    }
+    store.run_maintenance().unwrap();
+    store.write_json("secrets/token.json", &json!(1)).unwrap();
+    assert!(!left.exists(), "a write of the name takes it");
+
+    write_aged(&left, b"old secret", hour);
+    assert!(store.remove_file("secrets/token.json").unwrap());
+    assert!(!left.exists(), "a removal of the name takes it");
+
+    for (name, _) in others {
+        assert!(root.join(name).exists(), "{name}");
+    }
 }
