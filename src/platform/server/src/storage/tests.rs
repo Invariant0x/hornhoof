@@ -1542,67 +1542,6 @@ fn a_full_cleanup_leaves_what_is_inside_a_git_folder() {
     assert_eq!(report.removed_temp_files, 1);
 }
 
-/// A walk that ran out of time says nothing: the last finished one stands, and before the first one only
-/// the disk's free space decides.
-#[test]
-fn an_unfinished_measure_is_not_an_answer() {
-    let slow = |on: bool| super::retention::TEST_BUDGET.set(on.then_some(Duration::ZERO));
-    let tmp = TempDir::new("unfinished");
-    let data = tmp.path().join("data");
-    fs::create_dir_all(data.join("state")).unwrap();
-    fs::write(data.join("state/a.bin"), [0u8; 100]).unwrap();
-    let store = Store::new(data.clone(), 1 << 20);
-    let _held = crate::storage::coord::coordinator_for(&data);
-
-    // With no walk finished yet the count is partial, not zero bytes used.
-    slow(true);
-    assert!(!store.over_now().unwrap().complete);
-    assert_eq!(store.headroom().unwrap().available_bytes, 0);
-
-    slow(false);
-    let finished = store.headroom().unwrap();
-    assert_eq!(finished.total_used_bytes, 100);
-
-    slow(true);
-    assert_eq!(store.headroom().unwrap(), finished);
-    assert_eq!(store.pressure().unwrap().level, "ok");
-    slow(false);
-}
-
-#[test]
-fn nothing_goes_before_a_walk_has_finished() {
-    let tmp = TempDir::new("unfinished-keeps");
-    let data = tmp.path().join("data");
-    let hour = Duration::from_secs(3600);
-    write_aged(&data.join("state/.a.json.tmp-1-1"), &[0u8; 10], hour);
-    let store = Store::new(data.clone(), 1 << 20);
-    let _held = crate::storage::coord::coordinator_for(&data);
-
-    super::retention::TEST_BUDGET.set(Some(Duration::ZERO));
-    store.check().unwrap();
-    super::retention::TEST_BUDGET.set(None);
-    assert!(data.join("state/.a.json.tmp-1-1").exists());
-}
-
-#[test]
-fn an_unfinished_walk_after_a_cleanup_is_not_zero() {
-    let tmp = TempDir::new("unfinished-cleanup");
-    let data = tmp.path().join("data");
-    fs::create_dir_all(data.join("state")).unwrap();
-    fs::write(data.join("state/a.bin"), [0u8; 100]).unwrap();
-    let hour = Duration::from_secs(3600);
-    write_aged(&data.join("state/.a.json.tmp-1-1"), &[0u8; 10], hour);
-    let store = Store::new(data.clone(), 1 << 20);
-    let _held = crate::storage::coord::coordinator_for(&data);
-    assert_eq!(store.used_bytes().unwrap(), 110);
-    assert_eq!(store.run_maintenance().unwrap().removed_temp_files, 1);
-
-    super::retention::TEST_BUDGET.set(Some(Duration::ZERO));
-    let after = store.used_bytes();
-    super::retention::TEST_BUDGET.set(None);
-    assert_eq!(after.unwrap(), 110, "the last finished walk stands");
-}
-
 #[test]
 fn a_write_passes_while_the_walk_goes_on() {
     let tmp = TempDir::new("walk-write");
@@ -1636,12 +1575,13 @@ fn room_asked_for_and_not_had_is_reported_until_it_is_there() {
     // What was asked for stays with the root's coordinator. Another test's new store drops an idle one whose
     // folder is not there, as here; a server holds its folder from the start.
     let _held = crate::storage::coord::coordinator_for(store.data_dir());
+    store.used_bytes().unwrap();
     assert!(store.storage_shortfall().is_none());
     // Told from the last measure: whoever holds a record meanwhile does not wait for a walk of the disk.
     super::retention::TEST_ON_WALK.set(Some(Box::new(|| ())));
     store.short_of_room(100, Some("Task t2 waits".into()));
-    assert!(super::retention::TEST_ON_WALK.take().is_some(), "no walk");
     let (needed, room, waits) = store.storage_shortfall().expect("reported");
+    assert!(super::retention::TEST_ON_WALK.take().is_some(), "no walk");
     assert_eq!(needed, room.available_bytes + 100);
     assert_eq!(waits.as_deref(), Some("Task t2 waits"));
 }
@@ -1653,9 +1593,28 @@ fn what_is_kept_past_the_quota_is_reported_until_it_is_back_under() {
     store
         .write_json("state/doc.json", &string_of_json_len(150))
         .unwrap();
+    store.used_bytes().unwrap();
     let (needed, _, _) = store.storage_shortfall().expect("reported");
     assert_eq!(needed, 50);
     assert!(store.remove_file("state/doc.json").unwrap());
+    store.used_bytes().unwrap();
+    assert!(store.storage_shortfall().is_none());
+}
+
+#[test]
+fn a_shortage_is_told_without_a_walk_and_is_gone_after_the_cleanup() {
+    let tmp = TempDir::new("shortage-cleaned");
+    let data = tmp.path().join("data");
+    let hour = Duration::from_secs(3600);
+    write_aged(&data.join("state/.a.json.tmp-1-1"), &[0u8; 150], hour);
+    let store = Store::new(data.clone(), 100);
+    let _held = crate::storage::coord::coordinator_for(&data);
+    assert!(store.storage_shortfall().is_none(), "nothing is walked yet");
+    store.used_bytes().unwrap();
+    super::retention::TEST_ON_WALK.set(Some(Box::new(|| ())));
+    assert!(store.storage_shortfall().is_some());
+    assert!(super::retention::TEST_ON_WALK.take().is_some(), "no walk");
+    store.check().unwrap();
     assert!(store.storage_shortfall().is_none());
 }
 

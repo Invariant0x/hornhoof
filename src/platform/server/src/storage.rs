@@ -389,11 +389,12 @@ impl Store {
         }
     }
 
-    /// Report a real outstanding refusal, or files past the quota, with a fresh per-root measurement and no
-    /// paths.
+    /// Report a real outstanding refusal, or files past the quota, with no paths. Counted from the last walk,
+    /// the monitor's as a rule, with the disk's free space of now; before the first walk it says nothing. This
+    /// is asked at every turn of the first officer, who does not wait for a walk of the disk.
     pub fn storage_shortfall(&self) -> Option<(u64, StorageHeadroom, Option<String>)> {
         let coord = coordinator_for(&self.dir);
-        let totals = coord.measure(&self.dir, self.private_dir.as_deref()).ok()?;
+        let totals = coord.last(self.private_dir.as_deref());
         if totals.incomplete {
             return None;
         }

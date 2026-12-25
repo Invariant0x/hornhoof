@@ -11,37 +11,21 @@ use std::collections::HashSet;
 use std::fs::{self, Metadata};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 
 /// Maximum directory entries inspected by one bounded retention cleanup pass.
-/// Cleanup only: usage measurement must see every file and is bounded by
-/// `MEASURE_TIME_BUDGET` instead of an entry count.
+/// Cleanup only: usage measurement must see every file and takes as long as
+/// that takes.
 pub(super) const MAX_WALK_ENTRIES: usize = 50_000;
-
-/// Wall-clock budget for one usage measurement walk. Only exceeding it makes the
-/// walk no answer; a tree that can be measured exactly is never an error because
-/// of its file count.
-const MEASURE_TIME_BUDGET: Duration = Duration::from_secs(20);
 
 #[cfg(test)]
 thread_local! {
-    /// Stands for a disk too slow for the budget, on the test's own thread.
-    pub(super) static TEST_BUDGET: std::cell::Cell<Option<Duration>> =
-        const { std::cell::Cell::new(None) };
     /// Run once inside the next walk of the data folder on the test's own thread.
     pub(super) static TEST_ON_WALK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
-}
-
-fn measure_deadline() -> Instant {
-    #[cfg(test)]
-    if let Some(budget) = TEST_BUDGET.get() {
-        return Instant::now() + budget;
-    }
-    Instant::now() + MEASURE_TIME_BUDGET
 }
 
 /// Maximum directory nesting traversed during bounded usage/cleanup walks.
@@ -141,26 +125,20 @@ pub(super) type InodeId = ();
 
 pub(super) struct UsageSnapshot {
     pub(super) bytes: u64,
-    /// The walk ran out of time: it counts nothing and is no answer.
-    pub(super) unfinished: bool,
     pub(super) seen_inodes: HashSet<InodeId>,
 }
 
 pub(super) struct PrivateUsageSnapshot {
     pub(super) bytes: u64,
-    pub(super) unfinished: bool,
     pub(super) unreadable: bool,
 }
 
-/// Measures logical byte usage of `root` without following symlinks and with a
-/// wall-clock budget instead of an entry cap. Hard-linked files are counted once on
+/// Measures logical byte usage of `root` without following symlinks and with no
+/// cap on entries or time. Hard-linked files are counted once on
 /// Unix via `(dev, ino)` deduplication.
 pub(super) fn measure_dir_usage(root: &Path) -> io::Result<UsageSnapshot> {
     let mut total: u64 = 0;
-    let mut entries: usize = 0;
-    let mut unfinished = false;
     let mut seen_inodes: HashSet<InodeId> = HashSet::new();
-    let deadline = measure_deadline();
     #[cfg(test)]
     if let Some(hook) = TEST_ON_WALK.take() {
         hook();
@@ -182,7 +160,6 @@ pub(super) fn measure_dir_usage(root: &Path) -> io::Result<UsageSnapshot> {
         Err(e) if e.kind() == ErrorKind::NotFound => {
             return Ok(UsageSnapshot {
                 bytes: 0,
-                unfinished: false,
                 seen_inodes,
             });
         }
@@ -200,12 +177,6 @@ pub(super) fn measure_dir_usage(root: &Path) -> io::Result<UsageSnapshot> {
             Err(_) => continue,
         };
         for entry in rd {
-            if entries.is_multiple_of(1024) && Instant::now() >= deadline {
-                unfinished = true;
-                stack.clear();
-                break;
-            }
-            entries += 1;
             let Ok(entry) = entry else { continue };
             let path = entry.path();
             let Ok(meta) = fs::symlink_metadata(&path) else {
@@ -226,13 +197,8 @@ pub(super) fn measure_dir_usage(root: &Path) -> io::Result<UsageSnapshot> {
         }
     }
 
-    if unfinished {
-        total = 0;
-    }
-
     Ok(UsageSnapshot {
         bytes: total,
-        unfinished,
         seen_inodes,
     })
 }
@@ -246,11 +212,8 @@ pub(super) fn measure_private_usage(
     exclude_dir: Option<&Path>,
 ) -> PrivateUsageSnapshot {
     let mut total: u64 = 0;
-    let mut entries: usize = 0;
-    let mut unfinished = false;
     let mut unreadable = false;
     let mut local_inodes: HashSet<InodeId> = HashSet::new();
-    let deadline = measure_deadline();
     let exclude_dir_id = exclude_dir.and_then(non_symlink_dir_id);
 
     match fs::symlink_metadata(root) {
@@ -258,7 +221,6 @@ pub(super) fn measure_private_usage(
             // Never follow a symlinked private directory.
             return PrivateUsageSnapshot {
                 bytes: 0,
-                unfinished: false,
                 unreadable: true,
             };
         }
@@ -268,7 +230,6 @@ pub(super) fn measure_private_usage(
             let seen_before = already_counted.is_some_and(|s| s.contains(&id));
             return PrivateUsageSnapshot {
                 bytes: if seen_before { 0 } else { m.len() },
-                unfinished: false,
                 unreadable: false,
             };
         }
@@ -276,21 +237,18 @@ pub(super) fn measure_private_usage(
         Ok(_) => {
             return PrivateUsageSnapshot {
                 bytes: 0,
-                unfinished: false,
                 unreadable: true,
             };
         }
         Err(e) if e.kind() == ErrorKind::NotFound => {
             return PrivateUsageSnapshot {
                 bytes: 0,
-                unfinished: false,
                 unreadable: false,
             };
         }
         Err(_) => {
             return PrivateUsageSnapshot {
                 bytes: 0,
-                unfinished: false,
                 unreadable: true,
             };
         }
@@ -309,12 +267,6 @@ pub(super) fn measure_private_usage(
             }
         };
         for entry in rd {
-            if entries.is_multiple_of(1024) && Instant::now() >= deadline {
-                unfinished = true;
-                stack.clear();
-                break;
-            }
-            entries += 1;
             let Ok(entry) = entry else { continue };
             let path = entry.path();
             let Ok(meta) = fs::symlink_metadata(&path) else {
@@ -343,13 +295,8 @@ pub(super) fn measure_private_usage(
         }
     }
 
-    if unfinished {
-        total = 0;
-    }
-
     PrivateUsageSnapshot {
         bytes: total,
-        unfinished,
         unreadable,
     }
 }

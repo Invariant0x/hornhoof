@@ -270,10 +270,13 @@ fn main() -> io::Result<()> {
         return Ok(());
     }
     newer_version()?;
-    tokio::runtime::Builder::new_multi_thread()
+    let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .build()?
-        .block_on(run_server())
+        .build()?;
+    let done = runtime.block_on(run_server());
+    // A walk of a large disk in a blocking thread cannot be broken off: it is not waited for.
+    runtime.shutdown_timeout(std::time::Duration::from_secs(1));
+    done
 }
 
 /// F96: the program of the image leaves for the newer version that was downloaded, if there is one; a version
