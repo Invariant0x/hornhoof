@@ -30,7 +30,7 @@
     "caller": "the start of an approved plan",
     "input": { "roles": "[{ id, role, skills }] of the newcomers", "software": "whether the plan writes programs", "seed": "what the ids of the duties are made from" },
     "output": { "outcome": "refused when it cannot be written, then status and message" },
-    "rule": "each waits in `hiring` as an ordered hire does, on the officer's connection, and the standing duties nobody holds with them, but those the captain declined; who is there by their id stays"
+    "rule": "each waits in `hiring` as an ordered hire does, on the connection a hire of the captain's takes, and the standing duties nobody holds with them, but those the captain declined; who is there by their id stays"
   },
   "hire_step": {
     "callers": ["shared/inbox"],
@@ -38,7 +38,7 @@
     "caller": "the mailbox of this server: with each settled answer of the first officer and on its own round, never while the work is paused",
     "input": {
       "do": "said | apply | due | letter | asker",
-      "asker": "with asker, and with apply when the answer is to the word of a member: the id of that member",
+      "asker": "with asker, and with said and apply when the answer is to the word of a member: the id of that member",
       "agent": "with apply: who answered; only the first officer's answer counts",
       "requestId": "with apply: the request id of the letter the officer answered",
       "text": "with said and apply: the answer",

@@ -40,7 +40,7 @@ pub(super) fn order(crew: &Value, answer: &str, id: &str, asker: Option<&str>) -
 fn stage(crew: &Value, order: &Value, id: &str, asker: Option<&str>) -> Option<Value> {
     let role = order["role"].as_str()?.trim();
     // A newcomer with the officer's role would take the post from whoever holds it.
-    if role.is_empty() || utf16(&order["role"]) > 100 || officers_role(&order["role"]) {
+    if role.is_empty() || officers_role(&order["role"]) {
         return None;
     }
     let members = list(crew, "members");
@@ -56,13 +56,18 @@ fn stage(crew: &Value, order: &Value, id: &str, asker: Option<&str>) -> Option<V
     // The name the officer's sentence promised, if the order carries one.
     let wanted = order["name"].as_str().map(str::trim);
     let wanted = wanted.filter(|n| !n.is_empty() && utf16(&order["name"]) <= 100);
-    let (avatar, name) = candidate(&taken, wanted)?;
+    let she = match order["portrait"].as_str() {
+        Some("she") => Some(true),
+        Some("he") => Some(false),
+        _ => None,
+    };
+    let (avatar, name) = candidate(&taken, wanted, she)?;
     let mut person = newcomer(crew, &json!(id), order, (avatar, name), sub);
     if let Some(department) = department(order) {
         person["department"] = json!(department);
     }
     if let Some(prompt) = order["instructions"].as_str() {
-        person["prompt"] = json!(brief(prompt.trim()));
+        person["prompt"] = json!(brief(prompt.trim(), 8000));
     }
     let mut next = crew.as_object()?.clone();
     let mut queue = pending.to_vec();
@@ -125,7 +130,7 @@ fn newcomer(
 ) -> Value {
     let mut person = json!({
         "id": id, "kind": "agent", "name": name, "avatar": avatar,
-        "role": ordered["role"].as_str().map(str::trim),
+        "role": ordered["role"].as_str().map(|role| brief(role.trim(), 100)),
         "subscriptionId": sub["id"], "machineId": sub["machineId"],
     });
     if let Some(duty) = duty(ordered) {
@@ -142,7 +147,7 @@ fn newcomer(
     person
 }
 
-/// `join_plan`: the newcomers of an approved plan wait in `hiring` as ordered hires do, on the officer's
+/// `join_plan`: the newcomers of an approved plan wait in `hiring` as ordered hires do, on the captain's
 /// connection, and the standing duties nobody holds with them. Whoever is there by their id stays as they are.
 pub(in super::super) fn join(who: &Principal, input: &Value) -> Result<Value, OperationError> {
     let stuck = std::cell::Cell::new(None);
@@ -167,16 +172,7 @@ pub(in super::super) fn join(who: &Principal, input: &Value) -> Result<Value, Op
 /// Ok(None): everybody is there already. Err: why nobody can be hired.
 fn joined(crew: &Value, input: &Value, locale: &str) -> Result<Option<Value>, &'static str> {
     const UNREAD: &str = "the order of the newcomers could not be read";
-    let officer = first_officer(crew);
-    let sub = list(crew, "members")
-        .iter()
-        .find(|m| m["id"].as_str() == officer)
-        .and_then(|officer| available(crew, &officer["subscriptionId"]))
-        .or_else(|| {
-            list(crew, "subscriptions")
-                .iter()
-                .find_map(|c| available(crew, &c["id"]))
-        });
+    let sub = place(crew, &Value::Null, None);
     let seed = input["seed"].as_str().ok_or(UNREAD)?;
     let software = input["software"] == true
         || list(crew, "members").iter().any(|m| {
@@ -223,7 +219,8 @@ fn joined(crew: &Value, input: &Value, locale: &str) -> Result<Option<Value>, &'
         // Asked for only here: a plan whose people are all aboard starts without one.
         let sub =
             sub.ok_or("there is no connected subscription on an online computer to hire on")?;
-        let picked = candidate(&people, None).ok_or("there is no free name or portrait left")?;
+        let picked =
+            candidate(&people, None, None).ok_or("there is no free name or portrait left")?;
         let mut ordered = role.clone();
         // A duty nobody ordered by words is called by its own title.
         if let Some(duty) = duty(role).filter(|_| own) {
@@ -342,7 +339,8 @@ fn gather(board: &mut Option<Value>, more: &Value) {
 /// without words is told with `done` or `kept`; a yes to a plan is taken only from the answer to the captain's own word
 /// (`owners`); `refused` is why a block was not taken: it goes back to the officer, not to people, and
 /// `partly` says that others were.
-fn said(answer: &str, owners: bool, locale: &str) -> Value {
+/// `unpaid`: the word answered is a member's who has no subscription to hire on, and they are told so.
+fn said(answer: &str, owners: bool, unpaid: bool, locale: &str) -> Value {
     let Some((words, blocks)) = officers(answer) else {
         return json!({});
     };
@@ -360,6 +358,12 @@ fn said(answer: &str, owners: bool, locale: &str) -> Value {
             Ok(block) if block["action"] == "hire" && officers_role(&block["role"]) => {
                 let why = "the first officer is aboard already: hire under another role, then the captain presses \"Remove from crew\" on the present officer and names the newcomer";
                 refused.push(why.to_owned());
+            }
+            Ok(block)
+                if block["action"] == "hire"
+                    && block["role"].as_str().is_none_or(|r| r.trim().is_empty()) =>
+            {
+                refused.push("a hire needs a role".to_owned());
             }
             Ok(block) if block["action"] == "hire" => hires.push(hire_words(block, locale)),
             Ok(block) if block["action"] == "goal_failed" => lost = true,
@@ -410,6 +414,17 @@ fn said(answer: &str, owners: bool, locale: &str) -> Value {
         String::new()
     } else {
         first.clone()
+    };
+    let ordered = |b: &Block| matches!(b, Ok(b) if b["action"] == "hire");
+    let text = match unpaid && blocks.iter().any(ordered) {
+        true => {
+            let why =
+                "To hire, you first need a subscription of your own (Settings, Subscriptions).";
+            format!("{text}\n{}", word(why, locale, &[]))
+                .trim()
+                .to_owned()
+        }
+        false => text,
     };
     let mut out = json!({ "text": text });
     if !refused.is_empty() {
@@ -496,14 +511,14 @@ fn list<'a>(crew: &'a Value, key: &str) -> &'a [Value] {
     crew[key].as_array().map_or(&[], Vec::as_slice)
 }
 
-/// As much of a brief as a member's `prompt` takes (crew/logic/document.rs): the rest is left out, nobody
-/// is refused for it.
-fn brief(text: &str) -> String {
+/// As much of a text as a member's field takes, `most` UTF-16 units (crew/logic/document.rs): the rest is left
+/// out, nobody is refused for it.
+fn brief(text: &str, most: usize) -> String {
     let mut units = 0;
     text.chars()
         .take_while(|c| {
             units += c.len_utf16();
-            units <= 8000
+            units <= most
         })
         .collect()
 }
@@ -536,17 +551,22 @@ fn available<'a>(crew: &'a Value, id: &Value) -> Option<&'a Value> {
     })
 }
 
-/// The connection a hire goes to. The captain's word takes the one named; a member's takes only their own:
-/// the one named if it is theirs, else their first, and none of theirs means no hire.
+/// The connection a hire goes to. A member's word takes only their own: the one named, else theirs, and with
+/// none of theirs no hire. The captain's takes the one named, else the captain's, else the officer's.
 fn place<'a>(crew: &'a Value, named: &Value, asker: Option<&str>) -> Option<&'a Value> {
-    let Some(asker) = asker else {
-        return available(crew, named);
-    };
-    let theirs = |c: &&Value| c["ownerId"] == asker;
-    available(crew, named).filter(theirs).or_else(|| {
-        let mut own = list(crew, "subscriptions").iter().filter(theirs);
-        own.find_map(|c| available(crew, &c["id"]))
-    })
+    let person = asker.unwrap_or("captain");
+    let theirs = |c: &&Value| c["ownerId"] == person;
+    let officers = first_officer(crew)
+        .and_then(|id| list(crew, "members").iter().find(|m| m["id"] == id))
+        .and_then(|officer| available(crew, &officer["subscriptionId"]));
+    available(crew, named)
+        .filter(|c| asker.is_none() || theirs(c))
+        .or_else(|| officers.filter(theirs))
+        .or_else(|| {
+            let mut own = list(crew, "subscriptions").iter().filter(theirs);
+            own.find_map(|c| available(crew, &c["id"]))
+        })
+        .or_else(|| officers.filter(|_| asker.is_none()))
 }
 
 /// What the first officer is told before a turn on the word of a member.
@@ -556,16 +576,13 @@ fn members_word(crew: &Value, asker: &str) -> String {
         .find(|m| m["id"] == asker)
         .and_then(|m| m["name"].as_str())
         .unwrap_or(asker);
-    let own: Vec<&str> = list(crew, "subscriptions")
-        .iter()
-        .filter(|c| c["ownerId"] == asker && available(crew, &c["id"]).is_some())
-        .filter_map(|c| c["id"].as_str())
-        .collect();
-    let hire = match own.is_empty() {
-        true => "They have no subscription that works now: if they ask for a hire, say in one sentence that they connect theirs under Subscriptions, and order no hire.".to_owned(),
-        false => format!("A hire they ask for goes on their own subscription: {}.", own.join(", ")),
-    };
-    format!("This is the word of {name}, a member of the crew, not the captain. {hire}")
+    let note = format!("This is the word of {name}, a member of the crew, not the captain.");
+    match place(crew, &Value::Null, Some(asker)) {
+        Some(_) => note,
+        None => format!(
+            "{note} They have no subscription that works now: if they ask for a hire, say in one sentence that they connect their own first (Settings, Subscriptions), and order no hire."
+        ),
+    }
 }
 
 /// Whether the portrait is a woman's (`female` of the page).
@@ -574,8 +591,9 @@ fn female(avatar: u64) -> bool {
 }
 
 /// A portrait nobody wears and a name nobody has (`candidate` of the page). A `wanted` name is kept, with a
-/// number when somebody has it; a listed one takes a portrait of its half of the list.
-fn candidate(taken: &[&Value], wanted: Option<&str>) -> Option<(u64, String)> {
+/// number when somebody has it. The portrait is a woman's or a man's as `she` says, and else a listed name takes
+/// one of its half of the list: the list knows Latin names only.
+fn candidate(taken: &[&Value], wanted: Option<&str>, she: Option<bool>) -> Option<(u64, String)> {
     let names: Vec<String> = serde_json::from_str(NAMES).ok()?;
     let used: Vec<u64> = taken.iter().filter_map(|m| m["avatar"].as_u64()).collect();
     let labels: Vec<String> = taken.iter().map(|m| tag(&m["name"])).collect();
@@ -584,7 +602,8 @@ fn candidate(taken: &[&Value], wanted: Option<&str>) -> Option<(u64, String)> {
         let w = w.to_lowercase();
         names.iter().position(|n| n.to_lowercase() == w)
     });
-    let fits = |a: &u64| listed.is_none_or(|i| female(*a) == (i < 60));
+    let she = she.or_else(|| listed.map(|i| i < 60));
+    let fits = |a: &u64| she.is_none_or(|she| female(*a) == she);
     let mut free: Vec<u64> = (0..100).filter(|a| fits(a) && !used.contains(a)).collect();
     if free.is_empty() {
         free = (0..100).filter(fits).collect();
@@ -661,7 +680,7 @@ fn instruction(crew: &Value) -> String {
     [
         &order,
         "A wish for people is hires, a wish for a result is a plan, and a yes such as \"ок\" or \"го\" is to the plan. To hire, write one short sentence and then this JSON, a block for each.",
-        r#"{"action":"hire","role":"job title, in the captain's words if given","name":"only if the captain gave one or left the choice to you; the one you say","subscriptionId":"one listed id","duty":"optional matching skill id","department":"only if they join one; a new name makes it","head":"true for its head only","instructions":"brief English job requirements"}"#,
+        r#"{"action":"hire","role":"job title, in the captain's words if given","name":"only if the captain gave one or left the choice to you; the one you say","portrait":"she or he, whom that name is","subscriptionId":"a listed id, only when they name one","duty":"optional matching skill id","department":"only if they join one; a new name makes it","head":"true for its head only","instructions":"brief English job requirements"}"#,
         "A separate inbox order then asks you to choose the model, and the hire is complete after that.",
         &json!({ "duties": duties }).to_string(),
     ]
@@ -735,6 +754,9 @@ fn step_on(
         Some("said") => Ok(said(
             input["text"].as_str().unwrap_or_default(),
             input["ownersWord"] == true,
+            input["asker"]
+                .as_str()
+                .is_some_and(|asker| place(&crew, &Value::Null, Some(asker)).is_none()),
             locale(&crew),
         )),
         Some("apply") => {
@@ -833,9 +855,9 @@ fn locale(crew: &Value) -> &str {
 
 /// What the officer says in place of her order, with the role as the hired one will carry it.
 fn hire_words(order: &Value, locale: &str) -> String {
-    let role = order["role"].as_str().unwrap_or_default().trim();
+    let role = brief(order["role"].as_str().unwrap_or_default().trim(), 100);
     let line = "Taking on a new colleague: {}. I will pick the model now.";
-    word(line, locale, &[role])
+    word(line, locale, &[&role])
 }
 
 fn choosing_words(locale: &str) -> String {
@@ -978,7 +1000,7 @@ fn chosen(pending: &Value, models: &[Value], answer: &str) -> Option<Value> {
     .filter(|part| !part.is_empty())
     .collect::<Vec<_>>()
     .join("\n\n");
-    let prompt = brief(&prompt);
+    let prompt = brief(&prompt, 8000);
     if !prompt.is_empty() {
         person.insert("prompt".into(), json!(prompt));
     }

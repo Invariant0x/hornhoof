@@ -2,7 +2,7 @@
 // figures go. Every point ends with one line in report.json; a point that fails does not stop the next.
 import fs from "node:fs";
 import path from "node:path";
-import { AGENTS, address, container, docker, drain, drive, installer, io, letter, note, notes, seed, session, sh, startModel, unanswered, unpack, wait } from "./stand.mjs";
+import { askedAgain, AGENTS, address, container, docker, drain, drive, installer, io, letter, note, notes, seed, session, sh, startModel, unanswered, unpack, wait } from "./stand.mjs";
 
 const [channel, newer] = process.argv.slice(2);
 const ships = [1, 2, 3, 4, 5];
@@ -27,9 +27,13 @@ const pages = [];
 async function watch() {
   while (watching.length) {
     for (const i of watching) {
-      const t = Date.now();
+      let t = Date.now();
       let ms = -1;
-      try { if ((await (await session(i))("GET", "/api/project")).status === 200) ms = Date.now() - t; } catch { /* Counted as no answer. */ }
+      try {
+        const call = await session(i);
+        t = Date.now();
+        if ((await call("GET", "/api/project")).status === 200) ms = Date.now() - t;
+      } catch { /* Counted as no answer. */ }
       pages.push({ t, ship: i, ms });
       note("pages.jsonl", { ship: i, ms, memory: +/MemAvailable:\s+(\d+)/.exec(fs.readFileSync("/proc/meminfo", "utf8"))[1] >> 10 });
     }
@@ -41,9 +45,8 @@ const slowest = (since, of) => Object.fromEntries(of.map((i) => {
   return [i, { worst: Math.max(...own.map((p) => p.ms)), unanswered: own.filter((p) => p.ms < 0).length }];
 }));
 const twice = () => {
-  const seen = new Map();
-  for (const t of notes("turns.jsonl")) if (t.phase === "asked") seen.set(t.token, (seen.get(t.token) ?? 0) + 1);
-  return [...seen.values()].filter((n) => n > 1).length;
+  const { cut, finished } = askedAgain();
+  return { cut: cut.length, finished: finished.length };
 };
 
 // A file of work in each ship, to be found as it was after every point.
@@ -109,10 +112,11 @@ await point("0 lines at rest", async () => {
   ctl({});
   for (const i of [1, 2]) for (const agent of AGENTS) await letter(i, agent);
   const drained = await drain([1, 2], 420);
-  await wait(60);
+  // An OpenCode line at rest ends after 5 minutes: the look is inside them.
+  await wait(30);
   const before = ships.map(processes);
-  await wait(300);
-  return { drained, rest: Object.fromEntries(ships.map((i, n) => [i, { lines: lines(i), programs: used(before[n], processes(i), 300) }])) };
+  await wait(200);
+  return { drained, rest: Object.fromEntries(ships.map((i, n) => [i, { lines: lines(i), programs: used(before[n], processes(i), 200) }])) };
 });
 
 await point("1-2 all at work, more than the memory holds", async (since) => {
@@ -142,12 +146,12 @@ await point("3 idle lines beside a ship that waits", async (since) => {
 });
 
 await point("4 a disk smaller than the five shares", async () => {
-  ctl({ bytes: 5_000_000 });
+  ctl({ bytes: 500_000 });
   // 1 GB of work in each ship, which nothing removes: with the disk almost full every ship is over its level.
   for (const i of ships) exec(i, "head -c 1000000000 /dev/urandom > /data/sentinel/weight.bin");
   const free = +sh("df", ["--output=avail", "-B1", "/var/lib/docker"]).split("\n")[1];
   const filler = "/var/tmp/longrun-filler";
-  sh("sudo", ["fallocate", "-l", String(Math.max(0, free - 100_000_000)), filler]);
+  sh("sudo", ["fallocate", "-l", String(Math.max(0, free - 150_000_000)), filler]);
   try {
     await wait(90);
     await drive(ships, 180, 6);
@@ -222,6 +226,6 @@ const refused = notes("sent.jsonl").filter((s) => !(s.status > 0 && s.status < 3
 const lost = ships.flatMap((i) => unanswered(i).map((s) => s.token));
 need("a letter was refused", !refused.length);
 need("a letter is unanswered", !lost.length);
-need("a turn was paid twice", !twice());
+need("a turn was paid twice", !twice().finished);
 tell("verdict", { bad, refused: refused.length, unanswered: lost.length, paidTwice: twice() });
 process.exit(bad.length ? 1 : 0);

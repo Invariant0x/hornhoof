@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { container, docker, installer, io, letter, notes, seed, sh, startModel, unpack, wait } from "./stand.mjs";
+import { askedAgain, container, docker, installer, io, letter, notes, seed, sh, startModel, unpack, wait } from "./stand.mjs";
 
 const [channel, gb] = [process.argv[2], +process.argv[3]];
 const quota = gb * 1024 ** 3;
@@ -116,10 +116,9 @@ report.unanswered = sent.filter((s) => s.status > 0 && s.status < 300 && !seen.h
 report.letterLine = [...new Set(notes("turns.jsonl").map((t) => t.full).filter(Boolean))];
 report.workFiles = Object.keys(work).length;
 report.stillThere = candidates.filter((c) => exists(c.at)).map((c) => c.at);
-const asked = notes("turns.jsonl").filter((t) => t.phase === "asked").map((t) => t.token);
-report.paidTwice = asked.length - new Set(asked).size;
+report.askedAgain = askedAgain();
 report.storageLog = sh("sh", ["-c", `docker logs -t ${ship} 2>&1`]).split("\n").filter((l) => /Storage|removed the copy|panic/.test(l));
 save();
 console.log(JSON.stringify({ turns: report.turns, unanswered: report.unanswered.length, lost: report.lost.length, workFiles: report.workFiles, installs: report.installs.length, letterLine: report.letterLine }));
-const bad = report.lost.length || report.unanswered.length || report.refusedSends.length || report.paidTwice || !report.turns || !report.letterLine.length;
+const bad = report.lost.length || report.unanswered.length || report.refusedSends.length || report.askedAgain.finished.length || !report.turns || !report.letterLine.length;
 process.exit(bad ? 1 : 0);

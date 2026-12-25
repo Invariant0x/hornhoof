@@ -1380,6 +1380,30 @@ impl MailboxFile {
         turns
     }
 
+    /// The same talk as the chat and a messenger show it: every line at its own time, an answer never before
+    /// what it answers. The model keeps its pairs (`public_direct_conversation`).
+    fn direct_talk_by_time(
+        &self,
+        mailbox: &Mailbox,
+        owner_id: Option<&str>,
+        scope_filter: Option<&str>,
+    ) -> Vec<ConversationTurn> {
+        let mut asked = 0;
+        let mut timed: Vec<(u64, ConversationTurn)> = self
+            .public_direct_conversation(mailbox, owner_id, scope_filter)
+            .into_iter()
+            .map(|turn| {
+                let at = read::received_ms(&turn.at).unwrap_or(0);
+                if turn.role == "user" {
+                    asked = at;
+                }
+                (at.max(asked), turn)
+            })
+            .collect();
+        timed.sort_by_key(|(at, _)| *at);
+        timed.into_iter().map(|(_, turn)| turn).collect()
+    }
+
     fn enrich_at(&self, letter: Letter, now: u64) -> EnrichedLetter {
         if let Some(meta) = self.meta.get(&letter.id) {
             let delivery_state = self.shown_state(&letter.id, meta, now);
@@ -2751,7 +2775,10 @@ async fn settle_complete(
     // messenger keep the words.
     let mut said = Value::Null;
     if officer {
-        let step = json!({ "do": "said", "text": text, "ownersWord": owners });
+        let mut step = json!({ "do": "said", "text": text, "ownersWord": owners });
+        if let Some(owed) = &owed {
+            step["asker"] = owed["asker"].clone();
+        }
         said = hire_step(state, step).await;
     }
     let work = letters
@@ -3215,7 +3242,7 @@ async fn page(
     let conversation = if query.queue {
         Vec::new()
     } else {
-        doc.public_direct_conversation(&mailbox, Some(&person.id), scope_filter.as_deref())
+        doc.direct_talk_by_time(&mailbox, Some(&person.id), scope_filter.as_deref())
     };
     let head_pending = if status == "open" {
         head_pending_entry(&doc, &mailbox, now)

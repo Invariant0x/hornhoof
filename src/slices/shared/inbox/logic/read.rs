@@ -59,7 +59,7 @@ async fn dialogue(
     let _guard = state.locks.lock(recipient).await?;
     let doc = state.load_doc(recipient).await?;
     let mailbox = doc.load_mailbox()?;
-    let turns = doc.public_direct_conversation(&mailbox, Some(&user.id), Some(&scope));
+    let turns = doc.direct_talk_by_time(&mailbox, Some(&user.id), Some(&scope));
     Ok((doc, turns))
 }
 
@@ -176,7 +176,7 @@ struct ReadThroughBody {
 /// An answer of the agent in the person's dialogue.
 struct Answer {
     id: String,
-    /// The position of the last letter it answers: it stands after them.
+    /// The position of the last letter it answers, or of one an earlier line stands after.
     position: usize,
     body: String,
     at_ms: u64,
@@ -194,6 +194,7 @@ struct Latest {
 
 /// The person's dialogue with one agent, as the bridge shows it.
 struct Dialogue {
+    /// In the order they are shown, by time: an answer's place here says what was read before it.
     answers: Vec<Answer>,
     /// The position of the person's last letter, in any state.
     last_own: Option<usize>,
@@ -206,7 +207,7 @@ impl Dialogue {
         let scope = format!("direct:{person}");
         let mut answers = Vec::new();
         let mut asked: Option<usize> = None;
-        for turn in doc.public_direct_conversation(mailbox, Some(person), Some(&scope)) {
+        for turn in doc.direct_talk_by_time(mailbox, Some(person), Some(&scope)) {
             let Some(at) = mailbox.order_index(&turn.letter_id) else {
                 continue;
             };
@@ -214,7 +215,8 @@ impl Dialogue {
                 asked = asked.max(Some(at));
                 continue;
             }
-            let position = asked.take().map_or(at, |asked| asked.max(at));
+            let before = answers.last().map_or(0, |a: &Answer| a.position);
+            let position = asked.take().map_or(at, |asked| asked.max(at)).max(before);
             let meta = doc.meta.get(&turn.letter_id);
             let at_ms = meta.and_then(|m| m.completed_at_ms);
             answers.push(Answer {
@@ -251,26 +253,31 @@ impl Dialogue {
         self.answers.is_empty() && self.last_own.is_none()
     }
 
-    /// Where the answer read last stands now: old letters leave the box, so its number is found by its id.
+    /// The place of the answer read last, found by its id; old letters leave the box, and one that is no
+    /// answer any more counts for what stands before its position.
     fn seen(&self, cursor: Option<&Cursor>, mailbox: &Mailbox) -> Option<usize> {
         let through = &cursor?.through;
-        self.answers
-            .iter()
-            .find(|a| a.id == *through)
-            .map(|a| a.position)
-            .or_else(|| mailbox.order_index(through))
+        self.place(through).or_else(|| {
+            let at = mailbox.order_index(through)?;
+            self.answers.iter().rposition(|a| a.position <= at)
+        })
     }
 
-    fn unread(&self, answer: &Answer, seen: Option<usize>) -> bool {
-        let shown = seen.is_some_and(|seen| answer.position <= seen);
+    fn place(&self, id: &str) -> Option<usize> {
+        self.answers.iter().position(|a| a.id == id)
+    }
+
+    fn unread(&self, place: usize, seen: Option<usize>) -> bool {
+        let shown = seen.is_some_and(|seen| place <= seen);
         let answered_before_epoch = self
             .own_before_epoch
-            .is_some_and(|own| own > answer.position);
+            .is_some_and(|own| own > self.answers[place].position);
         !shown && !answered_before_epoch
     }
 
     fn unread_count(&self, seen: Option<usize>) -> usize {
-        self.answers.iter().filter(|a| self.unread(a, seen)).count()
+        let places = 0..self.answers.len();
+        places.filter(|place| self.unread(*place, seen)).count()
     }
 
     /// The last answer, when the person has not written after it.
@@ -315,20 +322,16 @@ async fn read_through(
     if dialogue.is_empty() {
         return Err(unknown_conversation());
     }
-    let shown = dialogue
-        .answers
-        .iter()
-        .find(|a| a.id == body.through)
-        .ok_or_else(|| {
-            refusal(
-                StatusCode::BAD_REQUEST,
-                "bad_through",
-                "No such line was shown in this conversation",
-            )
-        })?;
+    let shown = dialogue.place(&body.through).ok_or_else(|| {
+        refusal(
+            StatusCode::BAD_REQUEST,
+            "bad_through",
+            "No such line was shown in this conversation",
+        )
+    })?;
 
     let stands = |cursor: &Cursor| dialogue.seen(Some(cursor), &mailbox);
-    let cursor = keep(&state, &person, &body, shown.position, stands).await?;
+    let cursor = keep(&state, &person, &body, shown, stands).await?;
     Ok(Json(json!({
         "conversation": body.conversation,
         "through": cursor.through,
@@ -471,7 +474,9 @@ async fn summary(
             }
         }
         if let Some(answer) = dialogue.waiting() {
-            let unread = dialogue.unread(answer, seen);
+            let unread = dialogue
+                .place(&answer.id)
+                .is_some_and(|place| dialogue.unread(place, seen));
             if latest.as_ref().is_none_or(|best| answer.at_ms > best.at_ms) {
                 latest = Some(Latest {
                     at_ms: answer.at_ms,

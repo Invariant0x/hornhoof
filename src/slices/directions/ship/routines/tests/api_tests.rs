@@ -431,7 +431,7 @@ fn every_offer_is_told_with_its_sides_however_full_the_room_is() {
     st.people[0].told = "x".repeat(800);
     let now = model::scene::scenes(&st, &cx)["m0"].now.clone();
     assert!(
-        now.ends_with("beside Cockpit: Observation Deck 75."),
+        now.ends_with("beside Cockpit: Observation Deck 75; not yet: Living Quarters."),
         "{now}"
     );
     assert!(
@@ -439,6 +439,23 @@ fn every_offer_is_told_with_its_sides_however_full_the_room_is() {
         "{now}"
     );
     assert!(now.contains("Crew Quarters 3; "), "{now}");
+}
+
+#[test]
+fn what_is_not_offered_is_told_as_not_yet_and_nothing_while_one_is_built() {
+    let told = |building: Value| {
+        let answer = json!({"materials": 0, "building": building, "offers": []});
+        let mut cx = context(3);
+        ship::surroundings(&fake_calls(answer).1, &mut cx, Default::default());
+        cx.offers
+    };
+    let now = told(json!(null));
+    assert!(
+        now.starts_with("You have 0 materials; not yet: Navigation, "),
+        "{now}"
+    );
+    assert!(!now.contains("Cockpit"), "{now}");
+    assert_eq!(told(json!({"compartment": 2, "seconds": 5})), "");
 }
 
 /// Every compartment but the cabin, the living quarters and the last one.

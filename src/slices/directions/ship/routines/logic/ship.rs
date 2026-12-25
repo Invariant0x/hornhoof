@@ -97,7 +97,7 @@ pub fn call(calls: &Calls, effect: &Effect) -> Result<Value, Failure> {
 pub fn surroundings(calls: &Calls, ctx: &mut Context, rooms: BTreeSet<u8>) {
     let who = world();
     if let Ok(yard) = calls(YARD, &who, "offers", json!({})) {
-        ctx.offers = offers_words(&yard, &ctx.catalog);
+        ctx.offers = offers_words(&yard, ctx);
         ctx.building = compartment(&yard["building"]["compartment"]);
     }
     for room in rooms {
@@ -111,34 +111,55 @@ fn compartment(id: &Value) -> Option<u8> {
     id.as_u64().and_then(|id| u8::try_from(id).ok())
 }
 
-/// Everything that can be ordered now, by the compartments it can go next to.
-fn offers_words(yard: &Value, catalog: &Catalog) -> String {
+/// Everything that can be ordered now, by the compartments it can go next to, and after it what cannot yet,
+/// too dear or with no place to join it: a room in neither list and not aboard is no room of this ship. Nothing while one is being built.
+fn offers_words(yard: &Value, ctx: &Context) -> String {
+    if !yard["building"].is_null() {
+        return String::new();
+    }
+    let catalog = &ctx.catalog;
     let name = |id: &Value| compartment(id).map(|id| catalog.room_name(id));
+    let mut offered = BTreeSet::new();
     let mut groups: Vec<(String, Vec<String>)> = vec![];
     for offer in yard["offers"].as_array().into_iter().flatten() {
-        let Some(room) = name(&offer["compartment"]) else {
+        let Some(id) = compartment(&offer["compartment"]) else {
             continue;
         };
+        offered.insert(id);
         let joints = offer["joints"].as_array().into_iter().flatten();
         let beside: BTreeSet<String> = joints.filter_map(|j| name(&j["beside"])).collect();
         let beside = Vec::from_iter(beside).join(" or ");
-        let room = format!("{room} {}", offer["price"]);
+        let room = format!("{} {}", catalog.room_name(id), offer["price"]);
         match groups.iter_mut().find(|g| g.0 == beside) {
             Some(group) => group.1.push(room),
             None => groups.push((beside, vec![room])),
         }
     }
-    if groups.is_empty() {
-        return String::new();
-    }
+    let later: Vec<String> = catalog
+        .rooms
+        .keys()
+        .filter(|room| !ctx.built(**room) && !offered.contains(room))
+        .map(|room| catalog.room_name(*room))
+        .collect();
     let groups: Vec<String> = groups
         .into_iter()
         .map(|(beside, rooms)| format!("beside {beside}: {}", rooms.join(", ")))
         .collect();
+    let mut said = Vec::new();
+    if !groups.is_empty() {
+        let groups = groups.join("; ");
+        said.push(format!("could build (with the price), {groups}"));
+    }
+    if !later.is_empty() {
+        said.push(format!("not yet: {}", later.join(", ")));
+    }
+    if said.is_empty() {
+        return String::new();
+    }
     format!(
-        "You have {} materials and could build (with the price), {}. ",
+        "You have {} materials; {}. ",
         yard["materials"],
-        groups.join("; ")
+        said.join("; ")
     )
 }
 

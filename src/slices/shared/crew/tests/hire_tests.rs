@@ -87,7 +87,7 @@ fn a_yes_beside_hires_and_a_changed_plan_is_still_a_yes() {
     let plan = r#"{"title":"Site","result":"r","branches":[{"title":"b","reason":"r","tasks":[
         {"title":"t","detail":"d","role":"Developer"}]}]}"#;
     let answer = format!("We start!\n{ORDER}\n{plan}\n{{\"approve\":true}}");
-    let said = said(&answer, true, "en");
+    let said = said(&answer, true, false, "en");
     assert_eq!(said["text"], "We start!", "{said}");
     assert_eq!(said["go"], true, "{said}");
     assert!(
@@ -105,6 +105,7 @@ fn a_yes_beside_a_plan_that_cannot_be_read_starts_nothing() {
         let said = said(
             &format!("We start!\n{plan}\n{{\"approve\":true}}"),
             true,
+            false,
             "en",
         );
         assert_eq!(said["go"], false, "{said}");
@@ -113,7 +114,7 @@ fn a_yes_beside_a_plan_that_cannot_be_read_starts_nothing() {
     }
     // A broken block that is no plan holds nothing back.
     let hire = r#"Go. {"action":"hire","role": {"approve":true}"#;
-    assert_eq!(said(hire, true, "en")["go"], true);
+    assert_eq!(said(hire, true, false, "en")["go"], true);
 }
 
 /// A post hired by its title and named by the plan or the standing duties is one newcomer.
@@ -131,7 +132,7 @@ fn a_post_hired_by_its_title_comes_aboard_once() {
 
 #[test]
 fn a_yes_that_is_not_one_goes_back_to_the_officer() {
-    let said = said(r#"Go. {"approve":"true"}"#, true, "en");
+    let said = said(r#"Go. {"approve":"true"}"#, true, false, "en");
     assert_eq!(said["text"], "Go.");
     assert!(said["refused"].is_string() && said["go"].is_null());
 }
@@ -164,14 +165,33 @@ fn an_older_tab_that_staged_or_hired_first_is_not_doubled() {
 }
 
 #[test]
-fn talk_and_an_unknown_subscription_hire_nobody() {
+fn talk_hires_nobody() {
     for answer in [
         "What if I hire an operator?",
         r#"{"action":"hire","role":"  ","subscriptionId":"main"}"#,
-        r#"{"action":"hire","role":"Operator","subscriptionId":"gone"}"#,
     ] {
         assert_eq!(order(&crew(), answer, "hire-r1", None), None, "{answer}");
     }
+}
+
+#[test]
+fn a_hire_that_names_no_working_subscription_takes_the_default() {
+    for answer in [
+        r#"{"action":"hire","role":"Operator"}"#,
+        r#"{"action":"hire","role":"Operator","subscriptionId":"gone"}"#,
+    ] {
+        let next = order(&crew(), answer, "hire-r1", None).expect("staged");
+        assert_eq!(next["hiring"][0]["person"]["subscriptionId"], "main");
+    }
+}
+
+#[test]
+fn a_long_role_is_cut_and_a_missing_one_is_told() {
+    let long = format!(r#"{{"action":"hire","role":"{}"}}"#, "a".repeat(120));
+    let next = order(&crew(), &long, "hire-r1", None).expect("staged");
+    assert_eq!(next["hiring"][0]["person"]["role"], "a".repeat(100));
+    let shown = said(r#"Sure. {"action":"hire","role":" "}"#, true, false, "en");
+    assert_eq!(shown["refused"], "a hire needs a role");
 }
 
 #[test]
@@ -218,6 +238,15 @@ fn the_name_of_the_order_is_the_name_of_the_hire() {
         assert!(female(&named("Ada")));
     }
     assert_eq!(named("Марк")["name"], "Марк");
+    for _ in 0..20 {
+        for (portrait, she) in [("she", true), ("he", false)] {
+            let answer = format!(
+                r#"{{"action":"hire","role":"Tester","name":"Нина","portrait":"{portrait}"}}"#
+            );
+            let next = order(&crew(), &answer, "hire-r1", None).expect("staged");
+            assert_eq!(female(&next["hiring"][0]["person"]), she);
+        }
+    }
     assert_eq!(named("lara")["name"], "lara 2");
     assert!(!named("  ")["name"].as_str().unwrap().is_empty());
 }
@@ -464,7 +493,7 @@ fn the_officer_is_told_how_to_order_a_hire_on_the_listed_subscriptions() {
 fn a_plan_is_written_with_its_keys_masked() {
     let plan = r#"{"title":"Site","result":"Up","branches":[{"title":"A","reason":"r","tasks":[
         {"title":"t","detail":"key sk-0123456789abc,\nghp_0123456789abc and task-description-long","role":"x"}]}]}"#;
-    let shown = said(plan, true, "en");
+    let shown = said(plan, true, false, "en");
     let kept: Value = serde_json::from_str(shown["plan"].as_str().unwrap()).unwrap();
     assert_eq!(
         kept["branches"][0]["tasks"][0]["detail"],
@@ -479,28 +508,37 @@ fn the_block_of_an_answer_is_never_shown() {
     let shown = said(
         &format!("Here is the plan.\n```json\n{plan}\n```"),
         true,
+        false,
         "en",
     );
     assert_eq!(shown["text"], "Here is the plan.");
     let kept: Value = serde_json::from_str(shown["plan"].as_str().unwrap()).unwrap();
     assert_eq!(kept["title"], "Site");
-    assert_eq!(said(plan, false, "en")["text"], "Let me show you the plan.");
-    let broken = said(r#"Here. {"title":"Site","branches":[{"title":"#, true, "en");
+    assert_eq!(
+        said(plan, false, false, "en")["text"],
+        "Let me show you the plan."
+    );
+    let broken = said(
+        r#"Here. {"title":"Site","branches":[{"title":"#,
+        true,
+        false,
+        "en",
+    );
     assert_eq!(broken["text"], "Here.");
     assert!(broken["refused"].is_string() && broken["plan"].is_null());
-    let empty = said(r#"{"title":"Site","branches":[]}"#, true, "en");
+    let empty = said(r#"{"title":"Site","branches":[]}"#, true, false, "en");
     assert!(empty["refused"].is_string() && empty["plan"].is_null());
-    let hire = said(&format!("Taking them.\n{ORDER}"), false, "en");
+    let hire = said(&format!("Taking them.\n{ORDER}"), false, false, "en");
     assert_eq!(hire, json!({ "text": "Taking them." }));
-    assert_ne!(said(ORDER, false, "en")["text"], "");
+    assert_ne!(said(ORDER, false, false, "en")["text"], "");
     assert!(order(&crew(), &format!("Taking them. {ORDER}"), "hire-r1", None).is_some());
-    let yes = said(r#"Поехали. {"approve":true}"#, true, "ru");
+    let yes = said(r#"Поехали. {"approve":true}"#, true, false, "ru");
     assert_eq!(yes["text"], "Поехали.");
     assert_eq!(yes["go"], true);
-    let no = said(r#"{"approve":true}"#, false, "en");
+    let no = said(r#"{"approve":true}"#, false, false, "en");
     assert_eq!(no["go"], false);
     assert_eq!(no["text"], "Waiting for the captain's yes.");
-    let change = said(r#"{"action":"tasks","change":[]}"#, false, "en");
+    let change = said(r#"{"action":"tasks","change":[]}"#, false, false, "en");
     assert_eq!(
         (&change["text"], &change["tasks"]),
         (&json!(""), &json!(r#"{"action":"tasks","change":[]}"#))
@@ -509,7 +547,7 @@ fn the_block_of_an_answer_is_never_shown() {
         "What if {we} wait?",
         r#"{"action":"crew","reply":"a","text":"b"}"#,
     ] {
-        assert_eq!(said(talk, true, "en"), json!({}));
+        assert_eq!(said(talk, true, false, "en"), json!({}));
     }
 }
 
@@ -520,7 +558,7 @@ fn nobody_is_hired_as_a_second_first_officer() {
         let answer =
             json!({ "action": "hire", "role": role, "subscriptionId": "main" }).to_string();
         assert_eq!(order(&crew(), &answer, "hire-r1", None), None, "{role}");
-        let shown = said(&format!("Look. {answer}"), false, "en");
+        let shown = said(&format!("Look. {answer}"), false, false, "en");
         assert_eq!(shown["text"], "Look.");
         let why = shown["refused"].as_str().unwrap();
         assert!(why.contains("another role"), "{why}");
@@ -533,7 +571,7 @@ fn every_block_of_an_answer_is_taken_by_its_own_rule() {
     let both = format!(
         "I will hire, and the cart is on the board.\n```json\n{ORDER}\n```\nAnd the task:\n```json\n{board}\n```"
     );
-    let shown = said(&both, false, "en");
+    let shown = said(&both, false, false, "en");
     assert_eq!(
         shown["text"],
         "I will hire, and the cart is on the board.\nAnd the task:"
@@ -562,7 +600,7 @@ fn a_broken_block_refuses_only_itself() {
         format!("Both.\n```json\n{broken}\n```\n```json\n{ORDER}\n```"),
         format!("Both. {broken} {ORDER}"),
     ] {
-        let shown = said(&answer, false, "en");
+        let shown = said(&answer, false, false, "en");
         assert_eq!(shown["text"], "Both.", "{answer}");
         assert_eq!(shown["partly"], true);
         let why = shown["refused"].as_str().unwrap();
@@ -578,20 +616,33 @@ fn a_broken_block_refuses_only_itself() {
 fn the_words_around_the_blocks_are_what_people_read() {
     let board = |text: &str| format!(r#"{{"action":"tasks","change":[],"text":"{text}"}}"#);
     let added = board("The task is added.");
-    let shown = said(&format!("I hire.\n{ORDER}\n{added}"), false, "en");
+    let shown = said(&format!("I hire.\n{ORDER}\n{added}"), false, false, "en");
     assert_eq!(shown["text"], "I hire.");
-    let one = said(&format!("Igor is aboard already. {added}"), false, "en");
+    let one = said(
+        &format!("Igor is aboard already. {added}"),
+        false,
+        false,
+        "en",
+    );
     assert_eq!(one["text"], "Igor is aboard already.");
-    let two = said(&format!("{added}\n{}", board("I wait.")), false, "en");
+    let two = said(
+        &format!("{added}\n{}", board("I wait.")),
+        false,
+        false,
+        "en",
+    );
     assert_eq!(two["text"], "The task is added.\nI wait.");
 }
 
 #[test]
 fn the_word_of_a_member_hires_on_their_own_subscription_or_not_at_all() {
     let mut crew = crew();
-    // Nothing of theirs: the captain's subscription is not taken, named or not.
+    // Nothing of theirs: the captain's subscription is not taken, named or not, and they are told why.
     assert_eq!(order(&crew, ORDER, "hire-r1", Some("anna")), None);
     assert!(members_word(&crew, "anna").contains("order no hire"));
+    let shown = said(&format!("I take them on. {ORDER}"), false, true, "en");
+    let text = shown["text"].as_str().unwrap();
+    assert!(text.ends_with("(Settings, Subscriptions)."), "{text}");
     let people = crew["members"].as_array_mut().unwrap();
     people.push(json!({"id":"anna","kind":"human","name":"Anna"}));
     let subscriptions = crew["subscriptions"].as_array_mut().unwrap();
@@ -603,10 +654,7 @@ fn the_word_of_a_member_hires_on_their_own_subscription_or_not_at_all() {
     let next = order(&crew, ORDER, "hire-r1", Some("anna")).expect("staged");
     assert_eq!(next["hiring"][0]["person"]["subscriptionId"], "hers");
     let note = members_word(&crew, "anna");
-    assert!(
-        note.contains("word of Anna") && note.ends_with("subscription: hers."),
-        "{note}"
-    );
+    assert!(note.ends_with("not the captain."), "{note}");
     // The captain keeps every choice.
     let next = order(&crew, ORDER, "hire-r1", None).expect("staged");
     assert_eq!(next["hiring"][0]["person"]["subscriptionId"], "main");
@@ -615,17 +663,17 @@ fn the_word_of_a_member_hires_on_their_own_subscription_or_not_at_all() {
 #[test]
 fn only_the_captains_own_word_declares_the_goal_failed() {
     let answer = r#"Понял. {"action":"goal_failed"}"#;
-    let owner = said(answer, true, "ru");
+    let owner = said(answer, true, false, "ru");
     assert_eq!(owner["text"], "Понял.");
     assert_eq!(owner["failed"], "Цель отмечена как проваленная.");
-    let other = said(answer, false, "ru");
+    let other = said(answer, false, false, "ru");
     assert_eq!(other["text"], "Понял.");
     assert!(other.get("failed").is_none());
-    let bare = said(r#"{"action":"goal_failed"}"#, true, "ru");
+    let bare = said(r#"{"action":"goal_failed"}"#, true, false, "ru");
     // Nothing is said before the mailbox knows what was written.
     assert_eq!(bare["text"], "");
     assert_eq!(bare["failed"], "Цель отмечена как проваленная.");
-    let other = said(r#"{"action":"goal_failed"}"#, false, "ru");
+    let other = said(r#"{"action":"goal_failed"}"#, false, false, "ru");
     assert_eq!(other["text"], "");
     assert!(other.get("failed").is_none());
 }
