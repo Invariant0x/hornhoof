@@ -2766,7 +2766,7 @@ async fn settle_complete(
     }
     // Blocks alone that nothing above could tell of still answer.
     let silent;
-    if text.is_empty() && said["text"] == "" {
+    if text.is_empty() && said["text"] == "" && !words.is_empty() {
         silent = no_words();
         text = &silent;
     }

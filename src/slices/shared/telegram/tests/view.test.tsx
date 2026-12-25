@@ -102,3 +102,16 @@ test("what stops a group is said only with a bot connected", () => {
   expect(panel(owner)).toContain(words.ru.errors.topic_gone);
   expect(panel({ ...owner, status: "idle", bot: null })).not.toContain(words.ru.errors.topic_gone);
 });
+
+test("while there is no group the captain's page holds the nick and the way to press Start, nothing about adding the bot", () => {
+  loaded.data = parseOverview({ ...owner, linked: true, admin: { ...owner.admin, groups: [], lacking: "no_supergroup" } });
+  const html = renderToStaticMarkup(
+    <LocaleProvider initial="en">
+      <View endpoint="/api/shared/telegram" />
+    </LocaleProvider>,
+  );
+  expect(html).toContain('value="@mira"');
+  expect(html).toContain("https://t.me/hornbot?start=ship");
+  expect(html).not.toContain("startgroup");
+  expect(html).toContain(words.en.errors.no_supergroup);
+});

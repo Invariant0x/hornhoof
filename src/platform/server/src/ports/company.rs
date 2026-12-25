@@ -115,6 +115,11 @@ pub trait Directory: Send + Sync {
     fn may_reach(&self, member: &str, agent: &str) -> Option<bool>;
     fn reachable(&self, member: &str) -> Option<Reach>;
 
+    /// The language of the captain, when the ship has one written.
+    fn locale(&self) -> Option<String> {
+        None
+    }
+
     fn person(&self, member: &str) -> Option<Person> {
         let account = self.account(member)?;
         Some(Person {
@@ -166,6 +171,10 @@ impl Directory for Records {
     fn agents(&self) -> Option<Vec<Agent>> {
         let crew = crew_snapshot(&Store::configured()).ok()??;
         Some(agents_of(&crew.members, &crew.subscriptions))
+    }
+
+    fn locale(&self) -> Option<String> {
+        crew_snapshot(&Store::configured()).ok()??.locale
     }
 
     fn account(&self, member: &str) -> Option<Option<(String, bool)>> {

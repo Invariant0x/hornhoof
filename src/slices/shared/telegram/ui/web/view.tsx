@@ -43,8 +43,8 @@ export function TelegramNick({ endpoint = ENDPOINT, member, paused = false }: Te
           {t.save}
         </Button>
       </form>
-      {saved.nick && !saved.linked && data.bot && (
-        <a href={`https://t.me/${data.bot.username}`} target="_blank" rel="noopener noreferrer">
+      {saved.nick && data.bot && (
+        <a href={`https://t.me/${data.bot.username}?start=ship`} target="_blank" rel="noopener noreferrer">
           {t.openBot}
         </a>
       )}
@@ -89,15 +89,7 @@ function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean })
       {!data.ready && <p className={messengerStyles.muted}>{t.notReady}</p>}
       {bot && admin.lacking && (
         <>
-          <ol>
-            <li>{t.makeGroup}</li>
-            <li>
-              <a href={`https://t.me/${bot.username}?startgroup&admin=manage_topics+restrict_members`} target="_blank" rel="noopener noreferrer">
-                {t.addBot}
-              </a>
-            </li>
-          </ol>
-          <p className={messengerStyles.muted}>{t.groupHint}</p>
+          <TelegramNick endpoint={endpoint} paused={paused} />
           <p className={messengerStyles.warn}>{messengerError(t.errors, admin.lacking)}</p>
         </>
       )}

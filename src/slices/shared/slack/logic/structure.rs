@@ -141,8 +141,9 @@ async fn channel(
             let c = s.channels.entry(id.clone()).or_default();
             c.name = slug.clone();
             c.conversation = Some(conversation.to_owned());
-            // A channel just made gets the last lines of its group, once.
-            c.feed_started = true;
+            // A channel just made gets the last lines of its group, once. The lounge starts empty: its history
+            // is the ship's own working talk.
+            c.feed_started = conversation != app_core::relay::LOUNGE;
             true
         })
         .map_err(|_| WebError::unreachable())?;

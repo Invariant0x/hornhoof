@@ -6,7 +6,7 @@ use super::bot::{BotApi, BotError, Bots, updates_params};
 use super::content;
 use super::model::{Awaiting, Incoming, Kept, KeptWhat, Link, Outgoing, Person, State, request_id};
 use app_core::access::Principal;
-use app_core::relay;
+use app_core::relay::{self, LOUNGE};
 use app_platform::operations::OperationError;
 use app_platform::ports::company::{letter, principal};
 use app_platform::ports::incoming::{
@@ -60,6 +60,8 @@ pub(crate) struct Engine {
     pub brought: AtomicU64,
     /// When the own dialogues of the people in the app were last looked at.
     pub heard_at: AtomicU64,
+    /// When «typing» was last sent.
+    typed_at: AtomicU64,
     /// What the move still lacks (a machine code), shown to the owner.
     pub lacking: Mutex<Option<&'static str>>,
     /// Who left the project and could not be taken out of the group, by name.
@@ -77,11 +79,16 @@ pub(crate) struct Parts {
 }
 
 pub(super) const INBOX: &str = "shared/inbox";
+/// The id of General, the topic of the ship's lounge, which every forum has. Telegram marks a message there with no topic and refuses a message
+/// sent with this id.
+pub(super) const GENERAL: i64 = 1;
 /// What the Bot API takes of a photo and of any other file, in bytes.
 const MOST_PHOTO: usize = 10_000_000;
 const GROUP_RECHECK_MS: u64 = 30_000;
 const PER_CHAT_MS: u64 = 1_000;
 const GROUP_PER_MINUTE: usize = 20;
+/// Telegram shows «typing» for about five seconds: it is said again before that.
+const TYPING_MS: u64 = 4_000;
 pub(crate) const POLL_TIMEOUT_S: u64 = 25;
 
 impl Engine {
@@ -104,6 +111,7 @@ impl Engine {
             paced: Mutex::default(),
             brought: AtomicU64::new(0),
             heard_at: AtomicU64::new(0),
+            typed_at: AtomicU64::new(0),
             lacking: Mutex::default(),
             still_in: Mutex::default(),
         }))
@@ -285,6 +293,74 @@ impl Engine {
             company,
         })
         .await;
+        self.typing_once(company).await;
+    }
+
+    /// «typing» in every topic whose talk an agent has a turn for, as the inbox says it to the ship's chat.
+    async fn typing_once(&self, company: &dyn Company) {
+        let now = self.now();
+        if now.saturating_sub(self.typed_at.load(Ordering::Relaxed)) < TYPING_MS {
+            return;
+        }
+        self.typed_at.store(now, Ordering::Relaxed);
+        let Some(api) = self.api() else {
+            return;
+        };
+        let Ok((links, groups)) = self.read(|s| (s.links.clone(), s.groups.clone())) else {
+            return;
+        };
+        let type_in = |chat: i64, thread: i64| {
+            let params = json!({"chat_id": chat, "message_thread_id": thread, "action": "typing"});
+            let api = Arc::clone(&api);
+            async move {
+                let _ = api.call("sendChatAction", params).await;
+            }
+        };
+        let mut owner = None;
+        for (member, link) in links {
+            let Some(person) = self.person(&member).filter(|p| p.active) else {
+                continue;
+            };
+            let principal = principal(&member, &link.name, person.owner);
+            if person.owner {
+                owner = Some(principal.clone());
+            }
+            if link.topics.is_empty() {
+                continue;
+            }
+            let answer = company
+                .ask(principal, INBOX, Method::GET, "writing".into(), None)
+                .await;
+            let Ok((200, at_work)) = answer else {
+                continue;
+            };
+            for agent in at_work["writing"].as_array().into_iter().flatten() {
+                if let Some(thread) = agent.as_str().and_then(|a| link.topics.get(a)) {
+                    type_in(link.telegram_id, *thread).await;
+                }
+            }
+        }
+        let Some(owner) = owner else {
+            return;
+        };
+        for (chat, group) in groups {
+            for (conversation, topic) in group.topics {
+                let (Ok(chat), Some(thread)) = (chat.parse(), topic.thread_id) else {
+                    continue;
+                };
+                let department = conversation.trim_start_matches("group:");
+                let sub = format!("groups/{department}/feed");
+                let body = json!({"after": topic.after, "limit": 1, "via": "telegram"});
+                let answer = company
+                    .ask(owner.clone(), INBOX, Method::POST, sub, Some(body))
+                    .await;
+                if let Ok((200, feed)) = answer
+                    && feed["writing"].as_array().is_some_and(|w| !w.is_empty())
+                {
+                    type_in(chat, thread).await;
+                }
+            }
+        }
     }
 
     /// A refusal or hint to one account, at most one per window (K4).
@@ -294,6 +370,22 @@ impl Engine {
             return;
         }
         self.say(s, to, None, lang, key);
+    }
+
+    /// The answer to «Start»: a greeting and, for a captain without a group, the button that chooses one.
+    fn greet(&self, s: &mut State, item: &Incoming) {
+        let captain = s
+            .member_by_telegram(item.from_id)
+            .is_some_and(|(_, l)| l.owner);
+        // The ship's language is the captain's; anybody else is greeted in the one their Telegram says.
+        let ship = self.directory.locale().filter(|_| captain);
+        let lang = ship.unwrap_or_else(|| item.lang.clone());
+        let choose = captain && s.groups.values().all(|g| g.topics.is_empty());
+        let key = if choose { "greeting_group" } else { "greeting" };
+        self.say(s, item.chat_id, item.thread_id, &lang, key);
+        if choose && let Some(said) = s.outgoing.last_mut() {
+            said.button = linking::notice_text("choose_group", &lang, "Telegram");
+        }
     }
 
     /// One line of the bot itself into a chat (a topic of it).
@@ -360,6 +452,12 @@ impl Engine {
             }
             Step::Drop => {
                 let _ = self.change(done);
+            }
+            Step::Greet => {
+                let _ = self.change(|s| {
+                    self.greet(s, &item);
+                    done(s);
+                });
             }
             Step::Stranger => {
                 let first = self
@@ -477,22 +575,21 @@ impl Engine {
     /// What to do with one incoming message. Every right comes from the server's records now (D1, D4).
     fn route(&self, item: &Incoming) -> Step {
         let text = item.text.trim();
-        // Pressing «Start» says nothing: it only shows the bot who the person is.
+        // «Start» is no letter: it shows the bot who the person is, and the bot greets them.
         let start = text == "/start" || text.starts_with("/start@") || text.starts_with("/start ");
-        if start
-            && (!item.private
-                || matches!(
-                    self.read(|s| s.member_by_telegram(item.from_id).is_some()),
-                    Ok(true)
-                ))
-        {
-            return Step::Drop;
-        }
         if !item.private {
-            return self.route_group(item);
+            return if start {
+                Step::Drop
+            } else {
+                self.route_group(item)
+            };
         }
         self.if_linked(item.from_id, |member, link, person| {
-            self.route_letter(item, member, link, person)
+            if start {
+                Step::Greet
+            } else {
+                self.route_letter(item, member, link, person)
+            }
         })
     }
 
@@ -548,12 +645,16 @@ impl Engine {
         else {
             return Step::Drop;
         };
-        let Some(conversation) = item.thread_id.and_then(|thread| {
-            let mut topics = group.topics.iter();
-            topics
-                .find(|(_, t)| t.thread_id == Some(thread))
-                .map(|(c, _)| c.clone())
-        }) else {
+        let thread = item.thread_id.unwrap_or(GENERAL);
+        let mut topics = group.topics.iter();
+        let own = topics.find(|(_, t)| t.thread_id == Some(thread));
+        // A lounge with a topic of its own, made before, still takes what is said in General.
+        let lounge = || {
+            (thread == GENERAL)
+                .then(|| group.topics.get_key_value(LOUNGE))
+                .flatten()
+        };
+        let Some(conversation) = own.or_else(lounge).map(|(c, _)| c.clone()) else {
             return Step::Drop;
         };
         // Whether they may write here is the history's to say, with the message itself.
@@ -796,7 +897,10 @@ impl Engine {
                 None => None,
             };
             let mut params = json!({"chat_id": item.chat_id});
-            if let Some(t) = thread {
+            if !item.button.is_empty() {
+                params["reply_markup"] = choose_group(&item.button);
+            }
+            if let Some(t) = thread.filter(|t| item.chat_id > 0 || *t != GENERAL) {
                 params["message_thread_id"] = json!(t);
             }
             // The part is marked in flight before it goes; a mark that cannot be kept sends nothing.
@@ -949,6 +1053,10 @@ impl Engine {
         topic.and_then(|t| t.thread_id).ok_or(Some("topic_gone"))
     }
 
+    pub(super) fn locale(&self) -> Option<String> {
+        self.directory.locale()
+    }
+
     pub(super) fn directory_agents(&self) -> Option<Vec<Agent>> {
         self.directory.agents()
     }
@@ -968,6 +1076,28 @@ impl Engine {
                 .collect(),
         )
     }
+}
+
+/// The keyboard with one button: the person chooses or creates a forum group, and Telegram adds the bot to it
+/// with the rights it needs.
+fn choose_group(label: &str) -> Value {
+    let rights = |promotes: bool| {
+        json!({
+            "is_anonymous": false, "can_manage_chat": true, "can_delete_messages": false,
+            "can_manage_video_chats": false, "can_restrict_members": true,
+            "can_promote_members": promotes, "can_change_info": false, "can_invite_users": false,
+            "can_post_stories": false, "can_edit_stories": false, "can_delete_stories": false,
+            "can_manage_topics": true,
+        })
+    };
+    let request = json!({
+        "request_id": 1, "chat_is_channel": false, "chat_is_forum": true, "request_title": true,
+        "user_administrator_rights": rights(true), "bot_administrator_rights": rights(false),
+    });
+    json!({
+        "keyboard": [[{"text": label, "request_chat": request}]],
+        "resize_keyboard": true, "one_time_keyboard": true,
+    })
 }
 
 /// One message to Telegram: a text, or a file as a photo or a document with the text under it; a file over
@@ -1177,6 +1307,8 @@ pub(crate) fn in_chat(member: &Value) -> bool {
 enum Step {
     Refuse(&'static str),
     Drop,
+    /// «Start» of a linked person.
+    Greet,
     /// Somebody whose Telegram is not linked: answered once, and nothing of theirs goes further.
     Stranger,
     /// The server's records did not answer: try again later.
@@ -1235,7 +1367,12 @@ pub(crate) fn parse_update(update: &Value, bot_id: i64) -> Option<Kept> {
         present,
         added_by,
     };
-    if let Some(message) = update.get("message") {
+    if let Some(shared) = update.pointer("/message/chat_shared") {
+        // Chosen with the bot's button: whoever chose it put the bot there.
+        let chat = json!({"id": shared["chat_id"], "title": shared["title"]});
+        let by = update["message"]["from"]["id"].as_i64();
+        what.push(group_of(&chat, true, by));
+    } else if let Some(message) = update.get("message") {
         let chat = &message["chat"];
         chat["id"].as_i64()?;
         if chat["type"].as_str() != Some("private") {

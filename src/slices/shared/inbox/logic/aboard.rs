@@ -1,15 +1,25 @@
-//! What a person aboard decided (`app_core::living`), taken out of their answer before anybody reads it.
+//! What a person aboard decided (`app_core::living`), taken out of their answer before anybody reads it. So is the
+//! block that says nothing: an answer of it alone is empty, and an empty answer is no message.
 
 use app_platform::blocks::cut;
 
-/// The answer without its `{"action":"aboard",…}` blocks, and the blocks. A broken one goes too and decides
-/// nothing.
+/// The answer without its `{"action":"aboard",…}` and `{"action":"silent"}` blocks, and the decisions. A broken
+/// one goes too and decides nothing.
 pub(super) fn take(answer: &str) -> (String, Vec<String>) {
-    let marks = [r#""action":"aboard""#, r#""action": "aboard""#];
-    let Some((words, blocks)) = cut(answer, |v| v["action"] == "aboard", &marks) else {
+    let marks = [
+        r#""action":"aboard""#,
+        r#""action": "aboard""#,
+        r#""action":"silent""#,
+        r#""action": "silent""#,
+    ];
+    let ours = |v: &serde_json::Value| v["action"] == "aboard" || v["action"] == "silent";
+    let Some((words, blocks)) = cut(answer, ours, &marks) else {
         return (answer.to_owned(), Vec::new());
     };
-    let acts = blocks.into_iter().flatten().map(|v| v.to_string());
+    let acts = blocks.into_iter().flatten();
+    let acts = acts
+        .filter(|v| v["action"] == "aboard")
+        .map(|v| v.to_string());
     (words, acts.collect())
 }
 
@@ -34,6 +44,14 @@ mod tests {
         ] {
             assert_eq!(take(&answer), (words, vec![ACT.to_owned()]), "{answer}");
         }
+    }
+
+    #[test]
+    fn saying_nothing_leaves_an_empty_answer_and_decides_nothing() {
+        let silent = r#"{"action":"silent"}"#;
+        assert_eq!(take(silent), (String::new(), Vec::new()));
+        let fenced = format!("```json\n{silent}\n```");
+        assert_eq!(take(&fenced), (String::new(), Vec::new()));
     }
 
     #[test]

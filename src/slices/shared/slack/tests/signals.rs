@@ -83,7 +83,7 @@ async fn a_file_with_a_caption_arrives_with_its_content_and_metadata() {
     let text = &sent[0];
     assert!(text.starts_with("look & see\n\n[Slack] "), "{text}");
     assert!(
-        text.contains(r#""name":"a1.png""#) && text.contains(r#""mimetype":"image/png""#),
+        text.contains("name: a1.png") && text.contains("mimetype: image/png"),
         "{text}"
     );
     assert!(text.contains("[[hh-file:"), "{text}");
@@ -146,10 +146,7 @@ async fn a_message_of_an_unknown_kind_arrives_and_a_line_about_the_channel_does_
     );
     work(&stand).await;
     let sent = texts(&stand, "mira/send");
-    assert_eq!(
-        sent,
-        [r#"[Slack] {"room":{"name":"talk"},"subtype":"huddle_thread"}"#]
-    );
+    assert_eq!(sent, ["[Slack] room (name: talk), subtype: huddle_thread"]);
 }
 
 #[tokio::test]
@@ -176,7 +173,7 @@ async fn a_message_passed_on_with_a_comment_arrives_with_its_words_and_file() {
     let text = &sent[0];
     assert!(text.starts_with("see this\n\n[Slack] "), "{text}");
     assert!(
-        text.contains("their words") && text.contains(r#""name":"a1.png""#),
+        text.contains("their words") && text.contains("name: a1.png"),
         "{text}"
     );
     assert!(text.contains("[[hh-file:"), "{text}");
