@@ -124,6 +124,13 @@
     "output": { "models": "[{ id, name, efforts, default }]", "available": "false with an empty list" },
     "rule": "read only, the same answer as the models route; a profile that is unknown or not confirmed gives the empty list"
   },
+  "leave_task": {
+    "callers": ["shared/machines"],
+    "caller": "machines of a computer the ship has put out, for each task with a folder here",
+    "input": {"taskId": "the ship's task"},
+    "output": {"outcome": "left"},
+    "rule": "what the copy has and the ship has not, uncommitted changes too, is committed to the task's branch and bundled into mail/"
+  },
   "forget_ship": {
     "callers": ["shared/machines"],
     "caller": "machines of a computer the ship has put out (F101), on the ship's signed answer `revoked`, and only where the installation has no captain of its own",

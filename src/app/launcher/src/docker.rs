@@ -15,22 +15,35 @@ pub fn select_instance() -> crate::Result<()> {
     if let Some(value) = std::env::var_os("HORNHOOF_INSTANCE") {
         let name = value.to_str().ok_or("Invalid instance name.")?;
         if !name.is_empty() {
-            if name.len() > 32
-                || !name.starts_with(|c: char| c.is_ascii_lowercase())
-                || name.ends_with('-')
-                || name.contains("--")
-                || !name
-                    .bytes()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
-            {
-                return Err("Use 1-32 lowercase letters, digits and single hyphens. Start with a letter and end with a letter or digit.".into());
-            }
-            INSTANCE
-                .set(format!("hornhoof-{name}"))
-                .map_err(|_| "An instance is already selected.")?;
+            select(name)?;
         }
     }
     Ok(())
+}
+fn select(name: &str) -> crate::Result<()> {
+    if name.len() > 32
+        || !name.starts_with(|c: char| c.is_ascii_lowercase())
+        || name.ends_with('-')
+        || name.contains("--")
+        || !name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+    {
+        return Err("Use 1-32 lowercase letters, digits and single hyphens. Start with a letter and end with a letter or digit.".into());
+    }
+    INSTANCE
+        .set(format!("hornhoof-{name}"))
+        .map_err(|_| "An instance is already selected.".to_string())
+}
+/// The instance a scheduled run is about, by its full name (the scheduler of Windows gives no environment).
+pub fn select_full(name: &str) -> crate::Result<()> {
+    if name == DEFAULT {
+        return Ok(());
+    }
+    let short = name
+        .strip_prefix("hornhoof-")
+        .ok_or("Invalid instance name.")?;
+    select(short)
 }
 pub fn instance() -> &'static str {
     INSTANCE.get().map_or(DEFAULT, String::as_str)

@@ -47,6 +47,7 @@ fn add(fleet: &mut Fleet, person: &str, c: char) -> String {
             cpu_percent: 50,
             ram_percent: 50,
             revoked: false,
+            left: Default::default(),
             phones: None,
             seen: now(),
             version: None,

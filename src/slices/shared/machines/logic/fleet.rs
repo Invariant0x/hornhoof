@@ -250,6 +250,9 @@ pub struct FleetMachine {
     pub cpu_percent: u8,
     pub ram_percent: u8,
     pub revoked: bool,
+    /// The tasks this machine was given, by id: what it may still send of them once it is disconnected.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub left: BTreeMap<String, Left>,
     /// What the machine last reported of its phones (only fingerprints, names, transports and statuses): the last report replaces the one
     /// before. In memory only: a server started again has none until the next poll of the machine, which says them all. None: it has
     /// reported nothing; Some(empty): it reported that it has none.
@@ -261,6 +264,14 @@ pub struct FleetMachine {
     /// F96: the version its last hello named.
     #[serde(skip)]
     pub version: Option<String>,
+}
+/// A task a machine was given.
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Left {
+    pub agent: String,
+    /// The head taken from the machine after it was disconnected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken: Option<String>,
 }
 /// One machine of the fleet as the crew lists it for the owner of the project.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -464,6 +475,7 @@ impl Fleet {
             cpu_percent: join.cpu_percent,
             ram_percent: join.ram_percent,
             revoked: false,
+            left: BTreeMap::new(),
             phones: None,
             seen: now,
             version: None,
@@ -620,6 +632,7 @@ impl Fleet {
             let (name, secret) = (nonce()?, nonce()?);
             (session, token) = (Some(name), Some(secret));
         }
+        let agent = body["agentId"].as_str().map(str::to_owned);
         let tag = token.as_deref().map(token_tag).transpose()?;
         self.enqueue(WireOrder::Provider {
             order: order.clone(),
@@ -631,6 +644,9 @@ impl Fleet {
         })?;
         if let (Some(session), Some(tag)) = (&session, tag) {
             self.tokens.insert(session.clone(), tag);
+        }
+        if let (Some(task), Some(agent)) = (&task, agent) {
+            self.gave(machine, task, &agent);
         }
         self.calls.insert(
             order.clone(),
@@ -681,6 +697,9 @@ impl Fleet {
             request,
         })?;
         self.tokens.insert(session.clone(), tag);
+        if let Some(task) = &task {
+            self.gave(machine, task, agent);
+        }
         self.calls.insert(
             order.clone(),
             CallSlot::Waiting {
@@ -1060,6 +1079,20 @@ impl Fleet {
     /// that a call that goes in parts fits it).
     pub fn admit(&mut self, machine: &str, nonce: &str, issued: u64) -> Result<()> {
         self.live(machine)?;
+        self.once(machine, nonce, issued)
+    }
+    /// A packet of a disconnected machine, for its farewell alone: known, and the nonce new.
+    pub fn admit_left(&mut self, machine: &str, nonce: &str, issued: u64) -> Result<()> {
+        if !self
+            .machines
+            .get(machine)
+            .is_some_and(|found| found.revoked)
+        {
+            return Err(Error::DENIED);
+        }
+        self.once(machine, nonce, issued)
+    }
+    fn once(&mut self, machine: &str, nonce: &str, issued: u64) -> Result<()> {
         let stamp = now();
         let window = self.replay.entry(machine.to_owned()).or_default();
         window.retain(|_, end| *end >= stamp);
@@ -1070,6 +1103,30 @@ impl Fleet {
             return Err(Error::DENIED);
         }
         Ok(())
+    }
+    fn gave(&mut self, machine: &str, task: &str, agent: &str) {
+        if let Some(found) = self.machines.get_mut(machine) {
+            let left = Left {
+                agent: agent.to_owned(),
+                taken: None,
+            };
+            found.left.insert(task.to_owned(), left);
+        }
+    }
+    /// What a disconnected machine may still say of `task`; of any other machine, nothing.
+    pub fn left(&self, machine: &str, task: &str) -> Result<Left> {
+        self.machines
+            .get(machine)
+            .filter(|found| found.revoked)
+            .and_then(|found| found.left.get(task).cloned())
+            .ok_or(Error::REVOKED)
+    }
+    pub fn took(&mut self, machine: &str, task: &str, commit: &str) {
+        if let Some(found) = self.machines.get_mut(machine)
+            && let Some(left) = found.left.get_mut(task)
+        {
+            left.taken = Some(commit.to_owned());
+        }
     }
     /// The machine says it is there again, with what it gives.
     pub fn hello(&mut self, machine: &str, share: Share, host: Host) -> Result<()> {

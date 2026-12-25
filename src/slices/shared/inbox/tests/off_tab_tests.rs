@@ -1483,7 +1483,7 @@ async fn a_messenger_gets_the_plan_under_the_words() {
     });
     say(&fx, &runner, "r1", "A").await;
     let whole = "Here is the plan\n\nPage\nA page with reviews\n\n01 Reviews · tasks: 2\n\
-        Joining: editor, developer\nTo start, answer yes.";
+        Roles: editor, developer\nTo start, answer yes.";
     for uri in ["/mira/letters/r1", "/mira/recent"] {
         let (_, mut answer) = fx.call(Method::GET, uri, Some(owner_access()), None).await;
         if uri.ends_with("recent") {
@@ -1536,8 +1536,10 @@ async fn a_yes_beside_the_first_plan_starts_nothing_and_the_officer_is_told() {
     let (_, answer) = fx
         .call(Method::GET, "/mira/letters/r1", Some(owner_access()), None)
         .await;
-    // The made-up plan has nothing to show under the words, as a real one would.
-    assert_eq!(answer["responseText"].as_str().unwrap().trim(), "We start!");
+    // The made-up plan has nothing to show under the words but how to start it.
+    let text = answer["responseText"].as_str().unwrap();
+    assert!(text.starts_with("We start!"), "{text}");
+    assert!(text.ends_with("To start, answer yes."), "{text}");
     let mut told = false;
     for _ in 0..200 {
         run_tick(&fx, runner.clone()).await;

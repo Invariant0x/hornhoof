@@ -63,6 +63,17 @@ pub trait Keeper: Send + Sync {
         agent: &str,
         commit: &str,
     ) -> std::result::Result<Outcome, CopiesError>;
+    /// The same for what a disconnected computer left: a branch that does not take it gets it beside.
+    fn accept_left(
+        &self,
+        who: &Principal,
+        task: &str,
+        slot: &str,
+        agent: &str,
+        commit: &str,
+    ) -> std::result::Result<Outcome, CopiesError> {
+        self.accept(who, task, slot, agent, commit)
+    }
 }
 /// The keeper of a build that has nothing: for the tests, nothing is made up.
 #[cfg(test)]
@@ -154,6 +165,23 @@ impl Slot for LentSlot {
         writer.join().map_err(broken)?
     }
 }
+/// `accept_kept` of task-copies.
+fn taken(who: &Principal, input: Value) -> std::result::Result<Outcome, CopiesError> {
+    let told = app_platform::operations::call(
+        COPIES,
+        who,
+        "accept_kept",
+        input,
+        super::super::resources(),
+    )
+    .map_err(of_operation)?;
+    match told["outcome"].as_str() {
+        Some("taken" | "aside") => Ok(Outcome::Taken),
+        Some("unchanged") => Ok(Outcome::Unchanged),
+        _ => Err(CopiesError::NotConnected),
+    }
+}
+
 impl Keeper for TaskCopies {
     fn open(
         &self,
@@ -207,19 +235,23 @@ impl Keeper for TaskCopies {
         agent: &str,
         commit: &str,
     ) -> std::result::Result<Outcome, CopiesError> {
-        let told = app_platform::operations::call(
-            COPIES,
+        taken(
             who,
-            "accept_kept",
             json!({"taskId": task, "sessionId": slot, "agentId": agent, "commit": commit}),
-            super::super::resources(),
         )
-        .map_err(of_operation)?;
-        match told["outcome"].as_str() {
-            Some("taken") => Ok(Outcome::Taken),
-            Some("unchanged") => Ok(Outcome::Unchanged),
-            _ => Err(CopiesError::NotConnected),
-        }
+    }
+    fn accept_left(
+        &self,
+        who: &Principal,
+        task: &str,
+        slot: &str,
+        agent: &str,
+        commit: &str,
+    ) -> std::result::Result<Outcome, CopiesError> {
+        taken(
+            who,
+            json!({"taskId": task, "sessionId": slot, "agentId": agent, "commit": commit, "left": true}),
+        )
     }
 }
 
@@ -268,6 +300,77 @@ impl Directory {
             dir.read(|book| book.fleet.call_task(crew, from, session, token))
                 .map_err(|_| Error::STORAGE)?
         };
+        self.receive_chunk(&ask, session, offset, data, done, false)
+            .await
+    }
+
+    /// A chunk of what a disconnected computer still had of `task`, once for each task it was given; no
+    /// session, since it has no call. A second try begins again at offset 0.
+    pub(super) async fn take_left(
+        &self,
+        from: &str,
+        task: &str,
+        offset: u64,
+        data: &str,
+        done: Option<&str>,
+    ) -> Result<Value> {
+        let ask = |dir: &Directory| {
+            dir.read(|book| book.fleet.left(from, task))
+                .map_err(|_| Error::STORAGE)?
+                .map(|left| (left.agent, task.to_owned()))
+        };
+        let taken = self.read(|book| book.fleet.left(from, task))??.taken;
+        if let Some(taken) = taken {
+            // Its answer was lost: the same work is taken already, anything else is one time too many.
+            return match done {
+                None => Ok(json!({"offset": offset})),
+                Some(commit) if commit == taken => {
+                    Ok(json!({"done": true, "outcome": "unchanged"}))
+                }
+                Some(_) => Err(Error::PACKAGE_DONE),
+            };
+        }
+        let key = format!("left/{from}/{task}");
+        if offset == 0 {
+            let torn = self
+                .packages
+                .lock()
+                .map_err(|_| Error::STORAGE)?
+                .remove(&key);
+            if let Some(torn) = torn {
+                drop(torn);
+                let (keeper, who, task, slot) = (
+                    self.keeper(),
+                    service_account(),
+                    task.to_owned(),
+                    slot_id(&key),
+                );
+                let _ = tokio::task::spawn_blocking(move || keeper.keep(&who, &task, &slot)).await;
+            }
+        }
+        let told = self
+            .receive_chunk(&ask, &key, offset, data, done, true)
+            .await?;
+        if let Some(commit) = done {
+            self.update(|book| {
+                book.fleet.took(from, task, commit);
+                Ok(())
+            })?;
+        }
+        Ok(told)
+    }
+
+    /// A chunk of the package `session`: of a live call, or of a farewell (`left`). `ask` says whose it is
+    /// while it may come.
+    async fn receive_chunk(
+        &self,
+        ask: &(dyn Fn(&Directory) -> Result<(String, String)> + Sync),
+        session: &str,
+        offset: u64,
+        data: &str,
+        done: Option<&str>,
+        left: bool,
+    ) -> Result<Value> {
         let (agent, task) = ask(self)?;
         let bytes = STANDARD.decode(data).map_err(|_| Error::INVALID)?;
         let end = offset
@@ -361,7 +464,11 @@ impl Directory {
         let commit = commit.to_owned();
         let outcome = tokio::task::spawn_blocking(move || {
             keeper.keep(&who, &task, &slot_name)?;
-            keeper.accept(&who, &task, &slot_name, &agent, &commit)
+            if left {
+                keeper.accept_left(&who, &task, &slot_name, &agent, &commit)
+            } else {
+                keeper.accept(&who, &task, &slot_name, &agent, &commit)
+            }
         })
         .await
         .map_err(|_| Error::COPIES_NOT_CONNECTED)?

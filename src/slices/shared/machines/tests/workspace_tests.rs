@@ -442,6 +442,39 @@ async fn a_task_on_the_computers_own_subscription_takes_its_package_and_hands_th
     assert!(steps.contains("Accept") && steps.contains(HEAD), "{steps}");
     assert_eq!(*DROPPED.lock().unwrap(), ["t-1"]);
     assert!(!mail.exists("package"));
+
+    // The computer is put out: what its copy still has goes up, and only then are the copy and the rest gone.
+    mail.write("bundle", b"left", 0o600).unwrap();
+    mail.write("clean", b"", 0o600).unwrap();
+    af.machine.set_tasks(received::Tasks {
+        held: || Ok(vec!["t-1".into()]),
+        leave: |_| true,
+        folder: |_, part| {
+            received_scene()
+                .0
+                .lend(part)
+                .map_err(|_| app_platform::operations::OperationError::Internal)
+        },
+        drop: |task| DROPPED.lock().unwrap().push(task.to_owned()),
+        captain: || false,
+        clear: |_| true,
+        ..Default::default()
+    });
+    let id = af.id.clone();
+    af.server.update(|book| book.fleet.revoke(&id)).unwrap();
+    for _ in 0..200 {
+        if matches!(af.machine.client(), Ok(None)) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(
+        matches!(af.machine.client(), Ok(None)),
+        "{:?}",
+        steps_of(&record)
+    );
+    assert_eq!(*DROPPED.lock().unwrap(), ["t-1", "t-1"]);
+    assert_eq!(sent_with(&af, "farewell")[0]["done"], HEAD);
 }
 
 /// F101: a computer the ship put out empties what the ship put there, and on the ship's signed word alone: a
@@ -456,7 +489,9 @@ async fn only_the_ships_word_that_the_computer_is_put_out_empties_it() {
     let own = |captain: fn() -> bool| {
         af.machine.set_tasks(received::Tasks {
             captain,
-            clear: || {
+            held: || Ok(Vec::new()),
+            clear: |copies| {
+                assert!(copies, "no work was left");
                 CLEARED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 DONE.load(std::sync::atomic::Ordering::SeqCst)
             },
@@ -464,6 +499,7 @@ async fn only_the_ships_word_that_the_computer_is_put_out_empties_it() {
         });
     };
     own(|| false);
+    let client = af.machine.client().unwrap().unwrap();
     let told = |status, data| Receipt {
         to: String::new(),
         nonce: String::new(),
@@ -476,20 +512,60 @@ async fn only_the_ships_word_that_the_computer_is_put_out_empties_it() {
         told(429, json!({"error": "limit"})),
         told(500, json!({"error": "storage"})),
     ] {
-        af.machine.ended_by_server(&other);
+        af.machine.ended_by_server(&client, &other).await;
     }
     assert_eq!(cleared(), 0);
     let revoked = told(403, json!({"error": "revoked"}));
     let joined = || matches!(af.machine.client(), Ok(Some(_)));
     let _ = up(&af).await;
-    af.machine.ended_by_server(&revoked);
+    af.machine.ended_by_server(&client, &revoked).await;
     assert_eq!(cleared(), 1);
     assert!(joined(), "not all is gone: it is asked again");
     DONE.store(true, std::sync::atomic::Ordering::SeqCst);
-    af.machine.ended_by_server(&revoked);
+    af.machine.ended_by_server(&client, &revoked).await;
     assert_eq!(cleared(), 2);
     assert!(!joined());
     own(|| true);
-    af.machine.ended_by_server(&revoked);
+    af.machine.ended_by_server(&client, &revoked).await;
     assert_eq!(cleared(), 2);
+}
+
+/// F101: work that cannot be sent keeps its copy, never the ship's sign-ins; a computer with a captain of its own
+/// lets go of the ship all the same, the copy stays on its disk.
+#[tokio::test]
+async fn work_that_stays_keeps_no_sign_in_and_binds_no_captain() {
+    static KEPT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let kept = || KEPT.load(std::sync::atomic::Ordering::SeqCst);
+    let wired = lane_runtime_line(Line::Says(200, json!({"reply": "done"})));
+    let af = afleet(Some(wired.port.clone())).await;
+    let own = |captain: fn() -> bool| {
+        af.machine.set_tasks(received::Tasks {
+            captain,
+            held: || Ok(vec!["t-1".into()]),
+            leave: |_| false,
+            drop: |_| panic!("the copy holds unsent work"),
+            clear: |copies| {
+                assert!(!copies, "a copy with unsent work stays");
+                KEPT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                true
+            },
+            ..Default::default()
+        });
+    };
+    let _ = up(&af).await;
+    let client = af.machine.client().unwrap().unwrap();
+    let revoked = Receipt {
+        to: String::new(),
+        nonce: String::new(),
+        status: 403,
+        data: json!({"error": "revoked"}),
+    };
+    own(|| false);
+    af.machine.ended_by_server(&client, &revoked).await;
+    assert_eq!(kept(), 1);
+    assert!(matches!(af.machine.client(), Ok(Some(_))), "asked again");
+    own(|| true);
+    af.machine.ended_by_server(&client, &revoked).await;
+    assert_eq!(kept(), 1);
+    assert!(matches!(af.machine.client(), Ok(None)));
 }

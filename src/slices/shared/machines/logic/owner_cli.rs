@@ -3,6 +3,8 @@
 //!
 //! - `door` tells the host where to publish the door of the machines: `{"door":{"addr":"<host address>","port":<port>}}` as the owner chose
 //!   it (the book), or `{"door":null}` while the door is off. Nothing else of the choice (the network, the key) is told.
+//! - `gone` is done (0) only on a computer the ship put out that has nothing of the ship left: the launcher
+//!   clears the installation then.
 //! - `join` takes one JSON object on stdin, `{"origin","server","code","fingerprint"?}`, checks it as the join line's grammar, and keeps it in
 //!   a file of the private folder (mode 0600) that the installation reads once, at its start, to join (step 2). The code is a secret: it is
 //!   in that file and in nothing else, never in an answer, a line of stderr or the journal. The command then waits for what the running
@@ -22,7 +24,7 @@ use std::{
 
 pub const COMMAND: OwnerCommand = OwnerCommand {
     name: "machines",
-    subcommands: &["door", "join"],
+    subcommands: &["door", "gone", "join"],
     run,
 };
 /// What the command has done.
@@ -46,7 +48,7 @@ fn run(
     rest: &[String],
     stdin: &mut dyn Read,
     stdout: &mut dyn Write,
-    _: ReadOwner,
+    owner: ReadOwner,
 ) -> i32 {
     let opened = super::super::resources()
         .dir("identity")
@@ -55,6 +57,8 @@ fn run(
     match opened {
         Some(dir) => match run_on(&dir, sub, rest, stdin, stdout, &mut std::io::stderr()) {
             DONE if sub == "join" => outcome(&dir, FIRST_TRY, &mut std::io::stderr()),
+            // An installation that has got a captain since is nobody's to clear.
+            DONE if sub == "gone" && !matches!(owner(), Ok(None)) => REFUSED,
             code => code,
         },
         None => {
@@ -95,11 +99,21 @@ pub fn run_on(
     }
     match sub {
         "door" => door(dir, stdout, stderr),
+        "gone" => gone(dir),
         "join" => join(dir, stdin, stdout, stderr),
         _ => {
-            let _ = writeln!(stderr, "usage: app-server machines <door|join>");
+            let _ = writeln!(stderr, "usage: app-server machines <door|gone|join>");
             USAGE
         }
+    }
+}
+
+/// `gone`: done only when the ship put this computer out, everything of its is gone, and no new line waits.
+fn gone(dir: &Directory) -> i32 {
+    let left = dir.read(|book| book.left && book.client.is_none());
+    match left {
+        Ok(true) if dir.own.read(JOIN_FILE).is_err() => DONE,
+        _ => REFUSED,
     }
 }
 

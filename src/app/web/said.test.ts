@@ -26,7 +26,7 @@ const unseen: readonly [RegExp, string][] = [
   [/\/logic\/lines\.rs|^slices\/shared\/machines\/logic\/\w+\.rs: The ship/, "an agent's own command line"],
   [/^platform\/(resources\/|server\/src\/(open_rule|resources\/|system\.rs|storage\/|storage\.rs: (?!The application keeps)|resources\.rs|words\.rs: \{\}: на|work\/module_runner\/mod\.rs|machine_door|owner_link|sessions\/remembered|work\/module_runner\/web_client))|^server\/|^slices\/shared\/control\/logic\/api\.rs: Company clock/, "the build, the log and the terminal"],
   [/^platform\/server\/src\/documents\/journal\.rs: .*dempotency/, "a client's own programming error"],
-  [/^slices\/shared\/(providers\/logic\/(usage|setup_token|opencode_lane|attachments|runtime\/(gateway|responses))|phones\/logic\/(adb|actions)|task-copies\/logic\/copies\w*)\.rs/, "another program's words, matched or sent to it"],
+  [/^slices\/shared\/(providers\/logic\/(usage|setup_token|opencode_lane|attachments|runtime\/(gateway|responses))|phones\/logic\/(adb|actions)|task-copies\/logic\/copies\w*)\.rs|^slices\/shared\/providers\/logic\/package_in\.rs: Unfinished work/, "another program's words, matched or sent to it"],
   [/^slices\/directions\/ship\/[^/]+\/logic\/(model|instructions)\.rs|^slices\/directions\/ship\/(ark\/logic\/api\.rs: (Cryo-awakened|Awakened|\{\} lost)|hulls\/logic\/api\.rs: (Pinned|Explicitly))/, "the ship's own records"],
   [/^slices\/shared\/(membership\/logic\/mail\.rs|assignments\/logic\/turns\.rs: (O |A |Repositório|Esse |[А-Я]))/, "written per language where it stands"],
   [/^slices\/shared\/(task-copies\/logic\/room|task-turns\/logic\/boot)\.rs|^slices\/shared\/crew\/logic\/officer\.rs: First officer/, "a stored name"],

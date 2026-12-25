@@ -62,6 +62,8 @@ pub(crate) struct Engine {
     pub heard_at: AtomicU64,
     /// When «typing» was last sent.
     typed_at: AtomicU64,
+    /// The topics of the group whose talk an agent has a turn for, as their feed last said.
+    at_work: Mutex<Vec<(i64, i64)>>,
     /// What the move still lacks (a machine code), shown to the owner.
     pub lacking: Mutex<Option<&'static str>>,
     /// Who left the project and could not be taken out of the group, by name.
@@ -112,6 +114,7 @@ impl Engine {
             brought: AtomicU64::new(0),
             heard_at: AtomicU64::new(0),
             typed_at: AtomicU64::new(0),
+            at_work: Mutex::default(),
             lacking: Mutex::default(),
             still_in: Mutex::default(),
         }))
@@ -306,7 +309,7 @@ impl Engine {
         let Some(api) = self.api() else {
             return;
         };
-        let Ok((links, groups)) = self.read(|s| (s.links.clone(), s.groups.clone())) else {
+        let Ok(links) = self.read(|s| s.links.clone()) else {
             return;
         };
         let type_in = |chat: i64, thread: i64| {
@@ -316,15 +319,11 @@ impl Engine {
                 let _ = api.call("sendChatAction", params).await;
             }
         };
-        let mut owner = None;
         for (member, link) in links {
             let Some(person) = self.person(&member).filter(|p| p.active) else {
                 continue;
             };
             let principal = principal(&member, &link.name, person.owner);
-            if person.owner {
-                owner = Some(principal.clone());
-            }
             if link.topics.is_empty() {
                 continue;
             }
@@ -340,26 +339,9 @@ impl Engine {
                 }
             }
         }
-        let Some(owner) = owner else {
-            return;
-        };
-        for (chat, group) in groups {
-            for (conversation, topic) in group.topics {
-                let (Ok(chat), Some(thread)) = (chat.parse(), topic.thread_id) else {
-                    continue;
-                };
-                let department = conversation.trim_start_matches("group:");
-                let sub = format!("groups/{department}/feed");
-                let body = json!({"after": topic.after, "limit": 1, "via": "telegram"});
-                let answer = company
-                    .ask(owner.clone(), INBOX, Method::POST, sub, Some(body))
-                    .await;
-                if let Ok((200, feed)) = answer
-                    && feed["writing"].as_array().is_some_and(|w| !w.is_empty())
-                {
-                    type_in(chat, thread).await;
-                }
-            }
+        let at_work = self.at_work.lock().map(|w| w.clone()).unwrap_or_default();
+        for (chat, thread) in at_work {
+            type_in(chat, thread).await;
         }
     }
 
@@ -683,10 +665,13 @@ impl Engine {
             let topics = group.topics.into_iter();
             topics.map(move |(conversation, topic)| (chat.clone(), conversation, topic))
         });
+        if let Ok(mut at_work) = self.at_work.lock() {
+            at_work.clear();
+        }
         for (chat, conversation, topic) in topics {
-            if topic.thread_id.is_none() {
+            let Some(thread) = topic.thread_id else {
                 continue;
-            }
+            };
             // A held group is not read further: its lines stay in the history and its cursor stays (K12).
             let chat_id: i64 = chat.parse().unwrap_or_default();
             if self.read(|s| s.group_held(chat_id)).unwrap_or(usize::MAX)
@@ -728,6 +713,11 @@ impl Engine {
                 }
                 relay::Page::Skip => continue,
             };
+            if feed["writing"].as_array().is_some_and(|w| !w.is_empty())
+                && let Ok(mut at_work) = self.at_work.lock()
+            {
+                at_work.push((chat_id, thread));
+            }
             let Some(agents) = self.directory.agents() else {
                 continue;
             };

@@ -98,6 +98,9 @@ pub struct Book {
     /// What this installation kept of joining the fleet of another (logic/client.rs); none until it has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client: Option<super::client::Client>,
+    /// F101: the ship put this computer out and nothing of its is left here: the host clears the installation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub left: bool,
     /// F98: copies of a sign-in still to be taken off a computer, as (computer, profile); `local` is the ship.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub leftovers: Vec<(String, String)>,
@@ -439,7 +442,8 @@ impl Directory {
             | Command::Answer { .. }
             | Command::Vault { .. }
             | Command::Fetch { .. }
-            | Command::Package { .. } => app_core::deadlines::PEER_SECS,
+            | Command::Package { .. }
+            | Command::Farewell { .. } => app_core::deadlines::PEER_SECS,
             _ => 8,
         };
         let nonce = nonce()?;

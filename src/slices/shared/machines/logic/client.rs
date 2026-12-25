@@ -420,6 +420,7 @@ impl Directory {
                 return Err(Error::CONFLICT);
             }
             book.client = Some(kept.clone());
+            book.left = false;
             // A server that gave none leaves this computer with none: one of its own would not be the project's.
             book.fleet.project_key = project_key.clone().unwrap_or_default();
             Ok(())
@@ -452,7 +453,7 @@ impl Directory {
                 },
             )
             .await?;
-        self.ended_by_server(&hello);
+        self.ended_by_server(&client, &hello).await;
         self.ship_named
             .store(hello.data["version"].is_string(), Relaxed);
         taken(hello.status)?;
@@ -471,7 +472,7 @@ impl Directory {
         let polled = self
             .exchange(&client.server, &server, Command::Poll { phones, holds })
             .await?;
-        self.ended_by_server(&polled);
+        self.ended_by_server(&client, &polled).await;
         taken(polled.status)?;
         for order in polled.data["stop"].as_array().into_iter().flatten() {
             if let Some(order) = order.as_str() {
@@ -643,18 +644,23 @@ impl Directory {
         }
     }
     /// A server that ended this machine wants none of its turns.
-    pub(super) fn ended_by_server(&self, receipt: &Receipt) {
+    pub(super) async fn ended_by_server(self: &Arc<Self>, client: &Client, receipt: &Receipt) {
         if receipt.data["error"] == "revoked" {
             for held in self.holds() {
                 self.break_off(&held.order);
             }
-            // F101: what the ship put on a computer that was only its computer goes with it. F69: then it forgets
-            // that it joined, so that a new line joins it again; while anything is left it does not, and the
-            // ship's next answer asks once more.
+            // F101: the ship gets back the unfinished work of its copies, from a computer with a captain of its
+            // own too, which lets go after one try. What the ship put on a computer that was only its computer
+            // goes: its sign-ins at once, a copy when its work has got through. F69: then it forgets that it
+            // joined, so that a new line joins it again; while anything is left it does not, and the ship's
+            // next answer asks once more.
             let tasks = self.tasks();
-            if (tasks.captain)() || (tasks.clear)() {
+            let captain = (tasks.captain)();
+            let sent = self.farewell(client).await;
+            if captain || ((tasks.clear)(sent) && sent) {
                 let _ = self.update(|book| {
                     book.client = None;
+                    book.left = !captain;
                     Ok(())
                 });
             }

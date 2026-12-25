@@ -401,6 +401,7 @@ fn fleet_machine(id: char, owner: &str) -> fleet::FleetMachine {
         cpu_percent: 50,
         ram_percent: 25,
         revoked: false,
+        left: Default::default(),
         phones: None,
         seen: now(),
         version: None,

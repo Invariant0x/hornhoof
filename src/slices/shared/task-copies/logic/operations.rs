@@ -43,6 +43,7 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
         "own" => super::api::own(),
         "accept_work" => super::api::accept_work(who, &input),
         "drop_received" => super::api::drop_received(who, &input),
+        "received_tasks" => super::api::received_tasks(),
         "keep_result" => super::api::keep_result(&input),
         "forget_ship" => super::api::forget_ship(),
         // F66 D: the owner's alone (the process `work` calls as the owner, never as the agent).

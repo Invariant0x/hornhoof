@@ -40,6 +40,9 @@ enum Way {
     Work,
     /// accept_kept: the branch only goes forward, a kept bundle may be long after its work.
     Kept,
+    /// accept_kept of what a disconnected computer left, when its task's branch does not take it: a branch of
+    /// its own, `left-task-<id>-<commit>`.
+    Aside,
 }
 
 /// Where the executor's lane leaves its bundle for the server (lent to its work turn, `open_outbox`).
@@ -82,6 +85,17 @@ impl Place {
         Ok(commit.to_owned())
     }
 
+    /// [`Way::Aside`]: the kept bundle becomes a branch of its own; the task's branch and the base stay.
+    pub(in super::super) fn accept_aside(
+        &self,
+        kept: &Dir,
+        target: &Target,
+        commit: &str,
+    ) -> Result<(), Refusal> {
+        let file = self.open_bundle(kept, target)?;
+        self.take(target, file, commit, Way::Aside).map(drop)
+    }
+
     /// The one taking of a bundle into the task's branch, by both ways. `false`: the branch holds the
     /// commit already and nothing moved ([`Way::Kept`] alone).
     fn take(
@@ -109,7 +123,7 @@ impl Place {
         let branch_ref = format!("refs/heads/{}", target.branch());
         // A kept bundle is judged by the head read here, once, and the branch is moved from that very head.
         let tip = match way {
-            Way::Work => None,
+            Way::Work | Way::Aside => None,
             Way::Kept => self.commit_of(&mirror, &branch_ref)?,
         };
         let judged = match &tip {
@@ -117,7 +131,7 @@ impl Place {
             None => None,
         };
         let checking = match way {
-            Way::Work => Checking::Accept(commit),
+            Way::Work | Way::Aside => Checking::Accept(commit),
             Way::Kept => Checking::Kept {
                 commit,
                 head: judged.as_deref(),
@@ -149,12 +163,18 @@ impl Place {
             }
             None => Ok(()),
         };
+        if way == Way::Aside {
+            let short = commit.get(..8).unwrap_or(commit);
+            let aside = format!("refs/heads/left-{}-{short}", target.branch());
+            self.must(&mirror, &["update-ref", &aside, commit])?;
+            return Ok(true);
+        }
         if passed == Passed::InBranch {
             advance(merged)?;
             return Ok(false);
         }
         let before = match way {
-            Way::Work => self.commit_of(&mirror, &branch_ref)?,
+            Way::Work | Way::Aside => self.commit_of(&mirror, &branch_ref)?,
             Way::Kept => tip,
         }
         .unwrap_or_default();
@@ -241,6 +261,22 @@ impl Place {
             .create_dir_all(&rel, 0o700)
             .map_err(|_| "storage")?;
         self.root.lend(&rel).map_err(|_| "unsafe_path")
+    }
+
+    /// The tasks whose folders stand here.
+    pub(in super::super) fn received_tasks(&self) -> Result<Vec<String>, Refusal> {
+        let rel = self.under(&[RECEIVED])?;
+        if !self.root.exists(&rel) {
+            return Ok(Vec::new());
+        }
+        let entries = self
+            .root
+            .list(&rel)
+            .map_err(|_| refuse("storage", "the folder cannot be read"))?;
+        Ok(entries
+            .iter()
+            .filter_map(|entry| entry.name.to_str().map(str::to_owned))
+            .collect())
     }
 
     /// The received task's folders go.

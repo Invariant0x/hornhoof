@@ -65,6 +65,15 @@ for (const i of ships) {
 }
 const watched = watch();
 
+/** Whether the memory was short since `since`, and how long letters waited for their turn because of it. */
+const pressure = (since) => {
+  const lowest = Math.min(...notes("pages.jsonl").filter((p) => p.t >= since).map((p) => p.memory));
+  const asked = new Map();
+  for (const t of notes("turns.jsonl")) if (t.phase === "asked" && !asked.has(t.token)) asked.set(t.token, t.t);
+  const waits = notes("sent.jsonl").filter((s) => s.t >= since && asked.has(s.token)).map((s) => (asked.get(s.token) - s.t) / 1000);
+  return { lowestMB: lowest, waitedOver30s: waits.filter((w) => w > 30).length, longestWait: Math.max(0, ...waits) };
+};
+
 // `steady`: nothing is restarted, so every page answers within two seconds.
 async function point(title, work, steady = true) {
   const since = Date.now();
@@ -106,15 +115,19 @@ await point("0 lines at rest", async () => {
   return { drained, rest: Object.fromEntries(ships.map((i, n) => [i, { lines: lines(i), programs: used(before[n], processes(i), 300) }])) };
 });
 
-await point("1-2 all at work, more than the memory holds", async () => {
+await point("1-2 all at work, more than the memory holds", async (since) => {
   ctl({ hog: 900, hold: 30 });
   const before = kernelKills().length;
   await drive(ships, 420, 3);
   const drained = await drain(ships, 600);
-  return { sent: notes("sent.jsonl").length, drained, paidTwice: twice(), kills: kernelKills().slice(before) };
+  // The commands are the load: a run where they said an error or ended at once has not filled the memory.
+  const said = [...new Set(notes("turns.jsonl").map((t) => t.result).filter(Boolean))].slice(0, 5);
+  const memory = pressure(since);
+  need("1-2: the memory was never short, so the point is not proven", memory.lowestMB < 1500 && memory.waitedOver30s > 0);
+  return { sent: notes("sent.jsonl").length, drained, paidTwice: twice(), kills: kernelKills().slice(before), memory, said };
 });
 
-await point("3 idle lines beside a ship that waits", async () => {
+await point("3 idle lines beside a ship that waits", async (since) => {
   ctl({});
   for (const i of [1, 2, 3, 4]) for (const agent of AGENTS) await letter(i, agent);
   await drain([1, 2, 3, 4], 300);
@@ -122,22 +135,31 @@ await point("3 idle lines beside a ship that waits", async () => {
   ctl({ hog: 900, hold: 30 });
   for (const agent of AGENTS) await letter(5, agent);
   const drained = await drain([5], 420);
-  return { idleBefore: idle, idleAfter: [1, 2, 3, 4].map(lines), drained };
+  const after = [1, 2, 3, 4].map(lines);
+  const sum = (all) => all.reduce((a, b) => a + b, 0);
+  need("3: no resting line was ended, so the point is not proven", sum(after) < sum(idle));
+  return { idleBefore: idle, idleAfter: after, memory: pressure(since), drained };
 });
 
 await point("4 a disk smaller than the five shares", async () => {
   ctl({ bytes: 5_000_000 });
+  // 1 GB of work in each ship, which nothing removes: with the disk almost full every ship is over its level.
+  for (const i of ships) exec(i, "head -c 1000000000 /dev/urandom > /data/sentinel/weight.bin");
   const free = +sh("df", ["--output=avail", "-B1", "/var/lib/docker"]).split("\n")[1];
   const filler = "/var/tmp/longrun-filler";
-  sh("sudo", ["fallocate", "-l", String(Math.max(0, free - 600_000_000)), filler]);
+  sh("sudo", ["fallocate", "-l", String(Math.max(0, free - 100_000_000)), filler]);
   try {
     await wait(90);
     await drive(ships, 180, 6);
     const drained = await drain(ships, 300);
     const said = [...new Set(notes("turns.jsonl").map((t) => t.full).filter(Boolean))];
-    return { drained, said: said.slice(0, 6) };
+    need("4: no ship said what is short", said.length);
+    const used = ships.map((i) => +exec(i, "du -sbc /data /var/lib/hornhoof-private 2>/dev/null | tail -1 | cut -f1"));
+    const left = +sh("df", ["--output=avail", "-B1", "/var/lib/docker"]).split("\n")[1];
+    return { drained, said: said.slice(0, 6), used, leftOnDisk: left };
   } finally {
     sh("sudo", ["rm", "-f", filler]);
+    for (const i of ships) exec(i, "rm -f /data/sentinel/weight.bin");
   }
 });
 
@@ -182,6 +204,8 @@ await point("7 all take a new version at once", async () => {
 
 await point("9 one ship is removed with its data", async () => {
   watching = [1, 2, 3, 4];
+  // The stand's own model is on the ship's network, which a person's computer has nothing like.
+  docker("network", "disconnect", `${container(5)}-network`, "hornhoof-longrun-model");
   const removed = await installer(script, 5, "remove", "--delete-data", "--confirm", "longrun-5");
   for (const i of watching) await letter(i, "a04");
   const drained = await drain(watching, 300);

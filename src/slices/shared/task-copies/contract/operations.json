@@ -213,6 +213,12 @@
     "refusals": {"Invalid(\"invalid_input\")": "taskId or part missing or malformed", "Invalid(\"unsafe_path\"|\"storage\")": "the folder cannot be made or lent"},
     "rule": "the task's gates are the ship's: here there is no board"
   },
+  "received_tasks": {
+    "callers": ["shared/machines"],
+    "caller": "machines of a computer the ship has put out, to send what each copy still holds",
+    "input": {},
+    "output": {"tasks": "ids of the tasks with folders in received/"}
+  },
   "drop_received": {
     "callers": ["shared/machines"],
     "caller": "machines, when the ship has taken the work and the copy holds nothing uncommitted",

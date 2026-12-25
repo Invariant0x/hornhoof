@@ -60,6 +60,8 @@ impl package::Keeper for FakeKeeper {
             slot.to_owned(),
         ));
         self.open?;
+        // Each hand-in has a slot of its own.
+        self.bytes.lock().unwrap().clear();
         Ok(Arc::new(FakeSlot {
             steps: self.steps.clone(),
             bytes: self.bytes.clone(),

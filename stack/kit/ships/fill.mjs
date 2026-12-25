@@ -93,11 +93,12 @@ for (let round = 0; round < 2; round++) {
   plant("unbrim");
   await wait(70);
 }
-// 3. Work alone over the level: everything that can be fetched goes, and the letter says so.
-plant("work", { tag: "w3", bytes: Math.round(Math.max(0, quota * 0.93 - used())) });
+// 3. Work alone over the level (12 % of it is there already): everything that can be fetched goes, and the letter
+// says so. The quota refuses no write, so the whole of it can be planted beside what is still there.
+plant("work", { tag: "w3", bytes: Math.round(quota * 0.78) });
 remember();
 plant("brim");
-await settle("3 only work left", 30);
+await settle("3 only work left", 150);
 await wait(200);
 check("3 end");
 going = false;
@@ -120,5 +121,5 @@ report.paidTwice = asked.length - new Set(asked).size;
 report.storageLog = sh("sh", ["-c", `docker logs -t ${ship} 2>&1`]).split("\n").filter((l) => /Storage|removed the copy|panic/.test(l));
 save();
 console.log(JSON.stringify({ turns: report.turns, unanswered: report.unanswered.length, lost: report.lost.length, workFiles: report.workFiles, installs: report.installs.length, letterLine: report.letterLine }));
-const bad = report.lost.length || report.unanswered.length || report.refusedSends.length || report.paidTwice || !report.turns;
+const bad = report.lost.length || report.unanswered.length || report.refusedSends.length || report.paidTwice || !report.turns || !report.letterLine.length;
 process.exit(bad ? 1 : 0);

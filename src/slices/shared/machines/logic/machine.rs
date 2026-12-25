@@ -486,6 +486,25 @@ impl Directory {
         bundle: &[u8],
         head: &str,
     ) -> std::result::Result<(), Failure> {
+        self.send_up(client, bundle, head, |offset, data, done| {
+            Command::Package {
+                session: session.to_owned(),
+                token: token.to_owned(),
+                offset,
+                data,
+                done,
+            }
+        })
+        .await
+    }
+    /// A bundle to the ship in chunks in order, each as `command` puts it; the last names `head`.
+    pub(super) async fn send_up(
+        self: &Arc<Self>,
+        client: &Client,
+        bundle: &[u8],
+        head: &str,
+        command: impl Fn(u64, String, Option<String>) -> Command + Send + Sync,
+    ) -> std::result::Result<(), Failure> {
         let remote = client.server_remote();
         let mut offset = 0u64;
         let chunks: Vec<&[u8]> = bundle.chunks(UP_CHUNK).collect();
@@ -496,12 +515,12 @@ impl Directory {
                     &client.server,
                     &remote,
                     || true,
-                    || Command::Package {
-                        session: session.to_owned(),
-                        token: token.to_owned(),
-                        offset,
-                        data: STANDARD.encode(chunk),
-                        done: last.then(|| head.to_owned()),
+                    || {
+                        command(
+                            offset,
+                            STANDARD.encode(chunk),
+                            last.then(|| head.to_owned()),
+                        )
                     },
                 )
                 .await

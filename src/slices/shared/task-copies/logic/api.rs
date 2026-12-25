@@ -948,6 +948,30 @@ fn keep_session_in(
     })
 }
 
+/// The kept bundle as a branch of its own (`accept_kept` with `left`): no gate of the agent or of the board.
+fn accept_aside_in(
+    store: &SliceStore,
+    place: &Place,
+    task: &str,
+    session: &str,
+    commit: &str,
+) -> Result<Value, OperationError> {
+    record_step(store, place, |data| {
+        let target = data
+            .copies
+            .get(task)
+            .map(|entry| entry.target.clone())
+            .ok_or(OperationError::Invalid("no_copy"))?;
+        let kept = place.kept(task, session).map_err(refused)?;
+        place
+            .accept_aside(&kept, &target, commit)
+            .map_err(refused)?;
+        drop(kept);
+        let _ = place.drop_kept(task, session);
+        Ok((json!({ "outcome": "aside", "commit": commit }), false))
+    })
+}
+
 /// `accept_kept` (D): the owner takes a kept bundle into the task's branch for the session's agent, who
 /// may work on the task, as `accept_work` takes a hand-in: through the same quarantine, only
 /// `task-<task>`, at exactly `commit`, and only forward ([`Place::accept_kept_from`]). Taken or
@@ -965,7 +989,7 @@ fn accept_kept_in(
     let commit = input["commit"]
         .as_str()
         .ok_or(OperationError::Invalid("invalid_input"))?;
-    let (answer, target) = record_step(store, place, |data| {
+    let taken = record_step(store, place, |data| {
         let member = agent_gates(place, data, task, input, turn)?;
         let entry = data
             .copies
@@ -994,7 +1018,14 @@ fn accept_kept_in(
         let _ = place.drop_kept(task, session);
         let answer = json!({ "outcome": outcome, "commit": commit });
         Ok(((answer, entry.target), false))
-    })?;
+    });
+    let (answer, target) = match taken {
+        // What a disconnected computer left is never turned away for its task's sake.
+        Err(OperationError::Invalid(_)) if input["left"] == true => {
+            return accept_aside_in(store, place, task, session, commit);
+        }
+        taken => taken?,
+    };
     sweep(store, place, &turn.board, &target, now_ms())?;
     place.push_task(&target);
     Ok(answer)
@@ -1046,6 +1077,12 @@ pub(super) fn open_received(_: &Principal, input: &Value) -> Result<Lent, Operat
     place
         .lend_received(task, part)
         .map_err(OperationError::Invalid)
+}
+
+/// Operation `received_tasks`: the tasks of another computer's ship that have folders here.
+pub(super) fn received_tasks() -> Result<Value, OperationError> {
+    let place = production_place().map_err(|_| OperationError::Internal)?;
+    Ok(json!({ "tasks": place.received_tasks().map_err(refused)? }))
 }
 
 /// Operation `drop_received` (F91): the ship has the work and nothing is left uncommitted.

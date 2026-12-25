@@ -1473,9 +1473,8 @@ pub fn remove(d: &dyn Docker, delete_data: bool, confirm: Option<&str>) -> crate
         docker::exec(d, &["rm", "-f", name])?;
         println!("Removed container {name}.");
     }
-    if has_network {
-        docker::exec(d, &["network", "rm", &network])?;
-    }
+    // A network somebody else's container still hangs on does not hold the volumes back: tried again at the end.
+    let held = has_network && docker::exec(d, &["network", "rm", &network]).is_err();
     if let Some(image) = image
         && !any_installed(d)?
     {
@@ -1498,6 +1497,9 @@ pub fn remove(d: &dyn Docker, delete_data: bool, confirm: Option<&str>) -> crate
         println!(
             "Data volumes preserved ({preserved}). To delete data permanently, run: {installer} remove --delete-data --confirm {short}"
         );
+    }
+    if held {
+        docker::exec(d, &["network", "rm", &network])?;
     }
     Ok(())
 }

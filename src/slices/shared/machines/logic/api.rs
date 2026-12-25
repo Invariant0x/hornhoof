@@ -684,6 +684,21 @@ impl Directory {
                 }),
             ));
         }
+        // A disconnected computer says one more thing: what it still has of the tasks it was given.
+        if let Command::Farewell {
+            task,
+            offset,
+            data,
+            done,
+        } = &packet.command
+        {
+            self.forget(|book| book.fleet.admit_left(from, &packet.nonce, packet.issued))
+                .ok_or(Error::STORAGE)??;
+            let told = self
+                .take_left(from, task, *offset, data, done.as_deref())
+                .await?;
+            return Ok((200, told));
+        }
         // Everything else is of a machine of the fleet that is not revoked, once per packet.
         // The nonces are kept in memory only: a packet writes nothing just by coming.
         self.forget(|book| book.fleet.admit(from, &packet.nonce, packet.issued))
@@ -863,6 +878,8 @@ impl Directory {
                 let told = self.package(from, &crew, chunk).await?;
                 Ok((200, told))
             }
+            // Taken above, from a disconnected computer alone.
+            Command::Farewell { .. } => Err(Error::INVALID),
             Command::Frame {
                 order,
                 offset,

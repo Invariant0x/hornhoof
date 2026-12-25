@@ -257,3 +257,18 @@ fn work_that_shares_no_commit_with_the_base_is_not_on_base() {
     assert_eq!(taken.map_err(|r| r.code), Err("not_on_base"));
     assert_eq!(branch(&d), lone);
 }
+
+/// What a disconnected computer left is never turned away for its task's sake: beside, not over.
+#[test]
+fn left_work_the_branch_does_not_take_gets_a_branch_of_its_own() {
+    let d = desk("late-left");
+    let newer = handed_in(&d, "a.txt");
+    let (late, _) = keep_work(&d, 1);
+    let input = json!({ "taskId": "t1", "sessionId": hex32(1), "commit": late, "agentId": "mira", "left": true });
+    let answer = d.accept_kept(&owner(), &ready_turn(), input).unwrap();
+    assert_eq!(answer["outcome"], "aside", "{answer}");
+    assert_eq!(branch(&d), newer);
+    let aside = format!("refs/heads/left-task-t1-{}", &late[..8]);
+    assert_eq!(d.w.mirror_ref(&aside), late);
+    assert!(!d.kept_file(&hex32(1)).exists());
+}
