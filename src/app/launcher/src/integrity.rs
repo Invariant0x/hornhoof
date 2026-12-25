@@ -133,9 +133,13 @@ pub fn verify(root: &Path) -> crate::Result<Vec<String>> {
         return Err("Launcher checksum mismatch. Download the installer again.".to_string());
     }
 
-    let image = hash_file(root, IMAGE_FILE)?;
-    if !image.eq_ignore_ascii_case(&manifest.image_sha256) {
-        return Err("Image checksum mismatch. Download the installer again.".to_string());
+    // The archive goes once Docker has the image (`storage_cmd::drop_other_kits`): held to its checksum while
+    // it is here, which is whenever it may be loaded.
+    if fs::symlink_metadata(root.join(IMAGE_FILE)).is_ok() {
+        let image = hash_file(root, IMAGE_FILE)?;
+        if !image.eq_ignore_ascii_case(&manifest.image_sha256) {
+            return Err("Image checksum mismatch. Download the installer again.".to_string());
+        }
     }
 
     Ok([Some(manifest.image_id), manifest.image_config]
@@ -273,7 +277,7 @@ mod tests {
         assert!(verify(&t.0).unwrap_err().contains(MANIFEST_FILE));
         make_kit(&t.0, b"l", b"i");
         fs::remove_file(t.0.join(IMAGE_FILE)).unwrap();
-        assert!(verify(&t.0).unwrap_err().contains(IMAGE_FILE));
+        assert!(verify(&t.0).is_ok(), "a loaded kit has no archive");
         make_kit(&t.0, b"l", b"i");
         fs::remove_file(t.0.join(LAUNCHER_FILE)).unwrap();
         assert!(verify(&t.0).unwrap_err().contains(LAUNCHER_FILE));

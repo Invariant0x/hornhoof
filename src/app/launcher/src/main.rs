@@ -190,9 +190,18 @@ fn restore_locked(d: &dyn Docker, root: &Path, dir: &Path) -> Result<()> {
     lifecycle::restore_instance(d, root, dir)
 }
 
-fn remove_locked(d: &dyn Docker, delete_data: bool, confirm: Option<&str>) -> Result<()> {
+fn remove_locked(
+    d: &dyn Docker,
+    root: &Path,
+    delete_data: bool,
+    confirm: Option<&str>,
+) -> Result<()> {
     let _lock = lock()?;
     lifecycle::remove(d, delete_data, confirm)?;
+    // The last installation takes the image with it.
+    if !lifecycle::any_installed(d)? {
+        lifecycle::forget_kit(root);
+    }
     #[cfg(unix)]
     phones_adb::after_remove(docker::instance());
     // The launcher runs from this folder: Unix lets it go, Windows does not, so there its installer removes it.
@@ -308,7 +317,7 @@ fn interactive(d: &dyn Docker, root: &Path) -> Result<()> {
         "5" => restart_locked(d, root),
         "6" => backup_locked(d, root, None),
         "7" => show_list(d),
-        "8" => remove_locked(d, false, None),
+        "8" => remove_locked(d, root, false, None),
         other => Err(format!("Unknown menu option: {other}")),
     }
 }
@@ -430,9 +439,11 @@ fn run(args: &[String]) -> Result<()> {
         ["backup"] => backup_locked(d, &root, None),
         ["backup", dir] => backup_locked(d, &root, Some(Path::new(dir))),
         ["restore", dir] => restore_locked(d, &root, Path::new(dir)),
-        ["remove"] => remove_locked(d, false, None),
-        ["remove", "--delete-data"] => remove_locked(d, true, None),
-        ["remove", "--delete-data", "--confirm", token] => remove_locked(d, true, Some(token)),
+        ["remove"] => remove_locked(d, &root, false, None),
+        ["remove", "--delete-data"] => remove_locked(d, &root, true, None),
+        ["remove", "--delete-data", "--confirm", token] => {
+            remove_locked(d, &root, true, Some(token))
+        }
         ["status"] => show_status(d),
         _ => Err(USAGE.to_string()),
     }

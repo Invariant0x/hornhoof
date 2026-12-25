@@ -80,6 +80,15 @@ fn loaded_image(d: &dyn Docker, names: &[String]) -> crate::Result<Option<String
     Ok(None)
 }
 
+/// A kit whose archive is gone cannot give the image again: without its mark the installer downloads it anew.
+pub fn forget_kit(root: &Path) {
+    if !root.join(crate::integrity::IMAGE_FILE).exists()
+        && let Some(kit) = root.parent()
+    {
+        let _ = std::fs::remove_file(kit.join(".complete"));
+    }
+}
+
 fn ensure_image(d: &dyn Docker, root: &Path, names: &[String]) -> crate::Result<String> {
     if let Some(id) = loaded_image(d, names)? {
         println!("Image {id} is already loaded.");
@@ -90,7 +99,17 @@ fn ensure_image(d: &dyn Docker, root: &Path, names: &[String]) -> crate::Result<
         .to_str()
         .ok_or_else(|| "The image archive path is invalid.".to_string())?;
     println!("Loading the verified Hornhoof image...");
-    docker::exec(d, &["load", "-i", tar])?;
+    if let Err(error) = docker::exec(d, &["load", "-i", tar]) {
+        if Path::new(tar).exists() {
+            return Err(error);
+        }
+        forget_kit(root);
+        return Err(
+            "Docker no longer has the image of this version. Run the installer again: \
+                    it downloads it anew."
+                .to_string(),
+        );
+    }
     loaded_image(d, names)?.ok_or_else(|| {
         format!(
             "Docker did not load the verified Hornhoof image {}.",
