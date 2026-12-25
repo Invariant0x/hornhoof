@@ -629,3 +629,25 @@ fn only_the_captains_own_word_declares_the_goal_failed() {
     assert_eq!(other["text"], "");
     assert!(other.get("failed").is_none());
 }
+
+/// Two writers and a head are three hires and no plan: one department, made once, with its head.
+#[test]
+fn hires_that_name_a_department_make_one_with_its_head() {
+    let block = |role: &str, more: &str| {
+        format!(r#"{{"action":"hire","role":"{role}","subscriptionId":"sub"{more}}}"#)
+    };
+    let answer = [
+        block("Writer", r#","department":"Press""#),
+        block("Editor", r#","department":"Press","head":true"#),
+        block("Cook", ""),
+    ]
+    .join("\n");
+    let crew = json!({ "members": [{ "id": "h-1" }],
+        "hiring": [{ "person": { "id": "h-1-2" } }, { "person": { "id": "h-1-3" } }] });
+    assert_eq!(
+        departments(&crew, &answer, "h-1"),
+        [json!({ "name": "Press", "leadId": "h-1-2" })]
+    );
+    // Nothing was taken under another letter's number.
+    assert!(departments(&crew, &answer, "h-2").is_empty());
+}

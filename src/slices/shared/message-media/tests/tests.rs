@@ -844,10 +844,10 @@ async fn the_words_of_a_voice_message_are_read_beside_it_and_go_when_it_goes() {
     let thread = Thread::parse("direct:mira").unwrap();
     let blob = paths(&thread, &id).0;
     // Another recording in the queue is no reason to ask about this one again; its own is.
-    let other = speech::line_up(&paths(&thread, &"0".repeat(32)).0, true);
+    let other = speech::line_up(&paths(&thread, &"0".repeat(32)).0);
     let res = call(&rig, ask(), Some(access(true, false))).await;
     assert_eq!(json_of(res).await["hearing"], false);
-    let own = speech::line_up(&blob, false);
+    let own = speech::line_up(&blob);
     let res = call(&rig, ask(), Some(access(true, false))).await;
     assert_eq!(json_of(res).await["hearing"], true);
     drop((other, own));
@@ -874,15 +874,15 @@ async fn a_recording_that_waited_is_in_the_queue_again_after_a_start() {
         rig.store.write_blob(blob, b"OggS voice").unwrap();
     }
     // Dropped without its turn: the memory of a server that stopped.
-    drop(speech::enter(&rig.store, &waited, true));
-    speech::take(&rig.store, speech::enter(&rig.store, &heard, true), |_| {
+    drop(speech::enter(&rig.store, &waited));
+    speech::take(&rig.store, speech::enter(&rig.store, &heard), |_| {
         Err("not heard".to_owned())
     });
-    drop(speech::enter(&rig.store, &deleted, true));
+    drop(speech::enter(&rig.store, &deleted));
     rig.store.remove(&deleted).unwrap();
     assert!(!speech::holds(&waited));
 
-    let back = speech::restore(&rig.store, || true);
+    let back = speech::restore(&rig.store);
     assert_eq!(back.len(), 1);
     assert!(speech::holds(&waited));
     for voice in back {
@@ -890,7 +890,7 @@ async fn a_recording_that_waited_is_in_the_queue_again_after_a_start() {
     }
 
     // The server stops in the middle of one: it is heard once more, and after a second stop no more.
-    let mut voice = speech::enter(&rig.store, &fatal, true);
+    let mut voice = speech::enter(&rig.store, &fatal);
     for again in [1, 0] {
         let mut left = serde_json::Value::Null;
         speech::take(&rig.store, voice, |_| {
@@ -902,7 +902,7 @@ async fn a_recording_that_waited_is_in_the_queue_again_after_a_start() {
         rig.store
             .write_json("message-media/voices.json", &left)
             .unwrap();
-        let mut back = speech::restore(&rig.store, || true);
+        let mut back = speech::restore(&rig.store);
         assert_eq!(back.len(), again);
         match back.pop() {
             Some(next) => voice = next,
@@ -924,7 +924,7 @@ async fn a_recording_the_model_did_not_come_for_waits_until_it_came() {
         heard.borrow_mut().push(blob.to_owned());
         Ok(())
     };
-    let enter = |blob: &String| speech::enter(&rig.store, blob, false);
+    let enter = |blob: &String| speech::enter(&rig.store, blob);
     // The model comes with the third one.
     let calls = std::cell::Cell::new(0);
     let ready = || {
@@ -933,14 +933,14 @@ async fn a_recording_the_model_did_not_come_for_waits_until_it_came() {
             return Err("no network".to_owned());
         }
         assert!(heard.borrow().is_empty());
-        // Nothing is shown as coming while nobody is hearing it.
-        assert!(!speech::busy(&first));
+        // One the model did not come for holds no letter.
+        assert!(!speech::holds(&first));
         Ok(())
     };
     let voices = [&first, &second, &third].map(enter);
     speech::serve(&rig.store, voices, ready, hear);
     assert_eq!(*heard.borrow(), [third, first, second]);
-    assert!(speech::restore(&rig.store, || true).is_empty());
+    assert!(speech::restore(&rig.store).is_empty());
 }
 
 #[tokio::test]
@@ -948,7 +948,7 @@ async fn a_stop_while_the_model_comes_is_no_try_at_the_recording() {
     let rig = rig();
     let blob = paths(&Thread::parse("direct:mira").unwrap(), &"5".repeat(32)).0;
     rig.store.write_blob(&blob, b"OggS voice").unwrap();
-    let mut voice = speech::enter(&rig.store, &blob, false);
+    let mut voice = speech::enter(&rig.store, &blob);
     for _ in 0..3 {
         let left = std::cell::RefCell::new(serde_json::Value::Null);
         let ready = || {
@@ -961,7 +961,7 @@ async fn a_stop_while_the_model_comes_is_no_try_at_the_recording() {
         rig.store
             .write_json("message-media/voices.json", &left.into_inner())
             .unwrap();
-        let mut back = speech::restore(&rig.store, || true);
+        let mut back = speech::restore(&rig.store);
         assert_eq!(back.len(), 1);
         voice = back.pop().unwrap();
     }
@@ -972,8 +972,8 @@ async fn a_recognition_that_panics_leaves_the_queue_and_the_thread_goes_on() {
     let rig = rig();
     let blob = paths(&Thread::parse("direct:mira").unwrap(), &"e".repeat(32)).0;
     rig.store.write_blob(&blob, b"OggS voice").unwrap();
-    let voice = speech::enter(&rig.store, &blob, true);
+    let voice = speech::enter(&rig.store, &blob);
     speech::take(&rig.store, voice, |_| panic!("broken recording"));
-    assert!(!speech::busy(&blob));
-    assert!(speech::restore(&rig.store, || true).is_empty());
+    assert!(!speech::holds(&blob));
+    assert!(speech::restore(&rig.store).is_empty());
 }
