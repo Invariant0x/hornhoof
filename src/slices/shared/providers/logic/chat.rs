@@ -307,7 +307,7 @@ fn failed(
 /// decides.
 fn with_room(message: &str) -> String {
     use app_platform::storage::Full;
-    let short = match app_platform::storage::full() {
+    let short = match app_platform::storage::over_limit().borrow().short {
         None => return message.to_owned(),
         Some(Full::Share { used, quota }) => format!(
             "The ship's disk is almost full: {} of {} MB",

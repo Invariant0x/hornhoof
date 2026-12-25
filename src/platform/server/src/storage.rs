@@ -20,7 +20,7 @@ mod retention;
 mod room;
 pub mod seal;
 pub(crate) use blobs::FileStamp;
-pub use full::{Full, full};
+pub use full::Full;
 pub use lock::StoreLock;
 pub use pressure::{OverLimit, over_limit, start_pressure_monitor};
 #[cfg(test)]

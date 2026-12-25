@@ -7,6 +7,9 @@ import { AGENTS, address, container, docker, drain, drive, installer, io, letter
 const [channel, newer] = process.argv.slice(2);
 const ships = [1, 2, 3, 4, 5];
 const report = [];
+// What the plan does not allow; any of it ends the run with 1.
+const bad = [];
+const need = (what, ok) => ok || bad.push(what);
 const ctl = (value) => fs.writeFileSync(path.join(io, "ctl.json"), JSON.stringify(value));
 const tell = (point, record) => {
   report.push({ point, ...record });
@@ -51,6 +54,7 @@ const kept = (of) => of.filter((i) => sentinel(i) !== sentinels[i]);
 let script = unpack(channel);
 const installed = [];
 for (const i of ships) installed.push(await installer(script, i, "install", "100", "100", "10"));
+need("install", installed.every((r) => r.ok));
 tell("install", { ok: installed.map((r) => r.ok), failed: installed.filter((r) => !r.ok).map((r) => r.text.slice(-1500)) });
 ctl({});
 startModel(ships);
@@ -61,15 +65,46 @@ for (const i of ships) {
 }
 const watched = watch();
 
-async function point(title, work) {
+// `steady`: nothing is restarted, so every page answers within two seconds.
+async function point(title, work, steady = true) {
   const since = Date.now();
   try {
     const record = await work(since);
-    tell(title, { ...record, pages: slowest(since, watching), ships: ships.map(state), lostSentinels: kept(watching) });
+    const [own, lost] = [slowest(since, watching), kept(watching)];
+    need(`${title}: a page`, !steady || Object.values(own).every((p) => !p.unanswered && p.worst <= 2000));
+    need(`${title}: a file`, !lost.length);
+    need(`${title}: killed for memory`, !record.kills?.length);
+    need(`${title}: an installer`, ![record.ok].flat().includes(false) && record.removed !== false && !record.left?.filter(Boolean).length);
+    tell(title, { ...record, pages: own, ships: ships.map(state), lostSentinels: lost });
   } catch (error) {
+    need(`${title}: broke`, false);
     tell(title, { broke: String(error.stack ?? error).slice(0, 1000) });
   }
 }
+
+// What a line at rest costs besides memory: two ships with six lines each, the other three with none.
+const PROCS = `const fs=require("fs"),out={};for(const p of fs.readdirSync("/proc").filter(Number)){if(+p===process.pid)continue;try{const s=fs.readFileSync("/proc/"+p+"/stat","utf8"),end=s.lastIndexOf(")"),f=s.slice(end+2).split(" ");out[p]=[s.slice(s.indexOf("(")+1,end),+f[11]+ +f[12]]}catch{}}console.log(JSON.stringify(out))`;
+const processes = (i) => JSON.parse(docker("exec", container(i), "node", "-e", PROCS));
+/** Per program: how many, and the percent of one processor it used over `seconds` (100 ticks a second). */
+const used = (before, after, seconds) => {
+  const all = {};
+  for (const [pid, [program, ticks]] of Object.entries(after)) {
+    const one = (all[program] ??= { count: 0, percent: 0 });
+    one.count += 1;
+    one.percent = +(one.percent + (ticks - (before[pid]?.[1] ?? 0)) / seconds).toFixed(2);
+  }
+  return all;
+};
+
+await point("0 lines at rest", async () => {
+  ctl({});
+  for (const i of [1, 2]) for (const agent of AGENTS) await letter(i, agent);
+  const drained = await drain([1, 2], 420);
+  await wait(60);
+  const before = ships.map(processes);
+  await wait(300);
+  return { drained, rest: Object.fromEntries(ships.map((i, n) => [i, { lines: lines(i), programs: used(before[n], processes(i), 300) }])) };
+});
 
 await point("1-2 all at work, more than the memory holds", async () => {
   ctl({ hog: 900, hold: 30 });
@@ -131,7 +166,7 @@ await point("6 Docker starts anew", async () => {
   for (const i of ships) await letter(i, "a02");
   const drained = await drain(ships, 300);
   return { before, after, drained, lost: ships.flatMap((i) => unanswered(i).map((s) => s.token)) };
-});
+}, false);
 
 await point("7 all take a new version at once", async () => {
   if (!newer) return { skipped: "no newer kit" };
@@ -143,7 +178,7 @@ await point("7 all take a new version at once", async () => {
   const drained = await drain(ships, 300);
   const images = docker("images", "--format", "{{.Repository}}:{{.Tag}} {{.Size}}", "hornhoof-trading").trim().split("\n");
   return { ok: taken.map((r) => r.ok), failed: taken.filter((r) => !r.ok).map((r) => r.text.slice(-1500)), images, containers: ships.map((i) => docker("inspect", "-f", "{{.Image}}", container(i)).trim().slice(0, 19)), drained };
-});
+}, false);
 
 await point("9 one ship is removed with its data", async () => {
   watching = [1, 2, 3, 4];
@@ -157,4 +192,10 @@ watching = [];
 await watched;
 for (const i of [1, 2, 3, 4]) fs.writeFileSync(path.join(io, `ship-${i}.log`), sh("sh", ["-c", `docker logs -t ${container(i)} 2>&1 | tail -2000`]));
 fs.writeFileSync(path.join(io, "kernel.log"), kernelKills().join("\n"));
-process.exit(0);
+const refused = notes("sent.jsonl").filter((s) => !(s.status > 0 && s.status < 300));
+const lost = ships.flatMap((i) => unanswered(i).map((s) => s.token));
+need("a letter was refused", !refused.length);
+need("a letter is unanswered", !lost.length);
+need("a turn was paid twice", !twice());
+tell("verdict", { bad, refused: refused.length, unanswered: lost.length, paidTwice: twice() });
+process.exit(bad.length ? 1 : 0);

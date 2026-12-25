@@ -370,11 +370,11 @@ fn an_order_goes_from_assignment_to_accepted_report_and_stays_settled_after_remo
     );
     waiting["items"][0]["reason"] = json!("Waiting for the drift log");
     let waited = save(&anna, &assigned, waiting).unwrap().value;
-    // 4. The result of the run is written by the owner's host and stamped by the server, not by a member.
+    // 4. The result is stamped by the server; a member writes their own as its doer, never another's.
     let mut reported = waited.clone();
     reported["items"][0]["status"] = json!("active");
     reported["items"][0]["output"] = json!({"text": "Drift is 0.2", "agentId": "a", "at": 1});
-    assert!(save(&anna, &waited, reported.clone()).is_err());
+    assert!(save(&actor("b", false), &waited, reported.clone()).is_err());
     let reported = save(&owner, &waited, reported).unwrap();
     assert!(reported.grants.is_empty(), "a result alone pays nothing");
     let reported = reported.value;

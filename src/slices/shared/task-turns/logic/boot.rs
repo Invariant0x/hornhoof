@@ -75,7 +75,10 @@ fn send(calls: &dyn Calls, letter: &Value) -> bool {
     let mut input = json!({ "agent": letter["agent"], "id": letter["id"], "text": letter["text"] });
     // A letter with no turn (the decision asked of the one responsible) is a plain one.
     if letter["turn"].is_string() {
-        input["task"] = json!({ "id": letter["taskId"], "turn": letter["turn"], "responsible": letter["responsible"] });
+        input["task"] = json!({ "id": letter["taskId"], "turn": letter["turn"] });
+        if letter["responsible"].is_string() {
+            input["task"]["responsible"] = letter["responsible"].clone();
+        }
     }
     calls.call("shared/inbox", "send", input).is_some()
 }
@@ -170,9 +173,13 @@ pub(super) fn tick(calls: &dyn Calls, paused: bool) {
     if paused {
         return;
     }
-    // The same id again tells nobody twice.
+    // The board remembers who was told; the same id again tells nobody twice.
     for word in due["tell"].as_array().into_iter().flatten() {
-        calls.call("shared/inbox", "tell", word.clone());
+        if calls.call("shared/inbox", "tell", word.clone()).is_some() {
+            let person =
+                json!({ "taskId": word["taskId"], "agent": word["person"], "id": word["id"] });
+            report(calls, &person, "told", &Value::Null);
+        }
     }
     for letter in unsent {
         let agent = letter["agent"].as_str().unwrap_or_default();

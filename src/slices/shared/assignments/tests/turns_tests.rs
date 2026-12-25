@@ -561,7 +561,7 @@ fn a_wrong_name_is_told_and_a_task_with_a_result_runs_again() {
 
 /// What somebody answers after being taken off a task reaches the keeper and never becomes its result.
 #[test]
-fn a_late_answer_goes_to_the_keeper_and_a_leavers_departments_are_named() {
+fn a_late_answer_goes_to_the_keeper() {
     let mut now = board(vec![task("t-1", "qa", "pending")]);
     now["items"][0]["left"] = json!(["dev"]);
     let id = left(&now, &crew(), &BTreeSet::new())[0]["id"]
@@ -577,9 +577,37 @@ fn a_late_answer_goes_to_the_keeper_and_a_leavers_departments_are_named() {
             .any(|l| l["text"].as_str().unwrap().contains("answered: Half done")),
         "{told:?}"
     );
+}
 
-    let mut gone = board(vec![task("t-2", "left", "pending")]);
-    gone["departments"] = json!([{ "name": "Marketing", "leadId": "left" }]);
-    let text = listed(&gone)[0]["text"].as_str().unwrap().to_owned();
-    assert!(text.contains("They headed Marketing."), "{text}");
+/// Who was told stands on the task, so no new keeper or emptied box tells them again.
+#[test]
+fn a_person_is_told_of_a_task_once() {
+    let none = BTreeSet::new();
+    let start = board(vec![task("t-1", "owner", "pending")]);
+    let word = tells(&start, &crew(), &none, "dev");
+    assert_eq!(word[0]["person"], "owner");
+    let next = turn(&start, "t-1", "owner", "", End::Told, 5).unwrap();
+    assert!(tells(&next, &crew(), &none, "qa").is_empty());
+    assert_eq!(turn(&next, "t-1", "owner", "", End::Told, 5), None);
+}
+
+/// A long letter loses the end of a result, never the remark or what may be decided. The mailbox counts
+/// bytes.
+#[test]
+fn a_long_letter_keeps_the_remark_and_the_choice() {
+    let mut back = board(vec![task("t-1", "dev", "pending")]);
+    let row = &mut back["items"][0];
+    row["detail"] = json!("я".repeat(8_000));
+    row["acceptanceCriteria"] = json!("я".repeat(8_000));
+    row["output"] = json!({"agentId": "dev", "text": "ы".repeat(8_000), "at": 4});
+    let decide = &result_letters(&back, &crew(), &BTreeSet::new(), "qa", None)[0];
+    let decide = decide["text"].as_str().unwrap();
+    assert!(decide.contains("Status done accepts"), "{decide}");
+    assert!(decide.contains("Result:\nыы"), "{decide}");
+    assert!(decide.len() < 16 * 1024, "{}", decide.len());
+
+    back["items"][0]["remark"] = json!("Поправь итог");
+    let work = listed(&back)[0]["text"].as_str().unwrap().to_owned();
+    assert!(work.contains("Поправь итог"), "{work}");
+    assert!(work.len() < 16 * 1024, "{}", work.len());
 }

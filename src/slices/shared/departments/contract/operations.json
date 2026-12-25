@@ -7,8 +7,8 @@
     "rule": "a department of the same name is used as it is, so a repeat adds none; a draft the rules refuse is left out"
   },
   "roster": {
-    "callers": ["shared/assignments", "shared/inbox", "shared/membership", "shared/message-media"],
-    "caller": "the inbox and membership as the signed-in person they act for; message-media as the owner (attach) or the crew principal of the agent (export, delivered), to check that an agent is in the department now; assignments as the server, to say who headed what when somebody leaves",
+    "callers": ["shared/inbox", "shared/membership", "shared/message-media"],
+    "caller": "the inbox and membership as the signed-in person they act for; message-media as the owner (attach) or the crew principal of the agent (export, delivered), to check that an agent is in the department now",
     "input": {},
     "output": "[{ id, name, leadId?, agentIds: string[], personIds: string[] }] in board order; ids without repeats, at most 150 of each",
     "rule": "read only; an agent is in the department its crew record names, and the lead is in agentIds when the crew knows it as an agent. Only who is in each group: no queue, permissions, repositories, history, names or contacts of people"

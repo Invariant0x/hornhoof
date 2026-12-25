@@ -32,7 +32,7 @@
       "remark": "optional with taskId: the owner's remark on the result"
     },
     "output": {
-      "tell": "without taskId: [{ agent, person, id, text }] to each person about a task that is theirs to do now","left": "without taskId: [{ taskId, agent, id }] of the letters of agents taken off their task","letters": "[{ agent, id, text, send: free | now | never, turn?: work, taskId?, taken?, also? }] in board order; free is sent only to an agent with no waiting letter","held": "without taskId: [{ agent, id }] of the letters of tasks that are blocked, cancelled or closed before their turn, to be taken back"
+      "tell": "without taskId: [{ taskId, agent, person, id, text }] to each person not yet told about a task that is theirs to do now","left": "without taskId: [{ taskId, agent, id }] of the letters of agents taken off their task","letters": "[{ agent, id, text, send: free | now | never, turn?: work, taskId?, taken?, also? }] in board order; free is sent only to an agent with no waiting letter","held": "without taskId: [{ agent, id }] of the letters of tasks that are blocked, cancelled or closed before their turn, to be taken back"
     },
     "rule": "read only; this slice decides what is due and to whom, the caller only carries it. A task waits while one it follows (after) is neither done nor cancelled. also: the other assignees of a work letter; a letter found in one of their boxes is theirs. What happens to the board (a stopped task, somebody gone, the time the keeper set, new sub-goals for a task manager) gives one letter each to its keeper: the task manager, else the first officer"
   },
@@ -63,7 +63,7 @@
       "taskId": "the task",
       "agent": "the agent of the letter",
       "id": "the letter's number as `due` gave it",
-      "end": "started | answered | gone | late (of an agent taken off the task: kept for the keeper, never a result)",
+      "end": "started | answered | gone | late (of an agent taken off the task: kept for the keeper, never a result) | told (`agent` is the person who has the word: not told again)",
       "why": "optional with gone: the code of why the turn did not start",
       "answer": "with answered: the reply",
       "handIn": "optional with answered: how the work was handed into the task's branch"
