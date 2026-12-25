@@ -1,0 +1,8 @@
+{
+  "Tasks are unavailable now": { "ru": "Задачи сейчас недоступны", "pt-BR": "As tarefas estão indisponíveis agora" },
+  "This task cannot be started now": { "ru": "Эту задачу сейчас нельзя запустить", "pt-BR": "Esta tarefa não pode ser iniciada agora" },
+  "The agent is already doing this task": { "ru": "Агент уже выполняет эту задачу", "pt-BR": "O agente já está executando esta tarefa" },
+  "The agent's mailbox is unavailable": { "ru": "Ящик агента недоступен", "pt-BR": "A caixa de entrada do agente está indisponível" },
+  "Could not put the letter in the mailbox": { "ru": "Не удалось положить письмо", "pt-BR": "Não foi possível colocar a carta na caixa de entrada" },
+  "Only the captain (owner) can start tasks": { "ru": "Запускать задачи может только капитан (владелец)", "pt-BR": "Somente o capitão (proprietário) pode iniciar tarefas" }
+}

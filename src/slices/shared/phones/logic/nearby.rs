@@ -1,0 +1,158 @@
+//! The phones seen on and around this computer that the project does not have: ready ones, cables not yet allowed,
+//! and phones that announce wireless debugging and are not paired.
+use super::{
+    Result,
+    adb::{Device, Service},
+    registry::{self, Phone},
+    session::Bridge,
+    view,
+};
+use serde_json::{Value, json};
+use std::collections::HashSet;
+
+/// Asks a listed phone who it is, once: its key and its name are kept in memory.
+pub(super) async fn ask(bridge: &Bridge, device: &Device) {
+    let names = &bridge.registry.names;
+    if names.was_asked(&device.serial) {
+        return;
+    }
+    let Ok(who) = bridge.adb.identity(device.transport).await else {
+        return;
+    };
+    // Asked even when there is no key yet; another key of the project forgets that, and it is asked again.
+    names.ask(&device.serial, "", who.name.clone());
+    if let Ok(key) = bridge.keys.key_async(&who.maker, &who.serial).await {
+        names.ask(&device.serial, &key, who.name);
+    }
+}
+/// When a phone of this computer is not under its name any more (after a start, its cable pulled, Wi-Fi left), asks
+/// the unknown ones and gives the registry the name adb lists it by now. No phone is asked while all are where they
+/// were: this runs before every command of an agent.
+pub(super) async fn recognize(bridge: &Bridge, devices: &[Device]) {
+    let names = &bridge.registry.names;
+    let Ok(phones) = bridge.registry.list() else {
+        return;
+    };
+    let ready = || devices.iter().filter(|d| d.status == "device");
+    let gone = |p: &&Phone| p.machine.is_none() && !ready().any(|d| d.serial == p.serial);
+    let lost: Vec<&Phone> = phones.iter().filter(gone).collect();
+    if lost.is_empty() {
+        return;
+    }
+    for device in ready().filter(|d| !names.knows(&d.serial)) {
+        ask(bridge, device).await;
+    }
+    for phone in lost {
+        let same = |d: &&Device| names.asked(&d.serial).as_ref() == Some(&phone.hardware_key);
+        if let Some(device) = ready().find(same) {
+            names.note(&phone.hardware_key, &device.serial);
+        }
+    }
+}
+/// Marks the phones of this computer that are seen connected and have no mark yet.
+async fn remember(bridge: &Bridge, devices: &[Device], known: &[Phone]) {
+    let names = &bridge.registry.names;
+    for phone in known
+        .iter()
+        .filter(|p| p.machine.is_none() && p.serial_mark.is_none())
+    {
+        let same = |d: &&Device| {
+            d.status == "device" && names.asked(&d.serial).as_ref() == Some(&phone.hardware_key)
+        };
+        let Some(device) = devices.iter().find(same) else {
+            continue;
+        };
+        let Ok(who) = bridge.adb.identity(device.transport).await else {
+            continue;
+        };
+        if let Some(mark) = mark(bridge, &who.serial).await {
+            // A record that cannot be written now is marked at the next look.
+            let _ = bridge.registry.mark(&phone.id, mark);
+        }
+    }
+}
+/// A phone known only by its hardware serial, told apart by the key of it: the same mark on every computer.
+pub(super) async fn mark(bridge: &Bridge, serial: &str) -> Option<String> {
+    bridge.keys.key_async("serial", serial).await.ok()
+}
+/// The hardware serial in the name a phone announces itself by, `adb-<serial>-<random>`; another name as it is.
+pub(super) fn serial_in(instance: &str) -> &str {
+    let inside = instance
+        .strip_prefix("adb-")
+        .and_then(|rest| rest.rsplit_once('-'));
+    inside.map_or(instance, |(serial, _)| serial)
+}
+
+/// Whether adb lists the phone that announces this.
+pub(super) fn listed(devices: &[Device], service: &Service) -> bool {
+    let address = service.address.to_string();
+    devices.iter().any(|d| {
+        d.serial == address
+            || d.serial.starts_with(&service.instance)
+            || service.instance.starts_with(&format!("adb-{}-", d.serial))
+    })
+}
+/// The phones announcing wireless debugging near this computer. A computer whose adb has no mDNS hears none.
+pub(super) async fn announced(bridge: &Bridge) -> Vec<Service> {
+    let mut said = bridge.adb.mdns().await.unwrap_or_default();
+    said.retain(|s| s.kind == registry::CONNECT_SERVICE);
+    said
+}
+
+/// What a person may connect from this computer, each phone once: by cable before Wi-Fi. `taken` are the keys and
+/// marks of phones that are shown or connected already, here or on another computer.
+pub(super) async fn here(
+    bridge: &Bridge,
+    known: &[Phone],
+    taken: &mut HashSet<String>,
+) -> Result<Vec<Value>> {
+    let mut devices = view::listed(bridge, true).await.devices;
+    devices.sort_by_key(|d| d.wireless);
+    // The pool tells phones apart by their keys, so every one of them is asked here.
+    for device in devices.iter().filter(|d| d.status == "device") {
+        ask(bridge, device).await;
+    }
+    remember(bridge, &devices, known).await;
+    let mut found = Vec::new();
+    for device in &devices {
+        let transport = if device.wireless { "wifi" } else { "usb" };
+        let mut entry = json!({"ref": device.id, "model": device.model, "transport": transport});
+        match device.status {
+            "device" => {
+                let key = bridge.registry.names.asked(&device.serial);
+                if key.is_some_and(|key| !taken.insert(key)) {
+                    continue;
+                }
+                if let Some(name) = bridge.registry.names.own_name(&device.serial) {
+                    entry["model"] = name.into();
+                }
+            }
+            "unauthorized" if !known.iter().any(|p| p.serial == device.serial) => {
+                taken.extend(mark(bridge, &device.serial).await);
+                entry["state"] = "unauthorized".into();
+            }
+            _ => continue,
+        }
+        found.push(entry);
+    }
+    // Without mDNS the window takes an address.
+    for service in announced(bridge).await {
+        let mark = mark(bridge, serial_in(&service.instance)).await;
+        if listed(&devices, &service) {
+            taken.extend(mark);
+            continue;
+        }
+        let same = |p: &&Phone| mark.is_some() && p.serial_mark == mark;
+        if let Some(phone) = known.iter().find(same) {
+            // A phone of the project that is off line and near: paired, it connects now; not paired, its card
+            // leads to the window. One of another computer is that computer's to connect.
+            if phone.machine.is_none() {
+                let _ = bridge.adb.connect(service.address).await;
+            }
+        } else if mark.is_none_or(|mark| taken.insert(mark)) {
+            let address = service.address.to_string();
+            found.push(json!({"ref": address, "model": null, "transport": "wifi", "state": "unpaired", "address": address}));
+        }
+    }
+    Ok(found)
+}

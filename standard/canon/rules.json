@@ -1,0 +1,1569 @@
+{
+  "version": 2,
+  "git": [
+    "No work starts or counts as done without a repository. As the first step the project lead (first officer) offers to create one or name an existing one. While there is no remote repository, work goes into local Git and the lead insists on a remote: a local one is lost with the computer.",
+    "Each executor has its own branch. The project lead decides how to split branches.",
+    "A task is finished when its result is pushed to the repository: code, texts, tables, decisions. What is in the branch is what gets accepted. Keys and other people's personal data do not go there; large materials are given as a link.",
+    "Branches do not pile up: the duty agent merges the accepted ones, deletes the merged and builds versions from the result. Unaccepted and unfinished work is not deleted.",
+    "The project team decides in what order and how to merge."
+  ],
+  "kinds": {
+    "web-server": {
+      "title": "Web client with a Rust server (Hornhoof)",
+      "root": "web-server",
+      "tree": "web-server",
+      "dependencies": "web-server",
+      "ownership": "web-server",
+      "sources": "default",
+      "targets": [
+        "web",
+        "server"
+      ],
+      "generate": [],
+      "notChecked": "build and run (check all)",
+      "branches": {
+        "paths": [
+          "src/app/{target}",
+          "src/slices/shared/*/ui/{target}",
+          "src/slices/directions/*/*/ui/{target}"
+        ],
+        "shared": {
+          "name": "shared",
+          "min": 2
+        }
+      }
+    },
+    "command": {
+      "title": "Command without a screen (Rust)",
+      "root": "command",
+      "tree": "command",
+      "dependencies": "command",
+      "ownership": "web-server",
+      "sources": "default",
+      "targets": [
+        "cli"
+      ],
+      "generate": [
+        {
+          "path": ".gitignore",
+          "template": "common/gitignore",
+          "role": "What stays out of the repository"
+        },
+        {
+          "path": "README.md",
+          "template": "common/README.md",
+          "role": "What this project is and how to use it"
+        },
+        {
+          "path": "AGENTS.md",
+          "template": "common/AGENTS.md",
+          "role": "Where an agent puts a file"
+        },
+        {
+          "path": "ARCHITECTURE.md",
+          "template": "common/ARCHITECTURE.md",
+          "role": "Boundaries and owners"
+        },
+        {
+          "path": "Cargo.toml",
+          "template": "command/Cargo.toml",
+          "role": "Command build: no third-party dependencies"
+        },
+        {
+          "path": "src/app/cli/main.rs",
+          "template": "command/main.rs",
+          "role": "Command start and slice wiring",
+          "target": "cli"
+        },
+        {
+          "path": "src/slices/shared/notes/feature.json",
+          "template": "command/feature.json",
+          "role": "Passport of slice notes"
+        },
+        {
+          "path": "src/slices/shared/notes/contract/commands.json",
+          "template": "command/commands.json",
+          "role": "Slice commands"
+        },
+        {
+          "path": "src/slices/shared/notes/logic/api.rs",
+          "template": "command/api.rs",
+          "role": "Slice rules"
+        },
+        {
+          "path": "src/slices/shared/notes/tests/notes.rs",
+          "template": "command/notes.rs",
+          "role": "Slice tests"
+        }
+      ],
+      "notChecked": "building and running the command (cargo build, cargo run)",
+      "branches": {
+        "paths": [
+          "src/app/{target}"
+        ]
+      }
+    },
+    "web": {
+      "title": "Web client (server optional)",
+      "root": "web",
+      "tree": "web",
+      "dependencies": "web",
+      "ownership": "web-server",
+      "sources": "default",
+      "targets": [
+        "web",
+        "server"
+      ],
+      "generate": [
+        {
+          "path": ".gitignore",
+          "template": "common/gitignore",
+          "role": "What stays out of the repository"
+        },
+        {
+          "path": "README.md",
+          "template": "common/README.md",
+          "role": "What this project is and how to use it"
+        },
+        {
+          "path": "AGENTS.md",
+          "template": "common/AGENTS.md",
+          "role": "Where an agent puts a file"
+        },
+        {
+          "path": "ARCHITECTURE.md",
+          "template": "common/ARCHITECTURE.md",
+          "role": "Boundaries and owners"
+        },
+        {
+          "path": "package.json",
+          "template": "web/package.json",
+          "role": "Client dependencies"
+        },
+        {
+          "path": "tsconfig.json",
+          "template": "web/tsconfig.json",
+          "role": "tsc settings"
+        },
+        {
+          "path": "stack/vite.config.mjs",
+          "template": "web/vite.config.mjs",
+          "role": "Client build",
+          "target": "web"
+        },
+        {
+          "path": "src/app/web/index.html",
+          "template": "web/index.html",
+          "role": "Client page",
+          "target": "web"
+        },
+        {
+          "path": "src/app/web/main.tsx",
+          "template": "web/main.tsx",
+          "role": "Client start and screen wiring",
+          "target": "web"
+        },
+        {
+          "path": "src/slices/shared/notes/feature.json",
+          "template": "web/feature.json",
+          "role": "Passport of slice notes"
+        },
+        {
+          "path": "src/slices/shared/notes/contract/note.ts",
+          "template": "web/note.ts",
+          "role": "Record format"
+        },
+        {
+          "path": "src/slices/shared/notes/logic/notes.ts",
+          "template": "web/notes.ts",
+          "role": "Slice rules"
+        },
+        {
+          "path": "src/slices/shared/notes/ui/web/view.tsx",
+          "template": "web/view.tsx",
+          "role": "Slice screen",
+          "target": "web"
+        },
+        {
+          "path": "src/slices/shared/notes/tests/notes.test.tsx",
+          "template": "web/notes.test.tsx",
+          "role": "Slice tests"
+        },
+        {
+          "path": "Cargo.toml",
+          "template": "web/Cargo.toml",
+          "role": "Server build",
+          "target": "server"
+        },
+        {
+          "path": "src/app/server/src/main.rs",
+          "template": "web/server-main.rs",
+          "role": "Server start",
+          "target": "server"
+        }
+      ],
+      "notChecked": "client build (tsc, vite) and dependency installation",
+      "branches": {
+        "paths": [
+          "src/app/{target}",
+          "src/slices/shared/*/ui/{target}",
+          "src/slices/directions/*/*/ui/{target}"
+        ],
+        "shared": {
+          "name": "shared",
+          "min": 2
+        }
+      }
+    },
+    "multi": {
+      "title": "web + iOS + Android with a shared engine",
+      "root": "multi",
+      "tree": "multi",
+      "dependencies": "multi",
+      "ownership": "web-server",
+      "sources": "default",
+      "targets": [
+        "web",
+        "ios",
+        "android",
+        "server"
+      ],
+      "generate": [
+        {
+          "path": ".gitignore",
+          "template": "common/gitignore",
+          "role": "What stays out of the repository"
+        },
+        {
+          "path": "README.md",
+          "template": "common/README.md",
+          "role": "What this project is and how to use it"
+        },
+        {
+          "path": "AGENTS.md",
+          "template": "common/AGENTS.md",
+          "role": "Where an agent puts a file"
+        },
+        {
+          "path": "ARCHITECTURE.md",
+          "template": "common/ARCHITECTURE.md",
+          "role": "Boundaries and owners"
+        },
+        {
+          "path": "package.json",
+          "template": "multi/package.json",
+          "role": "Dependencies of the client and engine tests"
+        },
+        {
+          "path": "tsconfig.json",
+          "template": "web/tsconfig.json",
+          "role": "tsc settings"
+        },
+        {
+          "path": "stack/vite.config.mjs",
+          "template": "web/vite.config.mjs",
+          "role": "Web client build",
+          "target": "web"
+        },
+        {
+          "path": "src/app/web/index.html",
+          "template": "multi/index.html",
+          "role": "Web client page",
+          "target": "web"
+        },
+        {
+          "path": "src/platform/engine/contract/engine.json",
+          "template": "multi/engine.json",
+          "role": "Engine contract"
+        },
+        {
+          "path": "src/platform/engine/assets/objects.json",
+          "template": "multi/objects.json",
+          "role": "Engine resources"
+        },
+        {
+          "path": "Cargo.toml",
+          "template": "web/Cargo.toml",
+          "role": "Server build",
+          "target": "server"
+        },
+        {
+          "path": "src/app/server/src/main.rs",
+          "template": "web/server-main.rs",
+          "role": "Server start",
+          "target": "server"
+        },
+        {
+          "path": "src/app/web/main.tsx",
+          "template": "multi/main.tsx",
+          "role": "Web client start",
+          "target": "web"
+        },
+        {
+          "path": "src/app/ios/App.swift",
+          "template": "multi/App.swift",
+          "role": "iOS entry point",
+          "target": "ios"
+        },
+        {
+          "path": "src/app/android/MainActivity.kt",
+          "template": "multi/MainActivity.kt",
+          "role": "Android entry point",
+          "target": "android"
+        },
+        {
+          "path": "src/platform/engine/core/geometry.ts",
+          "template": "multi/geometry.ts",
+          "role": "Engine core: pure geometry"
+        },
+        {
+          "path": "src/platform/engine/tests/geometry.test.ts",
+          "template": "multi/geometry.test.ts",
+          "role": "Engine tests"
+        },
+        {
+          "path": "src/platform/engine/targets/web/adapter.ts",
+          "template": "multi/adapter.ts",
+          "role": "Engine adapter for web",
+          "target": "web"
+        },
+        {
+          "path": "src/platform/engine/targets/ios/Adapter.swift",
+          "template": "multi/Adapter.swift",
+          "role": "Engine adapter for iOS",
+          "target": "ios"
+        },
+        {
+          "path": "src/platform/engine/targets/android/Adapter.kt",
+          "template": "multi/Adapter.kt",
+          "role": "Engine adapter for Android",
+          "target": "android"
+        },
+        {
+          "path": "src/slices/shared/place-object/feature.json",
+          "template": "multi/feature.json",
+          "role": "Passport of slice place-object"
+        },
+        {
+          "path": "src/slices/shared/place-object/contract/object.json",
+          "template": "multi/object.json",
+          "role": "Object format"
+        },
+        {
+          "path": "src/slices/shared/place-object/logic/place.ts",
+          "template": "multi/place.ts",
+          "role": "Placement rule"
+        },
+        {
+          "path": "src/slices/shared/place-object/tests/place.test.ts",
+          "template": "multi/place.test.ts",
+          "role": "Slice tests"
+        },
+        {
+          "path": "src/slices/shared/place-object/ui/web/view.tsx",
+          "template": "multi/view.tsx",
+          "role": "Web screen",
+          "target": "web"
+        },
+        {
+          "path": "src/slices/shared/place-object/ui/ios/PlaceView.swift",
+          "template": "multi/PlaceView.swift",
+          "role": "iOS screen",
+          "target": "ios"
+        },
+        {
+          "path": "src/slices/shared/place-object/ui/android/PlaceScreen.kt",
+          "template": "multi/PlaceScreen.kt",
+          "role": "Android screen",
+          "target": "android"
+        }
+      ],
+      "notChecked": "native build, device",
+      "branches": {
+        "paths": [
+          "src/app/{target}",
+          "src/slices/shared/*/ui/{target}",
+          "src/slices/directions/*/*/ui/{target}",
+          "src/platform/engine/targets/{target}"
+        ],
+        "shared": {
+          "name": "shared",
+          "min": 2
+        }
+      }
+    },
+    "no-code": {
+      "title": "Project without code",
+      "root": "no-code",
+      "tree": "no-code",
+      "dependencies": "no-code",
+      "ownership": "web-server",
+      "sources": "default",
+      "targets": [],
+      "generate": [
+        {
+          "path": "README.md",
+          "template": "no-code/README.md",
+          "role": "What this project is"
+        },
+        {
+          "path": "AGENTS.md",
+          "template": "no-code/AGENTS.md",
+          "role": "Where an agent puts a file"
+        }
+      ],
+      "notChecked": "build (the project has no code)"
+    }
+  },
+  "slices": {
+    "root": "src/slices",
+    "id": {
+      "scopes": [
+        "shared",
+        "directions/<slug>"
+      ],
+      "slug": "[a-z][a-z0-9]*(?:-[a-z0-9]+)*",
+      "maxSegment": 48
+    },
+    "crossScope": "to-common-only"
+  },
+  "root": {
+    "web-server": {
+      "files": [
+        "project.json",
+        "access.json",
+        "Cargo.toml",
+        "Cargo.lock",
+        "package.json",
+        "package-lock.json",
+        "tsconfig.json",
+        ".gitignore",
+        ".dockerignore",
+        "AGENTS.md",
+        "ARCHITECTURE.md",
+        "README.md"
+      ],
+      "dirs": [
+        "standard",
+        "decisions",
+        "runs",
+        "stack",
+        "src"
+      ],
+      "documents": [
+        "AGENTS.md",
+        "ARCHITECTURE.md",
+        "README.md"
+      ],
+      "products": [
+        ".git",
+        "node_modules",
+        "target",
+        "dist",
+        ".history"
+      ],
+      "deprecated": {
+        "mentions": [
+          "workspace/features/",
+          "worlds/<name>/features/",
+          "infrastructure/server",
+          "infrastructure/launcher",
+          "infrastructure/kit",
+          "infrastructure/preview",
+          "infrastructure/resources",
+          "infrastructure/tools"
+        ],
+        "moved": {
+          "public": "src/platform/web/public",
+          "core": "src/platform/core"
+        }
+      }
+    },
+    "command": {
+      "files": [
+        "project.json",
+        "access.json",
+        "Cargo.toml",
+        "Cargo.lock",
+        ".gitignore",
+        "AGENTS.md",
+        "ARCHITECTURE.md",
+        "README.md"
+      ],
+      "dirs": [
+        "standard",
+        "decisions",
+        "runs",
+        "src"
+      ],
+      "documents": [
+        "AGENTS.md",
+        "ARCHITECTURE.md",
+        "README.md"
+      ],
+      "products": [
+        ".git",
+        "node_modules",
+        "target",
+        "dist",
+        ".history"
+      ],
+      "deprecated": {
+        "mentions": [],
+        "moved": {}
+      }
+    },
+    "web": {
+      "files": [
+        "project.json",
+        "access.json",
+        "package.json",
+        "package-lock.json",
+        "tsconfig.json",
+        "Cargo.toml",
+        "Cargo.lock",
+        ".gitignore",
+        "AGENTS.md",
+        "ARCHITECTURE.md",
+        "README.md"
+      ],
+      "dirs": [
+        "standard",
+        "decisions",
+        "runs",
+        "stack",
+        "src"
+      ],
+      "documents": [
+        "AGENTS.md",
+        "ARCHITECTURE.md",
+        "README.md"
+      ],
+      "products": [
+        ".git",
+        "node_modules",
+        "target",
+        "dist",
+        ".history"
+      ],
+      "deprecated": {
+        "mentions": [],
+        "moved": {}
+      }
+    },
+    "multi": {
+      "files": [
+        "project.json",
+        "access.json",
+        "package.json",
+        "package-lock.json",
+        "tsconfig.json",
+        "Cargo.toml",
+        "Cargo.lock",
+        ".gitignore",
+        "AGENTS.md",
+        "ARCHITECTURE.md",
+        "README.md"
+      ],
+      "dirs": [
+        "standard",
+        "decisions",
+        "runs",
+        "stack",
+        "src"
+      ],
+      "documents": [
+        "AGENTS.md",
+        "ARCHITECTURE.md",
+        "README.md"
+      ],
+      "products": [
+        ".git",
+        "node_modules",
+        "target",
+        "dist",
+        ".history"
+      ],
+      "deprecated": {
+        "mentions": [],
+        "moved": {}
+      }
+    },
+    "no-code": {
+      "files": [
+        "project.json",
+        "access.json",
+        "README.md",
+        "AGENTS.md"
+      ],
+      "dirs": [
+        "standard",
+        "decisions",
+        "runs"
+      ],
+      "documents": [
+        "README.md",
+        "AGENTS.md"
+      ],
+      "products": [
+        ".git",
+        "node_modules",
+        "target",
+        "dist",
+        ".history"
+      ],
+      "deprecated": {
+        "mentions": [],
+        "moved": {}
+      }
+    }
+  },
+  "nodes": {
+    "web-server": {
+      "tree": {
+        "": [
+          "app",
+          "platform",
+          "slices",
+          "external"
+        ],
+        "app": [
+          "server",
+          "web",
+          "launcher"
+        ],
+        "platform": [
+          "core",
+          "resources",
+          "server",
+          "web"
+        ]
+      },
+      "places": {
+        "decisions": {
+          "place": "decisions/",
+          "role": "Decisions, approved sketches, plan and change history"
+        },
+        "standard": {
+          "place": "standard/",
+          "role": "Canon version, templates, checks and their tests"
+        },
+        "stack": {
+          "place": "stack/<target>/ or the place the stack itself prescribes",
+          "role": "Build settings of a target, packaging, tools"
+        },
+        "src/app": {
+          "place": "src/app/<target>/",
+          "role": "Startup, routing and dependency wiring"
+        },
+        "src/platform": {
+          "place": "src/platform/",
+          "role": "Reusable technical mechanisms"
+        },
+        "src/external": {
+          "place": "src/external/<slice>/",
+          "role": "Imported external contract, read only"
+        }
+      },
+      "scanned": [
+        "src",
+        "standard",
+        "stack",
+        "decisions"
+      ],
+      "bannedNames": [
+        "helpers",
+        "misc"
+      ],
+      "server": {
+        "forbiddenRuleFiles": "^(?:document|rules?)\\.rs$"
+      },
+      "slice": {
+        "nodes": {
+          "feature.json": {
+            "kind": "file",
+            "place": "src/slices/<id>/feature.json",
+            "role": "Feature and local criteria",
+            "required": "passport"
+          },
+          "contract": {
+            "kind": "dir",
+            "place": "src/slices/<id>/contract/",
+            "role": "Public commands, events, formats"
+          },
+          "logic": {
+            "kind": "dir",
+            "place": "src/slices/<id>/logic/",
+            "role": "Rules, permission checks and changes to own data",
+            "requiredFiles": {
+              "api.rs": "Rust entry point"
+            }
+          },
+          "ui": {
+            "kind": "dir",
+            "place": "src/slices/<id>/ui/<target>/",
+            "role": "Screens and client resources",
+            "targets": [
+              "web"
+            ]
+          },
+          "tests": {
+            "kind": "dir",
+            "place": "src/slices/<id>/tests/",
+            "role": "Tests of behaviour, refusals and contracts",
+            "required": "tests"
+          }
+        },
+        "bannedNames": [
+          "utils",
+          "common",
+          "shared",
+          "util"
+        ],
+        "viewModule": "ui/web/view",
+        "logicRootFiles": [
+          "api.rs",
+          "document.rs",
+          "boot.rs",
+          "instructions.rs",
+          "operations.rs",
+          "facts.rs"
+        ],
+        "template": [
+          "logic/api.rs",
+          "tests/api.rs",
+          "ui/web/view.tsx",
+          "tests/view.test.tsx"
+        ],
+        "testFiles": "(?:\\.test\\.tsx?$|(?:^|/)tests/[^/]+\\.rs$)",
+        "templateDir": "template",
+        "screen": {
+          "flag": "screen",
+          "file": "ui/web/view.tsx",
+          "test": "tests/view.test.tsx"
+        }
+      },
+      "decisions": {
+        "extensions": [
+          ".md",
+          ".json",
+          ".png",
+          ".jpg",
+          ".jpeg",
+          ".webp",
+          ".gif",
+          ".pdf"
+        ],
+        "role": "Documents and sketches only; no code: it lives in src/, checks in standard/"
+      },
+      "memo": {
+        "AGENTS.md": "places",
+        "ARCHITECTURE.md": "boundaries",
+        "standard/README.md": "map"
+      }
+    },
+    "command": {
+      "tree": {
+        "": [
+          "app",
+          "slices"
+        ],
+        "app": [
+          "cli"
+        ]
+      },
+      "places": {
+        "decisions": {
+          "place": "decisions/",
+          "role": "Decisions, approved sketches, plan and change history"
+        },
+        "standard": {
+          "place": "standard/",
+          "role": "Canon version, templates, checks and their tests"
+        },
+        "src/app": {
+          "place": "src/app/<target>/",
+          "role": "Startup, routing and dependency wiring"
+        }
+      },
+      "memo": {
+        "AGENTS.md": "places",
+        "ARCHITECTURE.md": "boundaries"
+      },
+      "scanned": [
+        "src",
+        "standard",
+        "decisions"
+      ],
+      "bannedNames": [
+        "helpers",
+        "misc"
+      ],
+      "server": {
+        "forbiddenRuleFiles": "^(?:document|rules?)\\.rs$"
+      },
+      "slice": {
+        "nodes": {
+          "feature.json": {
+            "kind": "file",
+            "place": "src/slices/<id>/feature.json",
+            "role": "Feature and local criteria",
+            "required": "passport"
+          },
+          "contract": {
+            "kind": "dir",
+            "place": "src/slices/<id>/contract/",
+            "role": "Public commands, events, formats"
+          },
+          "logic": {
+            "kind": "dir",
+            "place": "src/slices/<id>/logic/",
+            "role": "Rules, permission checks and changes to own data",
+            "requiredFiles": {
+              "api.rs": "Rust entry point"
+            }
+          },
+          "tests": {
+            "kind": "dir",
+            "place": "src/slices/<id>/tests/",
+            "role": "Tests of behaviour, refusals and contracts",
+            "required": "tests"
+          }
+        },
+        "bannedNames": [
+          "utils",
+          "common",
+          "shared",
+          "util"
+        ],
+        "viewModule": "ui/web/view",
+        "logicRootFiles": [
+          "api.rs"
+        ],
+        "template": [
+          "logic/api.rs",
+          "tests/slice.rs"
+        ],
+        "testFiles": "(?:^|/)tests/[^/]+\\.rs$",
+        "templateDir": "template/command"
+      },
+      "decisions": {
+        "extensions": [
+          ".md",
+          ".json",
+          ".png",
+          ".jpg",
+          ".jpeg",
+          ".webp",
+          ".gif",
+          ".pdf"
+        ],
+        "role": "Documents and sketches only; no code: it lives in src/, checks in standard/"
+      }
+    },
+    "web": {
+      "tree": {
+        "": [
+          "app",
+          "slices"
+        ],
+        "app": [
+          "web",
+          "server"
+        ]
+      },
+      "places": {
+        "decisions": {
+          "place": "decisions/",
+          "role": "Decisions, approved sketches, plan and change history"
+        },
+        "standard": {
+          "place": "standard/",
+          "role": "Canon version, templates, checks and their tests"
+        },
+        "stack": {
+          "place": "stack/<target>/ or the place the stack itself prescribes",
+          "role": "Build settings of a target, packaging, tools"
+        },
+        "src/app": {
+          "place": "src/app/<target>/",
+          "role": "Startup, routing and dependency wiring"
+        }
+      },
+      "memo": {
+        "AGENTS.md": "places",
+        "ARCHITECTURE.md": "boundaries"
+      },
+      "scanned": [
+        "src",
+        "standard",
+        "stack",
+        "decisions"
+      ],
+      "bannedNames": [
+        "helpers",
+        "misc"
+      ],
+      "server": {
+        "forbiddenRuleFiles": "^(?:document|rules?)\\.rs$"
+      },
+      "slice": {
+        "nodes": {
+          "feature.json": {
+            "kind": "file",
+            "place": "src/slices/<id>/feature.json",
+            "role": "Feature and local criteria",
+            "required": "passport"
+          },
+          "contract": {
+            "kind": "dir",
+            "place": "src/slices/<id>/contract/",
+            "role": "Public commands, events, formats"
+          },
+          "logic": {
+            "kind": "dir",
+            "place": "src/slices/<id>/logic/",
+            "role": "Rules, permission checks and changes to own data"
+          },
+          "ui": {
+            "kind": "dir",
+            "place": "src/slices/<id>/ui/<target>/",
+            "role": "Screens and client resources",
+            "targets": [
+              "web"
+            ],
+            "requiredFiles": {
+              "web/view.tsx": "screen"
+            }
+          },
+          "tests": {
+            "kind": "dir",
+            "place": "src/slices/<id>/tests/",
+            "role": "Tests of behaviour, refusals and contracts",
+            "required": "tests"
+          }
+        },
+        "bannedNames": [
+          "utils",
+          "common",
+          "shared",
+          "util"
+        ],
+        "viewModule": "ui/web/view",
+        "logicRootFiles": [],
+        "template": [
+          "ui/web/view.tsx",
+          "tests/view.test.tsx"
+        ],
+        "testFiles": "\\.test\\.tsx?$",
+        "templateDir": "template"
+      },
+      "decisions": {
+        "extensions": [
+          ".md",
+          ".json",
+          ".png",
+          ".jpg",
+          ".jpeg",
+          ".webp",
+          ".gif",
+          ".pdf"
+        ],
+        "role": "Documents and sketches only; no code: it lives in src/, checks in standard/"
+      }
+    },
+    "multi": {
+      "tree": {
+        "": [
+          "app",
+          "platform",
+          "slices"
+        ],
+        "app": [
+          "web",
+          "ios",
+          "android",
+          "server"
+        ],
+        "platform": [
+          "engine"
+        ],
+        "platform/engine": [
+          "contract",
+          "core",
+          "assets",
+          "targets",
+          "tests"
+        ],
+        "platform/engine/targets": [
+          "web",
+          "ios",
+          "android"
+        ]
+      },
+      "places": {
+        "decisions": {
+          "place": "decisions/",
+          "role": "Decisions, approved sketches, plan and change history"
+        },
+        "standard": {
+          "place": "standard/",
+          "role": "Canon version, templates, checks and their tests"
+        },
+        "stack": {
+          "place": "stack/<target>/ or the place the stack itself prescribes",
+          "role": "Build settings of a target, packaging, tools"
+        },
+        "src/app": {
+          "place": "src/app/<target>/",
+          "role": "Startup, routing and dependency wiring"
+        },
+        "src/platform": {
+          "place": "src/platform/",
+          "role": "Reusable technical mechanisms"
+        },
+        "src/platform/engine": {
+          "place": "src/platform/engine/",
+          "role": "Shared engine: contract, core, resources, target adapters and their tests"
+        }
+      },
+      "memo": {
+        "AGENTS.md": "places",
+        "ARCHITECTURE.md": "boundaries"
+      },
+      "scanned": [
+        "src",
+        "standard",
+        "stack",
+        "decisions"
+      ],
+      "bannedNames": [
+        "helpers",
+        "misc"
+      ],
+      "server": {
+        "forbiddenRuleFiles": "^(?:document|rules?)\\.rs$"
+      },
+      "slice": {
+        "nodes": {
+          "feature.json": {
+            "kind": "file",
+            "place": "src/slices/<id>/feature.json",
+            "role": "Feature and local criteria",
+            "required": "passport"
+          },
+          "contract": {
+            "kind": "dir",
+            "place": "src/slices/<id>/contract/",
+            "role": "Public commands, events, formats"
+          },
+          "logic": {
+            "kind": "dir",
+            "place": "src/slices/<id>/logic/",
+            "role": "Rules, permission checks and changes to own data"
+          },
+          "ui": {
+            "kind": "dir",
+            "place": "src/slices/<id>/ui/<target>/",
+            "role": "Screens and client resources",
+            "targets": [
+              "web",
+              "ios",
+              "android",
+              "shared"
+            ]
+          },
+          "tests": {
+            "kind": "dir",
+            "place": "src/slices/<id>/tests/",
+            "role": "Tests of behaviour, refusals and contracts",
+            "required": "tests"
+          }
+        },
+        "bannedNames": [
+          "utils",
+          "common",
+          "shared",
+          "util"
+        ],
+        "viewModule": "ui/web/view",
+        "logicRootFiles": [],
+        "template": [
+          "ui/web/view.tsx",
+          "tests/view.test.tsx"
+        ],
+        "testFiles": "\\.test\\.tsx?$",
+        "templateDir": "template"
+      },
+      "decisions": {
+        "extensions": [
+          ".md",
+          ".json",
+          ".png",
+          ".jpg",
+          ".jpeg",
+          ".webp",
+          ".gif",
+          ".pdf"
+        ],
+        "role": "Documents and sketches only; no code: it lives in src/, checks in standard/"
+      }
+    },
+    "no-code": {
+      "tree": {
+        "": []
+      },
+      "places": {
+        "decisions": {
+          "place": "decisions/",
+          "role": "Decisions, approved sketches, plan and change history"
+        },
+        "standard": {
+          "place": "standard/",
+          "role": "Canon version, templates, checks and their tests"
+        },
+        "runs": {
+          "place": "runs/",
+          "role": "Runs: goal, executor, decisions and versions used, evidence"
+        }
+      },
+      "memo": {
+        "AGENTS.md": "places"
+      },
+      "scanned": [
+        "standard",
+        "decisions",
+        "runs"
+      ],
+      "bannedNames": [
+        "helpers",
+        "misc"
+      ],
+      "server": {
+        "forbiddenRuleFiles": "^(?:document|rules?)\\.rs$"
+      },
+      "slice": {
+        "nodes": {},
+        "bannedNames": [
+          "utils",
+          "common",
+          "shared",
+          "util"
+        ],
+        "viewModule": "ui/web/view",
+        "logicRootFiles": [],
+        "template": [],
+        "testFiles": "\\.test\\.tsx?$",
+        "templateDir": "template"
+      },
+      "decisions": {
+        "extensions": [
+          ".md",
+          ".json",
+          ".png",
+          ".jpg",
+          ".jpeg",
+          ".webp",
+          ".gif",
+          ".pdf"
+        ],
+        "role": "Documents and sketches only; no code: it lives in src/, checks in standard/"
+      }
+    }
+  },
+  "dependencies": {
+    "web-server": {
+      "publicImports": [
+        "#controls",
+        "#locale",
+        "#api",
+        "#graphics",
+        "#storage"
+      ],
+      "contractAlias": "@contract",
+      "foreignSlice": {
+        "entry": "ui/web/index",
+        "contract": "contract"
+      },
+      "platformModulesRestricted": {
+        "system": [
+          "shared/canon-approval"
+        ]
+      },
+      "coreDir": "src/platform/core",
+      "containers": [
+        "src/platform/web"
+      ],
+      "sliceCycles": true,
+      "operations": {
+        "path": [
+          "app_platform",
+          "operations",
+          "call"
+        ],
+        "openPath": ["app_platform", "operations", "open"],
+        "file": "operations.json",
+        "ownerArg": 0,
+        "opArg": 2
+      },
+      "platformInternal": [
+        "sessions",
+        "catalog",
+        "runtime",
+        "resources"
+      ]
+    },
+    "command": {
+      "publicImports": [],
+      "contractAlias": "@contract",
+      "foreignSlice": {
+        "entry": "ui/web/index",
+        "contract": "contract"
+      },
+      "platformModulesRestricted": {},
+      "coreDir": "src/platform/core",
+      "containers": [],
+      "sliceCycles": true,
+      "platformInternal": []
+    },
+    "web": {
+      "publicImports": [],
+      "contractAlias": "@contract",
+      "foreignSlice": {
+        "entry": "ui/web/index",
+        "contract": "contract"
+      },
+      "platformModulesRestricted": {},
+      "coreDir": "src/platform/core",
+      "containers": [],
+      "sliceCycles": true,
+      "platformInternal": []
+    },
+    "multi": {
+      "publicImports": [
+        "#engine"
+      ],
+      "contractAlias": "@contract",
+      "foreignSlice": {
+        "entry": "ui/web/index",
+        "contract": "contract"
+      },
+      "platformModulesRestricted": {},
+      "coreDir": "src/platform/core",
+      "containers": [],
+      "engineCore": {
+        "dir": "src/platform/engine/core",
+        "contract": "src/platform/engine/contract/engine.json",
+        "noImportFrom": [
+          "src/slices",
+          "src/app"
+        ],
+        "boundary": "That a core function is general math and not a slice rule is confirmed by the engine contract and review of its changes, not by lexical analysis."
+      },
+      "sliceCycles": true,
+      "platformInternal": []
+    },
+    "no-code": {
+      "publicImports": [],
+      "contractAlias": "@contract",
+      "foreignSlice": {
+        "entry": "ui/web/index",
+        "contract": "contract"
+      },
+      "platformModulesRestricted": {},
+      "coreDir": "src/platform/core",
+      "containers": [],
+      "sliceCycles": true,
+      "platformInternal": []
+    }
+  },
+  "ownership": {
+    "web-server": {
+      "writers": [
+        "resource",
+        "commit_as",
+        "for_slice",
+        "open_private_slice"
+      ],
+      "dataBinders": [
+        "for_slice"
+      ],
+      "privateBinders": [
+        "open_private_slice"
+      ],
+      "methodOrUfcsBinders": {
+        "for_slice": 1
+      },
+      "pathWriters": [
+        "write_json",
+        "write_json_with_writer"
+      ],
+      "rawStoreType": "Store",
+      "rawStoreConstructors": [
+        "configured",
+        "try_configured",
+        "current",
+        "new"
+      ],
+      "rawStoreCustomConstructor": "new",
+      "stateDir": "state",
+      "reservedTopDirs": [
+        "state",
+        "runtime",
+        "cache",
+        "diagnostics",
+        "logs",
+        "tmp"
+      ],
+      "platformStateStems": [
+        "project",
+        "installation",
+        "owner-link"
+      ],
+      "keyMustEqual": "slice-id",
+      "reads": "free"
+    }
+  },
+  "sources": {
+    "default": {
+      "exclude": [
+        ".env",
+        ".env.*",
+        "*.pem",
+        "*.key",
+        "*.p12",
+        "*.pfx",
+        "id_rsa*",
+        "id_ed25519*",
+        "*.sqlite",
+        "*.sqlite3",
+        "*.db"
+      ],
+      "templates": [
+        ".env.example",
+        ".env.sample",
+        ".env.template"
+      ],
+      "dataPaths": [
+        "state/project.json",
+        "state/.initialized",
+        "hornhoof-private"
+      ]
+    }
+  },
+  "release": {
+    "omit": [],
+    "empty": {
+      "frozen.json": {
+        "about": "Known deviations from the canon of this project, frozen as they were found. A new project starts with none; the list only shrinks: an entry that no longer matches anything must be removed.",
+        "entries": []
+      }
+    }
+  },
+  "layout": {
+    "sharedProjects": "projects"
+  },
+  "history": {
+    "dirs": {
+      "decisions": "decisions",
+      "runs": "runs",
+      "index": ".history"
+    },
+    "idPattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+    "decision": {
+      "required": [
+        "id",
+        "status",
+        "reason",
+        "options",
+        "approved_by",
+        "at"
+      ],
+      "optional": [
+        "supersedes",
+        "canon",
+        "runs"
+      ],
+      "lists": [
+        "options",
+        "supersedes",
+        "runs"
+      ],
+      "statuses": [
+        "accepted",
+        "superseded",
+        "rejected"
+      ]
+    },
+    "run": {
+      "required": [
+        "goal",
+        "executor",
+        "decisions",
+        "skills",
+        "inputs",
+        "method",
+        "evidence",
+        "outcome",
+        "next"
+      ],
+      "optional": [
+        "at",
+        "external",
+        "reconciles"
+      ],
+      "lists": [
+        "decisions",
+        "skills",
+        "inputs",
+        "evidence"
+      ],
+      "outcomes": [
+        "done",
+        "partial",
+        "failed",
+        "unknown"
+      ],
+      "folders": [
+        "inputs",
+        "drafts",
+        "approved",
+        "results"
+      ]
+    },
+    "artifacts": {
+      "file": "artifacts.json",
+      "states": [
+        "draft",
+        "approved",
+        "rejected",
+        "superseded"
+      ]
+    },
+    "access": {
+      "file": "access.json",
+      "levels": [
+        "tool",
+        "separate"
+      ]
+    },
+    "checks": [
+      "bad-record",
+      "lost-link",
+      "duplicate-id",
+      "foreign-result",
+      "approved-without-history",
+      "rejected-in-approved",
+      "unsuperseded",
+      "unreconciled-external",
+      "confidential-in-shared",
+      "lost-material",
+      "changed-material"
+    ],
+    "accessNote": "`access.json` limits what the tool hands out; real separation is a separate root with separate permissions; `*` in readers means any principal, not only project members; large materials live outside the repository (ref like store:<path>, version, sha256), check with node standard/history.mjs check <root> --store <folder>",
+    "materials": {
+      "refPattern": "^store:([A-Za-z0-9._/-]+)$",
+      "versionPattern": "^[A-Za-z0-9._-]+$",
+      "file": "{path}@{version}"
+    }
+  },
+  "quality": {
+    "thresholds": {
+      "fileLines": 400,
+      "testFileLines": 600,
+      "functionLines": 80,
+      "testFunctionLines": 120,
+      "functionComplexity": 15,
+      "functionNesting": 4,
+      "duplicateMinTokens": 40,
+      "duplicateMinLines": 8
+    },
+    "readability": "report",
+    "crossOwnerCopies": "block"
+  },
+  "resources": {
+    "testModules": [
+      "test_support",
+      "testing",
+      "testkit",
+      "test_utils",
+      "test_doubles"
+    ],
+    "testFeatures": [
+      "test-support"
+    ],
+    "compileEnv": [
+      "CARGO_PKG_VERSION",
+      "CARGO_PKG_NAME",
+      "CARGO_PKG_VERSION_MAJOR",
+      "CARGO_PKG_VERSION_MINOR",
+      "CARGO_PKG_VERSION_PATCH"
+    ],
+    "rustDatabase": [
+      "sqlx",
+      "sqlx_core",
+      "tokio_postgres",
+      "postgres",
+      "deadpool_postgres",
+      "rusqlite",
+      "libsqlite3_sys",
+      "sqlite",
+      "diesel",
+      "diesel_async",
+      "sea_orm",
+      "mysql",
+      "mysql_async",
+      "mongodb",
+      "redis",
+      "sled",
+      "redb",
+      "rocksdb",
+      "pg_pool",
+      "bb8_postgres",
+      "r2d2_postgres",
+      "tiberius",
+      "libsql",
+      "duckdb"
+    ],
+    "rustFiles": [
+      "std::fs",
+      "tokio::fs",
+      "async_std::fs",
+      "smol::fs",
+      "fs_err",
+      "tokio_uring::fs"
+    ],
+    "rustEnv": [
+      "std::env::var",
+      "std::env::var_os",
+      "std::env::vars",
+      "std::env::vars_os",
+      "std::env::set_var",
+      "std::env::remove_var"
+    ],
+    "jsDrivers": [
+      "fs",
+      "node:fs",
+      "sqlite",
+      "node:sqlite",
+      "pg",
+      "pg-pool",
+      "postgres",
+      "mariadb",
+      "mysql",
+      "mysql2",
+      "knex",
+      "sequelize",
+      "mongodb",
+      "redis",
+      "sqlite3",
+      "better-sqlite3",
+      "@libsql/client",
+      "@prisma/client",
+      "bun:sqlite",
+      "bun:ffi",
+      "node:process",
+      "process"
+    ]
+  }
+}

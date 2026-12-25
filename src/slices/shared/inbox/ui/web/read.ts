@@ -1,0 +1,106 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, keepSame, pollVisible } from "#api";
+import { sanitizePublicHistory } from "./hostInbox";
+
+/** READ: the signed-in person's unread lines and the last line an agent said to them; one summary for every screen. */
+/** `why`: by agent, why the person's letter still waits. `plan`: the newest plan the officer showed in the person's talk and nobody started yet, as its JSON block. */
+/** `unreadBy`: the unread answers of each agent that has some. */
+export type InboxSummary = { unreadBy?: Readonly<Record<string, number>>; plan?: { id: string; block: string }; why?: Readonly<Record<string, string>>; writing?: readonly string[]; latest?: { agentId: string; id: string; body: string; unread: boolean } };
+
+export type SummaryPorts = {
+  get(signal?: AbortSignal): Promise<InboxSummary>;
+  post(conversation: string, through: string): Promise<unknown>;
+};
+
+const SUMMARY_PATH = "/api/shared/inbox/summary";
+const READ_THROUGH_PATH = "/api/shared/inbox/read-through";
+
+/** How often the one summary is asked again while the page is visible. */
+const SUMMARY_MS = 10_000;
+
+const serverPorts: SummaryPorts = {
+  get: (signal) => api<InboxSummary>(SUMMARY_PATH, { signal }),
+  post: (conversation, through) => api(READ_THROUGH_PATH, { method: "POST", body: JSON.stringify({ conversation, through }) }),
+};
+
+/** The newest line id of an open direct dialog, from the one summary: WorkChat loads the dialog once when it lacks it. */
+export function freshFor(summary: InboxSummary | undefined, agentId: string | undefined): string | undefined {
+  return agentId && summary?.latest?.agentId === agentId ? summary.latest.id : undefined;
+}
+
+/** The number a screen shows for the whole of Communications: the marks of the agents it lists, added up. An agent
+ *  no longer listed has no row to carry its mark, so it is not counted either. */
+export const unreadOf = (summary: InboxSummary, listed: readonly string[]) =>
+  listed.reduce((sum, id) => sum + (summary.unreadBy?.[id] ?? 0), 0);
+
+/** The conversation key of a direct chat with an agent, from the person's side. */
+export const directConversation = (agentId: string) => `direct:${agentId}`;
+
+/**
+ * The public text of one chat line: the same cleaning `loadChatOf` gives every line of a loaded chat, so a card
+ * and the chat show the same words for an ID. The officer's replies also lose the project tool blocks.
+ */
+export function publicLine(text: string, officer: boolean, sanitizeProjectToolReply: (text: string) => string): string {
+  const clean = sanitizePublicHistory([{ role: "assistant", text }])[0]?.text ?? "";
+  return officer ? sanitizeProjectToolReply(clean) : clean;
+}
+
+function shown(raw: InboxSummary, clean: (agentId: string, body: string) => string): InboxSummary {
+  const unreadBy = raw.unreadBy ?? {};
+  // Whole: a long line is cut on screen by the card's styles, never here (no broken emoji, no second cut).
+  const body = raw.latest ? clean(raw.latest.agentId, raw.latest.body) : "";
+  const writing = { ...(raw.writing?.length ? { writing: raw.writing } : {}), ...(raw.plan ? { plan: raw.plan } : {}), ...(raw.why ? { why: raw.why } : {}) };
+  return raw.latest && body ? { unreadBy, ...writing, latest: { ...raw.latest, body } } : { unreadBy, ...writing };
+}
+
+/**
+ * One summary source: one GET per refresh, and only the newest request's answer is shown; marking a conversation
+ * read is one POST, then a refresh. Once stopped (another user, lost rights) nothing arrives and nothing is sent.
+ */
+export function summarySource(ports: SummaryPorts, clean: (agentId: string, body: string) => string, onChange: (summary: InboxSummary) => void) {
+  const controller = new AbortController();
+  let asked = 0;
+  const refresh = async () => {
+    if (controller.signal.aborted) return;
+    const ask = ++asked;
+    try {
+      const raw = await ports.get(controller.signal);
+      if (!controller.signal.aborted && ask === asked) onChange(shown(raw, clean));
+    } catch {
+      // the last summary stays on a transient failure
+    }
+  };
+  const read = async (agentId: string, through: string) => {
+    if (controller.signal.aborted) return;
+    try {
+      await ports.post(directConversation(agentId), through);
+    } catch {
+      // the server keeps its cursor; the next summary tells the truth
+    }
+    await refresh();
+  };
+  return { refresh, read, stop: () => controller.abort() };
+}
+
+/** The host's one summary for the Bridge, the worldless tabs and the Communications centre, per user; nothing without `enabled`. */
+export function useInboxSummary(enabled: boolean, userId: string | undefined, clean: (agentId: string, body: string) => string) {
+  const [summary, setSummary] = useState<InboxSummary>();
+  const cleanRef = useRef(clean);
+  cleanRef.current = clean;
+  const source = useRef<ReturnType<typeof summarySource>>(undefined);
+  useEffect(() => {
+    setSummary(undefined);
+    if (!enabled) return;
+    const current = summarySource(serverPorts, (agentId, body) => cleanRef.current(agentId, body), (next) => setSummary(keepSame<InboxSummary | undefined>(next)));
+    source.current = current;
+    const stop = pollVisible(SUMMARY_MS, current.refresh);
+    return () => {
+      stop();
+      current.stop();
+      if (source.current === current) source.current = undefined;
+    };
+  }, [enabled, userId]);
+  const refresh = useCallback(() => void source.current?.refresh(), []);
+  const read = useCallback((agentId: string, through: string) => void source.current?.read(agentId, through), []);
+  return { summary, refresh, read };
+}

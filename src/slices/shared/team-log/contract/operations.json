@@ -1,0 +1,18 @@
+{
+  "meeting_line": {
+    "callers": ["shared/message-media"],
+    "caller": "shared/message-media, as the owner who attaches meeting files or as the crew principal of the agent a meeting file is exported to. The journal is never named by the input: the owner subject reads its own journal; a crew principal crew:<agent> reads only its own replies, in the journal of the owner whose authenticated Members write made it a member (team-log's own index)",
+    "input": {
+      "scope": "project | task/<id>",
+      "reply": "the id of the agent's reply line (the letter id without its meeting_ prefix)"
+    },
+    "output": {
+      "outcome": "found | refused",
+      "parent": "when found: the id of the captain's line the reply answers",
+      "author": "when found: the agent id the reply is for",
+      "members": "when found: the agent ids in the meeting now",
+      "reason": "when refused: not_found | invalid"
+    },
+    "rule": "read only; answers only from the calling subject's own journal, never one named by the input; never text, history, names, sources or fingerprints. A reply line whose author is no longer a member still answers, with members as they are now. Any other input key (an owner included) is refused invalid. A reply that is not the caller's own, or lies in another scope or journal, is not_found. No other slice may call it"
+  }
+}

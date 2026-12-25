@@ -1,0 +1,48 @@
+use super::*;
+
+#[test]
+fn an_agent_owns_one_journal_across_profiles_but_not_across_a_memory_reset() {
+    let mut doc = MailboxFile::default();
+    for i in 0..18 {
+        doc.memory.notes.push(Note {
+            scope: "direct:captain".to_owned(),
+            at: i,
+            question: format!("question {i}"),
+            result: if i == 5 {
+                "change the turbine".into()
+            } else {
+                format!("result {i}")
+            },
+        });
+    }
+    doc.memory.notes.push(Note {
+        scope: "direct:guest".to_owned(),
+        at: 20,
+        question: "private".into(),
+        result: "private answer".into(),
+    });
+    let bytes = serde_json::to_vec(&doc).unwrap();
+    let restored: MailboxFile = serde_json::from_slice(&bytes).unwrap();
+    let recall = restored.recall("direct:captain", "turbine");
+    assert_eq!(recall.len(), 3);
+    assert_eq!(recall[0]["request"], "question 0");
+    assert_eq!(recall[1]["answer"], "change the turbine");
+    assert_eq!(recall[2]["answer"], "result 17");
+    assert!(restored.recall("group:crew", "turbine").is_empty());
+    let reset = restored.for_generation(100);
+    assert!(reset.recall("direct:captain", "turbine").is_empty());
+    assert!(doc.recall("direct:guest", "").len() == 1);
+}
+
+#[test]
+fn briefing_keeps_the_goal_the_agents_tasks_and_handoff_only() {
+    let tasks = json!({"items":[
+        {"title":"secret","ownerIds":["other"],"status":"active"},
+        {"title":"accepted","ownerIds":["me"],"status":"done"},
+        {"title":"recover","handoff":{"from":"past","to":"me"},"output":{"text":"already verified"},"status":"handed-off"}
+    ]});
+    let value = project("me", &json!({"title":"Build the receiver"}), &tasks);
+    assert_eq!(value["goal"], "Build the receiver");
+    assert_eq!(value["assignments"][0]["result"], "already verified");
+    assert!(!value.to_string().contains("secret"));
+}
