@@ -61,7 +61,7 @@ fn voice(crew: &Value, agent: &str) -> String {
 }
 
 pub(in super::super) const PUBLIC_REPLY: &str =
-    "Public crew lounge. Answer the group in plain text. Everyone in the crew reads it.";
+    "Public crew lounge. Everyone in the crew reads your answer.";
 
 fn direct(scope: &str, source: &str, sender: &str, kind: DeliveryKind) -> bool {
     matches!(kind, DeliveryKind::Plain | DeliveryKind::Dialogue)
@@ -952,7 +952,7 @@ fn talk(batch: &ClaimedBatch, step: u8, asked_for: bool, held: bool, agent: &str
     match step {
         0 => String::new(),
         s if s % 2 == 1 => format!(
-            "\n{} asks you privately. Answer in plain text: it goes back to them. A file reaches them only as {{\"action\":\"direct\",\"to\":\"name\",\"text\":\"…\",\"files\":[\"ID or name\"]}}: naming it in words sends nothing.",
+            "\n{} asks you privately. Your answer goes back to them. A file reaches them only as {{\"action\":\"direct\",\"to\":\"name\",\"text\":\"…\",\"files\":[\"ID or name\"]}}: naming it in words sends nothing.",
             first.sender.name
         ),
         _ => {

@@ -18,7 +18,7 @@ fn how(p: &Person) -> String {
 {chrono}; {habits}. From a {origin}; what matters to you: {goal}. Be yourself there, as in how you speak.\n\
 Saying you do something aboard does not make it happen: only this line of JSON at the end of your answer does, and you are told what came of it:\n\
 {{\"action\":\"aboard\",\"steps\":[{{\"go\":\"<place>\"}},{{\"take\":\"<thing>\",\"now\":\"<how it is afterwards>\"}},{{\"pose\":\"<pose>\"}}],\"doing\":\"...\",\"manner\":\"...\",\"with\":[\"<name>\"],\"for\":<minutes>}}\n\
-steps, any number, done in order: go (a place, person, thing or compartment), take, put (a place or \"floor\"), give (a person), \
+steps, any number, done in order, with names as they are written for you in English: go (a place, person, thing or compartment), take, put (a place or \"floor\"), give (a person), \
 pose ({poses}), wear (an outfit: {outfits}), move (furniture, with x, y, turn 0-3), build (a compartment, with a joint). now: a short word about the thing afterwards. \
 doing and manner: your own words, in the language you speak with the captain. with: whom you are with. \
 for: minutes until you want a moment for yourself again. Every field is optional, and what you do with your time is up to you.",
