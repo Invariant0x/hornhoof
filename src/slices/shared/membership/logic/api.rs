@@ -64,7 +64,7 @@ type Form<T> = std::result::Result<Json<T>, JsonRejection>;
 type Shared = Arc<Service>;
 type Public = Option<Extension<Publication>>;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Failure(StatusCode, &'static str);
 impl Failure {
     const INTERNAL: Self = Self(
@@ -79,7 +79,12 @@ impl Failure {
 }
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
-        (self.0, Json(json!({"error":self.1}))).into_response()
+        let mut body = json!({"error":self.1});
+        // The page goes on with who is signed in instead of saying this one, so it knows it by a code.
+        if self == Self::OPEN {
+            body["code"] = json!("signed_in");
+        }
+        (self.0, Json(body)).into_response()
     }
 }
 fn fields<T>(form: Form<T>) -> Result<T> {

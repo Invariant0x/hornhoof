@@ -6,7 +6,8 @@ import type { BridgeVoice, Receipt } from "@contract";
 import panel from "../assets/bridge/panel.svg";
 import type { Contact, Transcript } from "./communications";
 import { latestReply, readThrough, useReadThrough } from "./radioPreview";
-import { refusal, outgoing, wasSaved, type Log } from "./outgoing";
+import { outgoing, wasSaved, type Log } from "./outgoing";
+import { mediaCode, refusalWords } from "../../../../../../shared/team-log/ui/web";
 import styles from "./Bridge.module.css";
 
 export type Mode = "note" | "chat" | "hidden";
@@ -42,7 +43,7 @@ export async function sendVoiceReply(voice: Pick<DialogVoice, "send">, file: Fil
     if (sink.alive()) line.put(body, { who: "mira", body: answer, at: Date.now() });
   } catch (error) {
     if (!wasSaved(error)) {
-      if (sink.alive()) sink.show(refusal(error), false);
+      if (sink.alive()) sink.show(refusalWords(mediaCode(error)), false);
       throw error;
     }
     const { body } = error as { body?: unknown };
@@ -65,7 +66,7 @@ export async function sendText(
   } catch (error) {
     if (wasSaved(error) || !sink.alive()) return;
     line.drop();
-    sink.restore(body, refusal(error));
+    sink.restore(body, refusalWords(mediaCode(error)));
   }
 }
 

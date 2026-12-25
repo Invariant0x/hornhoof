@@ -745,10 +745,12 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     }
   }
 
-  /** The agent has its subscription and its computer is off or asleep. */
-  const away = (id: string) => {
+  /** What a letter to the agent waits for, when the agent cannot be asked as things stand. */
+  const waitsFor = (id: string) => {
     const agent = resolveBinding(directory, id);
-    return !agent.available && agent.code === "machine_offline";
+    if (agent.available) return undefined;
+    const why = { machine_offline: t.computerAway, subscription_disabled: t.subscriptionOff, subscription_missing: t.subscriptionGone, no_subscription: t.subscriptionGone };
+    return why[agent.code as keyof typeof why];
   };
 
   const missionReply =
@@ -1036,7 +1038,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   // Why the captain's letter waits: the crew's limit first, else what the server saw of the last turn.
   const waitNote = (id: string) => {
     const why = { busy: t.atWork, no_answer: t.noAnswer, empty_reply: t.noAnswer, too_long: t.tooLong, limit: t.limitReached };
-    return capWait(directory, id, language) ?? (away(id) ? t.computerAway : why[comms.why?.[id] as keyof typeof why]);
+    return capWait(directory, id, language) ?? waitsFor(id) ?? why[comms.why?.[id] as keyof typeof why];
   };
   // The officer's chat holds only what was said; its first turn is the model's own (`open`).
   const loadConversation = useCallback((id: string) => loadChatOf(id, () => restoreRef.current), []);

@@ -14,5 +14,6 @@ export { isStale, planConsent, refusalText, type ConsentPlan, type ConsentPorts 
 export { consentWords } from "./words";
 export { WorkChat, type WorkChatProps } from "./WorkChat";
 export { workChatCopy } from "./workChatCopy";
-export { MAX_FILES, compose, marker, split, type MediaFile } from "./attachments";
+export { refusalWords } from "./refusal";
+export { MAX_FILES, compose, marker, mediaCode, split, type MediaFile } from "./attachments";
 export { FileBody, VoiceReply } from "./VoiceReply";
