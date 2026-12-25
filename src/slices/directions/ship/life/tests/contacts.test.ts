@@ -1,8 +1,10 @@
 import * as T from "three";
 import { expect, test, vi } from "vitest";
-import { people } from "../ui/web/crew";
+import { starterBunk, starterSeats, starterStops } from "../ui/web/starter01";
+import { crew, go, own, person, place, thing, world } from "./world";
 import { appearance } from "../ui/web/appearance";
 import { shellBand } from "../ui/web/reach";
+import { Routes } from "../ui/web/routes";
 
 vi.mock("#graphics", async (original) => ({
   ...(await original<typeof import("#graphics")>()),
@@ -97,29 +99,32 @@ function sampler(actor: T.Group, fine: boolean) {
   return { record, result: () => ({ depth, when, where, bend, separation }) };
 }
 
-test("skin, fingers, elbow and wrist stay coherent between walking, food, sleeping, sitting and working keys", () => {
-  const scene = new T.Group(),
-    team = people(scene, { lamp: () => new T.PointLight(), glow: () => new T.Sprite() });
-  const room = { id: 1, x: 4.2045, y: -2.37, w: 11.891, d: 4.54 };
-  team.configure(new Set([1, 10]), {
-    rooms: [room, { id: 10, x: -5.2805, y: -2.47, w: 7.079, d: 5.31 }],
-    links: [{ a: 1, b: 10, start: [-1.741, -0.551], end: [-1.741, -0.551], builtIn: true }],
-  });
+test("skin, fingers, elbow and wrist stay coherent between walking, sleeping, sitting and working keys", () => {
+  const stool = starterSeats.find((s) => s.id === "tea")!,
+    at = starterStops.tea;
+  const places = [
+    place("stool", "seat", stool.x, stool.z, stool.y, { approach: own(at.x, at.z), facing: stool.angle }),
+    place("bunk", "bed", starterBunk.x, starterBunk.z, starterBunk.y, {
+      approach: own(starterStops.starterBunk.x, starterStops.starterBunk.z),
+    }),
+  ];
   const ids = ["mira", "tech", "diner", "cook"],
     roster = new Set(ids);
-  const cast = {
-    mira: { portrait: 1 },
-    tech: { portrait: 31 },
-    diner: { portrait: 54 },
-    cook: { portrait: 8 },
-  };
-  const tick = (t: number) => team.advance(t, false, t >= 23 ? "work" : "idle", undefined, roster, cast);
+  const cast = { mira: { portrait: 1 }, tech: { portrait: 31 }, diner: { portrait: 54 }, cook: { portrait: 8 } };
+  const team = crew();
+  const snapshot = world(
+    [
+      person("mira", 6.6, 2.37, { facing: Math.PI, step: go(1.25, 1.765, 6) }),
+      person("tech", 3, 1.6, { work: { id: "1", title: "Task" } }),
+      person("diner", at.x, at.z, { pose: "sit", place: "stool", step: { kind: "pose", since: 8, until: 14 } }),
+      person("cook", starterStops.starterBunk.x, starterStops.starterBunk.z, { pose: "lie", place: "bunk" }),
+    ],
+    { places },
+  );
+  const tick = (t: number) => team.advance(t, roster, cast, snapshot);
   tick(0);
   const samples = ids.map((id, i) => sampler(team.actors.get(id)!, i % 2 === 0));
-  team.command("mira", { type: "move", x: 1.25, z: 1.765 });
-  for (let i = 1; i <= 740; i++) {
-    if (i === 170) team.command("mira", { type: "sit", seat: "break" });
-    if (i === 420) team.command("mira", { type: "resume" });
+  for (let i = 1; i <= 400; i++) {
     const t = i / 20;
     tick(t);
     for (const sample of samples) sample.record(t);
@@ -137,20 +142,22 @@ test("both tea grips clear the fixed enamel cup, its handle and the pilot table 
   const side = new T.Vector3(),
     cup = new T.Vector3(),
     elbow = new T.Vector3();
-  const scene = new T.Group(),
-    team = people(scene, { lamp: () => new T.PointLight(), glow: () => new T.Sprite() });
-  team.configure(new Set([1]), {
-    rooms: [{ id: 1, x: 4.2045, y: -2.37, w: 11.891, d: 4.54 }],
-    links: [],
-  });
+  const layout = { rooms: [{ id: 1, x: 4.2045, y: -2.37, w: 11.891, d: 4.54 }], links: [] };
+  const stool = new Routes(new Set([1]), layout).seats.get("tea")!,
+    at = stool.approach!;
+  const snapshot = world(
+    [person("mira", at.x, at.z, { pose: "sit", place: "stool", holding: "cup" })],
+    {
+      places: [place("stool", "seat", stool.x, stool.z, stool.y, { approach: own(at.x, at.z), facing: stool.angle })],
+      things: [thing("cup", "mug", { person: "mira" })],
+    },
+  );
+  const team = crew(layout);
   const clearance = (p: T.Vector3) => Math.hypot(p.x - 5.074, p.z - 2.472);
   for (const portrait of [14, 44]) {
-    const advance = (t: number) =>
-      team.advance(t, false, "idle", undefined, roster, { mira: { portrait } });
+    const advance = (t: number) => team.advance(t, roster, { mira: { portrait } }, snapshot);
     const stamp = portrait * 60;
     advance(stamp);
-    expect(team.command("mira", { type: "sit", seat: "tea" })).toBe(true);
-    advance(stamp + 15);
     const actor = team.actors.get("mira")!,
       mug = actor.getObjectByName("cup")!;
     const arms = [1, -1].map((s) => actor.getObjectByName("elbow" + s)!);

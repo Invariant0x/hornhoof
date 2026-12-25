@@ -15,6 +15,7 @@
     "A letter stays queued until the agent has dealt with it. Any failure returns it: a refusal before sending is retried after a minute, a lost turn after 5 minutes: one that did not reach the client, and any on a local model, every time after 5, one possibly sent on a subscription or paid key with doubling up to a day; letters wait behind it. Before a retry the turn's outcome is asked: a found answer closes the letter without a model call; if unknown, the agent gets the letter marked that it may have seen it. The screen shows only waiting letters, without buttons; in chat a waiting letter says in a few words why it waits: model did not answer, request larger than the model window, limit.",
     "Switching to the reserve of one's subscription and back keeps the letter queue on the home binding. The turn runs on the agent's current profile. A manual move or reserve change removes this binding.",
     "A turn refused at the subscription threshold leaves the letter queued and retries later by itself.",
+    "Every turn carries the agent's scene aboard when the world published one. A {\"action\":\"aboard\"} block leaves any answer before anybody reads it and reaches the world once; a broken one is dropped, the words stay. A letter of the world waits behind every other letter, wakes nobody, is shown nowhere and is not sent again once its turn is lost.",
     "A reply with a plan reaches Telegram and Slack with the plan itself below the words: name and outcome, subgoals with tasks and roles, departments, in the card's order and words."
   ]
 }

@@ -46,9 +46,7 @@ import {
   readFlightSeconds,
   portraits as sheet,
   type Sailor,
-  readPosts,
   sampleHash,
-  withPost,
   LIFE_ID,
   LIFE_ENDPOINT,
   hasPerson,
@@ -181,10 +179,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     paused,
     skillLibrary: () => skillLibraryOptions(language),
   });
-  const [dismissed, discharge] = useState<readonly string[]>(() => {
+  const [dismissed] = useState<readonly string[]>(() => {
     return dismissedIds(read("dismissed"));
   });
-  // Who is no longer aboard: excluded on the server (F76, every device) or gone through the 3D airlock.
+  // Who is no longer aboard: excluded on the server (F76, every device) or gone through the 3D airlock of an earlier version.
   const gone = useMemo(() => goneIds(directory, dismissed), [directory, dismissed]);
   const { parseChatAction, parseMeetingTurnReply, consentPorts } = useMemo(() => createChatActions(dismissed), [dismissed]);
   const { inbox, deliverDirect, deliverOfficerMission, deliverMeeting } = useHostInbox({
@@ -389,12 +387,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       if (thread) mission.stop();
     }
   }, [started, confirmed, panel, seat, owner, !!mission.thread]);
-  const [posts, setPosts] = useState(() => readPosts(read("assignments")));
-  const assign = (id: string, room?: number) => {
-    const next = withPost(posts, id, room);
-    save("assignments", next);
-    setPosts(next);
-  };
   const rosterIds = useMemo(() => rosterOf(directory, gone), [directory, gone]);
   const leaderIds = useMemo(() => leaders(directory), [directory]);
   const { contacts, bridgeContacts, workingIds } = buildHostContacts({
@@ -1302,7 +1294,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         teamDirectory={teamDirectory}
         teamDepartments={teamDepartments}
         life={life.snapshot}
-        onCrewHold={owner && server ? life.hold : undefined}
         paused={clock.paused}
         setPaused={owner ? clock.request : undefined}
         flightStarted={inFlight}
@@ -1321,14 +1312,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         deckContacts={bridgeContacts}
         rosterIds={rosterIds}
         onRoster={onRoster}
-        onExit={(id) => {
-          const next = [...dismissed, id];
-          save("dismissed", next);
-          discharge(next);
-        }}
         onExclude={owner && server ? exclusion.request : undefined}
-        posts={posts}
-        assign={assign}
         activePage={
           yard.open
             ? "yard"
@@ -1350,8 +1334,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         intent={intent}
         onChat={address.onChat}
         motion={settings.motion}
-        workingIds={workingIds}
-        duty={!connected ? "offline" : "work"}
         notice=""
         summary={() => (
           <Goals

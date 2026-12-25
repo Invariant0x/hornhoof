@@ -1,16 +1,18 @@
-import type { BridgeVoice, BridgeVoiceSend, LifeSnapshot, Receipt } from "@contract";
+import type { BridgeVoice, BridgeVoiceSend, Receipt } from "@contract";
+import { api } from "#api";
+import { LIFE_ENDPOINT } from "../../../../routines/ui/web";
+import type { WorldSnapshot } from "../../../../routines/contract/world";
 import { ListChecks, MessageSquare, Orbit, Users, SquareTerminal, X, Plus } from "lucide-react";
 import { tr } from "./labels";
 import { setFlightStatus } from "./pilot/departure";
 import { BrandMark, Button, CutFrame, MemberSettingsIcon, Count } from "#controls";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { clampZoom, mountOrbit, startingCamera, type Yard, type CameraPreset, type CrewFactory, type Duty, type Sailor } from "./orbit";
+import { clampZoom, mountOrbit, startingCamera, type Yard, type CameraPreset, type CrewFactory, type Sailor } from "./orbit";
 import HullPicker, { linkedCount, type Navigation } from "./HullPicker";
-import { rooms } from "./plan";
-import { isHumanContact, request, type Contact, type Transcript } from "./communications";
+import { isHumanContact, type Contact, type Transcript } from "./communications";
 
 type Told = (receipt: Receipt) => void;
-import type { Instruction } from "./targeting";
+import type { OrderStep } from "./targeting";
 import Dock from "./Dock";
 import frame from "../assets/bridge/frame.svg";
 import { Mark, Clock, CompactFrame } from "./Console";
@@ -69,17 +71,20 @@ export function resolveDeckPick(
   return { controlled: id, chatId: id, openChat: false, mode: moving ? "hidden" : "note" };
 }
 
-type DeckEvents = Pick<Parameters<typeof mountOrbit>[2], "onTalk" | "onPlace" | "onExit" | "onRoster">;
+type DeckEvents = Pick<Parameters<typeof mountOrbit>[2], "onTalk" | "onPlace" | "onRoster">;
 
 // The 3D scene is mounted once and keeps the callbacks it was given. These
 // stable wrappers read the handlers of the latest render, so a pick, a
 // placement, an exit or a roster report after hiring, dismissal or a
 // subscription change works on the current contacts without remounting.
+// The captain's order goes to the world, which carries it out before what the person had in mind.
+const sendOrder = (id: string, steps: OrderStep[]) =>
+  api(LIFE_ENDPOINT + "/order", { method: "POST", body: JSON.stringify({ id, steps }) });
+
 export function latestDeckEvents(handlers: { readonly current: DeckEvents }): DeckEvents {
   return {
     onTalk: (id, moving) => handlers.current.onTalk(id, moving),
     onPlace: (id, result) => handlers.current.onPlace(id, result),
-    onExit: (id) => handlers.current.onExit(id),
     onRoster: (rows) => handlers.current.onRoster(rows),
   };
 }
@@ -92,7 +97,6 @@ export function dispatchChatReply({
   logs,
   firstOfficerReply,
   agentReply,
-  order,
   reply,
   told,
 }: {
@@ -103,7 +107,6 @@ export function dispatchChatReply({
   logs: Transcript;
   firstOfficerReply?: (text: string, told?: Told) => Promise<string>;
   agentReply?: (id: string, text: string, history: Transcript, told?: Told) => Promise<string> | undefined;
-  order: (command: Instruction) => string;
   reply: (input: string) => string | Promise<string>;
   told?: Told;
 }): string | Promise<string> {
@@ -113,9 +116,6 @@ export function dispatchChatReply({
   if (activeId === leadId && firstOfficerReply) return firstOfficerReply(text, told);
   const external = agentReply?.(activeId, text, logs, told);
   if (external) return external;
-  if (agentReply && sender.online) return silent();
-  const task = request(text);
-  if (task) return order(task);
   if (agentReply) return silent();
   return reply(text);
 }
@@ -143,22 +143,17 @@ type Props = TeamSource & {
   /** Told whose chat stands open over the deck, and that it closed. */
   onChat?: (id: string | undefined) => void;
   motion: boolean;
-  workingIds: ReadonlySet<string>;
   contacts: Record<string, Contact>;
   deckContacts?: Record<string, Contact>;
   onTerminal?: (id: string) => void;
   onProfile: (id: string) => void;
   rosterIds: ReadonlySet<string>;
   onRoster: (rows: readonly Sailor[]) => void;
-  onExit: (id: string) => void;
   /** F76: ask the host to remove this crew member (the host confirms, the server decides). */
   onExclude?: (id: string) => void;
-  posts: Record<string, number>;
-  assign: (id: string, room?: number) => void;
   notice: string;
   waitNote?: (agentId: string) => string | undefined;
   crew: CrewFactory;
-  duty: Duty;
   paused: boolean;
   setPaused?: (paused: boolean) => void;
   /** The company's seconds, read by the clock alone so that a tick draws nothing else; absent, the bridge counts its own. */
@@ -166,10 +161,8 @@ type Props = TeamSource & {
   flightStarted?: boolean;
   canPause?: boolean;
   meetingIds?: readonly string[];
-  /** Latest crew life snapshot from the server; seeds and corrects the 3D simulation clock. */
-  life?: LifeSnapshot;
-  /** The captain gave a person an explicit 3D order (true) or released it with resume (false). */
-  onCrewHold?: (memberId: string, hold: boolean) => void;
+  /** The world aboard, as the server last told it. */
+  life?: WorldSnapshot;
   channel?: string;
   radio: (paused: boolean) => ReactNode;
   summary: (paused: boolean) => ReactNode;
@@ -198,17 +191,13 @@ export default function Bridge({
   intent,
   onChat,
   motion,
-  workingIds,
   contacts,
   deckContacts,
   onTerminal,
   onProfile,
   rosterIds,
   onRoster,
-  onExit,
   onExclude,
-  posts,
-  assign,
   notice,
   waitNote,
   summary,
@@ -217,7 +206,6 @@ export default function Bridge({
   reply,
   channel,
   crew,
-  duty,
   paused,
   setPaused,
   useElapsedSeconds,
@@ -225,7 +213,6 @@ export default function Bridge({
   canPause,
   meetingIds,
   life,
-  onCrewHold,
 }: Props) {
   const count = yard.plan.ids.length;
   const setCount = yard.change;
@@ -302,15 +289,10 @@ export default function Bridge({
   state.yard = yard;
   state.count = count;
   state.motion = motion;
-  state.workingIds = workingIds;
-  state.duty = duty;
   state.rosterIds = rosterIds;
-  state.meetingIds = meetingIds;
   state.cast = deckCast(people, rosterIds);
 
-  state.posts = posts;
   state.selected = controlled ?? (mode === "chat" ? activeId : undefined);
-  const selectedRooms = yard.plan.ids;
   const logs = conversation.messages;
   const initial = activeId && activeId === leadId ? notice : "";
   function choosePerson(id: string) {
@@ -323,27 +305,6 @@ export default function Bridge({
     hintAt("");
     setMode("chat");
   }
-  function order(command: Instruction) {
-    if (!activeId) return tr("Нет ответа от сервиса.");
-    if (state.paused) return tr("Процессы остановлены, капитан.");
-    if (command.type === "post") {
-      const name = rooms.find((r) => r.id === command.roomId)?.name;
-      if (!name) return tr("Такого отсека нет в проекте.");
-      assign(activeId, command.roomId);
-      if (!selectedRooms.includes(command.roomId))
-        return tr("Назначение сохранено. Пока отсек «") + name + tr("» не построен, работаю на общем месте.");
-    }
-    if (command.type === "resume") assign(activeId);
-    const ok = state.orders?.command(activeId, command);
-    if (!ok) return tr("Эта точка сейчас недоступна. Выберите свободное место на палубе.");
-    if (command.type === "post")
-      return (
-        tr("Мой пост — «") + rooms.find((r) => r.id === command.roomId)?.name + tr("». Займу пост на вахте.")
-      );
-    if (command.type === "airlock") return tr("Иду к шлюзу. Дождусь подтверждения на месте.");
-    if (command.type === "rest") return tr("Ухожу на перерыв.");
-    return tr("Возвращаюсь к распорядку смены.");
-  }
   function send(text: string, told?: Told) {
     return dispatchChatReply({
       told,
@@ -354,7 +315,6 @@ export default function Bridge({
       logs,
       firstOfficerReply: firstOfficer?.reply,
       agentReply,
-      order,
       reply,
     });
   }
@@ -387,17 +347,6 @@ export default function Bridge({
     }
     pickOnDeck(id, true);
   }
-  function exit(id: string) {
-    // A late airlock report for someone already dismissed must not act twice.
-    if (!peopleRef.current[id]) return;
-    onExit(id);
-    setMode("hidden");
-    control(undefined);
-    setGuest(undefined);
-    const nextId = Object.keys(contacts).find((k) => k !== id && !isHumanContact(k, contacts[k]));
-    choose(nextId);
-    hintAt(tr("Шлюз закрыт. Член экипажа потерян."));
-  }
   useEffect(() => {
     if (!hint) return;
     const timer = window.setTimeout(() => hintAt(""), 4600);
@@ -414,8 +363,6 @@ export default function Bridge({
   state.paused = paused;
   state.life = life;
   setFlightStatus(state, flightStarted);
-  const holdRef = useRef(onCrewHold);
-  holdRef.current = onCrewHold;
   state.pinRoof = pinRoof;
   state.solar = solar;
   function setMode(next: Mode) {
@@ -588,7 +535,6 @@ export default function Bridge({
   deckHandlers.current = {
     onTalk: pickOnDeck,
     onPlace: placeResult,
-    onExit: exit,
     onRoster: (rows) => onRoster(rows),
   };
   useEffect(() => {
@@ -598,7 +544,7 @@ export default function Bridge({
         onZoom: setZoom,
         onStatus: setStatus,
         crew,
-        onCrewHold: (id, hold) => holdRef.current?.(id, hold),
+        onOrder: sendOrder,
         ...latestDeckEvents(deckHandlers),
         onOrbit: () => {
           state.free = true;

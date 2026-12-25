@@ -3,13 +3,10 @@ import type { Seat } from "./seats";
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { texture } from "#graphics";
-import type { Tools } from "./parts";
-import { gripOffset } from "./items";
-import { sleeping, type Motion } from "./watch";
-import { idlePose, restInBed, sitDown } from "./gestures";
-import { stations, type Role } from "./crew-stations";
-import { helm, breakfast, eat, galley, workshop, gardening, repair } from "./crew-scenes";
-import { rinsing } from "./counter";
+import type { Motion } from "./motion";
+import type { Pose as FigurePose } from "./figure";
+import { idlePose, restInBed, sitDown, sitFloor, lieFloor, crouch, lean } from "./gestures";
+import { helm, breakfast } from "./crew-scenes";
 import type { Actor } from "./crew";
 
 const sides = [-1, 1] as const;
@@ -18,8 +15,6 @@ const clamp = T.MathUtils.clamp;
 const blend = T.MathUtils.lerp;
 const smooth = T.MathUtils.smoothstep;
 
-const turn = (from: number, to: number, k: number) =>
-  from + k * Math.atan2(sin(to - from), cos(to - from));
 export function slateDisplay() {
   return texture(114, 196, (c) => {
     c.translate(114, 0);
@@ -51,31 +46,9 @@ export function slateDisplay() {
 }
 export const isCup = (kind?: string) => kind === "mug" || kind === "flask";
 export const isReader = (kind?: string) => kind === "book" || kind === "tablet";
-function serves(chair: Seat, motion: Motion) {
-  if (chair.kind !== "table") return false;
-  if (!chair.starter01) return !motion.lifeDriven || motion.meal || isCup(motion.carry);
-  // The compact table has no decorative meal. Animate only the item in hand.
-  if (!motion.lifeDriven) return false;
-  return motion.meal ? motion.carry === "bowl" || motion.carry === "plate" : isCup(motion.carry);
-}
-
-export function animate(p: Actor, t: Tools, role: Role, display: T.Texture) {
-  const station = stations[role];
+export function animate(p: Actor, display: T.Texture) {
   const pilot = helm(p),
-    sip = breakfast(p),
-    dine = eat(p);
-  const job =
-    role === "mira"
-      ? pilot
-      : role === "cook"
-        ? galley(p)
-        : role === "engineer"
-          ? workshop(p)
-          : role === "tech"
-            ? repair(p, t)
-            : role === "botanist"
-              ? gardening(p)
-              : null;
+    sip = breakfast(p);
   // A single slate follows hands at expansion posts where there is no
   // dedicated console. Its display stays dark as soon as the task stops.
   const slate = new T.Mesh(
@@ -150,137 +123,92 @@ export function animate(p: Actor, t: Tools, role: Role, display: T.Texture) {
   }
   // A tablet may be put down without changing location. Fade between the
   // previous grip and relaxed arms with simulation time, including on pause.
-  let previousSite = "",
+  let previous: unknown,
     lastClock = -1,
     raised = 0;
-  const perform = (s: Motion, clock: number, talk: boolean, chair?: Seat) => {
-    const time = clock + station.height * 3.65 + station.x * 1.73 + 14 + Math.floor(s.slot / 6) * 17.83;
+  function atChair(s: Motion, chair: Seat, clock: number, time: number, amount: number) {
+    if (isReader(s.carry)) tablet(time, amount, true, false);
+    else if (chair.kind === "pilot" && s.working)
+      if (chair.relocated) tablet(time, amount, true, true);
+      else pilot(clock, false, chair.starter01);
+    else if (chair.keyboard && s.working) typeAt(time, chair.keyboard);
+    else if (s.working) tablet(time, amount, true, true);
+    else if (chair.service && isCup(s.carry)) {
+      p.tea.scale.setScalar(0.00001 + smooth(amount, 0.48, 0.938) * 0.99999);
+      sip(time, chair);
+    } else {
+      p.pose(time, 0.093, 0.087, 0.38 + 0.22 * sin(time * 0.715));
+      for (const side of sides) {
+        p.plant(side, 0.412, 0.1, 0.144 * side);
+        p.grip(side, 0.297, 0.822, 0.116 * side, -0.123, 0.148 * side, 0.78 * side);
+      }
+    }
+  }
+  // Hands busy on a surface in front, or held out to somebody.
+  function reach(s: Motion, time: number) {
+    const { open } = s.chore!;
+    const top = (s.chore!.top - p.base.position.y) / p.scale;
+    const busy = 0.4 * sin(time * 1.3);
+    p.pose(time, (open ? 0.42 : 0.19) + 0.04 * busy, open ? 0.2 : 0.3, 0.1 * sin(time * 0.7), 0.03 * busy);
+    for (const side of sides) {
+      p.plant(side, 0.065 * side, 0.1, side * 0.112);
+      p.grip(
+        side,
+        ((open ? 0.55 : 0.5) + 0.03 * side * busy) / p.scale,
+        open ? top : top + 0.1,
+        0.13 * side + 0.03 * busy * side,
+        -0.35,
+        0.1 * side,
+        0.4 * side,
+      );
+    }
+  }
+  const perform = (s: Motion, pose: FigurePose, clock: number) => {
+    const time = clock + 14 + (p.look.seed % 31) * 1.73;
     p.base.visible = true;
     slate.visible = false;
-    p.item.scale.setScalar(0.00001);
-    p.item.visible = false;
     p.tea.scale.setScalar(0.00001);
     p.brew.scale.setScalar(0.00001);
-    p.bowl.scale.setScalar(0.00001);
-    p.spoon.scale.setScalar(0.00001);
     p.contact.visible = true;
-    const reading = isReader(s.carry) && s.lifeDriven && (!s.chore || s.chore.kind === "use");
-    const useTablet = Boolean(reading || s.assigned || (s.site === "books" && !s.onDuty));
+    const reading = isReader(s.carry) && !s.chore;
+    const useTablet = reading || (s.working && !s.seat);
     const dt = clock - lastClock;
-    if (s.site !== previousSite || dt < 0 || lastClock < 0) raised = Number(useTablet);
+    if (s.seat !== previous || dt < 0 || lastClock < 0) raised = Number(useTablet);
     else raised = clamp(raised + ((useTablet ? 1 : -1) * dt) / 0.61, 0, 1);
-    previousSite = s.site;
+    previous = s.seat;
     lastClock = clock;
-    if (sleeping(s.site)) {
+    if (s.bed) {
       restInBed(p, s, time);
       return;
     }
     const k = s.settled;
+    const chair = s.seat;
     if (chair) {
-      sitDown(p, s, chair, time, (amount) => {
-        if (s.lifeDriven && isReader(s.carry) && !s.meal) tablet(time, amount, true, false);
-        else if (chair.kind === "pilot" && chair.starter01) pilot(clock, talk, true);
-        else if (chair.kind === "pilot" && chair.relocated && s.onDuty) tablet(time, amount, true, true);
-        else if (chair.kind === "pilot" && role === "mira" && s.onDuty && job) job(clock, talk);
-        else if (chair.keyboard && (s.desk || s.assigned)) typeAt(time, chair.keyboard);
-        else if (s.desk || s.assigned) tablet(time, amount, true, true);
-        else if (serves(chair, s)) {
-          const visible = 0.00001 + smooth(amount, 0.48, 0.938) * 0.99999;
-          if (s.meal) {
-            p.bowl.scale.setScalar(visible);
-            p.spoon.scale.setScalar(visible);
-            const base = chair.starter01 ? -gripOffset[s.carry === "plate" ? "plate" : "bowl"]! : undefined;
-            dine(time, chair, base);
-          } else {
-            p.tea.scale.setScalar(visible);
-            sip(time, chair);
-          }
-        } else {
-          p.pose(time, 0.093, 0.087, 0.38 + 0.22 * sin(time * 0.715));
-          for (const side of sides) {
-            p.plant(side, 0.412, 0.1, 0.144 * side);
-            p.grip(side, 0.297, 0.822, 0.116 * side, -0.123, 0.148 * side, 0.78 * side);
-          }
-        }
-      });
+      sitDown(p, s, chair, time, (amount) => atChair(s, chair, clock, time, amount));
       return;
     }
-    const onPost =
-      s.site === "tech" ||
-      s.site === "engineer" ||
-      s.site === "range" ||
-      s.site === "kettle" ||
-      s.site === "garden" ||
-      s.site === "leaves";
-    const stretch = smooth(k, 0.021, 0.907);
-    p.base.rotation.set(0, turn(s.yaw, onPost ? station.yaw : s.yaw, stretch), 0, "YXZ");
+    p.base.rotation.set(0, s.yaw, 0, "YXZ");
     p.base.position.set(s.x, s.floor === 0 ? 0 : blend(s.floor, 0.043, k), s.z);
-    if (s.chore && s.lifeDriven && !reading && k > 0.5) {
-      // Hands work on the surface in front: scrubbing, filling, setting down.
+    if (pose === "sit-floor") return sitFloor(p, time);
+    if (pose === "lie-floor") return lieFloor(p, time);
+    if (pose === "crouch") return crouch(p, time);
+    if (pose === "lean") return lean(p, time);
+    if (s.chore) {
       idlePose(p, s, time);
-      if (rinsing(s.chore)) return; // Solved with the item in handling.
-      const top = (s.chore.top - p.base.position.y) / p.scale;
-      const busy = 0.4 * sin(time * 1.3);
-      const open = s.chore.kind === "open";
-      const offer = s.chore.kind === "give" || s.chore.kind === "take";
-      if (offer) {
-        // Both hands out in front at chest height: one holds the cup out, the other takes it.
-        p.pose(time, 0.1, 0.12, 0.05 * sin(time * 0.9), 0);
-        for (const side of sides) {
-          p.plant(side, 0.065 * side, 0.1, side * 0.112);
-          p.grip(side, 0.58 / p.scale, top, 0.09 * side, -0.35, 0.1 * side, 0.4 * side);
-        }
-        p.remember();
-        return;
-      }
-      // A low cupboard door or drawer: bend towards it and reach forward.
-      p.pose(time, (open ? 0.42 : 0.19) + 0.04 * busy, open ? 0.2 : 0.3, 0.1 * sin(time * 0.7), 0.03 * busy);
-      for (const side of sides) {
-        p.plant(side, 0.065 * side, 0.1, side * 0.112);
-        p.grip(
-          side,
-          ((open ? 0.55 : 0.5) + 0.03 * side * busy) / p.scale,
-          open ? top : top + 0.1,
-          0.13 * side + 0.03 * busy * side,
-          -0.35,
-          0.1 * side,
-          0.4 * side,
-        );
-      }
-      p.remember();
+      reach(s, time);
       return;
     }
     if (raised > 0) {
-      const mix = k * smooth(raised, 0, 1);
+      const mix = smooth(raised, 0, 1);
       if (mix < 1) {
         idlePose(p, s, time);
         p.remember();
       }
-      tablet(time, mix, false, s.site !== "books");
+      tablet(time, mix, false, s.working);
       if (mix < 1) p.soften(mix);
       return;
     }
-    if (k < 1 || !onPost) {
-      idlePose(p, s, time);
-      if (k > 0) p.remember();
-    }
-    if (!k || !onPost) return;
-    p.stance(p.level);
-    if (s.onDuty && job && (s.working || s.finishing || k < 1)) {
-      p.item.visible = k > 0.872;
-      p.item.scale.setScalar(0.00001 + smooth(k, 0.61, 0.943) * 0.99999);
-      job(
-        clock,
-        role === "botanist" ? s.site === "garden" : role === "cook" ? s.site === "range" : talk,
-      );
-    } else if (s.site === "tech") {
-      p.pose(time, 0.21, 0.115, 0.29 * sin(time * 0.913));
-      for (const side of sides) {
-        p.plant(side, -0.084, 0.216, side * 0.143, -1.36, 0, true);
-        p.grip(side, 0.314, 0.375, 0.138 * side, -0.51, 0.12 * side, 0.85 * side);
-      }
-    } else idlePose(p, s, time);
-    if (k < 1) p.soften(k);
+    idlePose(p, s, time);
   };
   return Object.assign(perform, { slate });
 }

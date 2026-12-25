@@ -165,8 +165,18 @@ pub(in super::super) async fn context(
         context.push('\n');
         context.push_str(&standing::mark(&part));
     }
+    // Who lives aboard: how a person acts there stands, where they are now is news.
+    let scene = app_core::living::scene(agent).unwrap_or_default();
+    if !scene.how.is_empty() {
+        context.push('\n');
+        context.push_str(&standing::mark(&scene.how));
+    }
     context.push('\n');
     context.push_str(&data.to_string());
+    if !scene.now.is_empty() {
+        context.push('\n');
+        context.push_str(&scene.now);
+    }
     // Who is here and where a hire can go change: news, never part of the rules above.
     if let Some(news) = news {
         context.push_str(&format!("\n{news}"));

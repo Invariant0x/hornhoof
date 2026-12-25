@@ -572,6 +572,10 @@ async fn settle(state: &InboxState, dept: &str, file: &mut GroupFile) -> bool {
             name: wait.agent.clone(),
         };
         match meta.delivery_state {
+            // An answer that was only a decision is no line.
+            DeliveryState::Completed if meta.response_text.as_deref() == Some("") => {
+                changed = true;
+            }
             DeliveryState::Completed => {
                 let raw = meta.response_text.as_deref().unwrap_or_default();
                 let body = if dept == CREW_ID {

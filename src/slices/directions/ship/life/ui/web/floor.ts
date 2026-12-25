@@ -1,6 +1,5 @@
 import { Furniture } from "./furnishings";
-import { overlapsRoll, starterClear } from "./starter01";
-import { matIds, mats } from "./seats";
+import { starterClear } from "./starter01";
 import masks from "./floor.json";
 import type { Point, Room } from "./placement";
 
@@ -20,7 +19,6 @@ export class Floor {
     room: Room,
     active: ReadonlySet<number>,
     nodes: (Point & { id: string })[],
-    occupied = 0,
     furniture = new Furniture(active),
     starter01 = false,
   ) {
@@ -47,17 +45,6 @@ export class Floor {
         if (starterClear(p.x, p.z)) next[i] = -1;
       }
     } else furniture.stamp(room.id, this.x, this.z, step, this.w, next);
-    for (const [index, id] of matIds.entries()) {
-      if (!(occupied & (1 << index))) continue;
-      const bed = mats[id];
-      for (let cell = 0; cell < count; cell++) {
-        const { x, z } = this.point(cell);
-        const blocked = starter01
-          ? overlapsRoll(bed, { x, z })
-          : Math.abs(x - bed.x) < 1.145 && Math.abs(z - bed.z) < 0.513;
-        if (blocked) next[cell] = -2;
-      }
-    }
     const queue = new Int32Array(count);
     let write = 0;
     for (const node of nodes) {
@@ -104,10 +91,23 @@ export class Floor {
     }
     return true;
   }
-  // Local bypass around a crew member occupying an otherwise clear aisle.
-  // Endpoints may be just over a threshold, so start at the nearest free
+  /** The nearest walkable point. */
+  open(goal: Point) {
+    let cell = -1,
+      distance = Infinity;
+    for (let i = 0; i < this.next.length; i++) {
+      if (this.next[i]! < 0) continue;
+      const p = this.point(i);
+      const sq = (goal.x - p.x) ** 2 + (goal.z - p.z) ** 2;
+      if (sq >= distance) continue;
+      distance = sq;
+      cell = i;
+    }
+    return cell < 0 ? undefined : this.point(cell);
+  }
+  // The way round the furniture. Endpoints may be just over a threshold, so start at the nearest free
   // cell and keep the exact doorway positions in the final path.
-  bypass(a: Point, b: Point, blocked: readonly Point[], radius: number) {
+  bypass(a: Point, b: Point) {
     const count = this.next.length;
     const links = new Int32Array(count).fill(-2);
     let start = -1,
@@ -117,7 +117,6 @@ export class Floor {
     for (let i = 0; i < count; i++) {
       if (this.next[i] === -2) continue;
       const { x, z } = this.point(i);
-      if (blocked.some((c) => (c.x - x) ** 2 + (c.z - z) ** 2 < radius ** 2)) continue;
       links[i] = -1;
       const d0 = (x - a.x) ** 2 + (z - a.z) ** 2,
         d1 = (x - b.x) ** 2 + (z - b.z) ** 2;
@@ -153,23 +152,5 @@ export class Floor {
       i = j;
     }
     return path;
-  }
-  route(goal: Point, allowed?: (p: Point) => boolean) {
-    let distance = Infinity;
-    let cell = -1;
-    for (let i = 0; i < this.next.length; i++) {
-      if (this.next[i]! < 0) continue;
-      const x = this.x + step * (i % this.w),
-        z = this.z + step * Math.floor(i / this.w);
-      const sq = (goal.x - x) ** 2 + (goal.z - z) ** 2;
-      if (sq >= distance || (allowed && !allowed({ x, z }))) continue;
-      distance = sq;
-      cell = i;
-    }
-    if (cell < 0) return;
-    const path = this.unwind(cell, this.next);
-    const origin = this.entry[path[0]!.cell]!;
-    if (path.length > 1) path.shift();
-    return { origin, path };
   }
 }

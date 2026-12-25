@@ -15,7 +15,6 @@ export {
   latchAt,
   neighboursOf,
   order,
-  readPosts,
   resolvePlan,
   rooms,
   sampleHash,
@@ -23,7 +22,6 @@ export {
   slideDock,
   togglePassage,
   turnDock,
-  withPost,
 } from "../../slices/directions/ship/flight/ui/web";
 export {
   fits,

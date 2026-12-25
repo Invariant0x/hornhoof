@@ -8,26 +8,24 @@ import { insignia } from "./insignia";
 import { handling } from "./handling";
 import { appearance, type Appearance, type Cast, type Profile } from "./appearance";
 export type { Cast, Profile } from "./appearance";
-import { bunks } from "./posture";
+import { beds as berths } from "./posture";
 import type { Seat, SeatLocation } from "./seats";
 import * as T from "three";
-import type { LifeSnapshotWithProfiles } from "../../../routines/contract/life";
+import type { WorldSnapshot } from "../../../routines/contract/world";
 import { Items, type Held } from "./items";
-import { Watch, type Duty, type Motion, type Instruction } from "./watch";
+import { Director } from "./director";
+import { roomName, personName } from "./labels";
+import type { FigureState } from "./figure";
+import { start, step, duration, type Leg, type Motion } from "./motion";
 import type { Layout } from "./routes";
 import { group, texture, type V } from "#graphics";
-import type { Tools } from "./parts";
 import { slateDisplay, animate, isCup } from "./crew-animate";
-import { bedding, steam } from "./crew-scenes";
-
-import { stations, kettle, pot, type Role } from "./crew-stations";
+import { bedding } from "./crew-scenes";
 const sides = [-1, 1] as const;
 const { sin, cos, PI } = Math;
 const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
 const clamp = T.MathUtils.clamp;
 const smooth = T.MathUtils.smoothstep;
-const graphite = 0x242321,
-  brass = 0xba8650;
 
 // Indexed cross-sections in local joint space. Rigid accessories share the
 // same vertex-coloured skin as the figure, including sleeves, hair and boots.
@@ -399,7 +397,7 @@ function solver() {
   };
 }
 
-function props(f: Figure, role: Role) {
+function props(f: Figure) {
   const brew = f.bone("drink");
   f.material(12);
   f.loft(
@@ -461,163 +459,21 @@ function props(f: Figure, role: Role) {
       7,
     );
   }
-  const bowl = f.bone("prop-bowl");
-  f.loft(
-    0xaca79e,
-    [
-      [-0.044, 0.053, 0.053],
-      [-0.033, 0.069, 0.069],
-      [0.025, 0.117, 0.117],
-      [0.038, 0.118, 0.118],
-      [0.04, 0.109, 0.109],
-      [0.026, 0.106, 0.106],
-    ],
-    16,
-  );
-  f.loft(
-    0x9d5426,
-    [
-      [0.024, 0.104, 0.104],
-      [0.029, 0.104, 0.104],
-    ],
-    16,
-  );
-  for (let i = 0; i < 7; i++)
-    f.oval(
-      i % 2 === 0 ? 0xe2bc6d : 0x80934d,
-      0.064 * cos(2.2 * i),
-      0.031,
-      0.07 * sin(2.2 * i),
-      0.019,
-      0.01,
-      0.014,
-    );
-  const spoon = f.bone("prop-spoon");
-  f.oval(0xb3b8bc, 0, 0, 0, 0.031, 0.007, 0.019);
-  f.cord(
-    0xb6a28b,
-    0.0065,
-    [
-      [0, 0, 0],
-      [-0.014, 0.015, 0.026],
-      [-0.025, 0.043, 0.159],
-    ],
-    6,
-  );
-  const item = f.bone("prop");
-  if (role === "tech") {
-    f.cord(
-      0x55473c,
-      0.025,
-      [
-        [-0.206, 0.189, 0.048],
-        [-0.096, 0.086, 0.03],
-      ],
-      8,
-    );
-    f.cord(
-      brass,
-      0.023,
-      [
-        [-0.125, 0.12, 0.041],
-        [-0.081, 0.074, 0.026],
-      ],
-      8,
-    );
-    f.cord(
-      0x988779,
-      0.012,
-      [
-        [-0.096, 0.084, 0.03],
-        [0, 0, 0],
-      ],
-      7,
-    );
-    f.cord(
-      graphite,
-      0.009,
-      [
-        [-0.196, 0.175, 0.05],
-        [-0.276, 0.198, 0.051],
-        [-0.331, 0.12, 0.092],
-        [-0.375, 0.054, 0.128],
-        [-0.403, -0.028, 0.136],
-        [-0.417, -0.046, 0.143],
-      ],
-      5,
-    );
-  }
-  if (role === "engineer") {
-    f.cord(
-      0x918375,
-      0.013,
-      [
-        [0, -0.154, 0],
-        [0, 0.063, 0],
-      ],
-      6,
-    );
-    f.cord(
-      0x4a3025,
-      0.025,
-      [
-        [0, -0.077, 0],
-        [0, 0.034, 0],
-      ],
-      7,
-    );
-    f.cord(
-      brass,
-      0.026,
-      [
-        [0, 0.048, 0],
-        [0.087, 0.048, 0],
-      ],
-      7,
-    );
-  }
-  if (role === "botanist") {
-    // Compact moisture probe, withdrawn from the planter while walking.
-    f.cord(
-      0x514535,
-      0.024,
-      [
-        [0, 0, 0],
-        [0, 0.084, 0],
-      ],
-      8,
-    );
-    f.cord(
-      0xac9871,
-      0.009,
-      [
-        [0, 0.017, 0],
-        [0.091, -0.137, 0],
-      ],
-      7,
-    );
-    f.oval(0x98bd7a, 0.008, 0.09, 0, 0.016, 0.01, 0.015);
-  }
-  return { item, tea, brew, bowl, spoon };
+  return { tea, brew };
 }
 
 function member(
   parent: T.Group,
-  role: Role,
   material: T.Material,
   shadow: T.Material,
+  id: string,
   profile?: Profile,
-  id: string = role,
 ) {
-  const loc = stations[role];
-  const base = group(parent, loc.x, loc.y, loc.z);
-  base.name = role;
+  const base = group(parent, 0, 0, 0);
   const look = appearance(id, profile);
   const scale =
     (look.fine ? 0.974 : 1.019) * look.height;
-  const level = loc.hip > 0.8 ? loc.hip : loc.hip / scale;
   base.scale.setScalar(scale);
-  base.rotation.y = loc.yaw;
   const f = new Figure(look);
   const body = f.bone("spine"),
     hips = f.bone("pelvis"),
@@ -633,7 +489,7 @@ function member(
     foot: f.bone("ankle" + s),
   }));
   const dress = skinSuit(f, body, hips, limbs, scale);
-  const { item, tea, brew, bowl, spoon } = props(f, role);
+  const { tea, brew } = props(f);
   const setMark = f.finish(base, material);
   // One soft contact shadow plus two smaller prints which rotate with
   // the shoes, losing definition as each sole rolls away from the deck.
@@ -658,8 +514,8 @@ function member(
     contact.instanceMatrix.needsUpdate = true;
   }
   const ik = solver();
-  let hipHeight = level;
-  hips.position.y = level;
+  let hipHeight = 0.926;
+  hips.position.y = hipHeight;
   const start = vec(),
     target = vec();
   function pose(
@@ -677,7 +533,7 @@ function member(
     hips.position.set((step?.lead ?? 0) - setback, hipHeight + lift, rock);
     hips.rotation.set(roll, (step?.yaw ?? 0) + clamp(-0.44 * twist, -0.077, 0.077), 0, "YXZ");
     // The ribcage rises gently even with hands resting on a fixed prop.
-    const breath = sin(t * 1.48 + loc.x) * 0.006;
+    const breath = sin(t * 1.48 + (look.seed % 7)) * 0.006;
     body.scale.set(1 + breath * 0.52, look.torso * (1 + breath), 1 + breath * 0.72);
     body.position.copy(hips.position);
     body.rotation.set(-0.32 * roll, twist, -lean, "YZX");
@@ -698,7 +554,7 @@ function member(
       .set(-0.00004, 0.00035 * cos(t * 0.814), aim)
       .applyQuaternion(head.quaternion)
       .add(head.position);
-    const phase = t * (1.03 + 0.074 * sin(loc.z)) + 0.18 * sin(t * 0.67) + Math.abs(loc.x);
+    const phase = t * (1.03 + 0.074 * sin(look.seed % 11)) + 0.18 * sin(t * 0.67) + (look.seed % 13);
     const blink = Math.abs((phase % 4.37) - 2.18);
     lids.scale.y = 0.1 + 0.9 * smooth(blink, 0.013, 0.107);
   }
@@ -736,7 +592,7 @@ function member(
   }
   function soften(amount: number, planting = false) {
     f.bones.forEach((b, i) => {
-      if (b === tea || b === brew || b === item || b === bowl || b === spoon) return;
+      if (b === tea || b === brew) return;
       if (planting && (b === limbs[0]!.foot || b === limbs[1]!.foot)) return;
       const frame = saved[i]!;
       b.position.lerp(frame.pos, 1 - amount);
@@ -775,7 +631,7 @@ function member(
       drop = Math.max(drop, start.y - foot.position.y - vertical);
     }
     if (!drop) return;
-    for (const b of [hips, body, head, neck, lids, pupil, tea, brew, item, bowl, spoon])
+    for (const b of [hips, body, head, neck, lids, pupil, tea, brew])
       b.position.y -= drop;
     for (const { s, upper, fore, hand, thigh, shin, foot } of limbs) {
       upper.position.y -= drop;
@@ -792,15 +648,11 @@ function member(
     base,
     head,
     lids,
-    item,
     tea,
     brew,
-    bowl,
-    spoon,
     pose,
     plant,
     grip,
-    level,
     scale,
     look,
     contact,
@@ -820,11 +672,15 @@ function member(
 }
 
 export type Actor = ReturnType<typeof member>;
-export function people(parent: T.Group, t: Tools) {
+const PLACE = 0.35;
+/** One row of the crew list: who, where, and what they are doing. */
+export type Sailor = Readonly<{ id: string; name: string; room: string; action: string; working: boolean; level?: number }>;
+/** Today's figures: one skinned body per person, posed from a `FigureState`. */
+export function people(parent: T.Group) {
   const display = slateDisplay();
   const marks = insignia();
   const cloth = uniform(marks.map),
-    beds = bedding(parent);
+    bedclothes = bedding(parent);
   cloth.addEventListener("dispose", marks.dispose);
   const shade = texture(64, 64, (c) => {
     const grad = c.createRadialGradient(32, 32, 0, 32, 32, 32);
@@ -835,58 +691,79 @@ export function people(parent: T.Group, t: Tools) {
     c.fillRect(0, 0, 64, 64);
   });
   const shadow = new T.MeshBasicMaterial({ map: shade, transparent: true, depthWrite: false });
-  function build(role: Role, id: string, profile: Profile | undefined, key: string, faceKey: string) {
-    const actor = member(parent, role, cloth, shadow, profile, id);
+  function build(id: string, profile: Profile | undefined, key: string, faceKey: string) {
+    const actor = member(parent, cloth, shadow, id, profile);
     actor.base.name = id;
-    actor.base.visible = false;
-    const animatePose = animate(actor, t, role, display);
+    const animatePose = animate(actor, display);
     const carry = handling(actor, animatePose.slate);
-    const handle = vec(-0.023, 0.039, 0.142).normalize(),
-      grasp = vec(),
-      shaft = vec();
-    // A real item replaces the built-in cup or bowl. Its pose is taken from
-    // that bone (or from the palm) after the whole body has been solved.
+    // A real item replaces the built-in cup. Its pose is taken from that
+    // bone (or from the palm) after the whole body has been solved.
     const mount = vec(),
       spin = new T.Quaternion(),
       unit = vec(1, 1, 1);
     let source: Held["mode"] | undefined;
-    function update(s: Motion, clock: number, talk: boolean, chair?: Seat) {
-      animatePose(s, clock, talk, chair);
-      const load = carry(s, clock, chair);
-      actor.dress(s, clock, talk, chair, load);
+    const motion: Motion = { x: 0, z: 0, floor: 0, yaw: 0, stride: 0, walk: 0, settled: 1, room: 0, working: false };
+    let walked: FigureState["walk"],
+      leg: Leg | undefined,
+      chore: Motion["chore"];
+    // The gait of a walk: the same way and the same moment give the same feet.
+    function walking(state: FigureState) {
+      const walk = state.walk!;
+      if (walk !== walked) {
+        walked = walk;
+        leg = start(walk.path, walk.seconds, state.facing);
+      }
+      step(leg!, motion, Math.min(walk.elapsed, duration(leg!)));
+    }
+    function update(state: FigureState, clock: number, seat: Seat | undefined, bed: Motion["bed"]) {
+      const still = !state.walk;
+      motion.room = state.room;
+      motion.settled = state.settled;
+      motion.working = state.working;
+      motion.carry = state.holding?.kind;
+      motion.seat = seat;
+      motion.bed = bed;
+      if (state.reaching === undefined) chore = undefined;
+      else if (chore?.top !== state.reaching) chore = { top: state.reaching, open: state.reaching < 0.6 };
+      motion.chore = chore;
+      if (still) {
+        // Seats and berths are solved in the compartment as drawn, then turned with it.
+        const { frame, position } = state;
+        const own = seat || bed ? frame.local(position.x, position.z) : position;
+        const on = seat?.approach ?? (bed && state.support?.approach);
+        motion.x = on ? on.x : own.x;
+        motion.z = on ? on.z : own.z;
+        motion.yaw = state.facing - (seat || bed ? frame.angle : 0);
+        motion.floor = seat?.starter01 || bed?.rack ? 0 : state.room === 1 ? 0.052 : 0.068;
+        motion.walk = motion.stride = 0;
+        motion.feet = undefined;
+        motion.gaze = 0;
+      } else walking(state);
+      const pose =
+        state.pose === "sit" && !seat ? "sit-floor" : state.pose === "lie" && !bed ? "lie-floor" : state.pose;
+      animatePose(motion, pose, clock);
+      const load = carry(motion, clock, seat);
+      actor.dress(motion, clock, seat, load);
       source = undefined;
-      if (s.carry) {
-        const seatedTable = chair?.kind === "table" && s.lifeDriven;
-        const bone = seatedTable ? (isCup(s.carry) ? actor.tea : s.meal ? actor.bowl : undefined) : undefined;
+      if (motion.carry) {
         if (load) {
           source = "support";
           mount.copy(load.origin);
           spin.copy(load.spin);
-        } else if (bone && bone.scale.x > 0.3) {
-          source = bone === actor.tea ? "tea" : "bowl";
-          mount.copy(bone.position);
-          spin.copy(bone.quaternion);
+        } else if (actor.tea.scale.x > 0.3 && isCup(motion.carry)) {
+          source = "tea";
+          mount.copy(actor.tea.position);
+          spin.copy(actor.tea.quaternion);
           actor.tea.scale.setScalar(0.00001);
           actor.brew.scale.setScalar(0.00001);
-          actor.bowl.scale.setScalar(0.00001);
         } else {
           const hand = actor.hands[1]!;
           source = "hand";
           mount.set(0.074, -0.021, -0.009).applyQuaternion(hand.quaternion).add(hand.position);
           spin.identity();
+        }
       }
-      }
-      if (s.meal && actor.spoon.scale.x > 0.3) {
-        const hand = actor.hands[1]!,
-          spoon = actor.spoon;
-        grasp.set(0.074, -0.021, -0.009).applyQuaternion(hand.quaternion).add(hand.position);
-        shaft.subVectors(grasp, spoon.position);
-        const length = shaft.length();
-        spoon.quaternion.setFromUnitVectors(handle, shaft.normalize());
-        const fraction = spoon.scale.x;
-        spoon.scale.setScalar(fraction * clamp(length / 0.149, 0.85, 1.25));
-        spoon.position.copy(grasp).addScaledVector(shaft, -0.149 * spoon.scale.x);
-      }
+      if (still && (seat || bed) && state.frame.moved) state.frame.place(actor.base);
     }
     const matrix = new T.Matrix4();
     function hold(): Held | undefined {
@@ -895,15 +772,11 @@ export function people(parent: T.Group, t: Tools) {
       matrix.compose(mount, spin, unit).premultiply(actor.base.matrixWorld);
       return { mode: source, matrix };
     }
-    return { base: actor.base, update, ground: actor.ground, key, faceKey, hold, setMark: actor.setMark };
+    return { base: actor.base, update, motion, ground: actor.ground, key, faceKey, hold, setMark: actor.setMark };
   }
   type Avatar = ReturnType<typeof build>;
   const actors = new Map<string, Avatar>();
-  const absent = new T.Group();
-  absent.visible = false;
-  const captain = new Set(["captain"]);
-  let cast: Cast | undefined;
-  let liveLife: LifeSnapshotWithProfiles | undefined;
+  const visible = new Map<string, T.Group>();
   function retire(id: string) {
     const item = actors.get(id);
     if (!item) return;
@@ -919,189 +792,160 @@ export function people(parent: T.Group, t: Tools) {
     visible.delete(id);
   }
 
-  // One skinned body per existing passenger, never a bank of all the
-  // available portraits. Renaming a person does not rebuild their rig.
-  // Progression/style changes wait until a conversation ends so rigs never pop mid-talk.
-  function bind(poses: Motion[], talk = false) {
-    for (const id of actors.keys()) {
-      if (!poses.some((s) => s.id === id)) retire(id);
-    }
-    for (const s of poses) {
-      const lp = liveLife?.people.find((p) => p.id === s.id);
-      const baseProfile = cast?.[s.id];
-      const profile: Profile | undefined =
-        baseProfile || lp
-          ? {
-              ...baseProfile,
-              ...(lp?.progress?.level !== undefined ? { level: lp.progress.level } : {}),
-              ...(lp?.biography?.wardrobeStyle ? { wardrobeStyle: lp.biography.wardrobeStyle } : {}),
-              ...(lp?.traits?.tidiness !== undefined ? { tidiness: lp.traits.tidiness } : {}),
-              ...(lp?.traits?.sociability !== undefined ? { sociability: lp.traits.sociability } : {}),
-            }
-          : undefined;
-      const faceKey = baseProfile
-        ? [
-            s.role,
-            baseProfile.portrait,
-            baseProfile.gender,
-            baseProfile.skin,
-            baseProfile.hair,
-            baseProfile.style,
-            baseProfile.beard,
-          ].join("/")
-        : s.role;
-      const key = profile
-        ? [faceKey, profile.level ?? 1, profile.wardrobeStyle ?? "", profile.tidiness ?? ""].join("/")
-        : faceKey;
-      const current = actors.get(s.id);
-      const mark = marks.slot(profile?.providerMark);
-      current?.setMark(mark);
-      if (current?.key === key) continue;
-      if (current && current.faceKey === faceKey && (talk || !!s.meeting || lp?.activity === "chat")) continue;
-      retire(s.id);
-      const actor = build(s.role, s.id, profile, key, faceKey);
-      actor.setMark(mark);
-      actors.set(s.id, actor);
-      visible.set(s.id, actor.base);
+  let director: Director | undefined;
+  let cast: Cast | undefined;
+  let world: WorldSnapshot | undefined;
+  let roster: ReadonlySet<string> | undefined;
+  const bound: { actor: Avatar; state: FigureState; seat?: Seat; bed?: Motion["bed"] }[] = [];
+  let boundTo: unknown;
+
+  // The fitted seat of today's cabin where the world's place is one, else a plain cushion.
+  function seatOf(state: FigureState) {
+    const at = state.support;
+    if (at?.kind !== "seat") return;
+    for (const seat of director!.routes.seats.values())
+      if (seat.room === state.room && Math.hypot(seat.x - at.x, seat.z - at.z) < PLACE) return seat;
+    return {
+      id: at.place,
+      room: state.room,
+      kind: "desk" as const,
+      x: at.x,
+      y: at.y,
+      z: at.z,
+      angle: at.facing,
+      hip: at.y + 0.065,
+      approach: at.approach,
+    };
+  }
+  function bedOf(state: FigureState) {
+    const at = state.support;
+    if (at?.kind !== "bed") return;
+    return (
+      berths.find((b) => Math.hypot(b.x - at.x, b.z - at.z, b.y - at.y) < PLACE) ?? {
+        id: at.place,
+        x: at.x,
+        y: at.y,
+        z: at.z,
+        mat: at.y < 0.3,
+        upper: at.y > 1.2,
+        rack: false,
+      }
+    );
+  }
+
+  // One body per person aboard. Renaming a person does not rebuild their rig.
+  function bind(states: readonly FigureState[]) {
+    for (const id of actors.keys())
+      if (!states.some((s) => s.id === id && (!roster || roster.has(id)))) retire(id);
+    bound.length = 0;
+    for (const state of states) {
+      const id = state.id;
+      if (roster && !roster.has(id)) continue;
+      const person = world!.people.find((p) => p.id === id)!;
+      const base = cast?.[id];
+      const profile: Profile = {
+        ...base,
+        ...(person.progress ? { level: person.progress.level } : {}),
+        ...(person.biography ? { wardrobeStyle: person.biography.wardrobeStyle } : {}),
+        tidiness: person.traits.tidiness,
+      };
+      const faceKey = [base?.portrait, base?.gender, base?.skin, base?.hair, base?.style, base?.beard].join("/");
+      const key = [faceKey, profile.level ?? 1, profile.wardrobeStyle ?? "", profile.tidiness].join("/");
+      let actor = actors.get(id);
+      if (actor?.key !== key) {
+        retire(id);
+        actor = build(id, profile, key, faceKey);
+        actors.set(id, actor);
+        visible.set(id, actor.base);
+      }
+      actor.setMark(marks.slot(profile.providerMark));
+      // Fitted once per snapshot.
+      bound.push({ actor, state, seat: seatOf(state), bed: bedOf(state) });
     }
   }
-  const items = new Items(parent, display);
-  const vapour = group(parent);
-  const haze = steam(vapour);
-  const omitted = new Set<string>();
-  const commands = new Map<string, Instruction>();
-  const visible = new Map<string, T.Group>();
-  let watch: Watch | undefined;
-  let activeRoster: ReadonlySet<string> | undefined;
-  let invited: string[] = [];
+  const items = new Items(parent);
+  const held = (id: string) => actors.get(id)?.hold();
 
-  function advance(
-    time: number,
-    talk: boolean,
-    duty: Duty = "work",
-    workingIds?: ReadonlySet<string>,
-    rosterIds?: ReadonlySet<string>,
-    profiles?: Cast,
-    life?: LifeSnapshotWithProfiles,
-  ) {
-    if (!watch) return;
-
-    cast = profiles;
-    liveLife = life;
-    activeRoster = rosterIds ?? (duty === "offline" ? captain : undefined);
-    watch.advance(time, duty, workingIds, activeRoster, life);
-    const poses = watch.poses();
-    bind(poses, talk);
-    vapour.visible = false;
-    for (const roll of beds.rolls.values()) roll.visible = false;
-    for (const cover of beds.covers.values()) cover.visible = false;
-    for (const s of poses) {
-      const actor = actors.get(s.id)!;
-      // A travelling actor is already in deck coordinates. Poses involving
-      // furniture, tools and food are solved in their authored room frame,
-      // then placed as a unit so the actual skinned hand targets move too.
-      const frame = watch.frame(s.room);
-      if (frame.moved && s.site) {
-        const source = frame.local(s.x, s.z);
-        actor.update({ ...s, ...source, yaw: s.yaw - frame.angle }, time, talk, watch.chair(s.site));
-        frame.place(actor.base);
-      } else actor.update(s, time, talk, watch.chair(s.site));
-      actor.ground();
-      if (s.id === "cook" && s.working && (s.site === "kettle" || s.site === "range")) {
-        vapour.visible = true;
-        vapour.position.set(...(s.site === "range" ? pot : kettle));
-        vapour.rotation.y = 0;
-        frame.place(vapour);
-      }
-      const cover = beds.covers.get(s.site);
-      if (cover && s.settled > 0.01) {
-        const roll = beds.rolls.get(s.site);
-        const anchor = bunks[s.site as keyof typeof bunks];
-        if (roll) {
-          roll.position.set(anchor.x, anchor.y - 0.0335, anchor.z);
-          // Roll out from the pillow end and stow in reverse on rising.
-          const spread = smooth(s.settled, 0, 0.24);
-          roll.scale.x = spread;
-          roll.position.x += 0.955 * (1 - spread);
-          roll.rotation.y = 0;
-          frame.place(roll);
-          roll.visible = true;
-        }
-        // Draw the quilt from the foot of the berth. Never scale its
-        // height through the sleeper's knees while the legs are tucking in.
-        const pull = smooth(s.settled, 0.879, 0.998);
-        cover.visible = pull > 0;
-        if (cover.visible) {
-          const p = actor.base.position;
-          const z = frame.moved ? frame.local(p.x, p.z).z : p.z;
-          const arch = sin(pull * PI);
-          cover.position.set(anchor.x - 0.94 * (1 - pull), anchor.y + 0.041, z);
-          cover.scale.set(pull, 1 + 0.119 * arch, 1);
-          cover.rotation.y = 0;
-          frame.place(cover);
-        }
-      }
+  function advance(time: number, rosterIds?: ReadonlySet<string>, profiles?: Cast, snapshot?: WorldSnapshot) {
+    if (!director) return;
+    if (!snapshot) {
+      for (const id of actors.keys()) retire(id);
+      items.update([], held);
+      return;
     }
-    if (vapour.visible) haze(time);
-    items.update(life ? watch.itemPlaces() : [], (id) => actors.get(id)?.hold());
+    const states = director.advance(time, snapshot);
+    if (boundTo !== snapshot || cast !== profiles || roster !== rosterIds) {
+      boundTo = snapshot;
+      world = snapshot;
+      cast = profiles;
+      roster = rosterIds;
+      bind(states);
+    }
+    for (const roll of bedclothes.rolls.values()) roll.visible = false;
+    for (const cover of bedclothes.covers.values()) cover.visible = false;
+    for (const item of bound) {
+      const { actor, state } = item;
+      const seat = state.pose === "sit" ? item.seat : undefined;
+      const bed = state.pose === "lie" ? item.bed : undefined;
+      actor.update(state, time, seat, bed);
+      actor.ground();
+      if (bed && state.settled > 0.01) cover(bed, actor, state);
+    }
+    items.update(director.things, held);
+  }
+  function cover(bed: NonNullable<Motion["bed"]>, actor: Avatar, state: FigureState) {
+    const quilt = bedclothes.covers.get(bed.id);
+    if (!quilt) return;
+    const { frame, settled } = state;
+    const roll = bedclothes.rolls.get(bed.id);
+    if (roll) {
+      roll.position.set(bed.x, bed.y - 0.0335, bed.z);
+      // Roll out from the pillow end and stow in reverse on rising.
+      const spread = smooth(settled, 0, 0.24);
+      roll.scale.x = spread;
+      roll.position.x += 0.955 * (1 - spread);
+      roll.rotation.y = 0;
+      frame.place(roll);
+      roll.visible = true;
+    }
+    // Draw the quilt from the foot of the berth. Never scale its
+    // height through the sleeper's knees while the legs are tucking in.
+    const pull = smooth(settled, 0.879, 0.998);
+    quilt.visible = pull > 0;
+    if (!quilt.visible) return;
+    const p = actor.base.position;
+    const z = frame.moved ? frame.local(p.x, p.z).z : p.z;
+    quilt.position.set(bed.x - 0.94 * (1 - pull), bed.y + 0.041, z);
+    quilt.scale.set(pull, 1 + 0.119 * sin(pull * PI), 1);
+    quilt.rotation.y = 0;
+    frame.place(quilt);
   }
   return {
-    get mira() {
-      return visible.get("mira") ?? absent;
-    },
-    waiting: (): readonly string[] => watch?.waiting() ?? [],
     advance,
     actors: visible as ReadonlyMap<string, T.Group>,
-    seats: (): readonly SeatLocation[] => watch?.seats() ?? [],
-    gather(ids: readonly string[]) {
-      invited = [...new Set(ids)];
-      return watch?.gather(invited) ?? { joined: [], waiting: invited.slice() };
-    },
-    patrol(id: string) {
-      return watch?.patrol(id) ?? false;
-    },
-    command(id: string, instruction: Instruction) {
-      if (!watch?.command(id, instruction)) return false;
-      invited = invited.filter((v) => v !== id);
-      if (instruction.type === "resume") commands.delete(id);
-      else commands.set(id, instruction);
-      return true;
-    },
-    exitPoint: () => watch?.exitPoint() ?? { x: 2.582, z: 4.181 },
-    remove(id: string) {
-      if (!actors.has(id) && !watch?.waiting().includes(id)) return;
-      omitted.add(id);
-      invited = invited.filter((v) => v !== id);
-      retire(id);
-      commands.delete(id);
-      watch?.remove(id);
-    },
-    recruit(id: string) {
-      if (!omitted.delete(id)) return false;
-      watch?.recruit(id);
-      return true;
-    },
+    seats: (): readonly SeatLocation[] => director?.seats() ?? [],
     items: () => items,
-    configure(ids: ReadonlySet<number>, layout: Layout, life?: LifeSnapshotWithProfiles) {
-      liveLife = life;
-      watch = new Watch(ids, layout, watch);
-      watch.life(life);
-      watch.syncRoster(activeRoster);
-      for (const actor of actors.values()) actor.base.visible = false;
-      for (const id of omitted) watch.remove(id);
-      const poses = watch.poses();
-      for (const s of poses) {
-        const id = s.id;
-        const instruction = commands.get(id);
-        if (instruction && !watch.command(id, instruction)) commands.delete(id);
-      }
-      if (invited.length) watch.gather(invited);
-      // The first frame uses the caller's time, including after reconfiguration.
+    locate(x: number, z: number) {
+      return director?.locate(x, z);
     },
-    report: (
-      language = languageFor(
-        typeof document === "undefined" ? undefined : document.documentElement.lang,
-      ),
-    ) => watch?.report(language, cast) ?? [],
+    configure(ids: ReadonlySet<number>, layout: Layout) {
+      director = new Director(ids, layout);
+      boundTo = undefined;
+    },
+    report(
+      language = languageFor(typeof document === "undefined" ? undefined : document.documentElement.lang),
+    ): readonly Sailor[] {
+      return bound.map(({ state }) => {
+        const person = world!.people.find((p) => p.id === state.id)!;
+        return {
+          id: state.id,
+          name: cast?.[state.id]?.name || personName(state.id, person.name, language),
+          room: roomName(state.room, language),
+          action: [person.doing, person.work?.title].filter(Boolean).join(" · "),
+          working: state.working,
+          level: person.progress?.level,
+        };
+      });
+    },
   };
 }

@@ -1,7 +1,8 @@
 import { tr } from "./labels";
-import type { LifeSnapshot } from "@contract";
+import type { WorldSnapshot } from "../../../../routines/contract/world";
 import * as T from "three";
-import { targeting, type Instruction, type Orders } from "./targeting";
+import type { Sailor } from "../../../../life/ui/web";
+import { targeting, type TargetEvents } from "./targeting";
 import { eraseProps } from "./erase";
 import { unbakeImage, unbakeJobs } from "./unbake";
 import { fixtures } from "./fixtures";
@@ -31,34 +32,15 @@ import { frameLoop } from "./frameLoop";
 import { ISO, REAR, plasma, makeSpace } from "./space";
 
 type Cast = Readonly<Record<string, { name?: string; portrait?: number; providerMark?: string; gender?: "female" | "male" }>>;
-export type Duty = "work" | "idle" | "offline";
-export type Sailor = Readonly<{ id: string; name: string; room: string; action: string; working: boolean; readyToExit?: boolean }>;
-export type CrewFactory = (
-  parent: T.Group,
-  tools: ReturnType<typeof workshop>,
-) => {
-  mira: T.Group;
-  advance: (
-    time: number,
-    talk: boolean,
-    duty: Duty,
-    workingIds?: ReadonlySet<string>,
-    rosterIds?: ReadonlySet<string>,
-    cast?: Cast,
-    life?: LifeSnapshot,
-  ) => void;
-  configure: (
-    ids: ReadonlySet<number>,
-    layout: Pick<Plan, "rooms" | "links" | "furniture"> & { starter01?: boolean },
-    life?: LifeSnapshot,
-  ) => void;
+export type { Sailor };
+export type CrewFactory = (parent: T.Group) => {
+  advance: (time: number, rosterIds?: ReadonlySet<string>, cast?: Cast, life?: WorldSnapshot) => void;
+  configure: (ids: ReadonlySet<number>, layout: Pick<Plan, "rooms" | "links" | "furniture"> & { starter01?: boolean }) => void;
   report: () => readonly Sailor[];
-  command: (id: string, instruction: Instruction) => boolean;
-  gather?: (ids: readonly string[]) => { joined: string[]; waiting: string[] };
+  /** A deck point as the compartment it is in and the metres of its own frame. */
+  locate: (x: number, z: number) => { room: number; at: [number, number] } | undefined;
   actors: ReadonlyMap<string, T.Group>;
   seats: () => readonly { id: string; x: number; y: number; z: number; occupiedBy?: string }[];
-  exitPoint: () => { x: number; z: number };
-  remove: (id: string) => void;
 };
 export type CameraPreset = "iso" | "rear";
 type Collars = { half?: number; fromHalf?: number; toHalf?: number };
@@ -130,14 +112,9 @@ export type Pilot = {
   flightSeconds?: number;
   flightStarted?: boolean;
   departure?: number;
-  workingIds?: ReadonlySet<string>;
   rosterIds?: ReadonlySet<string>;
-  meetingIds?: readonly string[];
   cast?: Cast;
-  life?: LifeSnapshot;
-  orders?: Orders;
-  posts?: Readonly<Record<string, number>>;
-  duty: Duty;
+  life?: WorldSnapshot;
   preset: CameraPreset;
   pinRoof: boolean;
   solar: boolean;
@@ -152,7 +129,6 @@ export const startingCamera = (): Pilot => ({
   motion: true,
   closeup: false,
   seconds: 0,
-  duty: "work",
   preset: "iso",
   pinRoof: true,
   solar: true,
@@ -229,31 +205,6 @@ export function stepSimulationClock(
   return dt;
 }
 
-export type CrewEventTracker = {
-  meetingKey: string;
-};
-
-export function syncCrewEvents(
-  team: {
-    gather?: (ids: readonly string[]) => { joined: string[]; waiting: string[] };
-    },
-  state: { paused: boolean; meetingIds?: readonly string[] },
-  tracker: CrewEventTracker,
-): boolean {
-  if (state.paused) return false;
-  let changed = false;
-  if (team.gather) {
-    const ids = state.meetingIds ?? [];
-    const key = JSON.stringify(ids);
-    if (key !== tracker.meetingKey) {
-      tracker.meetingKey = key;
-      team.gather(ids);
-      changed = true;
-    }
-  }
-  return changed;
-}
-
 function disposeTree(scene: T.Object3D) {
   const geometries = new Set<T.BufferGeometry>(),
     materials = new Set<T.Material>();
@@ -284,11 +235,10 @@ export function mountOrbit(
     onStatus: (s: "ready" | "error") => void;
     onZoom: (zoom: number) => void;
     onOrbit: () => void;
-    onTalk: import("./targeting").TargetEvents["select"];
-    onPlace: import("./targeting").TargetEvents["place"];
-    onExit: (id: string) => void;
+    onTalk: TargetEvents["select"];
+    onPlace: TargetEvents["place"];
+    onOrder: TargetEvents["order"];
     onRoster: (rows: readonly Sailor[]) => void;
-    onCrewHold?: (id: string, hold: boolean) => void;
     crew: CrewFactory;
   },
 ) {
@@ -329,7 +279,7 @@ export function mountOrbit(
   let pending = false;
   const sight = Array.from({ length: 28 }, () => new T.Vector2());
   let arrays: ReturnType<typeof collectors> | undefined;
-  const team = events.crew(people, tools);
+  const team = events.crew(people);
   let rosterAt = -1;
   const chart = commandChart(cabin);
   let active = activeRooms(resolvePlan(4));
@@ -506,10 +456,8 @@ export function mountOrbit(
     if (changed.frame || !framing) framing = frameFor(wanted, hull);
     if (changed.crew) {
       if (!starter01) furniture.mount(plan);
-      team.configure(active, { rooms: plan.rooms, links: plan.links, furniture: plan.furniture, starter01 }, state.life);
+      team.configure(active, { rooms: plan.rooms, links: plan.links, furniture: plan.furniture, starter01 });
       rosterAt = -1;
-      lastPost = "";
-      assigned = {};
     }
     if (starter01) thrust = framing.thrusters;
     else installGeometry(wanted, hull, changed.geometry || newlyLoaded);
@@ -541,21 +489,16 @@ export function mountOrbit(
     {
       select: events.onTalk,
       place: events.onPlace,
-      exit: events.onExit,
-      hold: events.onCrewHold,
+      order: events.onOrder,
     },
     () => {
       redraw = true;
       rosterAt = -1;
     },
   );
-  state.orders = focus.controls;
   let grabbed: string | undefined;
   let lastFocus: string | undefined;
-  let lastTeam = "",
-    lastPost = "";
-  let assigned: Record<string, number> = {};
-  const crewEvents: CrewEventTracker = { meetingKey: "[]" };
+  let lastTeam = "";
   const observer = new ResizeObserver(resize);
   observer.observe(el);
   let angle = ISO.angle,
@@ -747,7 +690,7 @@ export function mountOrbit(
     deployment = Number(state.solar);
   let shown = false;
   let powered: boolean | undefined;
-  let seenLife: LifeSnapshot | undefined;
+  let seenLife: WorldSnapshot | undefined;
   const simClock: SimulationClock = {
     time: seedSimulationTime(state.seconds, state.life?.seconds),
     skySeconds: 0,
@@ -878,42 +821,12 @@ export function mountOrbit(
     corridors?.update(halls, state.pinRoof, cut);
     burn(time, started ? thrust : [], power);
     if (starter01) {
-      starter.update(camera, held, (state.life?.items.length ?? 0) > 0, power);
+      starter.update(camera, held, (state.life?.things.length ?? 0) > 0, power);
     } else {
       lights.advance(time);
       exterior.cut(held);
     }
-    if (!state.paused || redraw) {
-      team.advance(
-        time,
-        state.chat && state.selected === "mira",
-        state.duty,
-        state.workingIds,
-        state.rosterIds,
-        state.cast,
-        state.life,
-      );
-      if (state.posts) {
-        const key = JSON.stringify(state.posts);
-        if (lastPost !== key && !state.paused) {
-          lastPost = key;
-          for (const [id, roomId] of Object.entries(state.posts)) {
-            if (!active.has(roomId) || assigned[id] === roomId) continue;
-            if (team.command(id, { type: "post", roomId })) assigned[id] = roomId;
-          }
-          for (const id of Object.keys(assigned))
-            if (!state.posts[id]) {
-              team.command(id, { type: "resume" });
-              events.onCrewHold?.(id, false);
-              delete assigned[id];
-            }
-        }
-      }
-      if (!state.paused && syncCrewEvents(team, state, crewEvents)) {
-        rosterAt = -1;
-        redraw = true;
-      }
-    }
+    if (!state.paused || redraw) team.advance(time, state.rosterIds, state.cast, state.life);
     focus.step(time);
     if (rosterAt < 0 || time - rosterAt > 0.75) {
       const rows = team.report();
@@ -962,7 +875,6 @@ export function mountOrbit(
   visibility();
   return () => {
     disposed = true;
-    state.orders = undefined;
     state.visibilityChanged = undefined;
     run(false);
     observer.disconnect();

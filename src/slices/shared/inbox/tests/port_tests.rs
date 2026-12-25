@@ -377,3 +377,87 @@ async fn each_place_holds_one_turn_and_a_pause_parks_both() {
         assert!(held.as_ref().is_some_and(|l| l.parked_response.is_some()));
     }
 }
+
+/// The scene goes into every turn, what is decided leaves the answer and reaches the world once, and the world's
+/// own letter waits behind every other, wakes nobody, is shown nowhere and is not sent again.
+#[tokio::test]
+async fn a_person_aboard_decides_in_any_turn_and_in_a_moment_of_their_own() {
+    let mut fx = fixture("port-aboard");
+    // A turn is briefed only with a crew to be of.
+    let crew = json!({ "members": [{ "id": "mira", "kind": "agent", "name": "Mira" }] });
+    let sources = super::groups::Sources::fixed(Vec::new(), crew);
+    fx.state = fx.state.clone().with_groups(sources);
+    fx.restart_app();
+    let scene = app_core::living::Scene {
+        how: "How one acts aboard.".into(),
+        now: "By the window.".into(),
+    };
+    app_core::living::publish([("mira".to_owned(), scene)].into());
+    let moment = json!({ "agent": "mira", "id": "m-1", "text": "A moment of your own." });
+    op(&fx, "world", "send", moment).await.unwrap();
+    fx.send_plain("mira", "c-1", "Rest a little", binding_a())
+        .await;
+    let act = r#"{"action":"aboard","doing":"resting"}"#;
+    let decided = || {
+        let all = app_core::living::decided().into_iter();
+        all.map(|d| (d.who, d.act)).collect::<Vec<_>>()
+    };
+    let once = vec![("mira".to_owned(), act.to_owned())];
+
+    let (_, body) = fx.claim("mira", binding_a(), "tab").await;
+    let batch = body["batch"].clone();
+    assert_eq!(batch["letters"][0]["text"], "Rest a little", "{body}");
+    let context = batch["crewContext"].as_str().unwrap();
+    assert!(context.contains("How one acts aboard.") && context.contains("By the window."));
+    complete(&fx, &batch, act).await;
+    assert_eq!(decided(), once);
+    let page = fx.page("mira", "").await;
+    let talk = page["conversation"].as_array().unwrap();
+    assert_eq!(talk.len(), 1, "{page}");
+    assert_eq!(talk[0]["text"], "Rest a little");
+    let answer = fx
+        .call(
+            axum::http::Method::GET,
+            "/mira/letters/c-1",
+            Some(super::tests::owner_access()),
+            None,
+        )
+        .await
+        .1;
+    assert!(answer["responseText"].is_null(), "{answer}");
+
+    let (_, body) = fx.claim("mira", binding_a(), "tab").await;
+    let batch = body["batch"].clone();
+    assert_eq!(batch["scope"], "system:world", "{body}");
+    let direct = r#"{"action":"direct","to":"Chen","text":"come"}"#;
+    complete(&fx, &batch, &format!("Sitting down.\n{direct}\n{act}")).await;
+    assert_eq!(decided(), once);
+    let asked = json!({ "agent": "mira", "requestIds": ["m-1"] });
+    let told = op(&fx, "world", "answer", asked).await.unwrap();
+    assert_eq!(told["answers"][0]["state"], "completed", "{told}");
+    let page = fx.page("mira", "").await;
+    assert_eq!(page["letters"].as_array().map(Vec::len), Some(1), "{page}");
+    assert_eq!(page["unreadCount"], 1, "{page}");
+
+    // A turn that may have been sent and left no answer: the moment has passed.
+    fx.state.outcomes = std::sync::Arc::new(|_, _| Some(json!({ "outcome": "unknown" })));
+    fx.restart_app();
+    let moment = json!({ "agent": "mira", "id": "m-2", "text": "A moment of your own." });
+    op(&fx, "world", "send", moment).await.unwrap();
+    let (_, body) = fx.claim("mira", binding_a(), "tab").await;
+    let lost = json!({ "claimId": body["batch"]["claimId"], "reasonCode": "interrupted" });
+    let access = Some(super::tests::owner_access());
+    let (status, body) = fx
+        .call(axum::http::Method::POST, "/mira/fail", access, Some(lost))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, body) = fx.claim("mira", binding_a(), "tab").await;
+    assert_eq!(body["claimed"], false, "{body}");
+    let asked = json!({ "agent": "mira", "requestIds": ["m-2"] });
+    // Not through `op`: it holds this thread, and whoever asked is being told of the loss on it.
+    let world = crew_principal("world", "World");
+    let told = super::port::run(&fx.state, &world, "answer", &asked).await;
+    assert_eq!(told.unwrap()["answers"][0]["state"], "gone");
+    assert!(decided().is_empty());
+    app_core::living::publish(Default::default());
+}

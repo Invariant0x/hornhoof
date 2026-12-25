@@ -1,10 +1,11 @@
 import { useCopy } from "#locale";
 import { rosterText } from "./labels";
 import type { Feature } from "@contract";
-import type { CrewReport } from "./watch";
-import styles from "./roster.module.css";
 
-type Props = Partial<Feature> & { roster?: readonly CrewReport[]; onPick?: (id: string) => void };
+import styles from "./roster.module.css";
+import type { Sailor } from "./crew";
+
+type Props = Partial<Feature> & { roster?: readonly Sailor[]; onPick?: (id: string) => void };
 
 export default function View({ roster = [], onPick }: Props) {
   const t = useCopy(rosterText);

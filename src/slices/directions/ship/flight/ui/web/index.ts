@@ -3,7 +3,6 @@ export { readFlightSeconds } from "./bridge/Console";
 export { linkedCount } from "./bridge/HullPicker";
 export { default as portraits } from "./assets/models/portraits.webp";
 export { neighboursOf, order, resolvePlan, rooms } from "./bridge/plan";
-export { readPosts, withPost, type Posts } from "./bridge/posts";
 export { builtRooms, buildOptions, catalogue, sampleHash, sampleRooms, latchAt, slideDock, togglePassage, turnDock } from "./bridge/yard";
 export {
   fits,

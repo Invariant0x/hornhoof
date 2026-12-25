@@ -55,10 +55,8 @@ export class Furniture {
   private readonly pieces = new Map<number, Piece[]>();
   private readonly changed = new Map<string, FurnitureMove>();
   private readonly relocated = new Map<number, Piece[]>();
-  private readonly moves: ReadonlyMap<number, FurnitureMove>;
   constructor(active: ReadonlySet<number>, moves: readonly FurnitureMove[] = []) {
     const items = new Map(moves.map((m) => [m.code, m]));
-    this.moves = items;
     for (const [code, mask] of stencils) {
       const move = items.get(code);
       if (mask.gate > 128 && active.has(mask.gate - 128)) continue;
@@ -76,16 +74,6 @@ export class Furniture {
         this.relocated.set(room, changes);
       }
     }
-  }
-  // Carry a point authored in the source room of free-standing furniture
-  // `code` (Blender XY → x, -y) to its current room and pose. Undefined when
-  // the piece has been hidden. Without a move the point is returned as is.
-  carry(code: number | undefined, room: number, p: Point) {
-    const move = code === undefined ? undefined : this.moves.get(code);
-    if (!move) return { room, x: p.x, z: p.z, angle: 0 };
-    if (move.hidden) return;
-    const frame = pose(move);
-    return { room: move.room, ...frame.deck(p.x, p.z), angle: frame.angle };
   }
   hasNewPositions(room: number) {
     return this.relocated.has(room);

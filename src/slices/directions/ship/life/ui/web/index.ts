@@ -1,1 +1,1 @@
-export { people } from "./crew";
+export { people, type Sailor } from "./crew";

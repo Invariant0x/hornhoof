@@ -1,155 +1,67 @@
-import type { LifeItemKind } from "@contract";
-import { length, type Routes, type Waypoint } from "./routes";
-import type { Role } from "./rhythm";
-import { clamp, ease, sleeping, turn, blend } from "./posture";
+import { length, type Waypoint } from "./routes";
+import { clamp, ease, turn, blend } from "./posture";
+import type { Seat } from "./seats";
+import type { Bed } from "./posture";
 
 export type Foot = { x: number; z: number; lift: number; pitch: number; yaw: number; ground: number };
+/** The body of today's figure in one frame: what its gestures and gait read. */
 export type Motion = {
-  id: string;
-  slot: number;
-  role: Role;
-  site: string;
   x: number;
   z: number;
   floor: number;
   yaw: number;
   stride: number;
   walk: number;
+  /** How far into the pose: 0 still on their feet, 1 in it. */
   settled: number;
   room: number;
-  task: string;
-  working: boolean;
-  meeting?: boolean;
-  destination?: string;
-  assigned?: boolean;
-  desk?: boolean;
-  onDuty?: boolean;
-  meal?: boolean;
   feet?: readonly [Foot, Foot];
   gaze?: number;
-  awake?: boolean;
-  finishing?: boolean;
-  /** Following the server's household life rather than the local timetable. */
-  lifeDriven?: boolean;
-  /** Kind of the real item visually held in a hand. */
-  carry?: LifeItemKind;
-  /** Standing at a surface with hands busy on it. */
-  chore?: { kind: string; top: number; reach?: number; rim?: number };
+  /** A board task is being worked on. */
+  working: boolean;
+  seat?: Seat;
+  bed?: Bed;
+  carry?: string;
+  /** Hands busy at a height in front, or with somebody. */
+  chore?: { top: number; open?: boolean };
 };
-export type PriorPose = Pick<Motion, "working" | "assigned" | "onDuty" | "meal" | "desk">;
-export function before(s: Motion): PriorPose {
-  return {
-    working: s.working || !!s.finishing,
-    assigned: s.assigned,
-    desk: s.desk,
-    onDuty: s.onDuty,
-    meal: s.meal,
-  };
-}
 export type Leg = {
-  from: string;
-  to: string;
   path: Waypoint[];
   distances: number[];
   len: number;
-  elapsed: number;
+  /** Seconds of the walk itself, and of the turn before and after it. */
   span: number;
-  leave: number;
-  arrive: number;
+  turn: number;
   initial: number;
   final: number;
   steps: number;
-  before?: PriorPose;
 };
-export const seated = (site: string) =>
-  ["tea", "cup", "cupEast", "cupWest", "cupSouth", "break", "mess0", "mess1", "mess2", "mess3"].includes(
-    site,
-  );
-export const approach = (site: string) =>
-  site.startsWith("spot")
-    ? 0.19
-    : site.startsWith("bench-12-") || site === "starterBunk"
-      ? 4.52
-      : sleeping(site)
-        ? site.endsWith("Bed")
-          ? 3.45
-          : 3.04
-        : site === "tech"
-          ? 1.36
-          : site.startsWith("bench-") ||
-              site.startsWith("stool-") ||
-              site === "helm" ||
-              site.startsWith("council") ||
-              seated(site)
-            ? 1.68
-            : 0.57;
-export const duration = (leg: Leg) => leg.leave + leg.span + leg.arrive;
+export const duration = (leg: Leg) => leg.span + 2 * leg.turn;
 
-export function orientation(routes: Routes, n: Waypoint) {
-  if (n.facing !== undefined) return n.facing;
-  const site = n.id;
-  const seat = routes.seats.get(site);
-  const local =
-    seat?.angle ??
-    (sleeping(site)
-      ? Math.PI
-      : site === "study"
-        ? -1.36
-        : site === "backup"
-          ? -1.94
-          : site === "testBench"
-            ? 2.97
-            : site === "lookout"
-              ? -Math.PI / 2
-              : site === "books"
-                ? 1.55
-                : site === "pantry"
-                  ? 0
-                  : site.startsWith("room")
-                    ? Math.PI / 2
-                    : 0.24);
-  return local + routes.frame(n.room).angle;
-}
-export function start(
-  routes: Routes,
-  origin: string,
-  to: string,
-  pace: number,
-  path = routes.path(origin, to),
-  yaw?: number,
-): Leg | undefined {
-  if (path.length < 2) return;
+/** A way walked in `seconds`: the speed is whatever brings them there in time. */
+export function start(path: Waypoint[], seconds: number, initial: number, final?: number): Leg {
   const distances = [0];
   let len = 0;
   for (let i = 1; i < path.length; i++) {
     len += length(path[i - 1]!, path[i]!);
     distances.push(len);
   }
-  const initial = yaw ?? orientation(routes, path[0]!);
-  const destination = path.at(-1)!;
-  const transition = (site: string) =>
-    routes.seats.get(site)?.starter01 ? (site === "helm" ? 2.53 : 2.18) : approach(site);
+  const still = Math.min(0.5, seconds * 0.15);
+  const span = Math.max(0.001, seconds - 2 * still);
   // Shorter steps for slower walkers. Divide the full path into an integer
   // number of steps so neither foot needs a correction at the destination.
-  const lengthPerStep = blend(0.502, 0.564, clamp((pace - 1.11) / 0.155));
+  const lengthPerStep = blend(0.502, 0.564, clamp((len / span - 1.11) / 0.155));
   const leg: Leg = {
-    from: origin,
-    to,
     path,
     distances,
     len,
-    elapsed: 0,
-    span: len / pace + 0.385,
-    leave: transition(origin),
-    arrive: transition(to),
+    span,
+    turn: still,
     initial,
-    final: orientation(routes, destination),
+    final: final ?? initial,
     steps: Math.max(1, Math.ceil(len / lengthPerStep)),
   };
-  // A free floor point has no preferred direction. Use the same lookback
-  // as the last walking frame, even if the clock skips straight to arrival.
-  if (to.startsWith("spot") && destination.facing === undefined)
-    leg.final = bearing(leg, len, bodyRadius);
+  if (final === undefined && len > 0) leg.final = bearing(leg, len, bodyRadius);
   return leg;
 }
 const bodyRadius = 0.34;
@@ -183,12 +95,9 @@ function bearing(l: Leg, d: number, radius = 0.25) {
   return length(a, b) < 1e-5 ? l.initial : Math.atan2(a.z - b.z, b.x - a.x);
 }
 export function sample(l: Leg, elapsed: number) {
-  const t = elapsed - l.leave;
+  const t = elapsed - l.turn;
   const d = distanceAt(l, t);
-  const point = along(l, d);
-  const settled = t < 0 ? ease(-t / l.leave) : ease((t - l.span) / l.arrive);
-  const site = t >= l.span ? l.to : t < 0 ? l.from : "";
-  return { ...point, settled, site, d, t };
+  return { ...along(l, d), d, t };
 }
 
 // A foot is fixed to a location in the ship's frame for the stance half
@@ -264,42 +173,30 @@ function pivot(side: number, from: number, to: number, phase: number, yaw: numbe
   };
 }
 
-export function step(l: Leg, s: Motion) {
-  const { x, z, floor, room, t, d, site, settled } = sample(l, l.elapsed);
+/** Where the walker is and how their feet stand `elapsed` seconds into the way. */
+export function step(l: Leg, s: Motion, elapsed: number) {
+  const { x, z, floor, room, t, d } = sample(l, elapsed);
   const ramp = Math.min(0.385, l.span * 0.326);
   let yaw = bearing(l, d, bodyRadius);
   let pivoting: Motion["feet"];
-  // Seats and berths pivot the body locally. Keep the same standing foot
-  // orientation for the duration of that pivot.
-  if (
-    !sleeping(site) &&
-    !seated(site) &&
-    !site.startsWith("council") &&
-    !site.startsWith("stool-") &&
-    !site.startsWith("bench-") &&
-    site !== "helm"
-  ) {
-    if (t < 0 || t > l.span) {
-      const from = t < 0 ? l.initial : yaw,
-        to = t < 0 ? yaw : l.final;
-      const k = t < 0 ? 1 - settled : settled;
-      yaw = turn(from, to, k);
-      if (k > 0 && k < 1 && Math.abs(turn(from, to, 1) - from) > 0.075)
-        pivoting = [pivot(-1, from, to, k, yaw), pivot(1, from, to, k, yaw)];
-    }
+  // Turning on the spot before the first step and after the last one.
+  if (l.turn && (t < 0 || t > l.span)) {
+    const from = t < 0 ? l.initial : yaw,
+      to = t < 0 ? yaw : l.final;
+    const k = clamp(t < 0 ? 1 + t / l.turn : (t - l.span) / l.turn);
+    yaw = turn(from, to, ease(k));
+    if (k > 0 && k < 1 && Math.abs(turn(from, to, 1) - from) > 0.075)
+      pivoting = [pivot(-1, from, to, k, yaw), pivot(1, from, to, k, yaw)];
   }
   s.x = x;
   s.z = z;
   s.floor = floor;
   s.room = room;
   s.yaw = yaw;
-  s.settled = settled;
   s.walk = l.len < 0.02 ? 0 : ease(t / ramp) * ease((l.span - t) / ramp);
   s.stride = l.len < 0.02 ? 0 : (d * l.steps) / l.len;
   s.feet = s.walk > 0 ? [footprint(l, s, -1), footprint(l, s, 1)] : pivoting;
   const ahead = bearing(l, Math.min(d + 0.297, l.len), 0.316);
   const aim = turn(ahead, l.final, ease(d, l.len - 0.48, l.len));
   s.gaze = s.walk * Math.max(-0.67, Math.min(0.67, turn(yaw, aim, 0.495) - yaw));
-  s.site = site;
-  s.destination = l.to;
 }

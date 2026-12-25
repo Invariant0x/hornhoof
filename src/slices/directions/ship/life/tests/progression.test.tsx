@@ -2,65 +2,35 @@ import { LocaleProvider, type Language } from "#locale";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as T from "three";
 import { expect, test, vi } from "vitest";
-import type { LifeSnapshotWithProfiles, WardrobeStyle } from "../../routines/contract/life";
+import type { WorldPerson } from "../../routines/contract/world";
 import { appearance } from "../ui/web/appearance";
-import { people } from "../ui/web/crew";
 import View from "../ui/web/view";
+import { crew as team_, person, world } from "./world";
 
 vi.mock("#graphics", async (original) => ({
   ...(await original<typeof import("#graphics")>()),
   texture: () => new T.Texture(),
 }));
 
-const plan = { rooms: [{ id: 1, x: 4.2045, y: -2.37, w: 11.891, d: 4.54 }], links: [] };
-const tools = { lamp: () => new T.PointLight(), glow: () => new T.Sprite() };
-
-function lifeSnapshot(
-  id: string,
-  level: number,
-  wardrobeStyle: WardrobeStyle,
-  activity: "rest" | "chat" = "rest",
-): LifeSnapshotWithProfiles {
-  const tier = level <= 2 ? 1 : level <= 5 ? 2 : level <= 8 ? 3 : 4;
-  return {
-    revision: level,
-    seconds: 100,
-    paused: false,
-    initiative: true,
-    people: [
-      {
-        id,
-        name: "Alex",
-        traits: { patience: 3, tidiness: 4, sociability: 3, chronotype: "even", drink: "tea", habits: [] },
-        needs: { energy: 80, nourishment: 80, social: 80, comfort: 80 },
-        room: 1,
-        activity,
-        motive: "motive.rest",
-        biography: {
-          origin: "orbital-dock",
-          motivation: "map-quiet-routes",
-          temperament: "steady",
-          wardrobeStyle,
-          joinedAt: 0,
-          memory: [],
-        },
-        progress: {
-          level,
-          tier,
-          xp: level * 100,
-          acceptedTasks: level,
-          levelFloorXp: 0,
-          xpInLevel: 0,
-          history: [],
-        },
-      },
-    ],
-    items: [],
-    surfaces: [],
-    goods: { tea: 10, cocoa: 5, rations: 10, reserve: 40, order: 90 },
-    events: [],
-    initiatives: [],
-  };
+function leveled(level: number, wardrobeStyle: NonNullable<WorldPerson["biography"]>["wardrobeStyle"]) {
+  const biography = {
+    origin: "orbital-dock",
+    motivation: "map-quiet-routes",
+    temperament: "steady",
+    wardrobeStyle,
+    joinedAt: 0,
+    memory: [],
+  } as NonNullable<WorldPerson["biography"]>;
+  const progress = {
+    level,
+    tier: level <= 2 ? 1 : level <= 5 ? 2 : level <= 8 ? 3 : 4,
+    xp: level * 100,
+    acceptedTasks: level,
+    levelFloorXp: 0,
+    xpInLevel: 0,
+    history: [],
+  } as unknown as NonNullable<WorldPerson["progress"]>;
+  return world([person("op", 4, 2.37, { biography, progress })]);
 }
 
 function suitStats(group: T.Group) {
@@ -111,12 +81,10 @@ test("appearance keeps identity across all 10 levels and varies uniform by wardr
   expect(tailored.cuffRolled).toBe(false);
 });
 
-test("crew builds distinct geometry and UV tiers for Lv 1, 4, 7, 10 and defers rebuild while talking", () => {
+test("crew builds distinct geometry and UV tiers for Lv 1, 4, 7, 10 and follows the wardrobe", () => {
   const roster = new Set(["op"]);
   const cast = { op: { name: "Alex", portrait: 14, gender: "male" as const, skin: 0x865240 } };
-  const team = people(new T.Group(), tools);
-  team.configure(new Set([1]), plan);
-
+  const team = team_();
   const counts: number[] = [];
   for (const [t, level, expectedTier] of [
     [1, 1, 1],
@@ -124,32 +92,16 @@ test("crew builds distinct geometry and UV tiers for Lv 1, 4, 7, 10 and defers r
     [3, 7, 3],
     [4, 10, 4],
   ] as const) {
-    team.advance(t, false, "idle", undefined, roster, cast, lifeSnapshot("op", level, "field"));
+    team.advance(t, roster, cast, leveled(level, "field"));
     const stats = suitStats(team.actors.get("op")!);
     expect(stats.tiers).toEqual([expectedTier]);
     counts.push(stats.vertices);
   }
   expect(new Set(counts).size).toBe(4);
-
-  const beforeTalk = team.actors.get("op")!;
-  const beforePos = beforeTalk.position.clone();
-  const beforeSeat = team.seats().find((s) => s.occupiedBy === "op")?.id;
-
-  // During talk or chat activity, mesh must not be rebuilt.
-  team.advance(5, true, "idle", undefined, roster, cast, lifeSnapshot("op", 1, "tailored", "chat"));
-  expect(team.actors.get("op")).toBe(beforeTalk);
-
-  team.advance(6, false, "idle", undefined, roster, cast, lifeSnapshot("op", 1, "tailored", "chat"));
-  expect(team.actors.get("op")).toBe(beforeTalk);
-
-  // Once conversation finishes, rebuild applies new uniform while preserving position and seat.
-  team.advance(7, false, "idle", undefined, roster, cast, lifeSnapshot("op", 1, "tailored", "rest"));
-  const afterTalk = team.actors.get("op")!;
-  expect(afterTalk).not.toBe(beforeTalk);
-  expect(suitStats(afterTalk).tiers).toEqual([1]);
-  expect(afterTalk.position.x).toBeCloseTo(beforePos.x);
-  expect(afterTalk.position.z).toBeCloseTo(beforePos.z);
-  expect(team.seats().find((s) => s.occupiedBy === "op")?.id).toBe(beforeSeat);
+  const before = team.actors.get("op")!;
+  team.advance(5, roster, cast, leveled(1, "tailored"));
+  expect(team.actors.get("op")).not.toBe(before);
+  expect(suitStats(team.actors.get("op")!).tiers).toEqual([1]);
 });
 
 test("roster view renders localized level badges without extra buttons", () => {

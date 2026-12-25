@@ -2,21 +2,13 @@ import * as T from "three";
 import { beacon } from "./beacons";
 import type { CrewFactory, Pilot } from "./orbit";
 
-export type Instruction =
-  | { type: "sit"; seat: string }
-  | { type: "move"; x: number; z: number }
-  | { type: "post"; roomId: number }
-  | { type: "rest" | "resume" | "airlock" };
-export type Orders = {
-  command: (id: string, command: Instruction) => boolean;
-  release: (id: string) => boolean;
-};
+/** A step of the captain's order: the same words a person's own decision has. */
+export type OrderStep = { go: string | { room: number; at: [number, number] } } | { pose: "sit" };
 export type TargetEvents = {
   select: (id?: string, moving?: boolean) => void;
   place: (id: string, result: "move" | "miss" | "outside" | "sit" | "occupied") => void;
-  exit: (id: string) => void;
-  /** Explicit captain order given in 3D (true) or released back to the routine (false). */
-  hold?: (id: string, hold: boolean) => void;
+  /** Sends the captain's order; the world carries it out and the next snapshot shows it. */
+  order: (id: string, steps: OrderStep[]) => Promise<unknown>;
 };
 type Party = ReturnType<CrewFactory>;
 
@@ -42,28 +34,12 @@ export function targeting(
   const matrix = new T.Matrix4(),
     temp = new T.Vector3(),
     ground = new T.Vector3();
-  let leaving: { actor: T.Group; origin: T.Vector3; start: number } | undefined;
-  const command = (id: string, order: Instruction) => {
-    if (state.paused) return false;
-    const ok = team.command(id, order);
-    if (ok) {
-      events.hold?.(id, order.type !== "resume");
-      redraw();
-    }
-    return ok;
-  };
-  function release(id: string) {
-    if (state.paused || leaving || !team.report().find((row) => row.id === id)?.readyToExit) return false;
-    const actor = team.actors.get(id);
-    if (!actor) return false;
-    team.remove(id);
-    ship.attach(actor);
-    actor.visible = true;
-    for (const mesh of actor.children) {
-      if (mesh instanceof T.Mesh && mesh.geometry instanceof T.PlaneGeometry) mesh.visible = false;
-    }
-    leaving = { actor, origin: actor.position.clone(), start: state.seconds };
-    events.exit(id);
+  // A seat is named by its place, a free spot by its compartment and the metres in it.
+  function send(id: string, seat: string | undefined, x: number, z: number) {
+    const spot = seat ?? team.locate(x, z);
+    if (state.paused || !spot) return false;
+    const steps: OrderStep[] = seat ? [{ go: spot }, { pose: "sit" }] : [{ go: spot }];
+    void events.order(id, steps).catch(() => events.place(id, "miss"));
     redraw();
     return true;
   }
@@ -85,23 +61,6 @@ export function targeting(
         const age = Math.max(0, time - pulse);
         target.visible = age < 0.78;
         cursorMark.age.value = state.motion ? age / 0.78 : 0;
-      }
-    }
-    if (leaving) {
-      const { actor: a, origin: v, start } = leaving;
-      const dt = time - start;
-      // Follow the same character through the outer port, beyond the ship.
-      a.position.set(
-        v.x - dt * dt * 1.14,
-        v.y + 0.63 * dt + 0.29 * dt * dt,
-        v.z + dt * 1.18 + dt * dt * 0.42,
-      );
-      a.rotation.x = dt * 0.69;
-      a.rotation.z = -dt * 0.48;
-      a.scale.setScalar(Math.max(0.005, 1 - (dt / 4.5) ** 2));
-      if (dt >= 4.5) {
-        a.visible = false;
-        leaving = undefined;
       }
     }
   }
@@ -209,7 +168,7 @@ export function targeting(
       return;
     }
     const { x, y, z, seat, busy } = dest;
-    const valid = !busy && (!commit || command(id, seat ? { type: "sit", seat } : { type: "move", x, z }));
+    const valid = !busy && (!commit || send(id, seat, x, z));
     target.visible = true;
     cursorMark.age.value = -1;
     target.position.set(x, y, z);
@@ -220,5 +179,5 @@ export function targeting(
     if (commit) events.place(id, busy ? "occupied" : valid ? (seat ? "sit" : "move") : "miss");
     return true;
   }
-  return { controls: { command, release }, select: events.select, step, pick, aim, clear };
+  return { select: events.select, step, pick, aim, clear };
 }
