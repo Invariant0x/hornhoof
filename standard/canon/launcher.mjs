@@ -59,7 +59,9 @@ async function main(argv) {
   try { pin = JSON.parse(readFileSync(join(root, "project.json"), "utf8")).canon; } catch { refuse("project.json cannot be read"); }
   if (!pin || typeof pin.release_id !== "string") refuse("project.json has no canon pin {version, release_id}");
   let release;
-  try { release = readRelease(systemDir, pin.release_id); } catch (error) { refuse(error.message); }
+  try { release = readRelease(systemDir, pin.release_id); } catch (error) {
+    refuse(error.message.includes("no such release") ? `${error.message}; bring the project to the current one: node ${join(systemDir, "project.mjs")} migrate ${root}` : error.message);
+  }
   const { dir: releaseDir, hash } = release;
   // The checks of boundaries read TypeScript from the toolchain of the release (<release>/node_modules/typescript, a link made when the
   // release was built). The release names the version; without a package of that version nothing is checked and nothing passes.

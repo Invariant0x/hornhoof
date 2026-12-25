@@ -7,6 +7,18 @@ import { CanonSourceError, rulesFor } from "./canon/rules.mjs";
 // The canonical tree. Every list of it (root files, folders, slice nodes, banned names, …) comes from
 // standard/canon/rules.json for the kind named in project.json; this file keeps none (M03-0).
 let R = null;
+// Paths the .gitignore files of the tree exclude: in an open tree they are build products of whatever language, not part of
+// the tree. Lists of one machine (core.excludesFile, info/exclude) do not count; without git the whole tree is read.
+let IGNORED = () => false;
+
+/** Says whether a path is git-ignored; a folder is asked about with a trailing slash. */
+export function ignored(root) {
+  const result = spawnSync("git", ["ls-files", "--others", "--ignored", "--exclude-per-directory=.gitignore", "--directory", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const paths = result.status === 0 ? result.stdout.split("\0").filter(Boolean).map((path) => join(root, path)) : [];
+  return (file) => paths.some((path) => (path.endsWith("/") ? file.startsWith(path) : file === path));
+}
+
+const outside = (dir, entry) => R.root.products.has(entry.name) || IGNORED(join(dir, entry.name) + (entry.isDirectory() ? "/" : ""));
 
 function entries(dir) {
   return readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
@@ -15,7 +27,7 @@ function entries(dir) {
 function walkFiles(dir, base, out = []) {
   if (!existsSync(dir)) return out;
   for (const entry of entries(dir)) {
-    if (R.root.products.has(entry.name)) continue;
+    if (outside(dir, entry)) continue;
     const full = join(dir, entry.name);
     const rel = `${base}/${entry.name}`;
     if (entry.isDirectory()) walkFiles(full, rel, out);
@@ -41,7 +53,7 @@ export function isStub(name, text) {
 // A symlink can carry a path past every boundary (Neon M01 BLOCKER-2): the tree holds none, at any depth.
 function checkSymlinks(dir, rel, errors) {
   for (const entry of entries(dir)) {
-    if (R.root.products.has(entry.name)) continue;
+    if (outside(dir, entry)) continue;
     const path = `${rel}/${entry.name}`;
     if (entry.isSymbolicLink()) errors.push(`${path}: a symlink is forbidden in the tree (src, standard, stack, decisions)`);
     else if (entry.isDirectory()) checkSymlinks(join(dir, entry.name), path, errors);
@@ -51,7 +63,7 @@ function checkSymlinks(dir, rel, errors) {
 function checkEmptyFolders(dir, rel, errors) {
   let files = 0;
   for (const entry of entries(dir)) {
-    if (R.root.products.has(entry.name)) continue;
+    if (outside(dir, entry)) continue;
     if (entry.isDirectory()) files += checkEmptyFolders(join(dir, entry.name), `${rel}/${entry.name}`, errors);
     else files++;
   }
@@ -73,7 +85,9 @@ function checkSlice(root, name, errors, ids) {
   }
   if (existsSync(join(dir, "ui"))) {
     for (const entry of entries(join(dir, "ui"))) {
-      if (!entry.isDirectory() || !R.slice.uiTargets.has(entry.name)) errors.push(`${base}/ui/${entry.name}: client target not in the list (${[...R.slice.uiTargets].join(", ")})`);
+      // With no list of targets, any client has its folder.
+      if (outside(join(dir, "ui"), entry)) continue;
+      if (!entry.isDirectory() || (R.slice.uiTargets.size && !R.slice.uiTargets.has(entry.name))) errors.push(`${base}/ui/${entry.name}: client target not in the list (${[...R.slice.uiTargets].join(", ")})`);
     }
   }
   for (const [path, why] of R.slice.required) {
@@ -81,7 +95,7 @@ function checkSlice(root, name, errors, ids) {
   }
   for (const file of walkFiles(dir, base)) {
     const parts = file.rel.slice(base.length + 1).split("/");
-    if (parts.slice(0, -1).some((part, i) => R.slice.bannedNames.has(part) && !(parts[i - 1] === "ui" && R.slice.uiTargets.has(part)))) errors.push(`${file.rel}: dumping-ground folder in a slice`);
+    if (parts.slice(0, -1).some((part, i) => R.slice.bannedNames.has(part) && !(parts[i - 1] === "ui" && (!R.slice.uiTargets.size || R.slice.uiTargets.has(part))))) errors.push(`${file.rel}: dumping-ground folder in a slice`);
   }
   // The full public ID is the path from the slice root.
   const passport = join(dir, "feature.json");
@@ -211,7 +225,7 @@ function scanTop(root, top, errors) {
   while (stack.length) {
     const [dir, rel] = stack.pop();
     for (const entry of entries(dir)) {
-      if (R.root.products.has(entry.name) || !entry.isDirectory()) continue;
+      if (!entry.isDirectory() || outside(dir, entry)) continue;
       if (R.bannedNames.has(entry.name)) errors.push(`${rel}/${entry.name}: dumping-ground folder is forbidden`);
       stack.push([join(dir, entry.name), `${rel}/${entry.name}`]);
     }
@@ -279,10 +293,18 @@ export function treeErrors({ root = ".", rules } = {}) {
     throw error;
   }
   const errors = [...targetBranchErrors({ root, rules })];
+  IGNORED = R.open ? ignored(root) : () => false;
   for (const entry of entries(root)) {
-    if (R.root.products.has(entry.name)) continue;
+    if (outside(root, entry)) continue;
+    // A technology's own folders (.github, .cargo, .vscode) are its business, like its files in the root; a secret is not.
+    if (R.open && entry.isDirectory() && entry.name.startsWith(".")) {
+      errors.push(...walkFiles(join(root, entry.name), entry.name).flatMap(sourceErrors));
+      continue;
+    }
     if (entry.isSymbolicLink()) { errors.push(`${entry.name}: a symlink in the root is forbidden`); continue; }
     if (entry.isFile() && R.root.files.has(entry.name)) continue;
+    // Any technology keeps its own files in the root; a secret is still not a source.
+    if (entry.isFile() && R.open) { errors.push(...sourceErrors({ full: join(root, entry.name), rel: entry.name, name: entry.name })); continue; }
     if (entry.isDirectory() && R.root.dirs.has(entry.name)) continue;
     errors.push(`${entry.name}: not in the root list${entry.isDirectory() ? " (the old folders workspace, worlds, core, infrastructure are forbidden)" : ""}`);
   }
@@ -298,7 +320,7 @@ export function treeErrors({ root = ".", rules } = {}) {
     }
     const ids = new Map();
     for (const id of sliceFolders(root, R.raw, errors)) checkSlice(root, id, errors, ids);
-    checkApp(src, errors);
+    if (R.appRuleFiles) checkApp(src, errors);
   }
 
   for (const top of R.scanned.filter((dir) => existsSync(join(root, dir)))) scanTop(root, top, errors);

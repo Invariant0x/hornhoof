@@ -1,6 +1,0 @@
-{
-  "commands": [
-    { "name": "add", "input": "text", "output": "confirmation" },
-    { "name": "list", "input": "none", "output": "text" }
-  ]
-}

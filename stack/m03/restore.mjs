@@ -142,10 +142,10 @@ export function runRestore({ repo, keep = false }) {
     const shared = join(base, "shared");
     mkdirSync(shared);
     git(shared, "init", "-q");
-    const make = (kind, slug, targets = []) => createProject({ kind, slug, title: slug, owner: OWNER, targets, root: shared, shared: true, systemDir: sys, releaseId: release.release_id });
-    const dev = make("command", "tools", ["cli"]);
-    const mkt = make("no-code", "outreach");
-    const sales = make("no-code", "deals");
+    const make = (slug) => createProject({ slug, title: slug, owner: OWNER, root: shared, shared: true, systemDir: sys, releaseId: release.release_id });
+    const dev = make("tools");
+    const mkt = make("outreach");
+    const sales = make("deals");
     commit(shared, "Три проекта: разработка, маркетинг, продажи", 9, 9);
     const ids = { dev: dev.project.project_id, mkt: mkt.project.project_id, sales: sales.project.project_id };
     say("## 1. Общий репозиторий");
