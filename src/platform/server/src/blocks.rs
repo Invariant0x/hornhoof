@@ -20,7 +20,7 @@ fn broken_end(answer: &str, start: usize, ours: &impl Fn(&Value) -> bool) -> usi
     answer[start + 1..fence]
         .match_indices('{')
         .map(|(i, _)| start + 1 + i)
-        .find(|&i| leading(&answer[i..]).is_some_and(|(v, _)| ours(&v)))
+        .find(|&i| leading(&answer[i..]).is_some_and(|(v, _)| ours(&v) || v["action"].is_string()))
         .unwrap_or(fence)
 }
 

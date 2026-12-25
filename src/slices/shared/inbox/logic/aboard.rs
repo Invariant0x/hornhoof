@@ -40,6 +40,9 @@ mod tests {
     fn a_broken_block_goes_quietly_and_everything_else_stays() {
         let broken = "Done.\n{\"action\": \"aboard\", \"steps\": [}";
         assert_eq!(take(broken), ("Done.".to_owned(), Vec::new()));
+        let direct = r#"{"action":"direct","text":"ready?","to":"Mira"}"#;
+        let before = format!("{broken}\n{direct}");
+        assert_eq!(take(&before), (format!("Done.\n{direct}"), Vec::new()));
         for kept in [
             "Done.\n{\"action\":\"captain\",\"text\":\"hi\"}",
             "A set: {a, b}",
