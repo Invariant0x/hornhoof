@@ -26,13 +26,6 @@ impl Bridge {
         self.linked = Some(linked);
         self.connect();
     }
-    /// The machines this person owns, as the last snapshot says; none when the machines are not joined.
-    #[cfg(test)]
-    pub fn owned_by(&self, person: &str) -> Vec<String> {
-        self.linked
-            .as_ref()
-            .map_or_else(Vec::new, |l| l.owned_by(person))
-    }
 }
 
 /// An operation that is answered at once, on the caller's thread, past the line: memory only.

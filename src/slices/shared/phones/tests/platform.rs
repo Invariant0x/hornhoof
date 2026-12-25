@@ -3,7 +3,7 @@
 //! environment flags are passed in by the test; nothing here reads the machine.
 use super::*;
 use adb::Adb;
-use server::{Endpoint, Platform, resolve_endpoint};
+use server::{Platform, resolve_program};
 use std::sync::{Arc, Mutex};
 
 #[test]
@@ -32,18 +32,22 @@ fn each_environment_has_its_own_adb_server_address() {
         Platform::LinuxDocker.host_args(),
         ["-H", "host.docker.internal", "-P", "5037"]
     );
-    assert_eq!(
-        resolve_endpoint(Platform::LinuxNative, |p| p == "/usr/bin/adb"),
-        Some(Endpoint {
-            program: "/usr/bin/adb",
-            host: "127.0.0.1",
-            port: "5037",
-        })
-    );
-    assert_eq!(
-        resolve_endpoint(Platform::LinuxNative, |p| p == "/opt/homebrew/bin/adb"),
-        None
-    );
+}
+
+#[test]
+fn each_environment_trusts_its_own_adb_programs_and_takes_the_first_there_is() {
+    let brew = "/opt/homebrew/bin/adb";
+    let local = "/usr/local/bin/adb";
+    let system = "/usr/bin/adb";
+    let of = |platform, there: &[&str]| resolve_program(platform, |p| there.contains(&p));
+    assert_eq!(of(Platform::MacOs, &[brew]), Some(brew));
+    assert_eq!(of(Platform::MacOs, &[local]), Some(local));
+    assert_eq!(of(Platform::MacOs, &[local, brew]), Some(brew));
+    assert_eq!(of(Platform::MacOs, &[system]), None);
+    for linux in [Platform::LinuxDocker, Platform::LinuxNative] {
+        assert_eq!(of(linux, &[system]), Some(system));
+        assert_eq!(of(linux, &[brew]), None);
+    }
 }
 
 #[test]

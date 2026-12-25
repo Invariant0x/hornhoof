@@ -258,7 +258,7 @@ pub(super) async fn found(
         .ok_or(Error::Changed)?;
     let binding = adb.bind_device(current).await?;
     let (maker, serial) = (&binding.identity.maker, &binding.identity.serial);
-    let hardware_key = keys.key_async(maker, serial).await?;
+    let hardware_key = keys.key(maker, serial)?;
     Ok(Found {
         machine: None,
         serial: binding.device.serial.clone(),

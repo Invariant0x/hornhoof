@@ -2,7 +2,7 @@
 //! only borrows the owner's existing ADB server. See SOURCE.md.
 use super::{
     Error, Result,
-    server::{Platform, resolve_endpoint},
+    server::{Platform, resolve_program},
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -123,8 +123,8 @@ impl Adb {
     fn program(&self, platform: Platform) -> Result<std::path::PathBuf> {
         match &self.program {
             Some(program) => Ok(program.clone()),
-            None => resolve_endpoint(platform, is_trusted_binary)
-                .map(|endpoint| endpoint.program.into())
+            None => resolve_program(platform, is_trusted_binary)
+                .map(Into::into)
                 .ok_or(Error::Unavailable),
         }
     }

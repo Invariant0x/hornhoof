@@ -34,23 +34,22 @@ async fn a_snapshot_no_newer_than_the_last_is_skipped_and_one_older_than_fifteen
     let j = joint().await;
     // The phone is on its machine: the adb of this computer does not list it.
     j.rig.stand.show(NO_PHONE);
-    let owned = || j.bridge.owned_by("mate");
+    let ready = [Some("ready".to_owned()), None];
+    let away = [Some("computer_offline".to_owned()), None];
     let online = [machine("m1", "online", Some("mate"), true)];
     let revoked = [machine("m1", "revoked", Some("mate"), true)];
     assert_eq!(j.told(100, &revoked), Ok(json!({})));
-    assert!(owned().is_empty());
+    assert_eq!(j.shown().await, away);
     for old in [99, 100] {
         assert_eq!(j.told(old, &online), Ok(json!({})));
-        assert!(owned().is_empty(), "seq {old}: it does not come back");
+        assert_eq!(j.shown().await, away, "seq {old}: it does not come back");
     }
     j.told(101, &online).unwrap();
-    assert_eq!(owned(), ["m1"]);
-    assert_eq!(j.shown().await, [Some("ready".into()), None]);
+    assert_eq!(j.shown().await, ready);
     j.later(14);
-    assert_eq!(owned(), ["m1"]);
+    assert_eq!(j.shown().await, ready);
     j.later(2);
-    assert!(owned().is_empty());
-    assert_eq!(j.shown().await, [Some("computer_offline".into()), None]);
+    assert_eq!(j.shown().await, away);
     assert!(!done(&j.taps(1).await));
     assert_eq!(j.scene.count(ORDERED), 0);
     // A phone of this computer does not depend on the machines.
@@ -77,10 +76,9 @@ async fn a_machine_not_in_the_snapshot_is_not_there_the_worker_follows_a_moved_p
         let said = at_once(&j.bridge, "fleet_state", bad.clone());
         assert!(matches!(said, Err(OperationError::Invalid(_))), "{bad}");
     }
-    assert_eq!(j.bridge.owned_by("mate"), ["m1"]);
+    assert_eq!(j.shown().await, [Some("ready".into()), None]);
     j.told(102, &[machine("m2", "online", None, false)])
         .unwrap();
-    assert!(j.bridge.owned_by("mate").is_empty());
     assert_eq!(j.shown().await, [Some("computer_offline".into()), None]);
     j.told(103, &[machine("m2", "online", None, true)]).unwrap();
     let followed = line::operate(&j.bridge, "fleet_moved", json!({})).await;

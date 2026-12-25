@@ -57,7 +57,7 @@ pub(super) async fn phones(bridge: &Bridge, input: Value) -> Result<Value, Opera
             "transport": transport,
             "status": device.status,
         });
-        if let Some(mark) = nearby::mark(bridge, &who.serial).await {
+        if let Some(mark) = nearby::mark(bridge, &who.serial) {
             phone["serialMark"] = mark.into();
         }
         told.push(phone);
@@ -72,12 +72,12 @@ async fn not_ready(bridge: &Bridge, devices: &[Device]) -> Vec<Value> {
     let said = |key: String, transport: &str, status: &str| json!({"hardwareKey": key, "model": "Android", "transport": transport, "status": status});
     let mut told = Vec::new();
     for device in devices.iter().filter(|d| d.status == "unauthorized") {
-        if let Some(mark) = nearby::mark(bridge, &device.serial).await {
+        if let Some(mark) = nearby::mark(bridge, &device.serial) {
             told.push(said(mark, "usb", "unauthorized"));
         }
     }
     for service in nearby::announced(bridge).await {
-        if let Some(mark) = nearby::mark(bridge, nearby::serial_in(&service.instance)).await {
+        if let Some(mark) = nearby::mark(bridge, nearby::serial_in(&service.instance)) {
             let here = nearby::listed(devices, &service);
             told.push(said(
                 mark,
@@ -93,7 +93,7 @@ async fn not_ready(bridge: &Bridge, devices: &[Device]) -> Vec<Value> {
 async fn key_of(bridge: &Bridge, device: Device) -> Option<(String, Identity)> {
     let binding = bridge.adb.bind_device(device).await.ok()?;
     let (maker, serial) = (&binding.identity.maker, &binding.identity.serial);
-    let key = bridge.keys.key_async(maker, serial).await.ok()?;
+    let key = bridge.keys.key(maker, serial).ok()?;
     Some((key, binding.identity))
 }
 
@@ -178,7 +178,7 @@ async fn with_key(bridge: &Bridge, key: &str) -> Option<Device> {
         let Ok(who) = bridge.adb.identity(device.transport).await else {
             continue;
         };
-        let made = bridge.keys.key_async(&who.maker, &who.serial).await;
+        let made = bridge.keys.key(&who.maker, &who.serial);
         if made.is_ok_and(|made| made == key) {
             names.note(key, &device.serial);
             return Some(device);

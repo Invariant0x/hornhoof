@@ -255,7 +255,7 @@ impl Bridge {
         bridge.connect();
         bridge
     }
-    /// The lending asks the bridge, through one question, whether a person's screen holds a phone.
+    /// The lending asks the bridge, through one question, whether a phone of this computer is there.
     pub fn connect(&self) {
         self.lending
             .watch_links(Arc::new(presence::Latest::of(self)));
