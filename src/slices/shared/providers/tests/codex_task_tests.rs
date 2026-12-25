@@ -934,6 +934,30 @@ async fn every_turn_of_a_task_line_ends_its_gateway_turn() {
     stage.passed();
 }
 
+/// The thread was given its context before its turn failed, so it counts as briefed.
+#[tokio::test]
+async fn a_thread_whose_first_turn_failed_counts_as_briefed() {
+    let Some(stage) = stage().await else {
+        return;
+    };
+    let mgr = managed();
+    let hub = Hub::default();
+    let Ok(held) = hub.reserve(&stage.target.id, "mira", false) else {
+        panic!("the line is free");
+    };
+    let said = Said {
+        developer_context: "ctx",
+        public_message: "Failed",
+        images: &[],
+        standing: &[],
+    };
+    let model = Setting::Unspecified;
+    let talk = mgr.reply_in(&stage.target, said, model.clone(), model, &held, None);
+    assert!(talk.await.is_err());
+    assert!(mgr.has_live_thread_in("main", "mira", None));
+    stage.passed();
+}
+
 /// F54: with no limit on a turn the pause is what ends one: Codex's turn of a silent model ends by it.
 #[tokio::test]
 async fn f54_a_pause_ends_a_codex_turn_of_a_silent_model() {
