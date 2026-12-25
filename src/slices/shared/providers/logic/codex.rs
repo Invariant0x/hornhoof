@@ -45,8 +45,8 @@ use tokio_tungstenite::{
     tungstenite::{Message, protocol::WebSocketConfig},
 };
 
-/// The chosen lane, the lane it replaced, and whether it was newly inserted.
-type Selected = (Arc<Lane>, Option<Arc<Lane>>, bool);
+/// The chosen lane and the lane it replaced.
+type Selected = (Arc<Lane>, Option<Arc<Lane>>);
 
 const IDLE_TTL: Duration = Duration::from_secs(5 * 60);
 const RPC_TIMEOUT: Duration = Duration::from_secs(15);
@@ -107,20 +107,6 @@ impl Prefs {
         }
     }
 
-    fn matches(&self, model: &Setting, effort: &Setting) -> bool {
-        let model_ok = match model {
-            Setting::Unspecified => true,
-            Setting::Default => self.model.is_none(),
-            Setting::Value(v) => self.model.as_deref() == Some(v.as_str()),
-        };
-        let effort_ok = match effort {
-            Setting::Unspecified => true,
-            Setting::Default => self.effort.is_none(),
-            Setting::Value(v) => self.effort.as_deref() == Some(v.as_str()),
-        };
-        model_ok && effort_ok
-    }
-
     fn merged(&self, model: &Setting, effort: &Setting) -> Self {
         Self {
             model: match model {
@@ -156,9 +142,6 @@ fn clear(dir: &Dir) {
     }
 }
 
-/// A fresh private folder of the app-server's and tmux's sockets, removed when dropped: a temporary
-/// one while the whole socket path fits every platform ([`terminal::socket_fits`]), else a short one
-/// (a macOS `$TMPDIR` alone is 49 bytes).
 /// The codex daemon's folder `/tmp/codex-daemon-<euid>` (grant `codex-daemon`, read only), when it is there
 /// and ours.
 fn codex_daemon() -> Option<Dir> {
@@ -184,8 +167,9 @@ fn socket_pad() -> usize {
     0
 }
 
-/// The line's sockets' folder, holding its longest socket whole ([`socket_tail`]); where none fits, the
-/// line does not start.
+/// A fresh private folder of the app-server's and tmux's sockets, removed when dropped. It holds the
+/// longest socket path whole ([`socket_tail`], [`terminal::socket_fits`]): a temporary one, else a short
+/// one (a macOS `$TMPDIR` alone is 49 bytes); where neither fits, the line does not start.
 fn create_socket_dir() -> Result<TempDir, String> {
     let tail = socket_tail();
     let failed = |_| MSG_START_FAILED.to_string();
@@ -492,15 +476,19 @@ impl TaskLine {
         self.token.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
-    /// task-copies ends the mark of `token` (blocking: off the async workers, or where a line ends at once).
-    fn end_mark(&self, token: &str) {
-        super::task_copy::end_turn(self.marks, &self.agent, &self.task, token);
+    /// task-copies ends the mark of `token`, off the async workers.
+    async fn end_mark(&self, token: String) {
+        let (marks, agent, task) = (self.marks, self.agent.clone(), self.task.clone());
+        let _ = tokio::task::spawn_blocking(move || {
+            super::task_copy::end_turn(marks, &agent, &task, &token);
+        })
+        .await;
     }
 
     /// The line ended here and now: its mark ends with it.
     fn end_now(&self) {
         if let Some(token) = self.take_mark() {
-            self.end_mark(&token);
+            super::task_copy::end_turn(self.marks, &self.agent, &self.task, &token);
         }
     }
 }
@@ -650,7 +638,7 @@ struct Server {
     /// F91 K2: a task line's git ceiling (the copy's parent); `None` for a line without a task.
     git_ceiling: Option<PathBuf>,
     /// The temporary files of the line.
-    temp: Option<Temp>,
+    temp: Temp,
     /// The sockets' folder as granted ([`PaneTarget::dir`]); `socket_dir` is its path.
     socket: TempDir,
     socket_dir: PathBuf,
@@ -669,6 +657,8 @@ struct Server {
     turn_active: Arc<AtomicBool>,
     /// The thread is at a turn, ours or one typed into its TUI, as the app-server tells it.
     at_turn: Arc<AtomicBool>,
+    /// A turn of ours was answered on this thread: it holds the conversation up to there.
+    heard: AtomicBool,
     next_id: AtomicU64,
     out_tx: mpsc::Sender<Message>,
     ev_rx: Mutex<mpsc::Receiver<RpcEvent>>,
@@ -712,11 +702,7 @@ impl PaneTarget for Server {
             ),
             (
                 "TMPDIR".to_string(),
-                self.temp
-                    .as_ref()
-                    .map_or(&self.socket_dir, |temp| &temp.path)
-                    .to_string_lossy()
-                    .into_owned(),
+                self.temp.path.to_string_lossy().into_owned(),
             ),
             (
                 "PATH".to_string(),
@@ -923,7 +909,7 @@ impl Server {
         let socket = create_socket_dir()?;
         let socket_dir = socket.path().to_path_buf();
         // The line's temporary files are on the private volume.
-        let temp = Some(Temp::make(&socket_dir)?);
+        let temp = Temp::make(&socket_dir)?;
         let sock_path = socket_dir.join("app.sock");
         let listen_uri = format!("unix://{}", sock_path.display());
         let mut args = server_args(&listen_uri);
@@ -949,9 +935,6 @@ impl Server {
             None => {
                 let work_dir = session::codex_work_dir()?;
                 let mut cmd = session::cli_of(&bin, &home)?;
-                if let Some(temp) = &temp {
-                    cmd.env("TMPDIR", &temp.path);
-                }
                 cmd.args(&args);
                 (cmd, work_dir, home, None)
             }
@@ -966,14 +949,12 @@ impl Server {
                 let entered = server_line(&task.dir, &bin, &args)?;
                 let (program, rest) = entered.split_first().ok_or(COPY_MOVED)?;
                 let mut cmd = session::cli_of(Path::new(program), &home)?;
-                if let Some(temp) = &temp {
-                    cmd.env("TMPDIR", &temp.path);
-                }
                 cmd.args(rest).env("GIT_CEILING_DIRECTORIES", &ceiling);
                 let work_dir = task.dir.path().to_path_buf();
                 (cmd, work_dir, home, Some(ceiling))
             }
         };
+        cmd.env("TMPDIR", &temp.path);
         if let Some(key) = key {
             cmd.env(LINE_KEY_ENV, key);
         }
@@ -1020,6 +1001,7 @@ impl Server {
             dead: dead.clone(),
             turn_active: turn_active.clone(),
             at_turn: at_turn.clone(),
+            heard: AtomicBool::new(false),
             next_id: AtomicU64::new(1),
             out_tx,
             ev_rx: Mutex::new(ev_rx),
@@ -1100,73 +1082,62 @@ impl Server {
                                 }
                                 continue;
                             }
-                            if has_id {
+                            let ev = if has_id {
                                 let Some(id) = v["id"].as_u64() else {
                                     continue;
                                 };
-                                let error = v.get("error").is_some_and(|e| !e.is_null());
-                                let ev = RpcEvent::Response {
+                                RpcEvent::Response {
                                     id,
                                     result: v.get("result").cloned(),
-                                    error,
-                                };
-                                tokio::select! {
-                                    _ = fired(&mut pump_life) => break 'run,
-                                    _ = fired(&mut pump_lane_life) => break 'run,
-                                    res = ev_tx.send(ev) => {
-                                        if res.is_err() {
-                                            break 'run;
-                                        }
-                                    }
+                                    error: v.get("error").is_some_and(|e| !e.is_null()),
                                 }
-                                continue;
-                            }
-                            if let Some(turn @ ("turn/started" | "turn/completed")) = method {
-                                at_turn.store(turn == "turn/started", Ordering::SeqCst);
-                            }
-                            if !pump_turn_active.load(Ordering::SeqCst) {
-                                continue;
-                            }
-                            match method {
-                                Some("item/completed") => {
-                                    let params = &v["params"];
-                                    if let Some(text) = extract_agent_message(&params["item"]) {
-                                        let ev = RpcEvent::ItemCompleted {
-                                            thread_id: params["threadId"].as_str().unwrap_or_default().to_owned(),
-                                            turn_id: params["turnId"].as_str().unwrap_or_default().to_owned(),
-                                            text,
+                            } else {
+                                if let Some(turn @ ("turn/started" | "turn/completed")) = method {
+                                    at_turn.store(turn == "turn/started", Ordering::SeqCst);
+                                }
+                                if !pump_turn_active.load(Ordering::SeqCst) {
+                                    continue;
+                                }
+                                let params = &v["params"];
+                                let thread_id =
+                                    params["threadId"].as_str().unwrap_or_default().to_owned();
+                                match method {
+                                    Some("item/completed") => {
+                                        let Some(text) = extract_agent_message(&params["item"]) else {
+                                            continue;
                                         };
-                                        tokio::select! {
-                                            _ = fired(&mut pump_life) => break 'run,
-                                            _ = fired(&mut pump_lane_life) => break 'run,
-                                            res = ev_tx.send(ev) => {
-                                                if res.is_err() {
-                                                    break 'run;
-                                                }
-                                            }
+                                        RpcEvent::ItemCompleted {
+                                            thread_id,
+                                            turn_id: params["turnId"]
+                                                .as_str()
+                                                .unwrap_or_default()
+                                                .to_owned(),
+                                            text,
                                         }
                                     }
-                                }
-                                Some("turn/completed") => {
-                                    let params = &v["params"];
-                                    let turn_val = &params["turn"];
-                                    let ev = RpcEvent::TurnCompleted {
-                                        thread_id: params["threadId"].as_str().unwrap_or_default().to_owned(),
-                                        turn_id: turn_val["id"].as_str().unwrap_or_default().to_owned(),
-                                        completed: turn_val["status"] == "completed",
-                                        fallback_text: extract_turn_fallback(turn_val),
-                                    };
-                                    tokio::select! {
-                                        _ = fired(&mut pump_life) => break 'run,
-                                        _ = fired(&mut pump_lane_life) => break 'run,
-                                        res = ev_tx.send(ev) => {
-                                            if res.is_err() {
-                                                break 'run;
-                                            }
+                                    Some("turn/completed") => {
+                                        let turn = &params["turn"];
+                                        RpcEvent::TurnCompleted {
+                                            thread_id,
+                                            turn_id: turn["id"]
+                                                .as_str()
+                                                .unwrap_or_default()
+                                                .to_owned(),
+                                            completed: turn["status"] == "completed",
+                                            fallback_text: extract_turn_fallback(turn),
                                         }
                                     }
+                                    _ => continue,
                                 }
-                                _ => {}
+                            };
+                            tokio::select! {
+                                _ = fired(&mut pump_life) => break 'run,
+                                _ = fired(&mut pump_lane_life) => break 'run,
+                                res = ev_tx.send(ev) => {
+                                    if res.is_err() {
+                                        break 'run;
+                                    }
+                                }
                             }
                         }
                         Some(Ok(Message::Ping(payload))) => {
@@ -1330,9 +1301,6 @@ impl Server {
                 )
                 .await;
             if inject_res.is_err() {
-                if self.exited() {
-                    self.dead.store(true, Ordering::SeqCst);
-                }
                 return Err(MSG_NO_REPLY.to_string());
             }
         }
@@ -1421,7 +1389,7 @@ impl Server {
                                 guard.clean = true;
                                 return Err(MSG_NO_REPLY.to_string());
                             }
-                            let tid = result
+                            active_turn_id = result
                                 .as_ref()
                                 .and_then(|r| {
                                     r.get("turn")
@@ -1431,14 +1399,12 @@ impl Server {
                                 })
                                 .filter(|s| !s.is_empty())
                                 .map(str::to_owned);
-                            active_turn_id = tid;
                             for (item_tid, text) in buffered.drain(..) {
                                 let matches = active_turn_id
                                     .as_deref()
                                     .is_none_or(|a| item_tid.is_empty() || item_tid == a);
-                                if matches && !text.trim().is_empty() {
-                                    let safe = redactor.scrub(&text);
-                                    answer = safe;
+                                if matches {
+                                    answer = redactor.scrub(&text);
                                 }
                             }
                         }
@@ -1450,10 +1416,7 @@ impl Server {
                                 if !turn_id.is_empty() && turn_id != *active {
                                     continue;
                                 }
-                                if !text.trim().is_empty() {
-                                    let safe = redactor.scrub(&text);
-                                    answer = safe;
-                                }
+                                answer = redactor.scrub(&text);
                             } else if buffered.len() < MAX_BUFFERED_ITEMS {
                                 buffered.push((turn_id, text));
                             }
@@ -1473,10 +1436,9 @@ impl Server {
                                 return Err(MSG_NO_REPLY.to_string());
                             }
                             if answer.trim().is_empty()
-                                && let Some(fb) = fallback_text.filter(|t| !t.trim().is_empty())
+                                && let Some(fb) = fallback_text
                             {
-                                let safe = redactor.scrub(&fb);
-                                answer = safe;
+                                answer = redactor.scrub(&fb);
                             }
                             if answer.trim().is_empty() {
                                 return Err(MSG_NO_REPLY.to_string());
@@ -1490,6 +1452,9 @@ impl Server {
         }
         .await;
 
+        if outcome.is_ok() {
+            self.heard.store(true, Ordering::SeqCst);
+        }
         outcome
     }
 }
@@ -1579,24 +1544,27 @@ impl Lane {
         self.prefs.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    fn prefs_match(&self, model: &Setting, effort: &Setting) -> bool {
-        self.prefs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .matches(model, effort)
-    }
-
     fn update_prefs(&self, prefs: Prefs) {
         *self.prefs.lock().unwrap_or_else(|e| e.into_inner()) = prefs;
     }
 
+    /// The server running now; `None` also while one is being started or stopped.
+    fn running(&self) -> Option<Arc<Server>> {
+        let server = self.live.try_lock().ok()?.server.clone()?;
+        (!server.exited()).then_some(server)
+    }
+
+    /// Like [`Lane::running`], but a line being started or stopped counts as running.
+    fn may_run(&self) -> bool {
+        self.live
+            .try_lock()
+            .map(|live| live.server.as_ref().is_some_and(|s| !s.exited()))
+            .unwrap_or(true)
+    }
+
     /// What this lane really runs with; `None` when no Codex runs for it (F46).
     fn actual(&self) -> Option<super::lane::RuntimeFacts> {
-        let server = self.live.try_lock().ok()?.server.clone()?;
-        if server.exited() {
-            return None;
-        }
-        Some(self.facts(&server))
+        Some(self.facts(self.running()?.as_ref()))
     }
 
     /// What the line runs with (F46); a gateway's line has the model of its turn from it (F91).
@@ -1691,28 +1659,18 @@ impl Lane {
 
     /// Seam 3: task-copies ends the mark this task's line held (once), off the async workers.
     async fn end_mark(&self) {
-        let Some(line) = &self.copy else {
-            return;
-        };
-        let Some(token) = line.take_mark() else {
-            return;
-        };
-        let (marks, agent, task) = (line.marks, line.agent.clone(), line.task.clone());
-        let _ = tokio::task::spawn_blocking(move || {
-            super::task_copy::end_turn(marks, &agent, &task, &token);
-        })
-        .await;
+        if let Some(line) = &self.copy
+            && let Some(token) = line.take_mark()
+        {
+            line.end_mark(token).await;
+        }
     }
 
     /// The task's line holds the mark of `token` and its server lives (a turn running counts as live).
     fn holds_mark(&self, token: &str) -> bool {
         self.copy.as_ref().is_some_and(|line| line.holds(token))
             && !*self.life.borrow()
-            && self
-                .live
-                .try_lock()
-                .map(|live| live.server.as_ref().is_some_and(|s| !s.exited()))
-                .unwrap_or(true)
+            && self.may_run()
     }
 }
 
@@ -1739,12 +1697,7 @@ fn watch_mark(lane: &Arc<Lane>) {
             if *lane.life.borrow() {
                 return;
             }
-            let dead = lane
-                .live
-                .try_lock()
-                .map(|live| live.server.as_ref().is_none_or(|s| s.exited()))
-                .unwrap_or(false);
-            if dead {
+            if !lane.may_run() {
                 if let Some(line) = &lane.copy {
                     line.watching.store(false, Ordering::SeqCst);
                 }
@@ -1858,8 +1811,7 @@ impl Lane {
     /// asks while it holds `live`). `Some(None)`: one does and is at work or watched; else how long it has
     /// stood idle.
     fn open_idle(&self) -> Option<Option<Duration>> {
-        let live = self.live.try_lock().ok()?;
-        let server = live.server.as_ref().filter(|s| !s.exited())?;
+        let server = self.running()?;
         let now = Instant::now();
         let watched = terminal::watched(server.as_ref());
         let free = !self.is_busy() && !watched;
@@ -1951,41 +1903,29 @@ impl Manager {
     /// `current`, the one a new line would start (F94), when their turn is over. Never one starting or ending.
     fn collect_reapable(&self, now: Instant, current: &Path) -> Vec<Arc<Lane>> {
         let mut map = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
-        let expired_keys: Vec<Key> = map
-            .iter()
-            .filter_map(|(key, lane)| {
-                if lane.is_busy() {
-                    return None;
-                }
-                let live = lane.live.try_lock().ok()?;
-                let server = live.server.as_ref();
-                let kept = now.saturating_duration_since(lane.last_used()) < IDLE_TTL
-                    || server.is_some_and(|s| terminal::watched(s.as_ref()));
-                // A turn that took the line and is not at it yet holds it, and so does one typed into its TUI.
-                let held = Arc::strong_count(lane) > 1
-                    || server.is_some_and(|s| s.at_turn.load(Ordering::SeqCst));
-                if kept && (held || server.is_none_or(|s| s.bin == current)) {
-                    return None;
-                }
-                Some(key.clone())
-            })
-            .collect();
-        let mut expired_lanes = Vec::with_capacity(expired_keys.len());
-        for key in expired_keys {
-            if let Some(lane) = map.remove(&key) {
-                expired_lanes.push(lane);
+        map.extract_if(|_, lane| {
+            if lane.is_busy() {
+                return false;
             }
-        }
-        expired_lanes
+            let Ok(live) = lane.live.try_lock() else {
+                return false;
+            };
+            let server = live.server.as_ref();
+            let kept = now.saturating_duration_since(lane.last_used()) < IDLE_TTL
+                || server.is_some_and(|s| terminal::watched(s.as_ref()));
+            // A turn that took the line and is not at it yet holds it, and so does one typed into its TUI.
+            let held = Arc::strong_count(lane) > 1
+                || server.is_some_and(|s| s.at_turn.load(Ordering::SeqCst));
+            !kept || (!held && server.is_some_and(|s| s.bin != current))
+        })
+        .map(|(_, lane)| lane)
+        .collect()
     }
 
     /// Takes the lines `pick` names out of the map.
     fn take(&self, pick: impl Fn(&Key) -> bool) -> Vec<(Key, Arc<Lane>)> {
         let mut map = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
-        let keys: Vec<Key> = map.keys().filter(|&k| pick(k)).cloned().collect();
-        keys.into_iter()
-            .filter_map(|k| map.remove(&k).map(|lane| (k, lane)))
-            .collect()
+        map.extract_if(|key, _| pick(key)).collect()
     }
 
     /// Every line of the profile ends, the lines of tasks included.
@@ -2086,19 +2026,17 @@ impl Manager {
         self.has_live_thread_in(profile_id, agent, None)
     }
 
-    /// The line (of `task`, or without one) has a live thread.
+    /// The line (of `task`, or without one) has a live thread that answered a turn. A new one, as a
+    /// terminal opened before any letter, holds nothing: it is given the whole history.
     pub(super) fn has_live_thread_in(
         &self,
         profile_id: &str,
         agent: &str,
         task: Option<&str>,
     ) -> bool {
-        self.lane_of(profile_id, agent, task).is_some_and(|lane| {
-            lane.live
-                .try_lock()
-                .map(|l| l.server.as_ref().is_some_and(|s| !s.exited()))
-                .unwrap_or(false)
-        })
+        self.lane_of(profile_id, agent, task)
+            .and_then(|lane| lane.running())
+            .is_some_and(|server| server.heard.load(Ordering::SeqCst))
     }
 
     /// The line of this work, made when there is none. With `task`, the line of that task in its copy: rule
@@ -2109,52 +2047,39 @@ impl Manager {
         profile_id: &str,
         agent: &str,
         (task, gate): (Option<(&str, TaskLine)>, Option<Gate>),
-        prefs: Prefs,
-        replace_if_different: Option<(&Setting, &Setting)>,
+        mut prefs: Prefs,
     ) -> Result<Selected, StatusCode> {
         let mut map = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
         let key = key(profile_id, agent, task.as_ref().map(|(name, _)| *name));
-        if let Some(existing) = map.get(&key).cloned() {
+        if let Some(existing) = map.get(&key) {
             let alive = !*existing.life.borrow()
                 && existing
                     .live
                     .try_lock()
                     .map(|l| l.server.as_ref().is_none_or(|s| !s.exited()))
                     .unwrap_or(true);
-            let settings_changed =
-                replace_if_different.is_some_and(|(m, e)| !existing.prefs_match(m, e));
             let same_copy = match (&existing.copy, &task) {
                 (Some(held), Some((_, now))) => held.dir.identity() == now.dir.identity(),
                 (held, now) => held.is_none() && now.is_none(),
             };
-            if alive && !settings_changed && same_copy {
+            if alive && same_copy {
                 existing.touch();
-                return Ok((existing, None, false));
+                return Ok((existing.clone(), None));
             }
             if existing.is_busy() {
                 return Err(StatusCode::CONFLICT);
             }
-            let old = map.remove(&key);
-            let new_prefs = match replace_if_different {
-                Some((m, e)) => existing.prefs().merged(m, e),
-                None => existing.prefs().merged(
-                    &Setting::from_model(prefs.model.as_deref()),
-                    &Setting::from_effort(prefs.effort.as_deref()),
-                ),
-            };
-            let copy = task.map(|(_, line)| line);
-            let mut fresh = Lane::with_copy(agent.to_owned(), new_prefs, copy, gate);
-            fresh.tag = self.tags.line(key.clone());
-            let fresh = Arc::new(fresh);
-            map.insert(key, fresh.clone());
-            return Ok((fresh, old, true));
+            // The new line keeps what the old one ran with, where nothing else is asked for.
+            let held = existing.prefs();
+            prefs.model = prefs.model.or(held.model);
+            prefs.effort = prefs.effort.or(held.effort);
         }
-
-        let mut fresh = Lane::with_copy(agent.to_owned(), prefs, task.map(|(_, line)| line), gate);
+        let copy = task.map(|(_, line)| line);
+        let mut fresh = Lane::with_copy(agent.to_owned(), prefs, copy, gate);
         fresh.tag = self.tags.line(key.clone());
         let fresh = Arc::new(fresh);
-        map.insert(key, fresh.clone());
-        Ok((fresh, None, true))
+        let old = map.insert(key, fresh.clone());
+        Ok((fresh, old))
     }
 
     /// The gateway of a `codex_api` line of (profile, agent, task); `task` is empty without one.
@@ -2198,8 +2123,7 @@ impl Manager {
             .gate(target, agent, "")
             .await
             .map_err(|_| StatusCode::BAD_GATEWAY)?;
-        let (lane, old, _) =
-            self.select_or_insert_in(&target.id, agent, (None, gate), prefs, None)?;
+        let (lane, old) = self.select_or_insert_in(&target.id, agent, (None, gate), prefs)?;
         if let Some(old_lane) = old {
             old_lane.stop().await;
         }
@@ -2238,13 +2162,12 @@ impl Manager {
             None => (None, None),
         };
         let initial_prefs = Prefs::from_settings(&model, &effort);
-        let (lane, old, _) = self
+        let (lane, old) = self
             .select_or_insert_in(
                 &target.id,
                 &turn.agent,
                 (name.as_deref().zip(line), gate),
                 initial_prefs,
-                None,
             )
             .map_err(|_| MSG_UNAVAILABLE.to_string())?;
         if let Some(old_lane) = old {
@@ -2254,11 +2177,7 @@ impl Manager {
         if let (Some(line), Some(token)) = (&lane.copy, token.as_deref())
             && let Some(earlier) = line.adopt(token)
         {
-            let (marks, agent, task) = (line.marks, line.agent.clone(), line.task.clone());
-            let _ = tokio::task::spawn_blocking(move || {
-                super::task_copy::end_turn(marks, &agent, &task, &earlier);
-            })
-            .await;
+            line.end_mark(earlier).await;
         }
         let Ok(_busy) = lane.busy.try_lock() else {
             return Err("An operation is already running, try again later".into());
@@ -2308,16 +2227,9 @@ impl Manager {
         let lanes = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
         let mut running = None;
         for lane in lanes.values().filter(|lane| lane.agent == agent) {
-            // Held only while a line is being started or stopped: there is none to tell then.
-            let Some(server) = lane
-                .live
-                .try_lock()
-                .ok()
-                .and_then(|live| live.server.clone())
-            else {
-                continue;
-            };
-            if !server.exited() && (running.is_none() || server.bin != current) {
+            if let Some(server) = lane.running()
+                && (running.is_none() || server.bin != current)
+            {
                 running = Some(server.bin.clone());
             }
         }
@@ -2339,10 +2251,7 @@ impl Manager {
         task: Option<&str>,
     ) -> Option<super::mirror::Pane> {
         let lane = self.lane_of(profile, agent, task)?;
-        let server = lane.live.try_lock().ok()?.server.clone()?;
-        if server.exited() {
-            return None;
-        }
+        let server = lane.running()?;
         let facts = lane.facts(&server);
         Some(super::mirror::Pane {
             redactor: server.redactor(),
@@ -2362,9 +2271,7 @@ impl Manager {
         agent: &str,
         task: Option<&str>,
     ) -> Option<Arc<Server>> {
-        let lane = self.lane_of(profile, agent, task)?;
-        let server = lane.live.try_lock().ok()?.server.clone()?;
-        (!server.exited()).then_some(server)
+        self.lane_of(profile, agent, task)?.running()
     }
 
     /// The server stops: every line ends, all at once.
@@ -2529,8 +2436,8 @@ mod tests {
         let app: Shared = Arc::new(Bridge::default());
         let manager = &app.codex;
         assert!(!manager.starting("p1", "mira"));
-        let (lane, _, _) = manager
-            .select_or_insert_in("p1", "mira", (None, None), Prefs::default(), None)
+        let (lane, _) = manager
+            .select_or_insert_in("p1", "mira", (None, None), Prefs::default())
             .unwrap();
         // A lane with no Codex and nobody starting one is not starting.
         assert!(!manager.starting("p1", "mira"));
@@ -2554,10 +2461,10 @@ mod tests {
         let app: Shared = Arc::new(Bridge::default());
         let manager = &app.codex;
         manager
-            .select_or_insert_in("p1", "zed-excluded", (None, None), Prefs::default(), None)
+            .select_or_insert_in("p1", "zed-excluded", (None, None), Prefs::default())
             .unwrap();
         manager
-            .select_or_insert_in("p1", "zed-kept", (None, None), Prefs::default(), None)
+            .select_or_insert_in("p1", "zed-kept", (None, None), Prefs::default())
             .unwrap();
         assert_eq!(manager.lane_count(), 2);
         app_core::exclusion::publish_excluded(["zed-excluded".to_owned()].into());
@@ -2595,7 +2502,7 @@ mod tests {
             ("p3", "outsider"),
         ] {
             manager
-                .select_or_insert_in(profile, agent, (None, None), Prefs::default(), None)
+                .select_or_insert_in(profile, agent, (None, None), Prefs::default())
                 .unwrap();
         }
         assert_eq!(manager.lane_count(), 5);
@@ -2971,6 +2878,8 @@ mod tests {
             (Some("gpt-5"), Some("high"))
         );
         assert!(!app.codex.starting("main", "mira"));
+        // A thread no turn went to holds no conversation: the next letter brings the whole history.
+        assert!(!app.codex.has_live_thread("main", "mira"));
         // Opened again (another view, a reload): the live lane, no second thread or lane.
         app.codex
             .open_lane(&target, "mira", model, effort)
