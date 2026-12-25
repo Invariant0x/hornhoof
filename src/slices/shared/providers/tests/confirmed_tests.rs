@@ -277,7 +277,7 @@ async fn the_limits_of_a_profile_are_read_once_a_minute_and_again_after_a_sign_o
     fs::write(root.join("tested"), []).unwrap();
 }
 
-/// Opening the sign-in form or the older tab only asks the sign-in's status (GET /login, no attempt under way):
+/// A check with no ticket and no attempt under way only asks the sign-in's status:
 /// that is no end of a sign-in and keeps the stored limits, so the next read starts no client.
 #[tokio::test]
 async fn asking_the_status_of_a_sign_in_does_not_clear_the_stored_limits() {
@@ -289,7 +289,8 @@ async fn asking_the_status_of_a_sign_in_does_not_clear_the_stored_limits() {
     assert_eq!(rates(&state, SIGNED).await["available"], true);
     assert_eq!(calls(&root, "app-server"), 1);
     for _ in 0..2 {
-        let (status, body) = read_of(poll_login(State(state.clone())).await).await;
+        let asked = check_login(State(state.clone()), None, Body::from("{}")).await;
+        let (status, body) = read_of(asked).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["status"], "connected", "{body}");
         assert_eq!(rates(&state, SIGNED).await["available"], true);

@@ -14,7 +14,7 @@
 //! F73: the duty engineer reads what a live line shows (`screen`, `shot`) and presses one key into it
 //! (`press`), through the same checks as `input` and with no view of its own.
 use super::{
-    Shared, codex, lane,
+    Shared, codex, crew_now, lane,
     profiles::{self, Target},
     runtime::{
         self,
@@ -537,12 +537,7 @@ async fn facts_of(state: &Shared, t: &Target, agent: &str) -> Value {
 
 /// This member as the crew record has them (`Null` when there is none), and the officer it names.
 async fn member_of(state: &Shared, agent: &str) -> (Value, Option<String>) {
-    let crew = state.crew.0.clone();
-    let crew = tokio::task::spawn_blocking(move || crew())
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or(Value::Null);
+    let crew = crew_now(state).await.unwrap_or(Value::Null);
     let member = crew["members"]
         .as_array()
         .and_then(|m| m.iter().find(|m| m["id"] == agent))

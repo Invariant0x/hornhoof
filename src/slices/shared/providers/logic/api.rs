@@ -367,7 +367,7 @@ async fn keep_lines(
 
 fn routes(state: Shared) -> Router {
     let guarded = Router::new()
-        .route("/login", get(poll_login).post(start_login))
+        .route("/login", post(start_login))
         .route("/login/check", post(check_login))
         .route("/login/code", post(confirm_login))
         .route("/cancel", post(cancel))
@@ -383,10 +383,7 @@ fn routes(state: Shared) -> Router {
         .route("/client-versions", get(client_api::versions))
         .route("/update-client", post(client_api::update))
         .route_layer(middleware::from_fn(guard));
-    Router::new()
-        .route("/", get(status))
-        .merge(guarded)
-        .with_state(state)
+    guarded.with_state(state)
 }
 
 async fn guard(req: Request, next: Next) -> Response {
@@ -517,10 +514,6 @@ fn outcome(result: Result<Value, String>) -> Response {
     }
 }
 
-fn offline() -> Response {
-    Json(json!({ "status": "offline" })).into_response()
-}
-
 async fn read_object(body: Body) -> Result<Value, Response> {
     read_object_within(body, MAX_BODY).await
 }
@@ -535,21 +528,6 @@ async fn read_object_within(body: Body, most: usize) -> Result<Value, Response> 
         return Err(fail(StatusCode::BAD_REQUEST, "A JSON object is expected"));
     }
     Ok(value)
-}
-
-async fn status(State(state): State<Shared>) -> Response {
-    let Some(_lock) = change_state(&state) else {
-        return busy();
-    };
-    let status = match profiles::target(None) {
-        Ok(target) => match session::signed_in(&target, &state.runtime).await {
-            Ok(true) => "connected",
-            Ok(false) => "offline",
-            Err(_) => "unavailable",
-        },
-        Err(_) => "unavailable",
-    };
-    Json(json!({ "status": status })).into_response()
 }
 
 enum Operation {
@@ -593,7 +571,7 @@ async fn operate(state: Shared, mut value: Value, mut task: Operation, named: bo
         if let Some(id) = expected {
             state.limits.forget(id);
         }
-        return offline();
+        return Json(json!({ "status": "offline" })).into_response();
     }
     let staged = provider.staged(expected);
     if !provider.login.pending() && matches!(task, Operation::Check) && scope.is_some() {
@@ -722,9 +700,6 @@ async fn login_action(state: Shared, lent: Lent, body: Body, task: Operation) ->
 
 async fn start_login(State(state): State<Shared>, lent: Lent, body: Body) -> Response {
     login_action(state, lent, body, Operation::Start).await
-}
-async fn poll_login(State(state): State<Shared>) -> Response {
-    operate(state, json!({}), Operation::Check, false).await
 }
 async fn check_login(State(state): State<Shared>, lent: Lent, body: Body) -> Response {
     login_action(state, lent, body, Operation::Check).await
@@ -1245,13 +1220,18 @@ async fn room_to_launch() -> Result<(), StatusCode> {
     fits.then_some(()).ok_or(StatusCode::INSUFFICIENT_STORAGE)
 }
 
-/// F45: whether the project's threshold of the subscription is reached, by the crew record as it is now.
-async fn at_threshold(state: &Shared, target: &profiles::Target) -> bool {
+/// The crew record as it is now, read off the runtime.
+async fn crew_now(state: &Shared) -> Option<Value> {
     let crew = state.crew.0.clone();
-    let crew = tokio::task::spawn_blocking(move || crew())
+    tokio::task::spawn_blocking(move || crew())
         .await
         .ok()
-        .flatten();
+        .flatten()
+}
+
+/// F45: whether the project's threshold of the subscription is reached, by the crew record as it is now.
+async fn at_threshold(state: &Shared, target: &profiles::Target) -> bool {
+    let crew = crew_now(state).await;
     threshold::holds(crew.as_ref(), &state.limits, target)
 }
 
@@ -1683,11 +1663,7 @@ async fn fleet_chat(state: &Shared, delegated: bool, request: Value) -> Response
 
 /// Whether `agent` is to be refused here, a turn of theirs or their terminal (`machine::bound_elsewhere`).
 async fn works_elsewhere(state: &Shared, agent: &str) -> bool {
-    let crew = state.crew.0.clone();
-    let crew = tokio::task::spawn_blocking(move || crew())
-        .await
-        .ok()
-        .flatten();
+    let crew = crew_now(state).await;
     crew.is_some_and(|crew| machine::bound_elsewhere(&crew, agent))
 }
 
@@ -1940,7 +1916,7 @@ fn codex_model(name: &str) -> bool {
             .any(|prefix| name.starts_with(prefix))
 }
 
-pub(super) fn valid_model_name(name: &str) -> bool {
+fn valid_model_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 256
         && !name.starts_with('-')

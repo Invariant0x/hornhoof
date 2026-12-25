@@ -248,7 +248,7 @@ export function pollDevice<T extends Auth = Login>(
   base: string,
   receive: (login: T) => void | Promise<void>,
   fail: (reason: unknown) => void,
-  ticket?: Ticket,
+  ticket: Ticket,
 ) {
   if (!isProviderEndpoint(base)) throw Error(wording().denied);
   const controller = new AbortController();
@@ -259,11 +259,7 @@ export function pollDevice<T extends Auth = Login>(
   const tick = async () => {
     let answered = false;
     try {
-      const response = await request<T>(
-        base + (ticket ? "/login/check" : "/login"),
-        ticket,
-        controller.signal,
-      );
+      const response = await request<T>(base + "/login/check", ticket, controller.signal);
       if (controller.signal.aborted) return;
       answered = true;
       await receive(response);
