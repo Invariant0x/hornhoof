@@ -1,5 +1,3 @@
-import type { LifePerson, LifeSnapshot } from "@contract";
-
 export type WardrobeStyle = "tailored" | "field" | "minimal" | "accent";
 
 export type MemoryEntry = {
@@ -48,13 +46,4 @@ export type PersonProgress = {
   xpInLevel: number;
   xpToNext?: number;
   history: XpAward[];
-};
-
-export type LifePersonWithProfile = LifePerson & {
-  biography?: PersonBiography;
-  progress?: PersonProgress;
-};
-
-export type LifeSnapshotWithProfiles = Omit<LifeSnapshot, "people"> & {
-  people: LifePersonWithProfile[];
 };

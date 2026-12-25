@@ -13,6 +13,8 @@ export type WorldSnapshot = {
   things: WorldThing[];
   places: WorldPlace[];
   events: WorldEvent[];
+  /** The captain's general muster in force: everybody leaves `rooms` for `safe`. */
+  alarm?: { id: number; rooms: number[]; safe?: number; reason: string; by: string };
 };
 
 export type WorldPerson = {
@@ -39,10 +41,12 @@ export type WorldPerson = {
   /** The task they work on now; it is from the board, not from their words. */
   work?: { id: string; title: string };
   step?: WorldStep;
+  /** The captain asked them to stay where they are. */
+  held?: boolean;
 };
 
 export type WorldStep = {
-  kind: "go" | "take" | "put" | "give" | "pose" | "move";
+  kind: "go" | "take" | "put" | "give" | "pose" | "move" | "wear";
   since: number;
   until: number;
   /** Where a "go" ends. The scene finds the way round the furniture itself and arrives by `until`. */

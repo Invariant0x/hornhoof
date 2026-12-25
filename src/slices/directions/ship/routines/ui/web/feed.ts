@@ -1,7 +1,7 @@
-import type { LifeSnapshot } from "@contract";
+import type { WorldSnapshot } from "../../contract/world";
 
-export type Load = (path: string) => Promise<LifeSnapshot | undefined>;
-export type FeedState = { snapshot?: LifeSnapshot; error?: string };
+export type Load = (path: string) => Promise<WorldSnapshot | undefined>;
+export type FeedState = { snapshot?: WorldSnapshot; error?: string };
 
 /**
  * Keeps the latest snapshot. A failed poll keeps the last good snapshot, records
@@ -33,7 +33,7 @@ export function createFeed(endpoint: string, load: Load, publish: (state: FeedSt
   return {
     poll,
     /** Adopt a snapshot returned by an action. */
-    adopt(next: LifeSnapshot) {
+    adopt(next: WorldSnapshot) {
       revision = next.revision;
       state = { snapshot: next };
       if (!stopped) publish(state);

@@ -1,0 +1,136 @@
+//! What a person means by a word: an id, a name or a kind, the nearest one first.
+
+use super::{Context, Person, State, crew, places, places::Place, state::Spot};
+
+/// Where a walk ends and what is used there.
+#[derive(Clone, Debug)]
+pub struct Goal {
+    pub room: u8,
+    pub at: [f64; 2],
+    pub place: Option<String>,
+}
+
+fn plain(text: &str) -> String {
+    let text = text.trim().to_lowercase();
+    text.strip_prefix("the ")
+        .or_else(|| text.strip_prefix("a "))
+        .unwrap_or(&text)
+        .to_owned()
+}
+
+fn metres(cx: &Context, me: &Person, room: u8, at: [f64; 2]) -> f64 {
+    cx.catalog.way((me.room, me.at), (room, at))
+}
+
+pub fn person<'a>(st: &'a State, me: &str, text: &str) -> Option<&'a Person> {
+    let text = plain(text);
+    st.people.iter().find(|p| {
+        p.id != me && p.absent_since.is_none() && (p.id == text || p.name.to_lowercase() == text)
+    })
+}
+
+pub fn room(cx: &Context, text: &str) -> Option<u8> {
+    let text = plain(text);
+    let number = text.trim_start_matches("compartment ").parse::<u8>().ok();
+    number
+        .filter(|n| cx.catalog.rooms.contains_key(n))
+        .or_else(|| {
+            cx.catalog
+                .rooms
+                .iter()
+                .find(|(_, r)| r.name == text)
+                .map(|(n, _)| *n)
+        })
+}
+
+/// A place by id, else the nearest of that name or kind, a free one before a taken one.
+pub fn place<'a>(st: &State, cx: &'a Context, me: &Person, text: &str) -> Option<&'a Place> {
+    let text = plain(text);
+    if let Some(found) = cx.places.iter().find(|p| p.id.to_lowercase() == text) {
+        return Some(found);
+    }
+    let fits = |p: &&Place| p.kind == text || p.name == text || p.name.ends_with(&text);
+    cx.places.iter().filter(fits).min_by(|a, b| {
+        let rank = |p: &Place| {
+            (
+                crew::occupied(st, p, &me.id),
+                metres(cx, me, p.room, p.approach),
+            )
+        };
+        let (a, b) = (rank(a), rank(b));
+        a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+    })
+}
+
+/// A thing by id, else one of that kind: in my hands, else the nearest, free ones before held ones.
+pub fn thing(st: &State, cx: &Context, me: &Person, text: &str) -> Option<String> {
+    let text = plain(text);
+    if let Some(found) = st.things.iter().find(|t| t.id == text) {
+        return Some(found.id.clone());
+    }
+    let mine = |id: &str| me.holding.as_deref() == Some(id);
+    st.things
+        .iter()
+        .filter(|t| t.kind == text || text.ends_with(&format!(" {}", t.kind)))
+        .min_by(|a, b| {
+            let rank = |t: &super::Thing| {
+                let held = matches!(t.at, Spot::Person { .. });
+                let far =
+                    spot(st, cx, me, &t.at).map_or(f64::MAX, |g| metres(cx, me, g.room, g.at));
+                (!mine(&t.id), held, far)
+            };
+            let (a, b) = (rank(a), rank(b));
+            a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.total_cmp(&b.2))
+        })
+        .map(|t| t.id.clone())
+}
+
+/// Where one walks to in order to use a place.
+pub fn to_place(place: &Place) -> Goal {
+    let at = if place.single() {
+        [place.at[0], place.at[1]]
+    } else {
+        place.approach
+    };
+    Goal {
+        room: place.room,
+        at,
+        place: Some(place.id.clone()),
+    }
+}
+
+/// Next to somebody, on the side one comes from.
+pub fn beside(cx: &Context, me: &Person, other: &Person) -> Goal {
+    let from = if me.room == other.room {
+        me.at
+    } else {
+        cx.catalog.center(other.room)
+    };
+    let gap = places::apart(from, other.at).max(0.01);
+    let share = (0.7 / gap).min(1.0);
+    Goal {
+        room: other.room,
+        at: [
+            other.at[0] + (from[0] - other.at[0]) * share,
+            other.at[1] + (from[1] - other.at[1]) * share,
+        ],
+        place: None,
+    }
+}
+
+/// Where a thing lies, to walk up to it; `None` when the person who holds it is not there.
+pub fn spot(st: &State, cx: &Context, me: &Person, at: &Spot) -> Option<Goal> {
+    match at {
+        Spot::Floor { room, floor } => Some(Goal {
+            room: *room,
+            at: *floor,
+            place: None,
+        }),
+        Spot::Person { person } => st.person(person).map(|other| beside(cx, me, other)),
+        Spot::Place { place, .. } => cx.place(place).map(|p| Goal {
+            room: p.room,
+            at: p.approach,
+            place: (!p.single()).then(|| p.id.clone()),
+        }),
+    }
+}

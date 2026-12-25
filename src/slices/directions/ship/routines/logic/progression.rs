@@ -72,14 +72,6 @@ pub fn recompute_progress(p: &mut PersonProgress) {
     p.xp_to_next = to_next;
 }
 
-/// Ensures loaded legacy states have deterministic biography and up-to-date derived XP fields.
-pub fn ensure_profiles(st: &mut State) {
-    let seed = st.seed;
-    for p in &mut st.people {
-        refresh_person(p, seed);
-    }
-}
-
 pub fn refresh_person(p: &mut Person, seed: u64) {
     biography::ensure_biography(p, seed);
     recompute_progress(&mut p.progress);
@@ -90,19 +82,14 @@ pub fn archive_career(
     id: &str,
     biography: Biography,
     progress: PersonProgress,
-    permanently_lost: bool,
 ) {
-    if permanently_lost {
-        careers.remove(id);
-    } else {
-        careers.insert(
-            id.to_owned(),
-            Career {
-                biography,
-                progress,
-            },
-        );
-    }
+    careers.insert(
+        id.to_owned(),
+        Career {
+            biography,
+            progress,
+        },
+    );
 }
 
 pub fn restore_or_init_profile(

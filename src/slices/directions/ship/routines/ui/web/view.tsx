@@ -1,40 +1,41 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { CrewInitiative, LifeEvent, LifeItem, LifeProps } from "@contract";
-import type { LifePersonWithProfile as LifePerson, LifeSnapshotWithProfiles as LifeSnapshot } from "../../contract/life";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { LifeProps } from "@contract";
 import { api, ApiError } from "#api";
 import { Badge, Button, Notice } from "#controls";
 import { useLocale } from "#locale";
+import type { WorldEvent, WorldPerson, WorldSnapshot } from "../../contract/world";
 import { createFeed, type FeedState } from "./feed";
-import { eventText, furnitureName, motiveText, roomName, say, shipClock, word, type Names } from "./labels";
+import { eventText, roomName, say, shipClock, word, type Names } from "./labels";
 import { BiographySection, ProgressSection } from "./profile";
 import styles from "./routines.module.css";
 
 type Language = ReturnType<typeof useLocale>["language"];
+type Props = Omit<LifeProps, "life" | "onChange"> & { life?: WorldSnapshot; onChange?: (next: WorldSnapshot) => void };
 type Actions = {
   owner: boolean;
-  initiative: (enabled: boolean) => void;
+  alive: (enabled: boolean) => void;
   hold: (id: string, hold: boolean) => void;
-  revert: (id: string) => void;
+  revert: (id: number) => void;
   muster: (rooms: number[]) => void;
   clear: () => void;
 };
 
-function namesFor(life: LifeSnapshot, language: Language, directory?: LifeProps["directory"]): Names {
-  const people = new Map(life.people.map((p) => [p.id, p.name]));
+function namesFor(world: WorldSnapshot | undefined, language: Language, directory?: LifeProps["directory"]): Names {
+  const people = new Map(world?.people.map((p) => [p.id, p.name]));
   for (const m of directory?.members ?? []) people.set(m.id, m.name);
-  const items = new Map(life.items.map((i) => [i.id, i]));
+  const things = new Map(world?.things.map((t) => [t.id, t]));
   return {
     person: (id) => people.get(id) ?? id,
-    item: (id) => {
-      const item = items.get(id);
-      return item ? word(language, "kind", item.kind) : id;
-    },
-    surface: (id) => {
-      const s = life.surfaces.find((x) => x.id === id);
-      return s ? `${word(language, "surface", s.kind)} · ${roomName(language, s.room)}` : id;
+    thing: (id) => {
+      const thing = things.get(id);
+      if (!thing) return id;
+      const kind = word(language, "kind", thing.kind);
+      return thing.state ? `${kind} (${word(language, "state", thing.state)})` : kind;
     },
   };
 }
+
+type Shown = { language: Language; names: Names };
 
 function Dots({ value, label }: { value: number; label: string }) {
   return (
@@ -46,141 +47,109 @@ function Dots({ value, label }: { value: number; label: string }) {
   );
 }
 
-function Meter({ value, label }: { value: number; label: string }) {
-  const percent = Math.round(Math.max(0, Math.min(100, value)));
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className={styles.meter}>
-      <span>{label}</span>
-      <div role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-        <b style={{ width: `${percent}%` }} data-low={percent < 25} />
-      </div>
+    <div>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
     </div>
   );
 }
 
-function whereIs(language: Language, life: LifeSnapshot, item: LifeItem, names: Names) {
-  if ("person" in item.at) return say(language, "carriedBy", { name: names.person(item.at.person) });
-  const surface = life.surfaces.find((s) => s.id === (item.at as { surface: string }).surface);
-  return surface ? say(language, "at", { place: names.surface(surface.id) }) : "";
-}
-
-/** Character block of one member (crew card). */
-export function Character({ person, language, names, compact = false }: { person?: LifePerson; language: Language; names: Names; compact?: boolean }) {
-  if (!person) return <p className={styles.muted}>{say(language, "noPerson")}</p>;
+function Character({ person, language }: { person: WorldPerson; language: Language }) {
   const t = person.traits;
-  if (compact)
-    return (
-      <p className={styles.line} aria-label={say(language, "character")}>
-        {(["patience", "tidiness", "sociability"] as const).map((k) => (
-          <span key={k}>
-            {say(language, `trait.${k}`)} <Dots value={t[k]} label={say(language, `trait.${k}`)} />
-          </span>
-        ))}
-        <span>{word(language, "chrono", t.chronotype)}</span>
-        <span>{word(language, "drink", t.drink)}</span>
-        <span>{t.habits.map((h) => word(language, "habit", h)).join(", ")}</span>
-      </p>
-    );
   return (
-    <>
-      <section className={styles.character} aria-label={say(language, "character")}>
-        <h3>{say(language, "character")}</h3>
-        <dl>
-          {(["patience", "tidiness", "sociability"] as const).map((k) => (
-            <div key={k}>
-              <dt>{say(language, `trait.${k}`)}</dt>
-              <dd>
-                <Dots value={t[k]} label={say(language, `trait.${k}`)} />
-              </dd>
-            </div>
-          ))}
-          <div>
-            <dt>{say(language, "chronotype")}</dt>
-            <dd>{word(language, "chrono", t.chronotype)}</dd>
-          </div>
-          <div>
-            <dt>{say(language, "drink")}</dt>
-            <dd>{word(language, "drink", t.drink)}</dd>
-          </div>
-          <div>
-            <dt>{say(language, "habits")}</dt>
-            <dd>{t.habits.map((h) => word(language, "habit", h)).join(", ")}</dd>
-          </div>
-          <div>
-            <dt>{say(language, "now")}</dt>
-            <dd>
-              {word(language, "activity", person.activity)} — {motiveText(language, person.motive)}
-            </dd>
-          </div>
-          <div>
-            <dt>{say(language, "holding")}</dt>
-            <dd>{person.holding ? names.item(person.holding) : say(language, "nothing")}</dd>
-          </div>
-        </dl>
-      </section>
-      <BiographySection bio={person.biography} language={language} names={names} />
-      <ProgressSection progress={person.progress} language={language} names={names} />
-    </>
+    <section className={styles.character} aria-label={say(language, "character")}>
+      <h3>{say(language, "character")}</h3>
+      <dl>
+        {(["patience", "tidiness", "sociability"] as const).map((k) => (
+          <Row key={k} label={say(language, `trait.${k}`)}>
+            <Dots value={t[k]} label={say(language, `trait.${k}`)} />
+          </Row>
+        ))}
+        <Row label={say(language, "chronotype")}>{word(language, "chrono", t.chronotype)}</Row>
+        <Row label={say(language, "drink")}>{word(language, "drink", t.drink)}</Row>
+        <Row label={say(language, "habits")}>{t.habits.map((h) => word(language, "habit", h)).join(", ")}</Row>
+      </dl>
+    </section>
   );
 }
 
-function People({ life, language, names, actions }: { life: LifeSnapshot; language: Language; names: Names; actions: Actions }) {
-  if (!life.people.length) return <p className={styles.muted}>{say(language, "empty")}</p>;
+/** What they do and how, in their own words, and what the world knows of it. */
+function Doing({ person, language, names }: { person: WorldPerson } & Shown) {
+  const own = [person.doing, person.manner].filter(Boolean).join(" · ");
+  const pose = person.step ? word(language, "step", person.step.kind) : word(language, "pose", person.pose);
+  return (
+    <dl className={styles.doing}>
+      {own && <Row label={say(language, "now")}>{own}</Row>}
+      <Row label={say(language, "place")}>
+        {roomName(language, person.room)} · {pose}
+        {person.held ? ` · ${say(language, "held")}` : ""}
+      </Row>
+      <Row label={say(language, "holding")}>{person.holding ? names.thing(person.holding) : say(language, "nothing")}</Row>
+      {person.with.length > 0 && <Row label={say(language, "with")}>{person.with.map(names.person).join(", ")}</Row>}
+      {person.work && <Row label={say(language, "work")}>{person.work.title}</Row>}
+    </dl>
+  );
+}
+
+function Journal({ events, language, names, actions }: { events: WorldEvent[]; actions?: Actions } & Shown) {
+  if (!events.length) return <p className={styles.muted}>{say(language, "noEvents")}</p>;
+  return (
+    <ol className={styles.journal}>
+      {[...events].reverse().map((e, n) => (
+        <li key={`${e.at}-${n}`}>
+          <time>{shipClock(e.at)}</time> {eventText(language, e, names)}
+          {actions?.owner && e.key === "moved" && e.params?.id !== undefined && (
+            <Button variant="ghost" onClick={() => actions.revert(Number(e.params?.id))}>
+              {say(language, "putBack")}
+            </Button>
+          )}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function People({ world, language, names, actions }: { world: WorldSnapshot; actions: Actions } & Shown) {
+  if (!world.people.length) return <p className={styles.muted}>{say(language, "empty")}</p>;
   return (
     <ul className={styles.people}>
-      {life.people.map((p) => (
+      {world.people.map((p) => (
         <li key={p.id}>
           <div className={styles.head}>
             <strong>{p.name}</strong>
             {p.progress && <Badge>{say(language, "levelShort", { n: p.progress.level })}</Badge>}
-            <Badge>{roomName(language, p.room)}</Badge>
             {actions.owner && (
-              <Button variant="ghost" onClick={() => actions.hold(p.id, p.activity !== "hold")}>
-                {say(language, p.activity === "hold" ? "release" : "hold")}
+              <Button variant="ghost" onClick={() => actions.hold(p.id, !p.held)}>
+                {say(language, p.held ? "release" : "hold")}
               </Button>
             )}
           </div>
-          <p>
-            {word(language, "activity", p.activity)}
-            {p.step ? ` · ${word(language, "step", p.step.kind)}` : ""} — {motiveText(language, p.motive)}
-          </p>
-          <p className={styles.muted}>
-            {say(language, "holding")}: {p.holding ? names.item(p.holding) : say(language, "nothing")}
-          </p>
-          {(p.progress || p.biography?.motivation) && (
-            <p className={styles.meta}>
-              {p.progress ? `${p.progress.xp} XP · ${say(language, "acceptedTasks", { n: p.progress.acceptedTasks })}` : ""}
-              {p.progress && p.biography?.motivation ? " · " : ""}
-              {p.biography?.motivation ? word(language, "motivation", p.biography.motivation) : ""}
-            </p>
-          )}
-          <Character person={p} language={language} names={names} compact />
-          {p.relations && p.relations.length > 0 && (
-            <p className={styles.line} aria-label={say(language, "relations")}>
-              {p.relations.map((r) => (
-                <span key={r.with} data-tone={r.affinity >= 0 ? "warm" : "cold"}>
-                  {names.person(r.with)} {r.affinity > 0 ? "+" : ""}
-                  {r.affinity}
-                  {r.helped > 0 ? ` · ${r.helped}×` : ""}
-                </span>
-              ))}
-            </p>
-          )}
-          <div className={styles.needs}>
-            {(["energy", "nourishment", "social", "comfort"] as const).map((k) => (
-              <Meter key={k} value={p.needs[k]} label={say(language, `need.${k}`)} />
-            ))}
-          </div>
+          <Doing person={p} language={language} names={names} />
         </li>
       ))}
     </ul>
   );
 }
 
-/** The order makes sense only if there is another built room, not under alarm, to gather in. */
-function canLeave(life: LifeSnapshot, room: number): boolean {
-  const built = new Set(life.surfaces.map((s) => s.room));
-  return [...built].some((r) => r !== room && !life.alarm?.rooms.includes(r));
+/** The captain's muster gathers everybody out of one compartment into another built one. */
+function Muster({ world, language, actions }: { world: WorldSnapshot; language: Language; actions: Actions }) {
+  const built = [...new Set(world.places.map((p) => p.room))].sort((a, b) => a - b);
+  const open = built.filter((room) => !world.alarm?.rooms.includes(room));
+  if (!actions.owner || open.length < 2) return null;
+  return (
+    <section aria-label={say(language, "muster")}>
+      <h3>{say(language, "muster")}</h3>
+      <div className={styles.head}>
+        {open.map((room) => (
+          <Button key={room} variant="ghost" onClick={() => actions.muster([room])}>
+            {say(language, "musterRoom", { room: roomName(language, room) })}
+          </Button>
+        ))}
+      </div>
+    </section>
+  );
 }
 
 /** The server answers one English phrase; the panel says it in the reader's language, by action and status. */
@@ -192,106 +161,6 @@ export function actionErrorText(error: unknown, path: string, language: Language
   if (status === 409 && error instanceof ApiError && error.code === "paused") return say(language, "shipPaused");
   if (status === 409 && path === "/muster/clear") return say(language, "noAlarm");
   return say(language, "actionFailed");
-}
-
-function Items({ life, language, names, actions }: { life: LifeSnapshot; language: Language; names: Names; actions: Actions }) {
-  const rooms = useMemo(() => {
-    const byRoom = new Map<number, LifeItem[]>();
-    for (const item of life.items) {
-      const surface = life.surfaces.find((s) => s.id === item.home);
-      const room = surface?.room ?? Number(item.id.split("-")[1]);
-      byRoom.set(room, [...(byRoom.get(room) ?? []), item]);
-    }
-    return [...byRoom.entries()].sort((a, b) => a[0] - b[0]);
-  }, [life.items, life.surfaces]);
-  return (
-    <div className={styles.rooms}>
-      {rooms.map(([room, items]) => (
-        <section key={room} aria-label={roomName(language, room)}>
-          <h4>
-            {roomName(language, room)}
-            {actions.owner && !life.alarm?.rooms.includes(room) && canLeave(life, room) && (
-              <Button variant="ghost" onClick={() => actions.muster([room])}>
-                {say(language, "musterRoom", { room: roomName(language, room) })}
-              </Button>
-            )}
-          </h4>
-          <ul>
-            {items.map((item) => (
-              <li key={item.id} data-state={item.state}>
-                <span className={styles.itemName}>{word(language, "kind", item.kind)}</span>
-                <span className={styles.itemState} data-tone={item.state}>
-                  {word(language, "state", item.state)}
-                </span>
-                <span className={`${styles.muted} ${styles.itemWhere}`}>
-                  {item.owner ? say(language, "ownedBy", { name: names.person(item.owner) }) : say(language, "shared")} · {whereIs(language, life, item, names)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
-    </div>
-  );
-}
-
-function Goods({ life, language }: { life: LifeSnapshot; language: Language }) {
-  const g = life.goods;
-  return (
-    <dl className={styles.goods}>
-      {(["tea", "cocoa", "rations", "reserve"] as const).map((k) => (
-        <div key={k}>
-          <dt>{say(language, `goods.${k}`)}</dt>
-          <dd data-low={g[k] === 0}>{g[k]}</dd>
-        </div>
-      ))}
-      <div>
-        <dt>{say(language, "goods.order")}</dt>
-        <dd>
-          <Meter value={g.order} label={say(language, "goods.order")} />
-        </dd>
-      </div>
-    </dl>
-  );
-}
-
-function Journal({ events, language, names }: { events: LifeEvent[]; language: Language; names: Names }) {
-  if (!events.length) return <p className={styles.muted}>{say(language, "noEvents")}</p>;
-  return (
-    <ol className={styles.journal}>
-      {[...events]
-        .reverse()
-        .slice(0, 30)
-        .map((e, n) => (
-          <li key={`${e.at}-${n}`}>
-            <time>{shipClock(e.at)}</time> {eventText(language, e, names)}
-          </li>
-        ))}
-    </ol>
-  );
-}
-
-function Initiatives({ list, language, names, actions }: { list: CrewInitiative[]; language: Language; names: Names; actions: Actions }) {
-  if (!list.length) return <p className={styles.muted}>{say(language, "noInitiatives")}</p>;
-  return (
-    <ul className={styles.initiatives}>
-      {[...list].reverse().map((i) => (
-        <li key={i.id}>
-          <span>
-            {furnitureName(language, i.code)} · {say(language, "by", { name: names.person(i.by) })} ·{" "}
-            {i.reason === "route" ? say(language, "gain", { n: Math.round(i.gain) }) : say(language, "gainSocial")}
-          </span>
-          {i.state === "done" && actions.owner ? (
-            <Button variant="danger" onClick={() => actions.revert(i.id)}>
-              {say(language, "revert")}
-            </Button>
-          ) : (
-            <Badge>{say(language, i.state === "done" ? "done" : "reverted")}</Badge>
-          )}
-        </li>
-      ))}
-    </ul>
-  );
 }
 
 /** What goes last into the agent's work instructions, exactly as the server compiles it. */
@@ -314,7 +183,7 @@ export function LifePanel({
   error,
   retry,
 }: {
-  life?: LifeSnapshot;
+  life?: WorldSnapshot;
   language: Language;
   directory?: LifeProps["directory"];
   actions: Actions;
@@ -330,7 +199,6 @@ export function LifePanel({
   ) : null;
   if (!life) return <div className={styles.panel}>{notice ?? <p className={styles.muted}>{say(language, "loading")}</p>}</div>;
   const names = namesFor(life, language, directory);
-  const social = life.social ? names.surface(life.social.surface) : say(language, "noSocial");
   return (
     <div className={styles.panel}>
       <header>
@@ -354,38 +222,41 @@ export function LifePanel({
       )}
       {actions.owner && (
         <label className={styles.switch}>
-          <input type="checkbox" checked={life.initiative} onChange={(e) => actions.initiative(e.target.checked)} />
-          {say(language, "initiativeSwitch")}
+          <input type="checkbox" checked={life.alive} onChange={(e) => actions.alive(e.target.checked)} />
+          {say(language, "aliveSwitch")}
         </label>
       )}
       <section aria-label={say(language, "people")}>
         <h3>{say(language, "people")}</h3>
-        <People life={life} language={language} names={names} actions={actions} />
+        <People world={life} language={language} names={names} actions={actions} />
       </section>
-      <section aria-label={say(language, "items")}>
-        <h3>{say(language, "items")}</h3>
-        <Items life={life} language={language} names={names} actions={actions} />
-      </section>
-      <section aria-label={say(language, "goods")}>
-        <h3>{say(language, "goods")}</h3>
-        <Goods life={life} language={language} />
-        <p>
-          {say(language, "social")}: {social}
-        </p>
-      </section>
+      <Muster world={life} language={language} actions={actions} />
       <section aria-label={say(language, "journal")}>
         <h3>{say(language, "journal")}</h3>
-        <Journal events={life.events} language={language} names={names} />
-      </section>
-      <section aria-label={say(language, "initiatives")}>
-        <h3>{say(language, "initiatives")}</h3>
-        <Initiatives list={life.initiatives} language={language} names={names} actions={actions} />
+        <Journal events={life.events.slice(-30)} language={language} names={names} actions={actions} />
       </section>
     </div>
   );
 }
 
-export default function View(props: LifeProps) {
+function Card({ person, world, language, names }: { person?: WorldPerson; world?: WorldSnapshot } & Shown) {
+  if (!person) return <p className={styles.muted}>{say(language, "noPerson")}</p>;
+  const lately = (world?.events ?? []).filter((e) => e.who === person.id).slice(-5);
+  return (
+    <>
+      <Character person={person} language={language} />
+      <Doing person={person} language={language} names={names} />
+      <section className={styles.profile} aria-label={say(language, "lately")}>
+        <h3>{say(language, "lately")}</h3>
+        <Journal events={lately} language={language} names={names} />
+      </section>
+      <BiographySection bio={person.biography} language={language} names={names} />
+      <ProgressSection progress={person.progress} language={language} names={names} />
+    </>
+  );
+}
+
+export default function View(props: Props) {
   const { language } = useLocale();
   const { endpoint, life: given, onChange, owner = false, memberId, directory } = props;
   const [feed, setFeed] = useState<FeedState>({});
@@ -395,7 +266,7 @@ export default function View(props: LifeProps) {
 
   useEffect(() => {
     if (given || !endpoint) return;
-    const f = createFeed(endpoint, (path) => api<LifeSnapshot | undefined>(path), setFeed);
+    const f = createFeed(endpoint, (path) => api<WorldSnapshot | undefined>(path), setFeed);
     handle.current = f;
     void f.poll();
     const timer = setInterval(() => void f.poll(), 1500);
@@ -406,7 +277,7 @@ export default function View(props: LifeProps) {
     };
   }, [endpoint, given === undefined]);
 
-  const [adopted, setAdopted] = useState<LifeSnapshot>();
+  const [adopted, setAdopted] = useState<WorldSnapshot>();
   const life = given && adopted && adopted.revision > given.revision ? adopted : (given ?? feed.snapshot);
   const [block, setBlock] = useState<string>();
   useEffect(() => {
@@ -435,7 +306,7 @@ export default function View(props: LifeProps) {
     async (path: string, body: object) => {
       if (!endpoint) return;
       try {
-        const next = await api<LifeSnapshot>(`${endpoint}${path}`, { method: "POST", body: JSON.stringify(body) });
+        const next = await api<WorldSnapshot>(`${endpoint}${path}`, { method: "POST", body: JSON.stringify(body) });
         setActionError(undefined);
         setAdopted(next);
         handle.current?.adopt(next);
@@ -448,7 +319,7 @@ export default function View(props: LifeProps) {
   );
   const actions: Actions = {
     owner,
-    initiative: (enabled) => void post("/initiative", { enabled }),
+    alive: (enabled) => void post("/initiative", { enabled }),
     hold: (id, hold) => void post("/hold", { id, hold }),
     revert: (id) => void post("/revert", { id }),
     muster: (rooms) => void post("/muster", { rooms }),
@@ -461,11 +332,10 @@ export default function View(props: LifeProps) {
   };
 
   if (memberId) {
-    const names = life ? namesFor(life, language, directory) : { person: (id: string) => id, item: (id: string) => id, surface: (id: string) => id };
     return (
       <div className={styles.card}>
         {error && <Notice error>{error}</Notice>}
-        <Character person={life?.people.find((p) => p.id === memberId)} language={language} names={names} />
+        <Card person={life?.people.find((p) => p.id === memberId)} world={life} language={language} names={namesFor(life, language, directory)} />
         <AgentBlock text={block} language={language} />
       </div>
     );
