@@ -539,6 +539,7 @@ const TMUX_ADDS: [&str; 5] = [
 ];
 
 type Rig = super::super::tests::Rig;
+use super::super::tests::alone_with;
 
 /// A rig of the lane tests, with the OpenCode stand-in beside its own and a profile of an OpenCode runtime.
 fn opencode_rig(name: &str) -> (Rig, super::super::Target) {
@@ -1318,26 +1319,6 @@ fn alone_with_opencode(marker: &str, stand_in: &str) -> bool {
     fs::write(&bin, stand_in).unwrap();
     fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
     alone_with(marker, &[("HORNHOOF_OPENCODE_BIN", bin.as_os_str())])
-}
-
-fn alone_with(marker: &str, vars: &[(&str, &std::ffi::OsStr)]) -> bool {
-    if std::env::var_os(marker).is_some() {
-        return true;
-    }
-    let current = std::thread::current().name().unwrap().to_string();
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &current, "--test-threads=1"])
-        .env(marker, "1")
-        .envs(vars.iter().copied())
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains("1 passed"),
-        "stdout:\n{stdout}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    false
 }
 
 /// A task's work turn on `lanes` as the chat makes it (`chat::reply`), with the task's copy lent.

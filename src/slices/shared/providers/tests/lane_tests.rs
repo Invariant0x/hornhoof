@@ -142,6 +142,37 @@ fn rig_root(name: &str) -> PathBuf {
     super::super::session::rig_root(name)
 }
 
+/// `true` in the child: the calling test again in a process of its own, with `marker` and `vars` set. In the
+/// parent `false`, once that one test ran there and passed.
+pub(in super::super) fn alone_with(marker: &str, vars: &[(&str, &std::ffi::OsStr)]) -> bool {
+    if std::env::var_os(marker).is_some() {
+        return true;
+    }
+    let current = std::thread::current().name().unwrap().to_string();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &current, "--test-threads=1", "--nocapture"])
+        .env(marker, "1")
+        .envs(vars.iter().copied())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "stdout:\n{stdout}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}
+
+/// A `tmux` in `dir` that is `script`, with the machine's own tmux for `@TMUX@`.
+fn tmux_script(dir: &Path, script: &str) -> PathBuf {
+    let tmux = dir.join("tmux");
+    let script = script.replace("@TMUX@", &system_tmux().to_string_lossy());
+    fs::write(&tmux, script).unwrap();
+    fs::set_permissions(&tmux, fs::Permissions::from_mode(0o700)).unwrap();
+    tmux
+}
+
 pub(in super::super) struct Rig {
     root: PathBuf,
     pub(in super::super) target: Target,
@@ -932,31 +963,22 @@ exec "@TMUX@" "$@"
 #[tokio::test]
 async fn a_turn_cut_at_its_enter_leaves_the_next_one_a_clean_line() {
     const MARK: &str = "HORNHOOF_HELD_ENTER_CHILD";
-    let Some(hold) = std::env::var_os(MARK).map(PathBuf::from) else {
-        let real = system_tmux();
+    const HOLD: &str = "HORNHOOF_HELD_ENTER_PATH";
+    if std::env::var_os(MARK).is_none() {
         let dir = super::super::staging::Scratch::temporary().unwrap();
-        let tmux = dir.0.join("tmux");
         let hold = dir.0.join("hold");
-        let script = HOLDING_TMUX
-            .replace("@TMUX@", &real.to_string_lossy())
-            .replace("@HOLD@", &hold.to_string_lossy());
-        fs::write(&tmux, script).unwrap();
-        fs::set_permissions(&tmux, fs::Permissions::from_mode(0o700)).unwrap();
-        let name = std::thread::current().name().unwrap().to_owned();
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &name, "--nocapture"])
-            .env(MARK, &hold)
-            .env("HORNHOOF_TMUX_BIN", &tmux)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+        let script = HOLDING_TMUX.replace("@HOLD@", &hold.to_string_lossy());
+        let tmux = tmux_script(&dir.0, &script);
+        alone_with(
+            MARK,
+            &[
+                (HOLD, hold.as_os_str()),
+                ("HORNHOOF_TMUX_BIN", tmux.as_os_str()),
+            ],
         );
         return;
-    };
+    }
+    let hold = PathBuf::from(std::env::var_os(HOLD).unwrap());
     let rig = Rig::new("cut-enter");
     let lanes = Lanes::default();
     let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
@@ -1379,23 +1401,8 @@ async fn antigravity_status_line_is_what_the_mirror_and_a_card_are_told() {
     // data folder of its own, so no earlier run and no other test answers for it.
     const MARK: &str = "HORNHOOF_AGY_FACTS_CHILD";
     if std::env::var_os(MARK).is_none() {
-        let data = std::env::temp_dir().join(format!("hh-agy-facts-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&data);
-        fs::create_dir_all(&data).unwrap();
-        let name = std::thread::current().name().unwrap().to_owned();
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &name, "--nocapture"])
-            .env(MARK, "1")
-            .env("APP_DATA_DIR", &data)
-            .output()
-            .unwrap();
-        let _ = fs::remove_dir_all(&data);
-        assert!(
-            out.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let data = super::super::super::resources().temp("agy-facts").unwrap();
+        alone_with(MARK, &[("APP_DATA_DIR", data.path().as_os_str())]);
         return;
     }
     // F46: left to the CLI, the model and effort are read from the status line on the bottom row.
@@ -1494,23 +1501,8 @@ async fn antigravity_status_line_is_what_the_mirror_and_a_card_are_told() {
 async fn antigravity_status_line_the_mirror_sees_is_kept_without_a_card_and_told_after_a_restart() {
     const MARK: &str = "HORNHOOF_AGY_SEEN_CHILD";
     if std::env::var_os(MARK).is_none() {
-        let data = std::env::temp_dir().join(format!("hh-agy-seen-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&data);
-        fs::create_dir_all(&data).unwrap();
-        let name = std::thread::current().name().unwrap().to_owned();
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &name, "--nocapture"])
-            .env(MARK, "1")
-            .env("APP_DATA_DIR", &data)
-            .output()
-            .unwrap();
-        let _ = fs::remove_dir_all(&data);
-        assert!(
-            out.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let data = super::super::super::resources().temp("agy-seen").unwrap();
+        alone_with(MARK, &[("APP_DATA_DIR", data.path().as_os_str())]);
         return;
     }
     let rig = rig_for("agy-seen", STAND_IN_AGY, "antigravity");
@@ -1980,19 +1972,7 @@ async fn secrets_of_the_profile_environment_are_redacted_in_frames() {
 #[tokio::test]
 async fn pause_shows_paused_and_resume_shows_the_same_lane_again() {
     const MARK: &str = "HORNHOOF_PAUSE_CHILD";
-    if std::env::var_os(MARK).is_none() {
-        let name = std::thread::current().name().unwrap().to_owned();
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &name, "--nocapture"])
-            .env(MARK, "1")
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
+    if !alone_with(MARK, &[]) {
         return;
     }
     let rig = rig_for("pause", STAND_IN, "claude");
@@ -3281,19 +3261,7 @@ async fn typing_is_refused_when_the_seat_is_revoked_or_the_line_is_another_one()
 #[tokio::test]
 async fn typing_is_refused_in_pause_and_a_paused_view_says_it_cannot_write() {
     const MARK: &str = "HORNHOOF_PAUSE_CHILD";
-    if std::env::var_os(MARK).is_none() {
-        let name = std::thread::current().name().unwrap().to_owned();
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &name, "--nocapture"])
-            .env(MARK, "1")
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
+    if !alone_with(MARK, &[]) {
         return;
     }
     let rig = rig_for("typing-pause", STAND_IN, "claude");
@@ -3520,19 +3488,7 @@ async fn a_paste_to_a_program_that_asked_for_no_marks_goes_as_plain_text() {
 #[tokio::test]
 async fn a_paste_is_input_only_and_is_refused_as_typing_is() {
     const MARK: &str = "HORNHOOF_PASTE_CHILD";
-    if std::env::var_os(MARK).is_none() {
-        let name = std::thread::current().name().unwrap().to_owned();
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &name, "--nocapture"])
-            .env(MARK, "1")
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
+    if !alone_with(MARK, &[]) {
         return;
     }
     let rig = Rig::new("paste-refused");
@@ -3783,19 +3739,7 @@ async fn opening_the_terminal_starts_the_line_without_a_message_and_the_owner_ty
 #[tokio::test]
 async fn an_open_terminal_starts_nothing_for_another_caller_a_stranger_or_in_pause() {
     const MARK: &str = "HORNHOOF_PAUSE_CHILD";
-    if std::env::var_os(MARK).is_none() {
-        let name = std::thread::current().name().unwrap().to_owned();
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &name, "--nocapture"])
-            .env(MARK, "1")
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
+    if !alone_with(MARK, &[]) {
         return;
     }
     let rig = Rig::new("open-refused");
@@ -4067,28 +4011,9 @@ exec "@TMUX@" "$@"
 async fn the_owners_keys_and_the_lanes_enter_reach_the_pane_past_a_read_only_view() {
     const MARK: &str = "HORNHOOF_READ_ONLY_CHILD";
     if std::env::var_os(MARK).is_none() {
-        let real = system_tmux();
         let dir = super::super::staging::Scratch::temporary().unwrap();
-        let tmux = dir.0.join("tmux");
-        fs::write(
-            &tmux,
-            READ_ONLY_TMUX.replace("@TMUX@", &real.to_string_lossy()),
-        )
-        .unwrap();
-        fs::set_permissions(&tmux, fs::Permissions::from_mode(0o700)).unwrap();
-        let name = std::thread::current().name().unwrap().to_owned();
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &name, "--nocapture"])
-            .env(MARK, "1")
-            .env("HORNHOOF_TMUX_BIN", &tmux)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let tmux = tmux_script(&dir.0, READ_ONLY_TMUX);
+        alone_with(MARK, &[("HORNHOOF_TMUX_BIN", tmux.as_os_str())]);
         return;
     }
     let rig = rig_for("typing-read-only", STAND_IN, "claude");
@@ -4333,25 +4258,14 @@ async fn a_view_that_may_not_type_neither_types_nor_leaves_a_mode() {
     if std::env::var_os(MARK).is_none() {
         let dir = super::super::staging::Scratch::temporary().unwrap();
         let log = dir.0.join("view-stdin.log");
-        let tmux = dir.0.join("tmux");
-        let script = LOGGING_TMUX
-            .replace("@TMUX@", &system_tmux().to_string_lossy())
-            .replace("@LOG@", &log.to_string_lossy());
-        fs::write(&tmux, script).unwrap();
-        fs::set_permissions(&tmux, fs::Permissions::from_mode(0o700)).unwrap();
-        let name = std::thread::current().name().unwrap().to_owned();
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &name, "--nocapture"])
-            .env(MARK, "1")
-            .env(LOG, &log)
-            .env("HORNHOOF_TMUX_BIN", &tmux)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+        let script = LOGGING_TMUX.replace("@LOG@", &log.to_string_lossy());
+        let tmux = tmux_script(&dir.0, &script);
+        alone_with(
+            MARK,
+            &[
+                (LOG, log.as_os_str()),
+                ("HORNHOOF_TMUX_BIN", tmux.as_os_str()),
+            ],
         );
         return;
     }
