@@ -1,0 +1,56 @@
+.foot {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--ui-space-4);
+  margin-top: var(--ui-space-2);
+  color: var(--ui-muted);
+  font-size: var(--ui-size-small);
+  line-height: var(--ui-leading-row);
+  white-space: nowrap;
+}
+
+/* The mark of a receipt stands on the line of the time. */
+.foot > span {
+  margin: 0;
+}
+
+.day {
+  display: flex;
+  justify-content: center;
+  flex: none;
+  margin: var(--ui-space-4) 0;
+}
+
+.day .label {
+  --frame-cut: 6px;
+  padding: var(--ui-space-2) var(--ui-space-10);
+  color: var(--ui-muted);
+  font-size: var(--ui-size-small);
+  line-height: var(--ui-leading-row);
+}
+
+.receipt {
+  display: flex;
+}
+
+.receipt[data-receipt="deferred"] {
+  color: var(--ui-attention);
+}
+
+.receipt[data-receipt="read"] {
+  color: var(--ui-accent);
+}
+
+.receipt svg {
+  width: 16px;
+  height: 16px;
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

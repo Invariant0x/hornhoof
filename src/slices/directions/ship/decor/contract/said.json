@@ -1,0 +1,12 @@
+{
+  "Only the project owner can change the arrangement.": { "ru": "Менять расстановку может только владелец проекта.", "pt-BR": "Só o proprietário do projeto pode mudar a disposição." },
+  "The compartment is unknown or not built.": { "ru": "Указан неизвестный или непостроенный отсек.", "pt-BR": "O compartimento é desconhecido ou não foi construído." },
+  "The item is unknown, repeated or unavailable.": { "ru": "Указан неизвестный, дублирующийся или недоступный предмет.", "pt-BR": "O item é desconhecido, repetido ou indisponível." },
+  "This item is replaced by an installed compartment.": { "ru": "Этот предмет заменён установленным отсеком.", "pt-BR": "Este item foi substituído por um compartimento instalado." },
+  "The item goes beyond the compartment or stands on an obstacle.": { "ru": "Предмет выходит за пределы отсека или стоит на препятствии.", "pt-BR": "O item ultrapassa o compartimento ou está sobre um obstáculo." },
+  "The item blocks the way at a door.": { "ru": "Предмет перекрывает проход у двери.", "pt-BR": "O item bloqueia a passagem junto à porta." },
+  "The items overlap each other.": { "ru": "Предметы пересекаются между собой.", "pt-BR": "Os itens se sobrepõem." },
+  "The arrangement is written wrongly.": { "ru": "Некорректный формат расстановки.", "pt-BR": "A disposição está escrita de forma inválida." },
+  "A crew record must be signed by the one who did it.": { "ru": "Запись экипажа должна быть подписана самим исполнителем.", "pt-BR": "O registro da tripulação deve ser assinado por quem fez." },
+  "The crew cannot remove furniture from a compartment.": { "ru": "Экипаж не может убирать мебель из отсека.", "pt-BR": "A tripulação não pode retirar móveis de um compartimento." }
+}
