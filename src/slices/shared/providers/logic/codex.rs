@@ -653,8 +653,8 @@ struct Server {
     turn_active: Arc<AtomicBool>,
     /// The thread is at a turn, ours or one typed into its TUI, as the app-server tells it.
     at_turn: Arc<AtomicBool>,
-    /// A turn of ours was answered on this thread: it holds the conversation up to there.
-    heard: AtomicBool,
+    /// A turn of ours gave this thread its context: it holds the conversation up to there.
+    briefed: AtomicBool,
     next_id: AtomicU64,
     out_tx: mpsc::Sender<Message>,
     ev_rx: Mutex<mpsc::Receiver<RpcEvent>>,
@@ -997,7 +997,7 @@ impl Server {
             dead: dead.clone(),
             turn_active: turn_active.clone(),
             at_turn: at_turn.clone(),
-            heard: AtomicBool::new(false),
+            briefed: AtomicBool::new(false),
             next_id: AtomicU64::new(1),
             out_tx,
             ev_rx: Mutex::new(ev_rx),
@@ -1300,6 +1300,7 @@ impl Server {
                 return Err(MSG_NO_REPLY.to_string());
             }
         }
+        self.briefed.store(true, Ordering::SeqCst);
 
         if pause::paused_since(pause_gen) || *lane_life.borrow() {
             return Err(MSG_CANCELLED.to_string());
@@ -1369,7 +1370,7 @@ impl Server {
         let mut lane_life_rx = lane_life.clone();
         let redactor = self.redactor();
 
-        let outcome: Result<String, String> = async {
+        async {
             let mut active_turn_id: Option<String> = None;
             let mut buffered: Vec<(String, String)> = Vec::new();
             let mut answer = String::new();
@@ -1446,12 +1447,7 @@ impl Server {
                 }
             }
         }
-        .await;
-
-        if outcome.is_ok() {
-            self.heard.store(true, Ordering::SeqCst);
-        }
-        outcome
+        .await
     }
 }
 
@@ -2022,7 +2018,7 @@ impl Manager {
         self.has_live_thread_in(profile_id, agent, None)
     }
 
-    /// The line (of `task`, or without one) has a live thread that answered a turn. A new one, as a
+    /// The line (of `task`, or without one) has a live thread given its context. A new one, as a
     /// terminal opened before any letter, holds nothing: it is given the whole history.
     pub(super) fn has_live_thread_in(
         &self,
@@ -2032,7 +2028,7 @@ impl Manager {
     ) -> bool {
         self.lane_of(profile_id, agent, task)
             .and_then(|lane| lane.running())
-            .is_some_and(|server| server.heard.load(Ordering::SeqCst))
+            .is_some_and(|server| server.briefed.load(Ordering::SeqCst))
     }
 
     /// The line of this work, made when there is none. With `task`, the line of that task in its copy: rule
@@ -2737,6 +2733,14 @@ mod tests {
                             // A model that says nothing: the turn stays open until it is cut.
                             if pub_text == "Silent" {
                                 let _ = fs::write(log_dir.join("turn.silent"), "1");
+                                continue;
+                            }
+                            // A turn Codex ends without an answer.
+                            if pub_text == "Failed" {
+                                let failed = json!({"jsonrpc": "2.0", "method": "turn/completed",
+                                    "params": {"threadId": thread_id,
+                                        "turn": {"id": turn_id, "status": "failed", "items": []}}});
+                                let _ = ws.send(Message::Text(failed.to_string().into())).await;
                                 continue;
                             }
                             let reply = format!(
