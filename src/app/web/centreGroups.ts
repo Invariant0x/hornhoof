@@ -5,12 +5,12 @@ type Group = Readonly<{ name: string; members: readonly string[] }>;
 
 /**
  * The groups of the Communications centre: the user's departments, read for any signed-in user through the inbox
- * slice's client, once and again on `reread` (the server gives each only the groups of their membership; being the captain is not asked), and
+ * slice's client, once, again when somebody joins or leaves (`aboard`) and on `reread` (the server gives each only the groups of their membership; being the captain is not asked), and
  * the one open in the centre (first the address's). Until the list comes the groups are not known
  * (`ids` undefined: an address of a group waits for them); without a user there are none. A list that fails to come
  * stays unknown, so a passing failure never takes the user off a group's address.
  */
-export function useCentreGroups(on: boolean, startId: string | undefined) {
+export function useCentreGroups(on: boolean, startId: string | undefined, aboard: string) {
   const [list, setList] = useState<Readonly<Record<string, Group>>>();
   const [id, open] = useState(startId);
   const [turn, setTurn] = useState(0);
@@ -27,7 +27,7 @@ export function useCentreGroups(on: boolean, startId: string | undefined) {
     return () => {
       alive = false;
     };
-  }, [on, turn]);
+  }, [on, turn, aboard]);
   const ids = on ? list && Object.keys(list) : [];
   async function create(draft: GroupDraft) {
     const group = await createGroup(draft);

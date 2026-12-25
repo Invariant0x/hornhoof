@@ -261,7 +261,7 @@ describe("useCommsHost: the groups of the Communications centre", () => {
     let seen: ReturnType<typeof useCentreGroups> | undefined;
     const probe = (on: boolean) => {
       function Probe() {
-        seen = useCentreGroups(on, "ops");
+        seen = useCentreGroups(on, "ops", "mira");
         return null;
       }
       renderToStaticMarkup(createElement(Probe));
