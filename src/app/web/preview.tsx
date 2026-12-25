@@ -29,7 +29,7 @@ import PublicLink, { ensureAddress } from "../../slices/shared/public-link/ui/we
 import Repository, { readRepository } from "../../slices/shared/repository/ui/web/view";
 import { PlanCard, useMission, goalContinuationRule, mayOpenOfficer, officerReadiness, officerSeat, officerWords, withOfficer, conversationOf, withoutOpeningLabel, type QueueState, attemptAnswered, attemptTurnKey, forgetAttempt, heldChances, openingRequestId, redeliver, releasedOpening, heldDelivery, heldKey, holdMore, nextLetter, opensOfficerChat, releaseHeld, resumesOfficerThread, withFiles } from "../../slices/shared/first-officer/ui/web";
 import { useCompanyClock } from "../../slices/shared/control/ui/web";
-import { proposeScheduleIntent } from "../../slices/shared/schedules/ui/web";
+import { proposeScheduleIntent, scheduleToolPrompt } from "../../slices/shared/schedules/ui/web";
 import { directScope, historyFromLog, joinPrompts, ownBox, writeToOwnAgent, resolveBinding, createTurnKeyGenerator, stableRequestId, deliverLetter, savedError, wasSavedError } from "../../slices/shared/inbox/ui/web";
 import TeamLog, { WorkChat, keepParticipants, consentWords, type MeetingSession, meetingSession, refusalText, meetingToolPrompt, chatAnswer } from "../../slices/shared/team-log/ui/web";
 import type {
@@ -70,7 +70,7 @@ import { type Panel, windowOf } from "./panel";
 import { useWorldPresent, WorldlessNav } from "./shell";
 import { saveSettings, shownName } from "./settingsSave";
 import { showTitle } from "./title";
-import { createChatActions, scheduleToolPrompt } from "./actions";
+import { createChatActions } from "./actions";
 import type { ConsentPlan, PendingConsent } from "../../slices/shared/team-log/ui/web";
 import { ActionConsent } from "./ActionConsent";
 import { useCentreGroups } from "./centreGroups";
@@ -94,6 +94,16 @@ const pictures: Record<string, string> = {
   cook: "50% 50%",
   botanist: "100% 50%",
 };
+
+/** What the crew screen asks the provider of a subscription, and how a sign-in leaves its computer. */
+const loadRuntime = async (account: Connection, id: string, signal: AbortSignal) =>
+  account.profileId ? runtimeFacts(account.profileId, id, signal, backend(account.machineId)) : {};
+const loadModels = (account: Connection, signal: AbortSignal): Promise<ModelOption[]> =>
+  listModels(backend(account.machineId), account, signal);
+const loadTokens = (account: Connection, signal: AbortSignal) => readTokens(backend(account.machineId), account, signal);
+/** `delete` removes the profile; `sign-out` keeps it, so the history of its conversations stays. */
+const leaveProfile = (account: Connection, action: "delete" | "sign-out" = "delete") =>
+  request(backend(account.machineId) + "/profiles", { action, id: account.profileId });
 
 export default function Preview({ server, logout }: { server?: Project; logout?: () => void }) {
   const { language } = useLocale();
@@ -269,7 +279,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const teamDepartments = useMemo(() => teamDepartmentsOf(departments), [departments]);
   const [repositoryConnected, setRepositoryConnected] = useState(false);
   const mission = useMission(directory);
-  const hasMissionThread = Boolean(mission.thread);
   useEffect(() => {
     if (!server || !owner) {
       setDepartments([]);
@@ -283,7 +292,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       })
       .catch(() => {});
     return () => ctrl.abort();
-  }, [server, owner, hasMissionThread, shownPanel]);
+  }, [server, owner, !!mission.thread, shownPanel]);
   useEffect(() => {
     if (!server || !owner) return;
     const ctrl = new AbortController();
@@ -296,24 +305,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       });
     return () => ctrl.abort();
   }, [server, shownPanel, confirmed]);
-  const missionSerialRef = useRef(mission.serial);
-  missionSerialRef.current = mission.serial;
-  const missionActiveRef = useRef(hasMissionThread);
-  missionActiveRef.current = hasMissionThread;
   const mira = officerOf(directory);
   const officerId = mira?.id ?? OFFICER_ID;
   const subscription = activeAccount(directory, mira);
   const connected = !!subscription;
-  useEffect(() => {
-  }, [mission.serial, hasMissionThread]);
-
-  useEffect(() => {
-    if (!canLink) {
-      setPhoneDraft(undefined);
-      setPanels((prev) => (prev.includes("phone") ? prev.filter((p) => p !== "phone") : prev));
-    }
-  }, [canLink]);
-
   useEffect(() => {
     if (!canLink || !confirmed) {
       setPendingConsent(undefined);
@@ -366,11 +361,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         if (!left(signal)) setRemotes(allOffline);
       }
     });
-  }, [canLink, install, listingMachines, receiveResources, deviceListOpen, server]);
+  }, [install, listingMachines, receiveResources, deviceListOpen, server]);
 
   // F54/P3: the officer's seat — aboard, empty (a skipped welcome) or gone (never brought back).
   const seat = officerSeat(directory, gone);
-  const resumedRef = useRef(false);
   useEffect(() => {
     // F54/P3: the first run opens the officer's chat at once; the model speaks first when it is ready.
     if (opensOfficerChat({ confirmed, started, prompted: prompted.current, hasThread: !!mission.thread, panelOpen: !!panel, officer: seat === "present" })) {
@@ -379,13 +373,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       mission.start();
       dispatch({ view: "talk", id: officerId });
     } else if (resumesOfficerThread({ confirmed, started, owner, prompted: prompted.current, hasThread: !!mission.thread, panelOpen: !!panel, officer: seat === "present" })) {
-      resumedRef.current = true;
       mission.start();
-    } else if (confirmed && resumedRef.current) {
-      // Approved elsewhere: the thread resumed here, with nothing drafted in it, would only hide the chat.
-      resumedRef.current = false;
-      const thread = mission.thread;
-      if (thread) mission.stop();
     }
   }, [started, confirmed, panel, seat, owner, !!mission.thread]);
   const leaderIds = useMemo(() => leaders(directory), [directory]);
@@ -407,7 +395,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       if (panel === "terminal" && terminalId === id) back();
     },
     person: canLink
-      ? { working: workingIds, signOut: (account) => deleteSignIn(account), disconnect: revokeMachine, save: rewriteCrew, remove: removePerson }
+      ? { working: workingIds, signOut: leaveProfile, disconnect: revokeMachine, save: rewriteCrew, remove: removePerson }
       : undefined,
   });
   const project: Goal = goalOf(purpose, confirmed, directory.members);
@@ -440,7 +428,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const board = useBoardProposal(
     project,
     activeBoard,
-    boardProposalKey(confirmed, mira ? subscription : undefined, mira ? skillIds(mira) : undefined),
+    boardProposalKey(confirmed, subscription, mira && skillIds(mira)),
   );
   const [previewBoard, setPreviewBoard] = useState(false);
   async function approveBoard() {
@@ -551,7 +539,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     talk({ view: "talk", id: officerId });
   }
   function live(_provider: string, _data: Directory, account: Connection, target?: string) {
-    if (!canLink) return;
     if (paused) return inform(t.paused);
     if (!providerId(account.provider)) {
       inform(t.unavailable);
@@ -560,8 +547,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     setPending({ account, target, embedded: panel === "start" });
     if (panel !== "start") go("provider");
   }
-  const deleteSignIn = (account: Connection) =>
-    request(backend(account.machineId) + "/profiles", { action: "delete", id: account.profileId });
   function signInAgain(account: Connection) {
     const again = repeatSignIn(account, canLink);
     if (!again) return;
@@ -637,8 +622,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         if (twin.machineId === pending.account.machineId) {
           void connect({ ...pending, account: twin }, profileId).then((written) => {
             if (!written) return;
-            const former = { action: "sign-out", id: twin.profileId };
-            void request(backend(twin.machineId) + "/profiles", former).catch(() => {});
+            void leaveProfile(twin, "sign-out").catch(() => {});
           });
           return;
         }
@@ -1058,7 +1042,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     ) : undefined;
   const renderMemberTools = useCallback(
     (member: Member) =>
-      canLink && member.kind === "agent" && !member.excluded ? (
+      member.kind === "agent" && !member.excluded ? (
         <MemberTools
           member={member}
           directory={directory}
@@ -1066,7 +1050,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
           inbox={inbox}
         />
       ) : null,
-    [canLink, directory, paused, inbox],
+    [directory, paused, inbox],
   );
   const renderMemberLife = useCallback(
     (member: Member) =>
@@ -1083,24 +1067,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         />
       ) : null,
     [life.snapshot, life.accept, directory, owner, paused],
-  );
-  const loadRuntime = useCallback(
-    async (account: Connection, id: string, signal: AbortSignal) => {
-      if (!canLink || !account.profileId) return {};
-      return runtimeFacts(account.profileId, id, signal, backend(account.machineId));
-    },
-    [canLink],
-  );
-  const loadModels = useCallback(
-    async (account: Connection, signal: AbortSignal): Promise<ModelOption[]> => {
-      if (!canLink) return [];
-      return listModels(backend(account.machineId), account, signal);
-    },
-    [canLink],
-  );
-  const loadTokens = useCallback(
-    async (account: Connection, signal: AbortSignal) => readTokens(backend(account.machineId), account, signal),
-    [],
   );
   function sendChat(
     uid: string,
@@ -1221,6 +1187,13 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     setTerminalFrom(from);
     go("terminal");
   }
+  /** A section chosen on the bridge or in the worldless row: what was open over it closes. */
+  function navigate(page: Panel) {
+    openProfile(undefined);
+    setPhoneDraft(undefined);
+    yard.toggle(false);
+    setPanels([page]);
+  }
   const showGuide = panel === "start";
   const first = server?.session.user ?? captainOf(directory);
   const [step] = useState<1 | 3>(() => guideStep(saved?.onboarded, server?.session.user, location.hash));
@@ -1233,35 +1206,33 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     <>
       {server && world === true && (
         <HullPinGate
-          enabled={hosted && owner}
+          enabled={owner}
           owner={owner}
           paused={paused}
           onResume={clock.canControl ? () => clock.request(false) : undefined}
-          finalizeRequired={Boolean(server && !server.goal())}
+          finalizeRequired={!server.goal()}
           checkName={(typed) => normalise({ name: typed, motion: true })?.name}
           onBlockingChange={setHullGateOpen}
           onPinned={async (_state, shipName) => {
-            if (!server) return;
+            if (server.goal()) return;
             const nextName = shipNameOf(shipName, settings.name);
-            if (!server.goal()) {
-              const crew = keepHidden(server.crew(), namedCrew(directory, server.session, language));
-              await server.start({
-                crew,
-                goal: goalRecord(purpose, nextName, false),
-                work: server.assignments(purpose),
-              });
-              team(stored(crew));
-              if (nextName !== settings.name) {
-                configure((old) => ({ ...old, name: nextName }));
-                save("settings", { ...settings, name: nextName });
-              }
+            const crew = keepHidden(server.crew(), namedCrew(directory, server.session, language));
+            await server.start({
+              crew,
+              goal: goalRecord(purpose, nextName, false),
+              work: server.assignments(purpose),
+            });
+            team(stored(crew));
+            if (nextName !== settings.name) {
+              configure((old) => ({ ...old, name: nextName }));
+              save("settings", { ...settings, name: nextName });
             }
           }}
         />
       )}
       {server && world === true && (
         <HullIntegrityBanner
-          enabled={hosted}
+          enabled
           hidden={panel === "hulls" || hullGateOpen}
           onOpen={() => go("hulls")}
         />
@@ -1270,11 +1241,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         <WorldlessNav
           className={styles.worldlessNav}
           page={panel}
-          go={(page) => {
-            openProfile(undefined);
-            setPhoneDraft(undefined);
-            setPanels([page]);
-          }}
+          go={navigate}
           labels={{ tasks: t.tasks, chat: t.chat, crew: t.crew, settings: t.settings }}
           unread={comms.unread}
         />
@@ -1326,12 +1293,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                   ? panel
                   : undefined
         }
-        navigate={(page) => {
-          openProfile(undefined);
-          setPhoneDraft(undefined);
-          yard.toggle(false);
-          setPanels([page]);
-        }}
+        navigate={navigate}
         leave={close}
         intent={intent}
         onChat={address.onChat}
@@ -1655,7 +1617,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                   canLink={canLink}
                   onLive={canLink ? live : undefined}
                   onSignIn={canLink ? signInAgain : undefined}
-                  onDeleteSignIn={canLink && owner ? deleteSignIn : undefined}
+                  onDeleteSignIn={canLink && owner ? leaveProfile : undefined}
                   onTerminal={owner ? (id) => openAgentTerminal(id, "profile") : undefined}
                   onChat={openAgentChat}
                   onExclude={owner && server ? exclusion.request : undefined}

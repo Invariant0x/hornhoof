@@ -656,7 +656,7 @@ async fn a_call_that_cannot_be_queued_is_refused_before_the_lane_is_asked_for() 
         let counted = asked.clone();
         let lanes = fleet::LaneOf(Arc::new(move |_, _, _, _| {
             counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(Some(lane().into()))
+            Ok(Some(in_lane(lane())))
         }));
         let work = work(lanes).await;
         let snapshot = crew_source(&[("a1", Some(work.id.as_str()))])
@@ -750,7 +750,7 @@ async fn a_call_without_a_body_is_400_and_takes_no_turn() {
     let counted = asked.clone();
     let lanes = fleet::LaneOf(Arc::new(move |_, _, _, _| {
         counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(Some(lane().into()))
+        Ok(Some(in_lane(lane())))
     }));
     let work = work(lanes.clone()).await;
     // The route of a POST always has a body: the call is made as the proxy makes it.

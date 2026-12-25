@@ -205,15 +205,7 @@ fn a_machine_in_the_picture_is_online_offline_or_revoked_by_the_reckoning_of_the
     source
         .update(|book| {
             book.fleet.machines.get_mut(&b).unwrap().seen = 0;
-            book.fleet.revoke(
-                &Principal {
-                    id: "bob".into(),
-                    name: "bob".into(),
-                    email: String::new(),
-                    owner: false,
-                },
-                &c,
-            )
+            book.fleet.revoke(&c)
         })
         .unwrap();
     let picture = source.forget(|book| book.fleet.snapshot()).unwrap();

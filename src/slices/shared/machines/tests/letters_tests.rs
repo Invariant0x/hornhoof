@@ -38,7 +38,7 @@ impl Slice {
             let kept = letter.and_then(|l| slice.kept.lock().unwrap().get(&l.id).cloned());
             match kept {
                 Some(reply) => lane_of_answer(&json!({"reply": reply})),
-                None => Ok(Some(lane().into())),
+                None => Ok(Some(in_lane(lane()))),
             }
         }))
     }

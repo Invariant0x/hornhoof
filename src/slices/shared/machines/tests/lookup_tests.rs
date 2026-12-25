@@ -11,13 +11,7 @@ fn a_machine_that_was_ended_runs_no_turn_and_one_not_heard_from_cannot_say() {
     let root = Fixture::new();
     let source = root.source();
     let [a, b, _] = stocked(&source);
-    let alice = Principal {
-        id: "alice".into(),
-        name: "alice".into(),
-        email: String::new(),
-        owner: false,
-    };
-    source.update(|book| book.fleet.revoke(&alice, &a)).unwrap();
+    source.update(|book| book.fleet.revoke(&a)).unwrap();
     assert_eq!(source.holds_turn(&a, "a1").unwrap(), Some(false));
     assert_eq!(source.holds_turn(&b, "a1").unwrap(), None);
 }
@@ -74,13 +68,7 @@ fn every_machine_of_the_fleet_is_listed_the_ended_ones_too_and_nothing_else_is_t
     let root = Fixture::new();
     let source = root.source();
     let [a, b, c] = stocked(&source);
-    let alice = Principal {
-        id: "alice".into(),
-        name: "alice".into(),
-        email: String::new(),
-        owner: false,
-    };
-    source.update(|book| book.fleet.revoke(&alice, &a)).unwrap();
+    source.update(|book| book.fleet.revoke(&a)).unwrap();
     register(&source);
     let who = Principal {
         id: "captain".into(),

@@ -140,11 +140,6 @@ pub struct Laned {
     pub lane: Lane,
     pub letter: Option<String>,
 }
-impl From<Lane> for Laned {
-    fn from(lane: Lane) -> Self {
-        Self { lane, letter: None }
-    }
-}
 /// The number of a letter and the task it is of, as `fleet_lane` and `fleet_done` are told them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct LetterId {
@@ -157,11 +152,6 @@ pub struct LetterId {
 pub enum Told {
     Lane(Laned),
     Reply(String),
-}
-impl From<Lane> for Told {
-    fn from(lane: Lane) -> Self {
-        Self::Lane(lane.into())
-    }
 }
 /// Where the work slice is told how a numbered letter ended (`fleet_done` of `shared/providers`): `{agent, request: {id, task?}, reply?}`;
 /// it answers `{kept}`. The application asks the operation; the tests give their own.
@@ -353,12 +343,6 @@ pub struct Order {
     pub box_id: String,
     pub agent_id: String,
 }
-/// A machine as it knows itself: its id and the agents assigned to it.
-pub struct Me {
-    pub id: String,
-    pub agents: BTreeSet<String>,
-}
-
 /// Room is counted in fractions of a core and of a megabyte: sums of those can differ from the exact sum by less than this.
 const SLACK: f64 = 1e-9;
 
@@ -378,15 +362,6 @@ pub fn budget(machine: &FleetMachine) -> Budget {
         memory_mb: machine.memory_mb as f64 * f64::from(machine.ram_percent) / 100.0,
     }
 }
-/// What a machine takes of an order: only one for itself, only for an agent assigned to it.
-pub fn accept(order: &Order, me: &Me) -> Result<()> {
-    if order.machine_id == me.id && me.agents.contains(&order.agent_id) {
-        Ok(())
-    } else {
-        Err(Error::DENIED)
-    }
-}
-
 /// The agents of the crew by the machine the crew names for them: only agents, only machines they are bound to.
 pub fn agents_by_machine(crew: &CrewSnapshot) -> BTreeMap<String, BTreeSet<String>> {
     let mut by_machine: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -457,8 +432,9 @@ impl Fleet {
             .map(|(person, _)| person.clone())
             .ok_or(Error::DENIED)
     }
-    /// A code is used once; the machine it gives is the machine of the person who issued it.
-    pub fn redeem(&mut self, code: &str, join: Join) -> Result<FleetMachine> {
+    /// A computer uses its code, once: it becomes the machine of the person who issued it, and is told the key of the project. The key
+    /// is made only for a join that is taken.
+    pub fn join(&mut self, code: &str, join: Join) -> Result<Joined> {
         let person = self.issuer(code, &join.origin)?;
         let now = now();
         let shares = SHARE_MIN..=SHARE_MAX;
@@ -494,7 +470,11 @@ impl Fleet {
         };
         self.codes.remove(&person);
         self.machines.insert(machine.id.clone(), machine.clone());
-        Ok(machine)
+        let project_key = self.ensure_project_key()?;
+        Ok(Joined {
+            machine,
+            project_key,
+        })
     }
     /// Where the box of an agent would run: on its machine, or a wait with the reason. Never on another machine.
     pub fn place(&self, crew: &CrewSnapshot, agent: &Agent, need: Need) -> Placement {
@@ -564,7 +544,7 @@ impl Fleet {
     }
     /// Any team member can disconnect a machine; its boxes are released. The crew still names it for its agents,
     /// so that they wait with the reason «revoked» and nothing moves them to another machine.
-    pub fn revoke(&mut self, _by: &Principal, machine: &str) -> Result<()> {
+    pub fn revoke(&mut self, machine: &str) -> Result<()> {
         if !self.machines.contains_key(machine) {
             return Err(Error::INVALID);
         }
@@ -638,22 +618,19 @@ impl Fleet {
         let (mut session, mut token) = (None, None);
         if task.is_some() {
             let (name, secret) = (nonce()?, nonce()?);
-            self.tokens.insert(name.clone(), token_tag(&secret)?);
             (session, token) = (Some(name), Some(secret));
         }
-        let queued = self.enqueue(WireOrder::Provider {
+        let tag = token.as_deref().map(token_tag).transpose()?;
+        self.enqueue(WireOrder::Provider {
             order: order.clone(),
             machine_id: machine.to_owned(),
             path: path.to_owned(),
             body,
             session: session.clone(),
             token,
-        });
-        if let Err(refusal) = queued {
-            if let Some(session) = &session {
-                self.tokens.remove(session);
-            }
-            return Err(refusal);
+        })?;
+        if let (Some(session), Some(tag)) = (&session, tag) {
+            self.tokens.insert(session.clone(), tag);
         }
         self.calls.insert(
             order.clone(),
@@ -678,11 +655,7 @@ impl Fleet {
         lane: Lane,
         request: Value,
     ) -> Result<String> {
-        let live = self
-            .machines
-            .get(machine)
-            .map(liveness)
-            .ok_or(Error::DENIED)?;
+        let live = self.liveness_of(machine).ok_or(Error::DENIED)?;
         run_allowed(
             crew,
             agent,
@@ -696,8 +669,8 @@ impl Fleet {
         })?;
         self.room_for(machine, task.as_deref())?;
         let (order, session, token) = (nonce()?, nonce()?, nonce()?);
-        self.tokens.insert(session.clone(), token_tag(&token)?);
-        let queued = self.enqueue(WireOrder::Call {
+        let tag = token_tag(&token)?;
+        self.enqueue(WireOrder::Call {
             order: order.clone(),
             machine_id: machine.to_owned(),
             agent: agent.to_owned(),
@@ -706,11 +679,8 @@ impl Fleet {
             token,
             lane,
             request,
-        });
-        if let Err(refusal) = queued {
-            self.tokens.remove(&session);
-            return Err(refusal);
-        }
+        })?;
+        self.tokens.insert(session.clone(), tag);
         self.calls.insert(
             order.clone(),
             CallSlot::Waiting {
@@ -839,7 +809,6 @@ impl Fleet {
             })
             .collect()
     }
-    /// A machine of the fleet that may act now: it is known and not revoked.
     /// Whether the machine still runs a turn of the agent: `None` while it has not polled since this server started.
     /// A computer that is no machine of the fleet, or an ended one, runs nothing for it.
     pub fn holds_turn(&self, machine: &str, agent: &str) -> Option<bool> {
@@ -850,6 +819,7 @@ impl Fleet {
             .get(machine)
             .map(|agents| agents.iter().any(|held| held == agent))
     }
+    /// A machine of the fleet that may act now: it is known and not revoked.
     fn live(&self, machine: &str) -> Result<&FleetMachine> {
         let found = self.machines.get(machine).ok_or(Error::DENIED)?;
         if found.revoked {
@@ -1048,57 +1018,6 @@ impl WireOrder {
             Self::Provider { order, .. } | Self::Phone { order, .. } => order,
         }
     }
-    /// The order as the machine's own check (`accept`) reads it.
-    pub fn order(&self) -> Order {
-        let (machine_id, box_id, agent_id): (&str, &str, &str) = match self {
-            Self::BoxStart {
-                machine_id,
-                box_id,
-                agent,
-                ..
-            }
-            | Self::BoxStop {
-                machine_id,
-                box_id,
-                agent,
-                ..
-            }
-            | Self::BoxStatus {
-                machine_id,
-                box_id,
-                agent,
-                ..
-            }
-            | Self::Call {
-                machine_id,
-                session: box_id,
-                agent,
-                ..
-            } => (machine_id, box_id, agent),
-            Self::Provider {
-                machine_id,
-                order,
-                body,
-                ..
-            } => (
-                machine_id.as_str(),
-                order.as_str(),
-                body["agentId"].as_str().unwrap_or_default(),
-            ),
-            // No box and no agent: the order is of the machine and of one of its phones.
-            Self::Phone {
-                machine_id,
-                order,
-                hardware_key,
-                ..
-            } => (machine_id, order, hardware_key),
-        };
-        Order {
-            machine_id: machine_id.to_owned(),
-            box_id: box_id.to_owned(),
-            agent_id: agent_id.to_owned(),
-        }
-    }
 }
 /// What a machine says of itself with a code and what it is answered: the project key is in this answer only.
 pub struct Joined {
@@ -1136,16 +1055,6 @@ impl Fleet {
             self.project_key = nonce()?;
         }
         Ok(self.project_key.clone())
-    }
-    /// A computer uses its code: it becomes the machine of the person who issued it, and is told the key of the project. The key is made
-    /// only for a join that is taken.
-    pub fn join(&mut self, code: &str, join: Join) -> Result<Joined> {
-        let machine = self.redeem(code, join)?;
-        let project_key = self.ensure_project_key()?;
-        Ok(Joined {
-            machine,
-            project_key,
-        })
     }
     /// A packet of a machine of the fleet: the machine is known and not revoked, the nonce was not used in the window (at most 8192 kept, so
     /// that a call that goes in parts fits it).
@@ -1699,10 +1608,5 @@ impl Fleet {
         }
         picture.extend_from_slice(bytes);
         Ok(())
-    }
-    /// The picture collected for an order, as it is now.
-    #[cfg(test)]
-    pub fn frame_of(&self, order: &str) -> Option<Vec<u8>> {
-        self.frames.get(order).cloned()
     }
 }
