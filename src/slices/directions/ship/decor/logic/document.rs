@@ -26,7 +26,6 @@ const ERR_ITEM: &str = "The item is unknown, repeated or unavailable.";
 const ERR_GATED: &str = "This item is replaced by an installed compartment.";
 const ERR_BOUNDS: &str = "The item goes beyond the compartment or stands on an obstacle.";
 const ERR_DOOR: &str = "The item blocks the way at a door.";
-const ERR_CREW_CAPTAIN: &str = "The crew cannot change furniture the captain placed.";
 const ERR_CREW_BY: &str = "A crew record must be signed by the one who did it.";
 const ERR_CREW_HIDE: &str = "The crew cannot remove furniture from a compartment.";
 pub(super) const ERR_COLLISION: &str = "The items overlap each other.";
@@ -165,6 +164,16 @@ fn is_home_pose(item: &Furnishing, p: &Placement) -> bool {
         && p.turn == 0
         && (p.x - item.pivot[0]).abs() <= EPS
         && (p.y - item.pivot[1]).abs() <= EPS
+}
+
+/// Whether this pose is the piece's own place, which the record does not keep.
+pub(super) fn at_home(pose: &Value) -> bool {
+    serde_json::from_value::<Placement>(pose.clone()).is_ok_and(|pose| {
+        WORLD
+            .by_code
+            .get(&pose.code)
+            .is_some_and(|&index| is_home_pose(&WORLD.furnishings[index], &pose))
+    })
 }
 
 fn same_pose(a: &Placement, b: &Placement) -> bool {
@@ -380,9 +389,6 @@ pub(super) fn save(user: &Principal, old: &Value, value: Value) -> Result<Change
             let after = overrides.get(&code);
             if before == after {
                 continue;
-            }
-            if before.is_some_and(|p| p.by.is_none()) {
-                return Err(ERR_CREW_CAPTAIN);
             }
             if let Some(p) = after {
                 if p.hidden {
@@ -603,22 +609,13 @@ mod tests {
     }
 
     #[test]
-    fn crew_cannot_touch_captain_records_or_forge_signatures() {
+    fn crew_may_move_a_captain_piece_but_signs_what_it_changes() {
         let old = layout(json!([{ "code": 1, "room": 1, "x": 1.0, "y": -2.2, "turn": 1 }]));
-        // moving a captain's group
         let moved =
             layout(json!([{ "code": 1, "room": 1, "x": 1.2, "y": -2.2, "turn": 1, "by": "mia" }]));
-        assert_eq!(
-            save(&crew("mia"), &old, moved).err(),
-            Some(ERR_CREW_CAPTAIN)
-        );
-        // deleting a captain's group
-        assert_eq!(
-            save(&crew("mia"), &old, layout(json!([]))).err(),
-            Some(ERR_CREW_CAPTAIN)
-        );
-        // leaving the captain's record unchanged is fine
-        assert!(save(&crew("mia"), &old, old.clone()).is_ok());
+        let out = saved(save(&crew("mia"), &old, moved).unwrap());
+        assert_eq!(out.items[0].by.as_deref(), Some("mia"));
+        assert!(save(&crew("mia"), &old, layout(json!([]))).is_ok());
         // forged or missing signature on a new record
         let forged = layout(
             json!([{ "code": 1, "room": 1, "x": 1.0, "y": -2.2, "turn": 1 }, { "code": 7, "room": 1, "x": 2.8, "y": -2.8, "turn": 2, "by": "ben" }]),
@@ -629,13 +626,6 @@ mod tests {
             { "code": 7, "room": 1, "x": 2.8, "y": -2.8, "turn": 2 }]),
         );
         assert_eq!(save(&crew("mia"), &old, unsigned).err(), Some(ERR_CREW_BY));
-        // claiming the captain's record by adding a signature
-        let claimed =
-            layout(json!([{ "code": 1, "room": 1, "x": 1.0, "y": -2.2, "turn": 1, "by": "mia" }]));
-        assert_eq!(
-            save(&crew("mia"), &old, claimed).err(),
-            Some(ERR_CREW_CAPTAIN)
-        );
     }
 
     #[test]
@@ -708,13 +698,5 @@ mod tests {
         let change = save(&crew("mia"), &stale, next).unwrap();
         // The shipyard check (`apply`) rejects a room set that differs from what is built.
         assert_eq!(change.expected_modules, Some(BTreeSet::from([1, 2])));
-        // Captain's records stay protected even without a matching old room set.
-        let captain = json!({ "rooms": [1], "items": [{ "code": 1, "room": 1, "x": 1.0, "y": -2.2, "turn": 1 }] });
-        let moved =
-            layout(json!([{ "code": 1, "room": 1, "x": 1.2, "y": -2.2, "turn": 1, "by": "mia" }]));
-        assert_eq!(
-            save(&crew("mia"), &captain, moved).err(),
-            Some(ERR_CREW_CAPTAIN)
-        );
     }
 }

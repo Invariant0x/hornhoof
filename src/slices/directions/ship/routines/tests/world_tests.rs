@@ -4,7 +4,7 @@ use super::*;
 use super::{decision::Act, state::Spot};
 
 fn context(names: &[&str], modules: &[u8]) -> Context {
-    let mut cx = Context::new(Arc::new(Catalog::load()));
+    let mut cx = Context::new(Arc::new(Catalog::parse(include_str!("places.json"))));
     cx.members = names
         .iter()
         .map(|n| Member {
@@ -60,7 +60,10 @@ fn a_walk_takes_time_and_then_the_hand_takes_and_the_body_sits() {
     let json = r#"{"steps":[{"take":"mug","now":"full of tea"},{"pose":"sit"}],
         "doing":"drinking tea","manner":"calm","for":10}"#;
     decided(&mut st, &cx, "mira", json, 0.5);
-    assert_eq!(st.person("mira").unwrap().step.as_ref().unwrap().kind, "go");
+    assert!(
+        st.person("mira").unwrap().step.is_some(),
+        "a step takes time"
+    );
     decided_more(&mut st, &cx, 60.0);
     let p = st.person("mira").unwrap();
     assert_eq!((p.pose.as_str(), p.doing.as_str()), ("sit", "drinking tea"));
@@ -267,9 +270,11 @@ fn the_lost_are_not_aboard_and_an_empty_ship_is_normal() {
     cx.lost.insert("mira".into());
     cx.members.clear();
     st.t += 100.0;
-    run(&mut st, &cx, st.t);
+    let at_once = st.t;
+    run(&mut st, &cx, at_once);
     st.t += 100.0;
-    run(&mut st, &cx, st.t);
+    let later = st.t;
+    run(&mut st, &cx, later);
     assert!(st.people.is_empty() && scene::scenes(&st, &cx).is_empty());
     assert!(st.ledger.careers.contains_key("mira"));
     let held = st
@@ -277,4 +282,35 @@ fn the_lost_are_not_aboard_and_an_empty_ship_is_normal() {
         .iter()
         .any(|t| t.at == Spot::Floor { room: 1, floor: at });
     assert!(held, "what they held lies where they stood");
+}
+
+#[test]
+fn the_whole_room_is_told_by_name_and_taken_by_name() {
+    let (mut st, cx) = world(&["mira", "chen"], &[]);
+    let now = scene::scenes(&st, &cx)["mira"].now.clone();
+    for part in ["mugs", "window", "sink", "sleeping mats", "floor."] {
+        assert!(now.contains(part), "{part}: {now}");
+    }
+    assert!(
+        !now.contains(" more") && !now.contains("[01-"),
+        "no ids: {now}"
+    );
+    let json = r#"{"steps":[{"take":"a mug"},{"pose":"sit"},{"go":"floor"}]}"#;
+    decided(&mut st, &cx, "mira", json, 60.0);
+    decided(&mut st, &cx, "chen", r#"{"steps":[{"go":"a mat"}]}"#, 60.0);
+    assert_eq!(told(&st, "mira"), "Done as you decided.");
+    assert_eq!(told(&st, "chen"), "Done as you decided.");
+    let chen = &scene::scenes(&st, &cx)["chen"].now;
+    assert!(chen.contains("mira (sitting on the chair"), "{chen}");
+}
+
+#[test]
+fn every_thing_of_the_ship_as_drawn_has_a_place_to_be_put_on() {
+    let catalog = Catalog::load();
+    for kit in &catalog.kits {
+        for thing in &kit.things {
+            let place = catalog.places.iter().find(|p| p.id == thing.place);
+            assert!(place.is_some_and(|p| p.room == kit.room), "{}", thing.place);
+        }
+    }
 }

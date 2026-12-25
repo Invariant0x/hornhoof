@@ -13,7 +13,7 @@ pub struct Scene {
     pub now: String,
 }
 
-/// One decision of a person, the JSON as the model wrote it.
+/// One decision of a person, the JSON the model wrote.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Decision {
     pub who: String,

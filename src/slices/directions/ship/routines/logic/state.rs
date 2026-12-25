@@ -166,7 +166,7 @@ pub struct Alarm {
     pub by: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct State {
     pub seed: u64,
     pub t: f64,
@@ -217,8 +217,9 @@ impl State {
         for step in self.people.iter_mut().filter_map(|p| p.step.as_mut()) {
             step.since += seconds;
             step.until += seconds;
+            // The browser has the old times of this step.
+            self.revision += 1;
         }
-        self.revision += 1;
     }
     pub fn event(&mut self, who: &str, key: &str, params: &[(&str, Value)], text: Option<&str>) {
         let params = params

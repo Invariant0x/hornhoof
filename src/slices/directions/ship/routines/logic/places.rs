@@ -46,6 +46,9 @@ pub struct Place {
     pub with_module: Option<u8>,
     #[serde(default)]
     pub without_module: Option<u8>,
+    /// Compartment 1 is drawn one way while the ship is it alone and another once anything is built to it.
+    #[serde(default)]
+    pub alone: Option<bool>,
 }
 
 impl Place {
@@ -86,7 +89,10 @@ pub struct Catalog {
 
 impl Catalog {
     pub fn load() -> Catalog {
-        serde_json::from_str(include_str!("../contract/places.json")).expect("routines/places.json")
+        Catalog::parse(include_str!("../contract/places.json"))
+    }
+    pub fn parse(places: &str) -> Catalog {
+        serde_json::from_str(places).expect("routines/places.json")
     }
     pub fn center(&self, room: u8) -> [f64; 2] {
         self.rooms.get(&room).map_or([0.0, 0.0], |r| r.at)
@@ -104,6 +110,7 @@ impl Catalog {
             built(p.room)
                 && p.with_module.is_none_or(|m| modules.contains(&m))
                 && p.without_module.is_none_or(|m| !modules.contains(&m))
+                && p.alone.is_none_or(|a| a == modules.iter().all(|&m| m == 1))
         }) {
             let mut place = place.clone();
             let moved = place.furniture.and_then(|code| {

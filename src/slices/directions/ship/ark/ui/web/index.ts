@@ -1,2 +1,1 @@
-export { useWreck } from "./useWreck";
-export type { Wreck } from "./client";
+export { useVoyage, type Voyage } from "./useVoyage";

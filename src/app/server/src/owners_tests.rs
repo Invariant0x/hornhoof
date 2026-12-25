@@ -314,6 +314,22 @@ async fn scenario() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(record("shared/assignments"), restored);
 
+    // Only an agent with a subscription is sent work.
+    documents::commit_as("shared/crew", &owner(), |old| {
+        let mut crew = old.clone();
+        crew["machines"] = json!([{ "id": "installation", "name": "Home", "platform": "Linux", "online": true }]);
+        crew["subscriptions"] = json!([{ "id": "primary", "name": "Primary", "provider": "Claude",
+            "ownerId": owner().id, "machineId": "installation", "profileId": "p123", "enabled": true }]);
+        let member = crew["members"].as_array_mut()?.iter_mut().find(|m| m["id"] == agent_id.as_str())?;
+        member["subscriptionId"] = json!("primary");
+        let members = crew["members"].as_array_mut()?;
+        if !members.iter().any(|m| m["id"] == owner().id.as_str()) {
+            members.push(json!({ "id": owner().id, "name": owner().name, "role": "Owner", "kind": "human" }));
+        }
+        Some(crew)
+    })
+    .unwrap();
+
     // A goal failed for good wrecks the ship: nobody is aboard, and the agent's work goes on untouched.
     documents::commit_as("shared/assignments", &owner(), |old| {
         let mut board = old.clone();
@@ -360,10 +376,28 @@ async fn scenario() {
         "{due}"
     );
 
+    // The next goal brings the same crew back, and the work is as it was.
+    documents::commit_as("shared/goals", &owner(), |old| {
+        let mut goal = old.clone();
+        goal["title"] = json!("Sell more");
+        Some(goal)
+    })
+    .unwrap();
+    let (_, ark) = call(&app, "GET", "/api/directions/ship/ark", None).await;
+    assert!(ark["wreck"].is_null(), "{ark}");
+    assert!(!app_core::ship_crew::lost_ids().contains(&agent_id));
+    assert_eq!(record("shared/crew"), crew);
+    assert_eq!(record("shared/assignments"), board);
+
     // The first colonist is lost: the agent leaves, the people it managed lose the manager.
     documents::commit_as("shared/crew", &owner(), |old| {
         let mut crew = old.clone();
         let list = crew["members"].as_array_mut()?;
+        // A loss removes only an agent without a subscription.
+        list.iter_mut()
+            .find(|m| m["id"] == agent_id.as_str())?
+            .as_object_mut()?
+            .remove("subscriptionId");
         list.push(json!({
             "id": "deputy", "name": "Deputy", "kind": "agent", "role": "Guest", "prompt": "Deputy", "skills": [], "managerId": agent_id
         }));

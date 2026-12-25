@@ -2,6 +2,7 @@ import * as T from "three";
 import { expect, test, vi } from "vitest";
 import { Routes, type Layout } from "../ui/web/routes";
 import { starterSeats, starterStops, starterBunk } from "../ui/web/starter01";
+import catalog from "../../routines/contract/places.json";
 import { costume, crew, go, own, person, place, thing, world } from "./world";
 
 vi.mock("#graphics", async (original) => ({
@@ -182,4 +183,16 @@ test("a wardrobe these figures do not know still dresses the person", () => {
   const biography = { wardrobeStyle: "gala" } as never;
   team.advance(0, roster, {}, world([person("ada", 4, 2.37, { biography })]));
   expect(team.actors.size).toBe(1);
+});
+
+test("the places of the one-compartment ship are the seats and the bunk of its drawn cabin", () => {
+  const alone = catalog.places.filter((p) => p.room === 1 && "alone" in p && p.alone);
+  const seats = alone.filter((p) => p.kind === "seat");
+  expect(seats.map((p) => p.id)).toEqual(starterSeats.map((s) => s.id));
+  for (const [i, seat] of starterSeats.entries()) {
+    const [x, y, height] = seats[i]!.at as [number, number, number];
+    expect(Math.hypot(x - seat.x, -y - seat.z, height - seat.y)).toBeLessThan(0.01);
+  }
+  const [x, y, height] = alone.find((p) => p.kind === "bed")!.at as [number, number, number];
+  expect(Math.hypot(x - starterBunk.x, -y - starterBunk.z, height - starterBunk.y)).toBeLessThan(0.01);
 });

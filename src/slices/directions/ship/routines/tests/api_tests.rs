@@ -1,6 +1,6 @@
 use super::model::{Catalog, Context, Effect, Member, State};
 use super::service::{SLICE_ID, Service};
-use super::ship::{self, Calls};
+use super::ship::Calls;
 use super::*;
 use app_platform::storage::{SliceStore, Store};
 use axum::{
@@ -44,7 +44,8 @@ impl Drop for Dir {
 }
 
 /// Stands in for the other slices: it notes what it was asked and gives the answer set for it.
-pub(super) fn fake_calls(answer: Value) -> (Arc<Mutex<Vec<(String, String, Value)>>>, Calls) {
+pub(super) type Asked = Arc<Mutex<Vec<(String, String, Value)>>>;
+pub(super) fn fake_calls(answer: Value) -> (Asked, Calls) {
     let asked = Arc::new(Mutex::new(vec![]));
     let seen = Arc::clone(&asked);
     let calls: Calls = Arc::new(move |owner, _who, op, input| {
@@ -57,7 +58,7 @@ pub(super) fn fake_calls(answer: Value) -> (Arc<Mutex<Vec<(String, String, Value
 }
 
 pub(super) fn context(n: usize) -> Context {
-    let mut cx = Context::new(Arc::new(Catalog::load()));
+    let mut cx = Context::new(Arc::new(Catalog::parse(include_str!("places.json"))));
     for i in 0..n {
         cx.members.push(Member {
             id: format!("m{i}"),
@@ -70,7 +71,7 @@ pub(super) fn context(n: usize) -> Context {
 pub(super) fn service(dir: &Dir, calls: Calls) -> Shared {
     Arc::new(Mutex::new(Service::open(
         dir.store(),
-        Arc::new(Catalog::load()),
+        Arc::new(Catalog::parse(include_str!("places.json"))),
         42,
         calls,
     )))
@@ -269,7 +270,7 @@ fn furniture_refused_by_decor_is_told_to_the_person() {
     }];
     let mut effects = vec![];
     for second in 0..60 {
-        let decided = if second == 0 { decided.clone() } else { vec![] };
+        let decided = if second == 1 { decided.clone() } else { vec![] };
         let at = now + Duration::from_secs(second);
         let mut s = shared.lock().unwrap();
         s.observe(at, 0, false);
@@ -295,7 +296,7 @@ async fn a_rearrangement_by_the_crew_can_be_put_back_once() {
     }];
     let mut effects = vec![];
     for second in 0..60 {
-        let decided = if second == 0 { decided.clone() } else { vec![] };
+        let decided = if second == 1 { decided.clone() } else { vec![] };
         let at = now + Duration::from_secs(second);
         let mut s = shared.lock().unwrap();
         s.observe(at, 0, false);

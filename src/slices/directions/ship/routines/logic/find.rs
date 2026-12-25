@@ -14,6 +14,7 @@ fn plain(text: &str) -> String {
     let text = text.trim().to_lowercase();
     text.strip_prefix("the ")
         .or_else(|| text.strip_prefix("a "))
+        .or_else(|| text.strip_prefix("an "))
         .unwrap_or(&text)
         .to_owned()
 }
@@ -49,16 +50,23 @@ pub fn place<'a>(st: &State, cx: &'a Context, me: &Person, text: &str) -> Option
     if let Some(found) = cx.places.iter().find(|p| p.id.to_lowercase() == text) {
         return Some(found);
     }
-    let fits = |p: &&Place| p.kind == text || p.name == text || p.name.ends_with(&text);
+    // "chair" is any chair, "mat" a sleeping mat; a full name comes before a part of one.
+    let fits = |p: &&Place| {
+        p.kind == text
+            || p.name == text
+            || p.name.ends_with(&format!(" {text}"))
+            || p.name.starts_with(&format!("{text} at "))
+    };
     cx.places.iter().filter(fits).min_by(|a, b| {
         let rank = |p: &Place| {
             (
+                p.name != text,
                 crew::occupied(st, p, &me.id),
                 metres(cx, me, p.room, p.approach),
             )
         };
         let (a, b) = (rank(a), rank(b));
-        a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+        a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.total_cmp(&b.2))
     })
 }
 

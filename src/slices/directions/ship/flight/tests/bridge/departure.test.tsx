@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import * as T from "three";
 import { expect, test, vi } from "vitest";
 import { deckCast } from "../../ui/web/bridge/Bridge";
+import bridgeSource from "../../ui/web/bridge/Bridge.tsx?raw";
 import { Clock } from "../../ui/web/bridge/Console";
 import { ShipMenu } from "../../ui/web/bridge/HullPicker";
 import { frameLoop } from "../../ui/web/bridge/frameLoop";
@@ -99,4 +100,8 @@ test("hidden and covered decks stop scheduling, and resume once with a fresh tim
   visible(true);
   expect(queue.size).toBe(1);
   expect(resume).toHaveBeenCalledTimes(2);
+});
+
+test("a flight counted anew, or wrecked, gets a clock whose distance starts from its own count", () => {
+  expect(bridgeSource).toContain("<Clock key={`${fromMs}:${!!wreck}`} ");
 });

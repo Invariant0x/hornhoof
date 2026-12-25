@@ -232,7 +232,7 @@ fn resettle(st: &mut State, cx: &Context) {
         })
         .collect();
     for i in lost {
-        let kit = st.things[i].id.rsplitn(3, '-').nth(1);
+        let kit = st.things[i].id.rsplit('-').nth(1);
         let room = kit
             .and_then(|r| r.parse().ok())
             .filter(|r| cx.built(*r))

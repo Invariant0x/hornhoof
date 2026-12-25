@@ -1,5 +1,5 @@
 //! Where a compartment can dock, for an order with no editor on a screen. The sizes and ports are the editor's own
-//! (`flight/contract/plan.json`); the geometry answers the same as its `fits`, which `tests/fits.json` holds both to.
+//! (`contract/plan.json`); the geometry answers the same as its `fits`, which `contract/fits.json` holds both to.
 
 use super::super::api::{INVALID, Joint, SOCKET};
 use serde::Deserialize;
@@ -43,7 +43,7 @@ struct Data {
 }
 
 static DATA: LazyLock<Data> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../flight/contract/plan.json")).expect("ship plan")
+    serde_json::from_str(include_str!("../contract/plan.json")).expect("ship plan")
 });
 
 const NORMALS: [[f64; 2]; 4] = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]];

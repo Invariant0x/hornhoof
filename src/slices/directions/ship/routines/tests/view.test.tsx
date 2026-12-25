@@ -34,7 +34,7 @@ const world: WorldSnapshot = {
   ],
   events: [{ at: 60, who: "a", key: "take", params: { thing: "mug" } }],
 };
-const actions = { owner: true, alive: vi.fn(), hold: vi.fn(), muster: vi.fn(), clear: vi.fn() };
+const actions = { owner: true, alive: vi.fn(), hold: vi.fn(), muster: vi.fn(), clear: vi.fn(), revert: vi.fn() };
 const panel = (patch: Partial<WorldSnapshot> = {}, owner = true) =>
   renderToStaticMarkup(<LifePanel life={{ ...world, ...patch }} language="en" actions={{ ...actions, owner }} />);
 
@@ -74,14 +74,14 @@ describe("the Life panel", () => {
 });
 
 test("every event the server emits has words in all three languages", () => {
-  const emitted = ["joined", "left", "did", "take", "put", "give", "came", "moved", "built", "evacuation.start", "evacuation.over"];
+  const emitted = ["joined", "left", "did", "take", "put", "give", "reverted", "came", "moved", "built", "evacuation.start", "evacuation.over"];
   expect([...eventKeys].sort()).toEqual([...emitted].sort());
   for (const language of ["en", "ru", "pt-BR"] as const)
     for (const key of emitted) {
       const text = eventText(language, { at: 0, who: "a", key, params: { to: "b", thing: "mug", code: 2, room: 10 }, text: "x" }, { person: (id) => id, thing: (id) => id });
       expect(text, `${language} ${key}`).not.toMatch(/[{}]/);
     }
-  expect(shipClock(600)).toBe("08:00");
+  expect(shipClock(3600)).toBe("08:00");
 });
 
 test("an order refused by the server is said by its action and status", () => {

@@ -11,6 +11,11 @@ use std::collections::BTreeSet;
 /// The smallest free rectangle worth naming, in cells of the deck grid.
 const SPOT: usize = 6;
 
+/// A ship of the pilot's cabin alone is drawn as one whole: its furniture is part of it and does not move.
+pub(in super::super) fn fixed(built: &BTreeSet<u8>) -> bool {
+    built.len() == 1
+}
+
 /// Every piece aboard where it stands now, with whether the captain put it there.
 fn standing(layout: &Value, built: &BTreeSet<u8>) -> Vec<(usize, Placement, bool)> {
     let items = serde_json::from_value::<Layout>(layout.clone())
@@ -21,7 +26,8 @@ fn standing(layout: &Value, built: &BTreeSet<u8>) -> Vec<(usize, Placement, bool
         .iter()
         .enumerate()
         .filter(|(_, f)| {
-            built.contains(&f.room)
+            !fixed(built)
+                && built.contains(&f.room)
                 && !(f.gate == GATE_MESS_HALL && built.contains(&ROOM_MESS_HALL))
         })
         .filter_map(|(index, f)| {

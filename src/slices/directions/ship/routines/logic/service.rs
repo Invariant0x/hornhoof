@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use super::{
     Failure,
     model::{
-        self, Alarm, Catalog, Context, Effect, Placement, State, character, decision, moments, old,
-        scene, snapshot, steps,
+        self, Alarm, Catalog, Context, Effect, Placement, State, Undo, character, decision,
+        moments, old, scene, snapshot, steps,
     },
     ship::{self, Calls},
     visibility,

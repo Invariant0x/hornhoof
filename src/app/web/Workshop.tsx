@@ -271,7 +271,7 @@ export function useWorkshop(
       job={job}
       credits={balance}
       rewardHint={
-        participant ? tr("Строительством управляет капитан") : review ? tr("Образец") : paid ? "+3 · " + paid.title : rewardHint
+        participant ? tr("Строительством управляет капитан") : review ? tr("Образец") : paid ? tr("Материалы за результат: ") + paid.title : rewardHint
       }
     />
   );

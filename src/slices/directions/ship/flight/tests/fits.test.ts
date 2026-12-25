@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
-import { fits, freePorts, order, previewDock, restorePlan, type Placement } from "../../flight/ui/web";
+import { fits, freePorts, order, previewDock, restorePlan, type Placement } from "../ui/web";
 
 // The server docks an order of the crew by its own copy of the editor's `fits`. These hulls hold both to one answer:
-// this test says what the editor gives, `logic/dock.rs` is checked against the same file.
+// this test says what the editor gives, the yard's `logic/dock.rs` is checked against the file written here.
 function hull(joints: readonly Placement["joint"][]) {
   return restorePlan([1, ...joints.map((j) => j.id)], joints);
 }
@@ -41,11 +41,11 @@ test("the editor's places for compartments are the ones the server is held to", 
   for (const [rooms, turn] of [
     [order.slice(1), 0],
     [order.slice(1), 1],
-    [[...order.slice(1)].reverse(), 3],
+    [order.slice(1).reverse(), 3],
   ] as const) {
     const joints = grow(rooms, turn);
     for (const size of [2, 5, 9, 14, 20]) cases.push(found(joints.slice(0, size)));
   }
   expect(cases.some((c) => c.joints.some((j) => j.connections?.length))).toBe(true);
-  await expect("[\n" + cases.map((c) => JSON.stringify(c)).join(",\n") + "\n]\n").toMatchFileSnapshot("fits.json");
+  await expect("[\n" + cases.map((c) => JSON.stringify(c)).join(",\n") + "\n]\n").toMatchFileSnapshot("../../shipyard/contract/fits.json");
 });

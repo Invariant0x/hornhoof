@@ -48,10 +48,10 @@ fn an_order_takes_the_named_place_or_says_why_not() {
     assert_eq!(running["offers"], json!([]));
 }
 
-/// The same answers as the editor's `fits` (tests/fits.test.ts writes and checks the file).
+/// The same answers as the editor's `fits` (flight/tests/fits.test.ts writes and checks the file).
 #[test]
 fn the_server_docks_like_the_editor() {
-    let cases: Vec<Value> = serde_json::from_str(include_str!("fits.json")).unwrap();
+    let cases: Vec<Value> = serde_json::from_str(include_str!("../contract/fits.json")).unwrap();
     assert!(cases.len() > 5);
     for case in cases {
         let joints: Vec<Joint> = serde_json::from_value(case["joints"].clone()).unwrap();

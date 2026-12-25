@@ -10,6 +10,7 @@ pub const BODY_BYTES: usize = 8 * TEXT_BYTES;
 
 pub mod access;
 pub mod activity;
+pub mod blocks;
 pub mod catalog;
 pub mod documents;
 pub mod download;

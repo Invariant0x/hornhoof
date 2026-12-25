@@ -20,12 +20,14 @@ pub(super) fn handle(_: &Principal, op: &str, input: Value) -> Result<Value, Ope
         }
         "failed" => {
             let now = app_core::clock::now_ms();
-            Ok(match documents::commit_as(KEY, &writer(), |old| failed(old, now)) {
-                Ok(_) => json!({}),
-                Err((status, why)) => {
-                    json!({ "outcome": "refused", "status": status.as_u16(), "message": why })
-                }
-            })
+            Ok(
+                match documents::commit_as(KEY, &writer(), |old| failed(old, now)) {
+                    Ok(_) => json!({}),
+                    Err((status, why)) => {
+                        json!({ "outcome": "refused", "status": status.as_u16(), "message": why })
+                    }
+                },
+            )
         }
         _ => Err(OperationError::UnknownOperation),
     }
@@ -99,7 +101,10 @@ mod tests {
         assert_eq!(lost["failed"], json!({ "title": "Shop", "at": 7 }));
         assert_eq!(failed(&lost, 8), None);
         assert_eq!(failed(&Value::Null, 7), None);
-        let page = Principal { id: "captain".into(), ..writer() };
+        let page = Principal {
+            id: "captain".into(),
+            ..writer()
+        };
         let kept = super::super::document::save(&page, &lost, goal.clone()).unwrap();
         assert_eq!(kept.value["failed"], lost["failed"]);
         let forged = super::super::document::save(&page, &goal, lost.clone()).unwrap();

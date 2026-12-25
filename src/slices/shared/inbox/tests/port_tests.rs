@@ -379,12 +379,16 @@ async fn each_place_holds_one_turn_and_a_pause_parks_both() {
 }
 
 /// The scene goes into every turn, what is decided leaves the answer and reaches the world once, and the world's
-/// own letter waits behind every other, wakes nobody, is shown nowhere and is not sent again.
+/// own letter waits behind every other, is shown nowhere and is not sent again, while what is said from it is said.
 #[tokio::test]
 async fn a_person_aboard_decides_in_any_turn_and_in_a_moment_of_their_own() {
     let mut fx = fixture("port-aboard");
     // A turn is briefed only with a crew to be of.
-    let crew = json!({ "members": [{ "id": "mira", "kind": "agent", "name": "Mira" }] });
+    let agent = |id: &str, name: &str| json!({ "id": id, "kind": "agent", "name": name, "subscriptionId": "sub-1" });
+    let crew = json!({
+        "members": [agent("mira", "Mira"), agent("chen", "Chen")],
+        "subscriptions": [{ "id": "sub-1", "profileId": "prof-1" }]
+    });
     let sources = super::groups::Sources::fixed(Vec::new(), crew);
     fx.state = fx.state.clone().with_groups(sources);
     fx.restart_app();
@@ -438,6 +442,25 @@ async fn a_person_aboard_decides_in_any_turn_and_in_a_moment_of_their_own() {
     let page = fx.page("mira", "").await;
     assert_eq!(page["letters"].as_array().map(Vec::len), Some(1), "{page}");
     assert_eq!(page["unreadCount"], 1, "{page}");
+    // The colleague is asked, apart from the answer.
+    let mut chen = fx.page("chen", "").await;
+    while chen["letters"].as_array().is_none_or(Vec::is_empty) {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        chen = fx.page("chen", "").await;
+    }
+    assert_eq!(chen["letters"][0]["text"], "come", "{chen}");
+
+    let moment = json!({ "agent": "mira", "id": "m-c", "text": "A moment of your own." });
+    op(&fx, "world", "send", moment).await.unwrap();
+    let (_, body) = fx.claim("mira", binding_a(), "tab").await;
+    let said = r#"{"action":"captain","text":"Come and see."}"#;
+    complete(&fx, &body["batch"], &format!("Hm.\n{said}")).await;
+    let page = fx.page("mira", "").await;
+    let talk = page["conversation"].to_string();
+    assert!(
+        talk.contains("Come and see.") && !talk.contains("Hm."),
+        "{talk}"
+    );
 
     // A turn that may have been sent and left no answer: the moment has passed.
     fx.state.outcomes = std::sync::Arc::new(|_, _| Some(json!({ "outcome": "unknown" })));

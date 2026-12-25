@@ -267,7 +267,9 @@ impl Run<'_> {
 
     fn go(&mut self, to: &str) -> Refused {
         let me = self.st.people[self.i].clone();
-        if let Some(other) = find::person(self.st, &me.id, to) {
+        // The floor is wherever one stands.
+        if to.trim().trim_start_matches("the ") == "floor" {
+        } else if let Some(other) = find::person(self.st, &me.id, to) {
             let (goal, id) = (find::beside(self.cx, &me, other), other.id.clone());
             self.walk(goal, Some(id))?;
         } else if let Some(room) = find::room(self.cx, to) {

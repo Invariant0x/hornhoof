@@ -17,7 +17,7 @@ pub use board::{
 };
 
 /// Flattened F05/F09 state ledger persisted at the top level of `state/ship-routines.json`.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Ledger {
     #[serde(default)]
     pub careers: BTreeMap<String, Career>,
