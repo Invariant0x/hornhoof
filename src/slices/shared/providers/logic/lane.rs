@@ -1658,8 +1658,8 @@ impl NativeLane {
 
     /// [`NativeLane::submit`]; a line that failed at it ends: the words may stand in its input, and the next letter
     /// would go after them.
-    async fn paste(&self, text: &str) -> Result<(), String> {
-        let done = self.submit(text).await;
+    async fn paste(&self, text: &str, entering: impl FnOnce()) -> Result<(), String> {
+        let done = self.submit(text, entering).await;
         if done
             .as_ref()
             .is_err_and(|e| super::consent::refused(e).is_none())
@@ -1673,15 +1673,17 @@ impl NativeLane {
     /// Enter would choose its marked line. So no Enter goes until the screen is another one: with the same
     /// screen the line waits for the owner (`other`). A window that changed its size meanwhile draws any screen
     /// anew, a menu too: nobody can tell whether the paste was taken, and the letter fails.
-    async fn submit(&self, text: &str) -> Result<(), String> {
+    /// `entering` is called just before the Enter.
+    async fn submit(&self, text: &str, entering: impl FnOnce()) -> Result<(), String> {
         let size = super::consent::size(self).await;
         let before = super::consent::picture(self).await;
         // Dropped from here to the Enter, the words may stand in the input, where the next letter would go
         // after them: the line serves no further turn.
-        let unsent = Unsent(&self.spent);
+        let unsent = OnDrop(&self.spent, true);
         let shown = self.show(text, size, &before).await;
         std::mem::forget(unsent);
         shown?;
+        entering();
         // Enter as the pane's own byte, not `send-keys` through a read-only view (F66).
         terminal::keys(self, b"\r")
             .await
@@ -1767,7 +1769,7 @@ impl NativeLane {
         }
         self.settle().await?;
         self.busy.store(true, Ordering::SeqCst);
-        let _busy = Busy(&self.busy);
+        let _busy = OnDrop(&self.busy, false);
         self.touch();
         // Antigravity names its conversation itself and its home serves several agents: the turn is found by the
         // whole letter in what is written after this moment, so no journal is chosen before the paste.
@@ -1784,21 +1786,18 @@ impl NativeLane {
                 self.journal_len()
             }
         };
+        // Armed at the Enter: a turn dropped before it has submitted nothing.
         let mut abandon = Abandon {
             lane: self,
             from: start,
-            armed: true,
+            armed: false,
         };
         let marked = sent((self.cli == Cli::Claude).then(|| Trace {
             session: self.session.clone(),
             offset: start,
         }));
-        if let Err(error) = marked {
-            // Nothing was pasted: no reply is to be waited for.
-            abandon.armed = false;
-            return Err(error);
-        }
-        if let Err(error) = self.paste(text).await {
+        marked?;
+        if let Err(error) = self.paste(text, || abandon.armed = true).await {
             // Without its Enter nothing was submitted: no reply is to be waited for.
             abandon.armed = false;
             return Err(error);
@@ -1849,7 +1848,7 @@ impl NativeLane {
             return Err(OPENCODE_NOT_WIRED.into());
         };
         self.busy.store(true, Ordering::SeqCst);
-        let _busy = Busy(&self.busy);
+        let _busy = OnDrop(&self.busy, false);
         self.touch();
         let known = self.opencode_session.lock().map_err(|_| BROKEN)?.clone();
         let first = known.is_none();
@@ -1904,7 +1903,7 @@ impl NativeLane {
             cancel: gateway.begin_turn(),
             open: true,
         };
-        self.paste(text).await?;
+        self.paste(text, || {}).await?;
         // A read of the session is a run of OpenCode, seconds of a processor: one as a request to the model
         // ends, then ever rarer until another does. While one is being answered hardly any: OpenCode may have
         // given it up without the gateway knowing.
@@ -2211,18 +2210,11 @@ fn opencode_answer(export: &[u8]) -> Option<(String, bool)> {
     Some((id, !last["info"]["error"].is_null()))
 }
 
-/// Marks the line spent when a paste is dropped; a paste that returned forgets it.
-struct Unsent<'a>(&'a AtomicBool);
-impl Drop for Unsent<'_> {
+/// Writes the value into the flag when dropped.
+struct OnDrop<'a>(&'a AtomicBool, bool);
+impl Drop for OnDrop<'_> {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::SeqCst);
-    }
-}
-
-struct Busy<'a>(&'a AtomicBool);
-impl Drop for Busy<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+        self.0.store(self.1, Ordering::SeqCst);
     }
 }
 
