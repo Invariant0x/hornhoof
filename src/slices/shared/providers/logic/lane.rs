@@ -93,6 +93,13 @@ const INTERRUPTED: Duration = Duration::from_secs(15);
 /// How long any client may take to start: its server, its session or its first screen. Generous, for
 /// a slow computer; a limit of the start only, never of thinking.
 pub(super) const CLIENT_START: Duration = Duration::from_secs(180);
+/// How long a screen may keep changing before it is the owner's to look at; short in tests, which have a
+/// stand-in that draws later than that.
+const SETTLED_BY: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 180 });
+/// How long a program may stay blank: on a ship where many build at once ten minutes were seen.
+const DRAWN_BY: Duration = Duration::from_secs(30 * 60);
+/// How often a waiting line asks tmux whether it still runs: each question is a process of its own.
+const ALIVE: Duration = Duration::from_secs(1);
 /// ... and stand unchanged this long before the lane takes work.
 const STILL: Duration = Duration::from_millis(700);
 const POLL: Duration = Duration::from_millis(150);
@@ -1305,7 +1312,11 @@ impl NativeLane {
         // F91 A: a task's CLI enters its lent copy as that very folder, or the lane does not start.
         if let Some(copy) = &lane.copy {
             let (bin, args) = lane.command();
-            lane.entered = Some(enter_copy(copy, &bin, args).await?);
+            // A task's CLI and all it runs give way to talk; on a free processor this costs nothing.
+            let mut low: Vec<String> = owned(&["-n", "10"]).collect();
+            low.push(bin.to_string_lossy().into_owned());
+            low.extend(args);
+            lane.entered = Some(enter_copy(copy, Path::new("/usr/bin/nice"), low).await?);
         }
         let lane = Arc::new(lane);
         // A new line never starts beside an old tmux on its socket that would not end.
@@ -1325,23 +1336,33 @@ impl NativeLane {
     }
 
     /// The TUI takes input once its first screen is drawn and stops changing. Pasting earlier
-    /// would go to a terminal that is not reading yet. F54: a screen that waits for the owner
-    /// (sign-in, trust, consent) keeps the lane up and waiting, and so does a CLI that is still not
-    /// ready after `CLIENT_START` (`other`): the owner answers in the real terminal. Nothing is pressed
+    /// would go to a terminal that is not reading yet. A blank screen is nobody's decision: a computer
+    /// that is busy draws late, and the letter waits. A program that never draws is taken as gone after `DRAWN_BY`,
+    /// for whoever ends this line waits for it to come up. F54: a screen that waits for the owner
+    /// (sign-in, trust, consent) keeps the lane up and waiting, and so does one that has drawn and still
+    /// changes after `SETTLED_BY` (`other`): the owner answers in the real terminal. Nothing is pressed
     /// here, ever (consent.rs). `false`: the CLI did not stay up.
     async fn wait_ready(&self) -> bool {
         super::consent::forget(self.dir().path());
-        let deadline = Instant::now() + CLIENT_START;
+        let began = Instant::now();
+        let mut drawn: Option<Instant> = None;
         let mut last = String::new();
         let mut since = Instant::now();
-        while Instant::now() < deadline {
-            if !terminal::session_alive(self).await {
+        let mut asked = Instant::now();
+        while drawn.map_or_else(
+            || began.elapsed() < DRAWN_BY,
+            |at| at.elapsed() < SETTLED_BY,
+        ) {
+            if !self.still_up(&mut asked).await {
                 return false;
             }
             let screen = super::consent::picture(self).await;
             if let Some(found) = super::consent::owner_action(self.cli.name(), &screen) {
                 super::consent::remember(self.dir().path(), Some(found));
                 return true;
+            }
+            if !screen.is_empty() {
+                drawn.get_or_insert_with(Instant::now);
             }
             if screen != last {
                 last = screen;
@@ -1351,7 +1372,7 @@ impl NativeLane {
             }
             tokio::time::sleep(POLL).await;
         }
-        let alive = terminal::session_alive(self).await;
+        let alive = drawn.is_some() && terminal::session_alive(self).await;
         if alive {
             super::consent::not_ready(self.dir().path(), &last);
         }
@@ -1382,6 +1403,15 @@ impl NativeLane {
         )
         .await?;
         String::from_utf8_lossy(&out).trim().parse().ok()
+    }
+
+    /// [`terminal::session_alive`] for a loop that looks many times a second: asked once in `ALIVE`.
+    async fn still_up(&self, asked: &mut Instant) -> bool {
+        if asked.elapsed() < ALIVE {
+            return true;
+        }
+        *asked = Instant::now();
+        terminal::session_alive(self).await
     }
 
     pub(super) async fn alive(&self) -> bool {
@@ -1923,6 +1953,7 @@ impl NativeLane {
         // given it up without the gateway knowing.
         let (mut seen, mut gap) = (0, OPENCODE_POLL);
         let mut next = Instant::now() + gap;
+        let mut asked = Instant::now();
         loop {
             if pause::is_paused() {
                 turn.cancel.send_replace(true);
@@ -1930,7 +1961,7 @@ impl NativeLane {
                 self.end_started(started).await;
                 return Err(PAUSED.into());
             }
-            if self.revoked() || !terminal::session_alive(self).await {
+            if self.revoked() || !self.still_up(&mut asked).await {
                 return Err(self.failed("the lane ended or its tmux session is gone"));
             }
             let (asked, answering) = gateway.requests();
@@ -2091,6 +2122,7 @@ impl NativeLane {
         abandon: &mut Abandon<'_>,
     ) -> Result<String, String> {
         let began = Instant::now();
+        let mut asked = began;
         let mut offset = start;
         let mut all: Vec<Record> = Vec::new();
         let mut last_change = Instant::now();
@@ -2137,7 +2169,7 @@ impl NativeLane {
                     }
                 };
             }
-            if self.revoked() || !terminal::session_alive(self).await {
+            if self.revoked() || !self.still_up(&mut asked).await {
                 return Err(self.failed("the lane ended or its tmux session is gone"));
             }
             self.touch();

@@ -1,10 +1,14 @@
 //! An agent passes files itself: what it hands in from a task stays with the task, a colleague gets it only when it
 //! is passed on. Driven as a joined computer's line, in pieces.
-use super::super::super::rooms_world::{Shared, World, install};
-use super::super::hand as handle_in;
+use super::super::{hand as handle_in, peers};
 use super::of_machine;
-use app_platform::storage::{SliceStore, Store};
+use app_core::access::Principal;
+use app_platform::{
+    operations::OperationError,
+    storage::{SliceStore, Store},
+};
 use serde_json::{Value, json};
+use std::rc::Rc;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR a picture";
 
@@ -155,12 +159,10 @@ fn a_plan_takes_the_files_of_the_talk_that_stand_on_no_task() {
 #[test]
 fn a_file_passed_into_a_department_is_for_those_in_it() {
     let rig = rig("department");
-    let world = Shared::default();
-    *world.borrow_mut() = World {
-        roster: vec![("dept-1", vec!["mira", "zed"])],
-        ..World::default()
-    };
-    install(&world);
+    // departments answers who is in each group.
+    peers::set(Rc::new(|_: &Principal, _: &str, _: &str, _: Value| {
+        Ok::<_, OperationError>(json!([{ "id": "dept-1", "agentIds": ["mira", "zed"] }]))
+    }));
     let id = put(&rig, "mira", None);
     let input = json!({ "agent": "mira", "file": id, "thread": "group:dept-1" });
     let handed = handle_in(&rig.store, &input).unwrap();

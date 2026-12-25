@@ -514,7 +514,10 @@ impl BatchCtx<'_> {
             Err(DeliveryError::OwnerAction(kind)) => {
                 self.cool();
                 let code = owner_action_reason_code(kind.as_deref());
-                self.fail("owner_action_required", Some(code), false).await;
+                // The kind is told only here: every unknown one has the same code.
+                let kind = kind.as_deref().unwrap_or("unsaid");
+                let said = format!("owner_action_required: {kind}");
+                self.fail(&said, Some(code), false).await;
             }
             // A task's turn that says why it did not start is a failed turn of the task, which its board counts.
             Err(DeliveryError::Refused(why))

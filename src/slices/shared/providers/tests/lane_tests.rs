@@ -27,6 +27,9 @@ try:
     trusted = cfg.get("hasCompletedOnboarding") and cfg["projects"][cwd]["hasTrustDialogAccepted"]
 except Exception:
     pass
+# A computer too busy to draw: the screen stays blank this many seconds.
+if os.path.exists(home + "/slowstart"):
+    time.sleep(float(open(home + "/slowstart").read()))
 tty.setraw(0)
 import os as _o
 _h = _o.environ.get("CLAUDE_CONFIG_DIR") or _o.environ.get("KIMI_CODE_HOME") or _o.environ.get("HOME")
@@ -468,6 +471,30 @@ async fn one_tui_does_the_work_and_answers_from_its_journal() {
     // Another employee of the same profile has its own lane and process.
     let (hugo, fresh) = lanes.ensure(&rig.target, "hugo", rig.spec()).await.unwrap();
     assert!(fresh && hugo.pid().await != Some(pid));
+    lanes.revoke_profile(&rig.target.id).await;
+}
+
+/// Lines that start at once on a busy computer draw late, later than a drawn screen may take to stand still.
+/// None is anybody's decision: every letter waits for its line and is answered.
+#[tokio::test]
+async fn lines_that_draw_late_answer_every_letter_and_refuse_none() {
+    let rig = Rig::new("slow-starts");
+    fs::create_dir_all(&rig.target.home).unwrap();
+    fs::write(rig.target.home.join("slowstart"), "7").unwrap();
+    let lanes = Lanes::default();
+    let agents = ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8"];
+    let answers = futures_util::future::join_all(agents.map(|agent| {
+        let (lanes, rig) = (&lanes, &rig);
+        async move {
+            let (lane, _) = lanes.ensure(&rig.target, agent, rig.spec()).await?;
+            lane.ask(agent).await
+        }
+    }))
+    .await;
+    for (agent, answer) in agents.iter().zip(answers) {
+        let answer = answer.unwrap_or_else(|why| panic!("{agent}: {why}"));
+        assert!(answer.ends_with(agent), "{agent}: {answer}");
+    }
     lanes.revoke_profile(&rig.target.id).await;
 }
 
