@@ -22,7 +22,7 @@ pub(super) async fn ask(bridge: &Bridge, device: &Device) {
     };
     // Asked even when there is no key yet; another key of the project forgets that, and it is asked again.
     names.ask(&device.serial, "", who.name.clone());
-    if let Ok(key) = bridge.keys.key_async(&who.maker, &who.serial).await {
+    if let Ok(key) = bridge.keys.key(&who.maker, &who.serial) {
         names.ask(&device.serial, &key, who.name);
     }
 }
@@ -96,15 +96,15 @@ async fn remember(bridge: &Bridge, devices: &[Device], known: &[Phone]) {
         let Ok(who) = bridge.adb.identity(device.transport).await else {
             continue;
         };
-        if let Some(mark) = mark(bridge, &who.serial).await {
+        if let Some(mark) = mark(bridge, &who.serial) {
             // A record that cannot be written now is marked at the next look.
             let _ = bridge.registry.mark(&phone.id, mark);
         }
     }
 }
 /// A phone known only by its hardware serial, told apart by the key of it: the same mark on every computer.
-pub(super) async fn mark(bridge: &Bridge, serial: &str) -> Option<String> {
-    bridge.keys.key_async("serial", serial).await.ok()
+pub(super) fn mark(bridge: &Bridge, serial: &str) -> Option<String> {
+    bridge.keys.key("serial", serial).ok()
 }
 /// The hardware serial in the name a phone announces itself by, `adb-<serial>-<random>`; another name as it is.
 pub(super) fn serial_in(instance: &str) -> &str {
@@ -159,7 +159,7 @@ pub(super) async fn here(
                 }
             }
             "unauthorized" if !known.iter().any(|p| p.serial == device.serial) => {
-                taken.extend(mark(bridge, &device.serial).await);
+                taken.extend(mark(bridge, &device.serial));
                 entry["state"] = "unauthorized".into();
             }
             _ => continue,
@@ -168,7 +168,7 @@ pub(super) async fn here(
     }
     // Without mDNS the window takes an address.
     for service in announced(bridge).await {
-        let mark = mark(bridge, serial_in(&service.instance)).await;
+        let mark = mark(bridge, serial_in(&service.instance));
         if listed(&devices, &service) {
             taken.extend(mark);
             continue;

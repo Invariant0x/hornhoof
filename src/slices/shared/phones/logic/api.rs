@@ -134,18 +134,6 @@ enum Error {
     NoQr,                        // no computer here can hear a phone that scanned a QR
 }
 impl Error {
-    fn of_phone(self) -> (StatusCode, &'static str) {
-        match self {
-            Self::Unknown => (StatusCode::NOT_FOUND, "phone_unknown"),
-            Self::PhoneBusy => (StatusCode::CONFLICT, "phone_busy"),
-            Self::SessionGone => (StatusCode::CONFLICT, "phone_session_gone"),
-            Self::Stopped => (StatusCode::CONFLICT, "phone_stopped"),
-            Self::NotThere(problem) => (StatusCode::SERVICE_UNAVAILABLE, problem.code()),
-            Self::NoKey => (StatusCode::SERVICE_UNAVAILABLE, "phone_key_unavailable"),
-            Self::Delivered => (StatusCode::BAD_GATEWAY, "outcome_unknown"),
-            _ => (StatusCode::FORBIDDEN, "phone_not_allowed"),
-        }
-    }
     fn words(self) -> Option<&'static str> {
         match self {
             Self::NotThere(problem) => Some(problem.message()),
@@ -174,14 +162,14 @@ impl IntoResponse for Error {
             Self::NotSeen => (StatusCode::CONFLICT, "not_seen"),
             Self::PairedUnseen => (StatusCode::CONFLICT, "paired_unseen"),
             Self::NoQr => (StatusCode::CONFLICT, "no_qr"),
-            Self::NotAllowed
-            | Self::Unknown
-            | Self::PhoneBusy
-            | Self::SessionGone
-            | Self::Stopped
-            | Self::NotThere(_)
-            | Self::NoKey
-            | Self::Delivered => self.of_phone(),
+            Self::Unknown => (StatusCode::NOT_FOUND, "phone_unknown"),
+            Self::PhoneBusy => (StatusCode::CONFLICT, "phone_busy"),
+            Self::SessionGone => (StatusCode::CONFLICT, "phone_session_gone"),
+            Self::Stopped => (StatusCode::CONFLICT, "phone_stopped"),
+            Self::NotThere(problem) => (StatusCode::SERVICE_UNAVAILABLE, problem.code()),
+            Self::NoKey => (StatusCode::SERVICE_UNAVAILABLE, "phone_key_unavailable"),
+            Self::Delivered => (StatusCode::BAD_GATEWAY, "outcome_unknown"),
+            Self::NotAllowed => (StatusCode::FORBIDDEN, "phone_not_allowed"),
         };
         let mut body = json!({"error":code});
         if let Some(words) = self.words() {

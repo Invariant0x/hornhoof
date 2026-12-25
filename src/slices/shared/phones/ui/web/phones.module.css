@@ -39,9 +39,6 @@
 .phones button[data-tone="primary"] {
   color: var(--ui-bg);
 }
-.phones button[data-tone="danger"] {
-  color: var(--ui-error);
-}
 .phones button[data-tone="ghost"] {
   color: var(--accent);
 }
@@ -243,9 +240,6 @@
   }
   .phones .head button {
     padding: var(--ui-space-8) var(--ui-space-10);
-  }
-  .phones .head button[data-tone="danger"] svg {
-    display: none;
   }
   .icon {
     width: 28px;

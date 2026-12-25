@@ -4,20 +4,11 @@
 //! The serial does not leave this computer; the key of the project is never written, answered or logged.
 use super::{Error, Result};
 use ring::hmac;
-use std::{
-    future::Future,
-    pin::Pin,
-    sync::{Mutex, MutexGuard},
-};
+use std::sync::{Mutex, MutexGuard};
 
-pub(super) type KeyAnswer<'a> = Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>>;
 pub(super) trait Keys: Send + Sync {
-    /// The hardware key of the phone of this maker whose hardware serial is this, when it can be had without waiting.
+    /// The hardware key of the phone of this maker whose hardware serial is this.
     fn key(&self, maker: &str, serial: &str) -> Result<String>;
-    /// The same, from where a wait is allowed.
-    fn key_async<'a>(&'a self, maker: &'a str, serial: &'a str) -> KeyAnswer<'a> {
-        Box::pin(async move { self.key(maker, serial) })
-    }
     /// Takes the key of the project (`None`: forgets it) and says whether it is another than before. Keys that are not
     /// made with it take none.
     fn give(&self, _: Option<[u8; 32]>) -> bool {

@@ -8,13 +8,6 @@ pub(super) enum Platform {
     LinuxNative,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Endpoint {
-    pub program: &'static str,
-    pub host: &'static str,
-    pub port: &'static str,
-}
-
 impl Platform {
     /// By environment: loopback on macOS and native Linux, the host's server in Docker.
     pub(super) const fn detect(macos: bool, linux: bool, container: bool) -> Option<Self> {
@@ -50,15 +43,10 @@ impl Platform {
     }
 }
 
-pub(super) fn resolve_endpoint(
+/// The first trusted adb of this environment that is there.
+pub(super) fn resolve_program(
     platform: Platform,
     available: impl Fn(&str) -> bool,
-) -> Option<Endpoint> {
-    let program = platform.binaries().iter().copied().find(|p| available(p))?;
-    let [_, host, _, port] = platform.host_args();
-    Some(Endpoint {
-        program,
-        host,
-        port,
-    })
+) -> Option<&'static str> {
+    platform.binaries().iter().copied().find(|p| available(p))
 }

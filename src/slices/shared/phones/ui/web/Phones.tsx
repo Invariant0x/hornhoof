@@ -20,7 +20,7 @@ export type ShelfProps = Shelved & {
 function Connected({ phone, ...shelf }: ShelfProps & { phone: Registered }) {
   const t = useCopy(copy);
   return (
-    <article className={s.card} data-connected>
+    <article className={s.card}>
       <div className={s.icon}>
         <Smartphone />
       </div>

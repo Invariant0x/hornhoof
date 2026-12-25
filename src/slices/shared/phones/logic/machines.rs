@@ -1,6 +1,6 @@
 //! The machines of the project (F69). They tell this slice their state (`fleet_state`): it is kept in a snapshot that
 //! the lending and the registry read while they hold their locks, and a snapshot with nothing in it, or too old a one, is
-//! closed (a machine is offline, nothing is reported, nobody owns it). The orders to phones of theirs they take
+//! closed (a machine is offline, nothing is reported). The orders to phones of theirs they take
 //! themselves (`orders.rs`). This slice calls nobody.
 use super::{
     fleet::{Answer, Fleet, Guard, Order, Reported, Standing, Transport},
@@ -24,13 +24,12 @@ pub(super) const FRAME_MOST: usize = 8 * 1024 * 1024;
 /// How long what the machines told stands: older than this, it says nothing.
 const FRESH: Duration = Duration::from_secs(15);
 
-/// The last snapshot the machines told: who they are and who owns them, how each is, what it reports.
+/// The last snapshot the machines told: who they are, how each is, what it reports.
 #[derive(Default)]
 struct Seen {
     /// The number of the snapshot and when it came; `None` before the first.
     last: Option<(u64, Instant)>,
     machines: Vec<String>,
-    owners: HashMap<String, String>,
     states: HashMap<String, Machine>,
     reports: HashMap<String, Option<Vec<Reported>>>,
 }
@@ -45,7 +44,9 @@ struct Snapshot {
 #[serde(deny_unknown_fields)]
 struct Told {
     id: String,
-    owner: Option<String>,
+    /// Told by the machines and read by nothing here.
+    #[serde(rename = "owner")]
+    _owner: Option<String>,
     state: State,
     phones: Option<Vec<Value>>,
 }
@@ -69,12 +70,9 @@ impl Seen {
                 State::Revoked => Machine::Revoked,
             };
             seen.states.insert(told.id.clone(), state);
-            // A revoked machine has no owner and reports nothing.
+            // A revoked machine reports nothing.
             if state == Machine::Revoked {
                 continue;
-            }
-            if let Some(owner) = told.owner {
-                seen.owners.insert(told.id.clone(), owner);
             }
             let phones = told
                 .phones
@@ -124,13 +122,6 @@ impl Linked {
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let last = seen.last;
         seen.last = last.and_then(|(seq, at)| Some((seq, at.checked_sub(by)?)));
-    }
-    /// The machines this person owns, as the last snapshot says.
-    #[cfg(test)]
-    pub fn owned_by(&self, person: &str) -> Vec<String> {
-        let seen = self.snapshot();
-        let owned = seen.owners.iter().filter(|(_, owner)| *owner == person);
-        owned.map(|(machine, _)| machine.clone()).collect()
     }
 }
 fn reported_phone(phone: &Value) -> Option<Reported> {

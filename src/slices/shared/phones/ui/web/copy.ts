@@ -221,4 +221,3 @@ export const copy = {
     stepScan: "Ali mesmo, “Parear com código QR”: aponte para a tela",
   },
 } satisfies Copy<Record<string, string>>;
-export type Words = typeof copy.en;
