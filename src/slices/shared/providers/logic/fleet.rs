@@ -14,15 +14,6 @@ use super::{
     threshold,
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, sync::Mutex};
-
-/// Turns [`lane`] gave whose first model request is still to come: the turn's own charge covers it, every
-/// further request is counted as it comes, like the lane's gateway on this server counts.
-static PAID: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
-
-fn paid() -> std::sync::MutexGuard<'static, BTreeSet<(String, String)>> {
-    PAID.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 /// Whether the agent on this profile reaches its model only through a sealed point of the runtime (an API
 /// profile, GLM, a custom API, a local model, with the address and key sealed in the runtime's store). A
@@ -68,16 +59,15 @@ impl Asked<'_> {
 }
 
 /// The line of `agent` for a fleet machine: `{lane: null}` when its profile cannot work there, else
-/// `{lane: {kind, protocol, model}}`: no address, no key, no revision. A lane given is one turn of the profile,
-/// counted against its limit as a chat's turn is (the machine asks once before each of its turns); past the limit
-/// it is `{refused: {code: "limit"}}`. No lane counts nothing. `message` is the letter of the turn asked for, when
+/// `{lane: {kind, protocol, model}}`: no address, no key, no revision. The machine asks once before each of its
+/// turns; at the project's threshold it is `{refused: {code: "limit"}}`. `message` is the letter of the turn asked for, when
 /// the caller says it: one that names files is answered with `message`, the letter with the command that takes
 /// each of them (`attachments::taken`); a file
-/// the agent may not have is `{refused: {code: "attachments_unsupported", error}}` before the turn is counted.
+/// the agent may not have is `{refused: {code: "attachments_unsupported", error}}` before the turn is given.
 ///
 /// With `asked`, what is kept of that letter answers first, before anything of a lane: `{reply}`, or
-/// `{refused: {code: "request_mismatch" | "outcome_unknown", error}}`, with nothing counted. A lane is given only
-/// once the letter is marked started (`{refused: {code: "unavailable"}}` when it cannot be), and any refusal
+/// `{refused: {code: "request_mismatch" | "outcome_unknown", error}}`. A lane is given only
+/// once the letter is marked started (`{refused: {code: "unavailable"}}` when it or the profiles file cannot be written), and any refusal
 /// leaves no mark.
 pub(super) fn lane(
     crew: &Value,
@@ -119,13 +109,12 @@ pub(super) fn lane(
     {
         return refused("unavailable");
     }
-    if profiles::charge(&target.id).is_err() {
+    if profiles::mark_confirmed(&target.id).is_err() {
         if let Some((key, letter, replays)) = &asked {
             replays.unmark(key, letter);
         }
-        return refused("limit");
+        return refused("unavailable");
     }
-    paid().insert((target.id.clone(), agent.to_owned()));
     let mut given =
         json!({ "lane": { "kind": target.kind, "protocol": protocol, "model": model } });
     if let Some(letter) = letter {
@@ -136,15 +125,8 @@ pub(super) fn lane(
 
 /// How the turn of a fleet machine ended: `{kept}`. A `reply` within the bounds of a reply takes the place of the
 /// letter's mark; one past them leaves the mark. No reply takes the mark off, so the letter may be asked again.
-/// Safe to call again, and for a letter never marked. `unsent`: the machine never got the order, so the turn whose
-/// mark this call takes off is given back to the profile; a repeat finds no mark and gives nothing more.
-pub(super) fn done(
-    crew: &Value,
-    agent: &str,
-    asked: &Asked,
-    reply: Option<&str>,
-    unsent: bool,
-) -> Value {
+/// Safe to call again, and for a letter never marked.
+pub(super) fn done(crew: &Value, agent: &str, asked: &Asked, reply: Option<&str>) -> Value {
     let kept = asked.key(crew, agent).is_some_and(|key| {
         let letter = asked.letter();
         match reply {
@@ -152,12 +134,7 @@ pub(super) fn done(
                 filters::reply_within_bounds(reply) && asked.replays.answer(&key, &letter, reply)
             }
             None => {
-                if let Some(at) = asked.replays.unmark(&key, &letter)
-                    && unsent
-                    && let Some(assigned) = assignment(crew, agent)
-                {
-                    profiles::uncharge(&assigned.profile_id, at);
-                }
+                asked.replays.unmark(&key, &letter);
                 false
             }
         }
@@ -167,23 +144,16 @@ pub(super) fn done(
 
 /// One model request of an agent's line on a fleet machine, relayed to the sealed point of the agent's profile
 /// and answered whole: `{status, contentType, body}`, or `{refused: {code}}` (`sign-in-profile`: this agent's
-/// line is not one a fleet machine may have; `limit`: the profile's; `invalid`, `too-large`, `unavailable`).
+/// line is not one a fleet machine may have; `invalid`, `too-large`, `unavailable`).
 pub(super) async fn relay(crew: &Value, agent: &str, request: &Value, runtime: &Runtime) -> Value {
     match reachable(crew, agent) {
         None => refused("sign-in-profile"),
-        Some(target) => {
-            // Past the captain's limit nothing is sent.
-            let charge = || {
-                paid().remove(&(target.id.clone(), agent.to_owned()))
-                    || profiles::charge(&target.id).is_ok()
-            };
-            match runtime.relay(&target, agent, request, charge).await {
-                Ok(answer) => json!({
-                    "status": answer.status, "contentType": answer.content_type, "body": answer.body,
-                }),
-                Err(why) => refused(why.code()),
-            }
-        }
+        Some(target) => match runtime.relay(&target, agent, request).await {
+            Ok(answer) => json!({
+                "status": answer.status, "contentType": answer.content_type, "body": answer.body,
+            }),
+            Err(why) => refused(why.code()),
+        },
     }
 }
 

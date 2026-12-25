@@ -72,66 +72,12 @@ async fn a_sealed_profile_has_a_lane_with_its_model_and_one_that_signs_in_has_no
     fs::write(root.join("passed"), []).unwrap();
 }
 
-/// The server counts what a fleet machine's line costs: `fleet_lane` is asked once before each of its turns, so
-/// a lane found is one turn of the profile (its limit counts it as a chat's turn is counted); no lane, and a
-/// refusal by the limit, cost none.
-#[tokio::test]
-async fn a_lane_found_costs_one_turn_and_no_lane_or_a_refusal_costs_none() {
-    let Some(root) = own_process("HORNHOOF_FLEET_CHARGE") else {
-        return;
-    };
-    let app = bridge();
-    let sealed = add(
-        &app,
-        json!({"action":"add","kind":"api","key":KEY,"name":"Fixture"}),
-    )
-    .await;
-    decoded(
-        profiles_change(
-            State(app.clone()),
-            None,
-            Body::from(json!({"action": "limit", "id": sealed, "limit": 1}).to_string()),
-        )
-        .await,
-    )
-    .await;
-    // "Main" signs in and is confirmed: a real profile that has no lane, not one the list lacks.
-    profiles::set_connected("main", true).unwrap();
-    let far = "cd".repeat(32);
-    let crew = json!({
-        "members": [
-            {"id": "mira", "kind": "agent", "subscriptionId": "s1"},
-            {"id": "lev", "kind": "agent", "subscriptionId": "s2"},
-            {"id": "gone", "kind": "agent", "subscriptionId": "s1", "excluded": "2026-01-01"},
-        ],
-        "subscriptions": [
-            {"id": "s1", "provider": "OpenAI", "machineId": far, "profileId": sealed, "enabled": true},
-            {"id": "s2", "provider": "OpenAI", "machineId": far, "profileId": "main", "enabled": true},
-        ]
-    });
-    let ask = |agent: &str| fleet::lane(&crew, agent, None, None, &app.runtime);
-
-    // No lane: nothing is counted.
-    for agent in ["lev", "gone", "stranger"] {
-        assert_eq!(ask(agent), json!({ "lane": null }), "{agent}");
-    }
-    assert_eq!(charged_to(&app, &sealed).await, 0);
-    assert_eq!(charged_to(&app, "main").await, 0);
-
-    // The profile's limit is one turn: the first lane is given and counted, the second is refused, not counted.
-    assert!(ask("mira")["lane"]["model"].is_string());
-    assert_eq!(charged_to(&app, &sealed).await, 1);
-    assert_eq!(ask("mira"), json!({ "refused": { "code": "limit" } }));
-    assert_eq!(charged_to(&app, &sealed).await, 1);
-    fs::write(root.join("passed"), []).unwrap();
-}
-
 /// F69: the letter for a fleet machine names its files with the command that takes each (`attachments::taken`):
-/// `{lane, message}`. A file the agent may not have refuses it before the turn is counted:
+/// `{lane, message}`. A file the agent may not have refuses it:
 /// `{refused: {code: "attachments_unsupported", error}}`. With no file line the answer is as before; an agent with
 /// no lane is told `lane: null` and no file is read; a `message` that is no string is bad input.
 #[tokio::test]
-async fn a_fleet_lane_tells_how_a_letters_files_are_taken_and_counts_no_refused_turn() {
+async fn a_fleet_lane_tells_how_a_letters_files_are_taken() {
     let Some(root) = own_process("HORNHOOF_FLEET_LANE_FILES") else {
         return;
     };
@@ -159,7 +105,6 @@ async fn a_fleet_lane_tells_how_a_letters_files_are_taken_and_counts_no_refused_
         ask("mira", Some(&letter)),
         json!({"refused": {"code": "attachments_unsupported", "error": attachments::UNAVAILABLE}})
     );
-    assert_eq!(charged_to(&app, &sealed).await, 0);
     let before = asked();
     assert_eq!(ask("stranger", Some(&letter)), json!({ "lane": null }));
     assert_eq!(asked(), before, "a file was read for an agent with no lane");
@@ -172,7 +117,6 @@ async fn a_fleet_lane_tells_how_a_letters_files_are_taken_and_counts_no_refused_
             "{message:?}"
         );
     }
-    assert_eq!(charged_to(&app, &sealed).await, 3);
     let plain = ask("mira", Some("без файла"));
     assert_eq!(
         plain.as_object().unwrap().keys().collect::<Vec<_>>(),
@@ -188,8 +132,7 @@ async fn a_fleet_lane_tells_how_a_letters_files_are_taken_and_counts_no_refused_
         "{message}"
     );
     assert!(message.contains(&format!("/get?id={id}")), "{message}");
-    assert_eq!(charged_to(&app, &sealed).await, 5);
-    // A machine on its own profile is given the same text, and nothing is charged for it.
+    // A machine on its own profile is given the same text.
     let shown = format!("Посмотри\n{}", line(id));
     let told = attachments::for_machine("mira", &shown, Some(&shown));
     assert_eq!(told["message"], answer["message"]);
@@ -202,7 +145,6 @@ async fn a_fleet_lane_tells_how_a_letters_files_are_taken_and_counts_no_refused_
         attachments::for_machine("mira", "без файла", None),
         json!({})
     );
-    assert_eq!(charged_to(&app, &sealed).await, 5);
 
     let handle = super::super::super::operations::handle;
     let machines = app_core::access::Principal {
@@ -245,22 +187,12 @@ fn repeat_crew(sealed: &str) -> Value {
     })
 }
 
-async fn sealed_profile(app: &Shared, limit: u32) -> String {
-    let sealed = add(
+async fn sealed_profile(app: &Shared) -> String {
+    add(
         app,
         json!({"action":"add","kind":"api","key":KEY,"name":"Fixture"}),
     )
-    .await;
-    decoded(
-        profiles_change(
-            State(app.clone()),
-            None,
-            Body::from(json!({"action": "limit", "id": sealed, "limit": limit}).to_string()),
-        )
-        .await,
-    )
-    .await;
-    sealed
+    .await
 }
 
 /// `fleet_lane` of a letter with a request id, kept where `replays` keeps.
@@ -283,23 +215,7 @@ fn done(
     (id, task): (&str, Option<&str>),
     reply: Option<&str>,
 ) -> Value {
-    fleet::done(
-        crew,
-        agent,
-        &fleet::Asked { replays, id, task },
-        reply,
-        false,
-    )
-}
-
-/// `fleet_done` of a turn the machine never got the order for: `unsent: true`, no reply.
-fn unsent(
-    replays: &replay::Replays,
-    crew: &Value,
-    agent: &str,
-    (id, task): (&str, Option<&str>),
-) -> Value {
-    fleet::done(crew, agent, &fleet::Asked { replays, id, task }, None, true)
+    fleet::done(crew, agent, &fleet::Asked { replays, id, task }, reply)
 }
 
 fn refused_code(answer: &Value) -> &str {
@@ -313,7 +229,7 @@ async fn a_repeat_of_a_fleet_letter_gets_the_kept_reply_and_is_not_paid_again() 
     };
     attachments::tests::stand_in_with(attachments::tests::fleet_media);
     let app = bridge();
-    let sealed = sealed_profile(&app, 1).await;
+    let sealed = sealed_profile(&app).await;
     let crew = repeat_crew(&sealed);
     let kept = replay::Replays::default();
     let one = ("r1", None);
@@ -321,7 +237,6 @@ async fn a_repeat_of_a_fleet_letter_gets_the_kept_reply_and_is_not_paid_again() 
         |agent: &str, request, message| asked_lane(&app, &kept, &crew, agent, request, message);
 
     assert!(ask("mira", one, None)["lane"]["model"].is_string());
-    assert_eq!(charged_to(&app, &sealed).await, 1);
     // Given and not yet answered: the outcome is unknown, also to a server started anew.
     let again = replay::Replays::default();
     let unknown = asked_lane(&app, &again, &crew, "mira", one, None);
@@ -332,7 +247,7 @@ async fn a_repeat_of_a_fleet_letter_gets_the_kept_reply_and_is_not_paid_again() 
         done(&kept, &crew, "mira", one, Some("paid answer")),
         json!({"kept": true})
     );
-    // The reply, though the limit is spent; no file of the letter is looked at.
+    // The reply; no file of the letter is looked at.
     let letter = format!(
         "Посмотри\n[[hh-file:{}:12:text/plain:a.txt]]",
         "a".repeat(32)
@@ -344,10 +259,9 @@ async fn a_repeat_of_a_fleet_letter_gets_the_kept_reply_and_is_not_paid_again() 
         attachments::tests::ASKED.load(std::sync::atomic::Ordering::SeqCst),
         0
     );
-    assert_eq!(charged_to(&app, &sealed).await, 1);
     // Another agent's or another task's request is not that letter.
-    assert_eq!(refused_code(&ask("bo", one, None)), "limit");
-    assert_eq!(refused_code(&ask("mira", ("r2", None), None)), "limit");
+    assert!(ask("bo", one, None)["lane"].is_object());
+    assert!(ask("mira", ("r2", None), None)["lane"].is_object());
     let other = ask("mira", ("r1", Some("t1")), None);
     assert_eq!(refused_code(&other), "request_mismatch", "{other}");
     assert_eq!(other["refused"]["error"], replay::MISMATCH.1);
@@ -367,7 +281,7 @@ async fn a_fleet_turn_with_no_reply_stays_marked_until_it_is_freed() {
         return;
     };
     let app = bridge();
-    let sealed = sealed_profile(&app, 0).await;
+    let sealed = sealed_profile(&app).await;
     let crew = repeat_crew(&sealed);
     let kept = replay::Replays::default();
     let one = ("r1", None);
@@ -380,7 +294,6 @@ async fn a_fleet_turn_with_no_reply_stays_marked_until_it_is_freed() {
         json!({"kept": false})
     );
     assert!(ask()["lane"].is_object(), "freed");
-    assert_eq!(charged_to(&app, &sealed).await, 2);
     // A reply past the bounds of a reply is not kept, and the mark stays.
     let long = "x".repeat(runtime::filters::REPLY_BYTES + 1);
     assert_eq!(
@@ -388,7 +301,6 @@ async fn a_fleet_turn_with_no_reply_stays_marked_until_it_is_freed() {
         json!({"kept": false})
     );
     assert_eq!(refused_code(&ask()), "outcome_unknown");
-    assert_eq!(charged_to(&app, &sealed).await, 2);
     // An agent with no profile has nothing to keep.
     assert_eq!(
         done(&kept, &crew, "stranger", one, Some("x")),
@@ -404,7 +316,7 @@ async fn a_refusal_of_a_fleet_lane_leaves_no_mark() {
     };
     attachments::tests::stand_in_with(attachments::tests::fleet_media);
     let app = bridge();
-    let sealed = sealed_profile(&app, 1).await;
+    let sealed = sealed_profile(&app).await;
     let crew = repeat_crew(&sealed);
     let kept = replay::Replays::default();
     let ask =
@@ -425,21 +337,16 @@ async fn a_refusal_of_a_fleet_lane_leaves_no_mark() {
         );
     }
     assert!(ask("mira", "r2", None)["lane"].is_object());
-    // The limit is spent: said each time, never "unknown".
-    for _ in 0..2 {
-        assert_eq!(refused_code(&ask("mira", "r3", None)), "limit");
-    }
-    assert_eq!(charged_to(&app, &sealed).await, 1);
     fs::write(root.join("passed"), []).unwrap();
 }
 
 #[tokio::test]
-async fn a_mark_that_cannot_be_written_charges_nothing() {
+async fn a_mark_that_cannot_be_written_gives_no_lane() {
     let Some(root) = own_process("HORNHOOF_FLEET_UNWRITABLE") else {
         return;
     };
     let app = bridge();
-    let sealed = sealed_profile(&app, 0).await;
+    let sealed = sealed_profile(&app).await;
     let crew = repeat_crew(&sealed);
     let folder = super::super::super::resources().temp("fleet-mark").unwrap();
     fs::write(
@@ -450,7 +357,6 @@ async fn a_mark_that_cannot_be_written_charges_nothing() {
     let kept = replay::Replays::in_dir(folder.try_clone().unwrap());
     let answer = asked_lane(&app, &kept, &crew, "mira", ("r1", None), None);
     assert_eq!(refused_code(&answer), "unavailable", "{answer}");
-    assert_eq!(charged_to(&app, &sealed).await, 0);
     fs::write(root.join("passed"), []).unwrap();
 }
 
@@ -461,7 +367,7 @@ async fn a_chat_of_the_server_and_a_fleet_machine_share_a_letters_outcome() {
         return;
     };
     let app = bridge();
-    let sealed = sealed_profile(&app, 0).await;
+    let sealed = sealed_profile(&app).await;
     let crew = repeat_crew(&sealed);
     let kept = replay::Replays::default();
     // Answered by a chat of a task's work turn, as `begin_replay` keeps it.
@@ -489,7 +395,6 @@ async fn a_chat_of_the_server_and_a_fleet_machine_share_a_letters_outcome() {
         serde_json::from_slice::<Value>(&body).unwrap(),
         json!({"error": replay::UNKNOWN.1, "code": "outcome_unknown"})
     );
-    assert_eq!(charged_to(&app, &sealed).await, 1);
     fs::write(root.join("passed"), []).unwrap();
 }
 
@@ -540,70 +445,26 @@ fn the_operations_take_a_request_id_by_the_rules_of_a_chat() {
     }
 }
 
-/// F69: a turn whose order never reached the machine is not counted against the profile.
+/// F69: a call with no reply, as for an order the machine never got, frees its own letter and no other.
 #[tokio::test]
-async fn a_turn_the_machine_never_got_is_given_back_once_and_its_letter_is_free() {
-    let Some(root) = own_process("HORNHOOF_FLEET_UNSENT") else {
+async fn a_call_with_no_reply_frees_its_own_letter_only() {
+    let Some(root) = own_process("HORNHOOF_FLEET_FREED") else {
         return;
     };
     let app = bridge();
-    let sealed = sealed_profile(&app, 0).await;
+    let sealed = sealed_profile(&app).await;
     let crew = repeat_crew(&sealed);
     let kept = replay::Replays::default();
     let one = ("r1", None);
     let ask = || asked_lane(&app, &kept, &crew, "mira", one, None);
-    let back = || unsent(&kept, &crew, "mira", one);
-    // Another letter's turn stays counted, so a second giving back would show.
-    assert!(asked_lane(&app, &kept, &crew, "mira", ("r0", None), None)["lane"].is_object());
     assert!(ask()["lane"].is_object());
-    assert_eq!(charged_to(&app, &sealed).await, 2);
     // The same id with another task is not that letter.
-    unsent(&kept, &crew, "mira", ("r1", Some("t1")));
-    assert_eq!(charged_to(&app, &sealed).await, 2);
-    assert_eq!(back(), json!({"kept": false}));
-    assert_eq!(charged_to(&app, &sealed).await, 1);
-    assert_eq!(back(), json!({"kept": false}));
-    assert_eq!(charged_to(&app, &sealed).await, 1, "given back once");
-    assert!(ask()["lane"].is_object(), "no mark is left");
-    assert_eq!(charged_to(&app, &sealed).await, 2);
-    // Without `unsent` the turn stays counted, and there is no mark left to give it back by.
-    done(&kept, &crew, "mira", one, None);
-    back();
-    assert_eq!(charged_to(&app, &sealed).await, 2);
-    // Nothing is given back after an accepted reply.
-    assert!(ask()["lane"].is_object());
+    done(&kept, &crew, "mira", ("r1", Some("t1")), None);
+    assert_eq!(refused_code(&ask()), "outcome_unknown");
     assert_eq!(
-        done(&kept, &crew, "mira", one, Some("paid answer")),
-        json!({"kept": true})
+        done(&kept, &crew, "mira", one, None),
+        json!({"kept": false})
     );
-    back();
-    assert_eq!(charged_to(&app, &sealed).await, 3);
-    assert_eq!(ask(), json!({"reply": "paid answer"}));
+    assert!(ask()["lane"].is_object(), "no mark is left");
     fs::write(root.join("passed"), []).unwrap();
-}
-
-#[test]
-fn fleet_done_takes_unsent_only_as_true_and_never_beside_a_reply() {
-    let handle = super::super::super::operations::handle;
-    let machines = app_core::access::Principal {
-        id: "machines".into(),
-        name: String::new(),
-        email: String::new(),
-        owner: false,
-    };
-    let request = json!({"id": "r1"});
-    for input in [
-        json!({"agent": "mira", "request": request, "unsent": false}),
-        json!({"agent": "mira", "request": request, "unsent": null}),
-        json!({"agent": "mira", "request": request, "unsent": "true"}),
-        json!({"agent": "mira", "request": request, "unsent": true, "reply": "x"}),
-    ] {
-        assert!(
-            matches!(
-                handle(&machines, "fleet_done", input.clone()),
-                Err(app_platform::operations::OperationError::Invalid("unsent"))
-            ),
-            "{input}"
-        );
-    }
 }

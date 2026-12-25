@@ -87,7 +87,7 @@ async fn a_letter_the_machine_could_not_be_sent_is_runtime_not_ready_and_nothing
 // ---- Files and the repeat of a numbered letter together ----
 
 #[tokio::test]
-async fn a_numbered_letter_that_cannot_be_sent_after_its_lane_is_told_unsent() {
+async fn a_numbered_letter_that_cannot_be_sent_after_its_lane_is_told_without_a_reply() {
     let _pause_guard = app_platform::work::pause_test_guard().await;
     let slice = Slice::default();
     let w = work(lane_answering(with_files("bell \u{7}"))).await;
@@ -100,6 +100,6 @@ async fn a_numbered_letter_that_cannot_be_sent_after_its_lane_is_told_unsent() {
         (status.as_u16(), told),
         (503, json!({"error": "runtime-not-ready"}))
     );
-    assert_eq!(slice.inputs(), [unsent("a1", "l-1")]);
+    assert_eq!(slice.inputs(), [no_reply("a1", "l-1")]);
     assert_eq!((held(&w.server), numbers_held(&w.server)), ((0, 0, 0), 0));
 }

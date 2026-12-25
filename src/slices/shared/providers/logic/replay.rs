@@ -8,8 +8,8 @@
 //! restart of the server keeps it. A kept reply expires after a day, and the directory is bounded by
 //! count and size; the oldest go first.
 //!
-//! A turn given to a fleet machine is answered elsewhere, maybe after a restart of this server. Before it is
-//! charged the letter is marked started, in the same folder and under the same bounds; the reply takes the
+//! A turn given to a fleet machine is answered elsewhere, maybe after a restart of this server. Before its
+//! lane is given the letter is marked started, in the same folder and under the same bounds; the reply takes the
 //! mark's place. While only the mark is there, a repeat, of a chat too, is told the outcome is unknown.
 //!
 //! A turn of this server is marked the same way just before its client is asked, with where its answer will be
@@ -338,14 +338,14 @@ impl Replays {
         }
     }
 
-    /// Takes the mark of this letter off and says when it was made; `None` when this call took none off. A kept
-    /// reply is never removed.
-    pub(super) fn unmark(&self, key: &str, letter: &Letter) -> Option<u64> {
-        let kept = self
+    /// Takes the mark of this letter off; a kept reply is never removed.
+    pub(super) fn unmark(&self, key: &str, letter: &Letter) {
+        let marked = self
             .read(key)
-            .filter(|kept| kept.started && kept.letter == *letter)?;
-        self.parent()?.remove_file(Self::file(key)).ok()?;
-        Some(kept.at)
+            .is_some_and(|kept| kept.started && kept.letter == *letter);
+        if marked && let Some(parent) = self.parent() {
+            let _ = parent.remove_file(Self::file(key));
+        }
     }
 
     /// Keeps the reply of a turn given elsewhere in place of its mark; whether a reply of this letter is kept
@@ -681,21 +681,22 @@ mod tests {
         assert!(matches!(second.begin(k), Begin::Done(r) if r == "old"));
     }
 
-    /// F69: taking a mark off says when it was made, to the one call that took it.
+    /// F69: a mark is taken off by its own letter only, and a kept reply is no mark.
     #[test]
-    fn a_mark_is_taken_off_once_and_says_when_it_was_made() {
+    fn a_mark_is_taken_off_by_its_own_letter_only() {
         let (t, _) = dir("unmark");
         let replays = Replays::with_clock(t.try_clone().unwrap(), || 5_000);
         let k = key("p1", "mira", "req-5");
         let letter = Letter::default();
-        assert_eq!(replays.unmark(&k, &letter), None);
         replays.mark(&k, &letter).unwrap();
-        assert_eq!(replays.unmark(&k, &Letter::of(Some("t1"), None)), None);
-        assert_eq!(replays.unmark(&k, &letter), Some(5_000));
-        assert_eq!(replays.unmark(&k, &letter), None);
+        replays.unmark(&k, &Letter::of(Some("t1"), None));
+        assert!(matches!(replays.known(&k, &letter), Some(Known::Unknown)));
+        replays.unmark(&k, &letter);
+        assert!(replays.known(&k, &letter).is_none());
         replays.mark(&k, &letter).unwrap();
         assert!(replays.answer(&k, &letter, "done"));
-        assert_eq!(replays.unmark(&k, &letter), None);
+        replays.unmark(&k, &letter);
+        assert!(matches!(replays.known(&k, &letter), Some(Known::Reply(r)) if r == "done"));
     }
 
     #[test]

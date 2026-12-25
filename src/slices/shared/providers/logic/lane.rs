@@ -2892,7 +2892,7 @@ impl Lanes {
     }
 
     /// F65 H3: whether a task's OpenCode lane of `agent` on `target` could have its gateway, asked before
-    /// the turn is held, charged or its copy opened, so a turn that cannot run costs nothing. Nothing
+    /// the turn is held or its copy opened, so a turn that cannot run costs nothing. Nothing
     /// starts: the runtime answers whether the profile's sealed endpoint is there for the agent; a seam
     /// of the tests is asked as a starting lane would ask it (what it gives is dropped at once). A lane
     /// that then cannot have it all the same (a race) is refused when it starts.

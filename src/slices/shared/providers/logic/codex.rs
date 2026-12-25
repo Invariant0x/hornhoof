@@ -3267,8 +3267,6 @@ esac
         assert_eq!(att["model"], "gpt-5");
         assert_eq!(att["effort"], "high");
         let conn1 = att["connection"].as_str().unwrap().to_owned();
-        let listed = super::super::profiles::list(&app.runtime).await.unwrap();
-        assert_eq!(listed["profiles"][0]["calls"], 1);
         let rd1 = ask(json!({"expectedProfile":"main","agentId":"mira","action":"read","connection":conn1,"cursor":0}))
             .await
             .unwrap();

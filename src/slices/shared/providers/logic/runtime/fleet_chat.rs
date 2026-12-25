@@ -1,7 +1,7 @@
 //! F69 P3: a chat of an agent's line on a fleet machine. The machine is one of the owner's, where this slice runs
 //! the line as it does on the server, but its model is not a profile of this installation: it is the machine's own
 //! relay (`runtime`: where it listens, the session's token, the kind and the model), which hands each request to
-//! the server. Nothing of this installation's profiles, crew, charges or turn state is read for it.
+//! the server. Nothing of this installation's profiles, crew or turn state is read for it.
 //!
 //! The line is OpenCode, as ever, in the room of a runtime of its own per session ([`Runtime::over`]): its store,
 //! its work folder and its OpenCode session stand in a private folder of the session that nothing else holds, empty

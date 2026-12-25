@@ -3,11 +3,11 @@
 use super::super::endpoint::Protocol;
 use super::*;
 use app_platform::storage::Store;
-use std::{path::Path, sync::atomic::AtomicUsize};
+use std::path::Path;
 use tokio::{io::AsyncWriteExt, net::TcpStream, sync::mpsc};
 
 /// The gateway's refusal codes (READY, the names and types contract and the v2 additions).
-const CODES: [&str; 10] = [
+const CODES: [&str; 9] = [
     "lane_token",
     "lane_revoked",
     "endpoint_changed",
@@ -16,7 +16,6 @@ const CODES: [&str; 10] = [
     "field_refused",
     "body_too_large",
     "encoding_refused",
-    "limit",
     "upstream_rejected",
 ];
 /// Whether `code` is one of the gateway's refusal codes.
@@ -116,18 +115,12 @@ struct Stage {
     gw: Responses,
     seen: Arc<Mutex<Vec<MockReq>>>,
     replies: Arc<Mutex<VecDeque<MockRes>>>,
-    charged: Arc<AtomicUsize>,
-    budget: Arc<AtomicUsize>,
     current: Arc<AtomicBool>,
 }
 
 impl Stage {
     fn seen(&self) -> usize {
         self.seen.lock().unwrap().len()
-    }
-
-    fn charged(&self) -> usize {
-        self.charged.load(SeqCst)
     }
 
     /// Waits until a request reached the provider; after 5 s the test fails, it never waits for ever.
@@ -180,7 +173,7 @@ impl Stage {
     }
 }
 
-async fn stage_with(agent: &str, budget: usize) -> Stage {
+async fn stage_with(agent: &str) -> Stage {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let replies: Arc<Mutex<VecDeque<MockRes>>> = Arc::new(Mutex::new(VecDeque::new()));
     let (seen_c, replies_c) = (seen.clone(), replies.clone());
@@ -189,16 +182,6 @@ async fn stage_with(agent: &str, budget: usize) -> Stage {
         let next = replies_c.lock().unwrap().pop_front();
         Box::pin(async move { Some(next.unwrap_or_else(|| reply(200, vec![completed(MODEL)]))) })
     });
-    let charged = Arc::new(AtomicUsize::new(0));
-    let budget = Arc::new(AtomicUsize::new(budget));
-    let (charged_c, budget_c) = (charged.clone(), budget.clone());
-    let charge: Charge = Arc::new(move || {
-        budget_c
-            .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1))
-            .map_err(|_| ())?;
-        charged_c.fetch_add(1, SeqCst);
-        Ok(())
-    });
     let current = Arc::new(AtomicBool::new(true));
     let current_c = current.clone();
     let gw = Responses::start(
@@ -206,7 +189,6 @@ async fn stage_with(agent: &str, budget: usize) -> Stage {
         endpoint(),
         line(agent),
         Arc::new(move || current_c.load(SeqCst)),
-        charge,
         SALT,
     )
     .await
@@ -215,14 +197,12 @@ async fn stage_with(agent: &str, budget: usize) -> Stage {
         gw,
         seen,
         replies,
-        charged,
-        budget,
         current,
     }
 }
 
 async fn stage() -> Stage {
-    stage_with("mira", 1000).await
+    stage_with("mira").await
 }
 
 /// What came back on one connection: the status, the head, the body (de-chunked), and whether the stream
@@ -334,10 +314,9 @@ fn upstream_body(st: &Stage, i: usize) -> Value {
     serde_json::from_slice(&st.seen.lock().unwrap()[i].body).unwrap()
 }
 
-/// §8.1, E3: a turn admits as many requests as it makes, the first on the turn's own charge and every other
-/// charged. A turn of refused bodies only is charged for nothing beyond itself.
+/// §8.1, E3: a turn admits as many requests as it makes; a refused body does not go up.
 #[tokio::test]
-async fn a_turn_takes_any_number_of_requests_and_charges_all_but_its_first() {
+async fn a_turn_takes_any_number_of_requests() {
     let st = stage().await;
     st.gw.begin_turn();
     for i in 0..12 {
@@ -345,7 +324,7 @@ async fn a_turn_takes_any_number_of_requests_and_charges_all_but_its_first() {
         assert_eq!(a.status, 200, "request {i}: {a:?}");
         assert!(a.finished);
     }
-    assert_eq!((st.seen(), st.charged()), (12, 11));
+    assert_eq!(st.seen(), 12);
 
     st.gw.begin_turn();
     let mut bad = body();
@@ -353,13 +332,9 @@ async fn a_turn_takes_any_number_of_requests_and_charges_all_but_its_first() {
     for _ in 0..3 {
         st.post(&bad).await.refused(400, "field_refused");
     }
-    assert_eq!((st.seen(), st.charged()), (12, 11));
+    assert_eq!(st.seen(), 12);
     assert_eq!(st.post(&body()).await.status, 200);
-    assert_eq!(
-        st.charged(),
-        11,
-        "the first accepted request is the turn's own"
-    );
+    assert_eq!(st.seen(), 13);
 }
 
 /// The body goes up as Codex made it, whatever tools and fields it holds; only another model, or a second
@@ -495,7 +470,7 @@ async fn codexs_metadata_and_cache_key_do_not_reach_the_provider() {
     let raw = String::from_utf8_lossy(&st.seen.lock().unwrap()[0].body).into_owned();
     assert!(!raw.contains("install-42") && !raw.contains(THREAD));
 
-    let other = stage_with("lev", 1000).await;
+    let other = stage_with("lev").await;
     other.gw.begin_turn();
     assert_eq!(other.post(&body()).await.status, 200);
     assert_ne!(upstream_body(&other, 0)["prompt_cache_key"], json!(key));
@@ -741,13 +716,13 @@ async fn a_turns_end_cuts_the_stream() {
     drop(tx);
 }
 
-/// What is typed in the terminal goes with no turn begun, and each such request is charged.
+/// What is typed in the terminal goes with no turn begun.
 #[tokio::test]
-async fn outside_a_turn_every_request_goes_and_is_charged() {
+async fn outside_a_turn_every_request_goes() {
     let st = stage().await;
     for sent in 1..=2 {
         assert_eq!(st.post(&body()).await.status, 200);
-        assert_eq!((st.seen(), st.charged()), (sent, sent));
+        assert_eq!(st.seen(), sent);
     }
 }
 
@@ -781,18 +756,6 @@ async fn too_large_encoded_or_chunked_bodies_are_refused() {
         .await
         .refused(415, "encoding_refused");
     assert_eq!(st.seen(), 0);
-}
-
-/// §8.13: when the profile's limit is reached, a charged request is `limit` and does not go up.
-#[tokio::test]
-async fn a_spent_limit_is_refused_before_the_provider() {
-    let st = stage_with("mira", 2).await;
-    st.gw.begin_turn();
-    for _ in 0..3 {
-        assert_eq!(st.post(&body()).await.status, 200);
-    }
-    st.post(&body()).await.refused(429, "limit");
-    assert_eq!((st.seen(), st.charged(), st.budget.load(SeqCst)), (3, 2, 0));
 }
 
 /// §8.17, V6: a second request pipelined on the connection is never read: one answer, one request up.
@@ -940,7 +903,6 @@ async fn stage_http(base: String) -> Stage {
         ep,
         line("mira"),
         Arc::new(move || current_c.load(SeqCst)),
-        Arc::new(|| Ok(())),
         SALT,
     )
     .await
@@ -949,8 +911,6 @@ async fn stage_http(base: String) -> Stage {
         gw,
         seen: Arc::new(Mutex::new(Vec::new())),
         replies: Arc::new(Mutex::new(VecDeque::new())),
-        charged: Arc::new(AtomicUsize::new(0)),
-        budget: Arc::new(AtomicUsize::new(0)),
         current,
     }
 }

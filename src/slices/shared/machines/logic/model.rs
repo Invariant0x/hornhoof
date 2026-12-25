@@ -260,12 +260,7 @@ fn piece(body: &[u8], at: usize) -> Value {
 /// What the work slice's gateway answered: `{status, contentType, body}`, the body text of at most `MODEL_MOST`; anything that is not that is
 /// 502 `bad-reply`, a longer body 413 `too-large`.
 fn model_answer(answer: &Value) -> Result<(u64, &str, &str)> {
-    // The captain's limit is the model's answer, not the server's refusal: the machine asks again after the
-    // server's own 429 `limit` (no room), and the request is gone by then.
-    if answer["refused"]["code"] == "limit" {
-        return Ok((429, "application/json", r#"{"error":"limit"}"#));
-    }
-    // The other form of the contract of `relay_model`: a refusal by its word.
+    // A refusal of `relay_model`, by its word.
     if let Some(code) = answer["refused"]["code"].as_str() {
         return Err(match code {
             "sign-in-profile" => Error::SIGN_IN_PROFILE,

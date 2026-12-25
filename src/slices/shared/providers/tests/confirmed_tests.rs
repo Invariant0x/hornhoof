@@ -175,8 +175,7 @@ async fn only_a_confirmed_profile_is_chatted_with_or_read_for_limits() {
     let state: Shared = Arc::new(Bridge::default());
 
     // A draft and a removed profile: refused, and not one client call is made (a draft is not probed). The
-    // refusal changes nothing: the active profile and every counter in the file are as they were (no call is
-    // charged).
+    // refusal changes nothing: the file is as it was.
     let before = fs::read(root.join("provider/profiles.json")).unwrap();
     refused(&state, DRAFT, "signed_out").await;
     refused(&state, REMOVED, "unavailable").await;
@@ -205,15 +204,15 @@ async fn only_a_confirmed_profile_is_chatted_with_or_read_for_limits() {
     // "Main" of an old file (None) whose client says it is signed in: probed at its first read, with no list
     // before it. Its limits are read (the answer is available), the answer is kept as confirmed, and a chat turn
     // for it passes the profile check. No chat turn is made here: a Codex plan turn with no task is a lawful
-    // turn (chat_allowed charges it and a Codex line answers it), which this stand-in does not speak. The probe
+    // turn (chat_allowed admits it and a Codex line answers it), which this stand-in does not speak. The probe
     // in the chat path is the SIGNED_OUT case above (its first chat is the one `login`).
     assert_eq!(rates(&state, "main").await["available"], true);
     assert!(profiles::confirmed("main").is_ok());
     assert!(chat_target_ok("main"));
 
     // The probe is the list's own check and nothing more: the client was asked only `login status` (a probe
-    // or a read's sign-in check) and, for the two limits reads, `app-server`; no turn ran, and nothing was
-    // charged: "main" counts no call, and the profile the probe did not confirm is still not confirmed.
+    // or a read's sign-in check) and, for the two limits reads, `app-server`; no turn ran, and the profile the
+    // probe did not confirm is still not confirmed.
     let ran = fs::read_to_string(root.join("ran")).unwrap();
     assert!(
         ran.lines()
@@ -222,19 +221,16 @@ async fn only_a_confirmed_profile_is_chatted_with_or_read_for_limits() {
     );
     assert_eq!(calls(&root, "app-server"), 2, "{ran}");
     let listed = profiles::list(&state.runtime).await.unwrap();
-    let counted = |id: &str| {
+    let is_listed = |id: &str| {
         listed["profiles"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|p| p["id"] == id)
-            .map(|p| p["calls"].clone())
+            .any(|p| p["id"] == id)
     };
-    assert_eq!(counted("main"), Some(json!(0)), "{listed}");
-    assert_eq!(counted(SIGNED), Some(json!(0)), "{listed}");
-    assert_eq!(
-        counted(SIGNED_OUT),
-        None,
+    assert!(is_listed("main") && is_listed(SIGNED), "{listed}");
+    assert!(
+        !is_listed(SIGNED_OUT),
         "an unconfirmed profile is listed: {listed}"
     );
     assert!(profiles::confirmed(SIGNED_OUT).is_err());

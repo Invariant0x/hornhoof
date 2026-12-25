@@ -120,7 +120,7 @@ struct Room {
     binding: Endpoint,
     /// The profile folder its tokens are counted to.
     spent: PathBuf,
-    /// Whose limit its requests count against.
+    /// The profile its requests are made on.
     profile: String,
     archive: Checkpoints,
     life: watch::Sender<bool>,
@@ -222,11 +222,16 @@ impl Room {
             .upstream(&self.binding, self.kind == Kind::LocalModel)
             .await?;
         let gw = Arc::new(
-            Gateway::start(upstream, self.binding.clone(), self.archive.id())
-                .await
-                .map_err(|why| lost("gateway", why))?,
+            Gateway::start_checked(
+                upstream,
+                self.binding.clone(),
+                self.archive.id(),
+                rt.current_of(&self.profile),
+            )
+            .await
+            .map_err(|why| lost("gateway", why))?,
         );
-        gw.count_for(&self.spent, rt.charge_of(&self.profile));
+        gw.count_for(&self.spent);
         let mut model = gw.model_for(&self.agent);
         model.limits = gw.limits().await;
         let life_check = self.life.subscribe();
@@ -995,13 +1000,14 @@ impl Runtime {
         self
     }
 
-    /// What counts the requests of this runtime's gateways against `profile`'s limit. A fleet machine's session
-    /// ([`Runtime::over`]) has no profile here: the server counts what it spends.
-    fn charge_of(&self, profile: &str) -> gateway::Charge {
-        match self.host {
-            Some(_) => Arc::new(|| Ok(())),
-            None => gateway::charge_of(profile),
+    /// The [`gateway::Current`] of a room's gateway: the profile is still there (`forget_ship` empties the folders
+    /// without ending rooms). A fleet machine's session ([`Runtime::over`]) has no profile here.
+    fn current_of(&self, profile: &str) -> Option<gateway::Current> {
+        if self.host.is_some() {
+            return None;
         }
+        let profile = profile.to_owned();
+        Some(Arc::new(move || super::profiles::exists(&profile)))
     }
 
     /// How this runtime reads the addresses of its points.
@@ -1422,7 +1428,6 @@ impl Runtime {
         t: &Target,
         agent: &str,
         request: &Value,
-        charge: impl FnOnce() -> bool,
     ) -> Result<relay::Relayed, relay::Refused> {
         let endpoint = self
             .profile_endpoint(t, agent)
@@ -1432,7 +1437,7 @@ impl Runtime {
             .await
             .map_err(|_| relay::Refused::Unavailable)?;
         let relayed = tokio::select! {
-            sent = relay::send(&upstream, &endpoint, request, charge) => sent,
+            sent = relay::send(&upstream, &endpoint, request) => sent,
             () = called_off(pause::epoch(), agent) => Err(relay::Refused::Unavailable),
         }?;
         super::tokens::Meter::new(Some(&t.home)).push(relayed.body.as_bytes());
@@ -1475,7 +1480,7 @@ impl Runtime {
         let lane = LaneGateway::start(upstream, endpoint, current)
             .await
             .map_err(|_| StatusCode::BAD_GATEWAY)?;
-        lane.gateway.count_for(&t.home, gateway::charge_of(&t.id));
+        lane.gateway.count_for(&t.home);
         let mut held = LANE_GATEWAYS.lock().unwrap_or_else(|e| e.into_inner());
         held.retain(|h| !h.revoke.gone());
         held.push(Held {
@@ -1489,8 +1494,7 @@ impl Runtime {
     }
 
     /// Codex seam (Liza 1–3): the access of a `codex_api` task's line: a Responses gateway of its own over
-    /// the profile's sealed endpoint, holding while that endpoint is the same (G1), charging the profile
-    /// ([`super::profiles::charge`]), keying the prompt cache by the server's salt over (profile, agent,
+    /// the profile's sealed endpoint, holding while that endpoint is the same (G1), keying the prompt cache by the server's salt over (profile, agent,
     /// task); held in [`LANE_GATEWAYS`], so the agent's assignment moving ends it. Of another kind, or with no endpoint, salt or gateway: `codex_task_unavailable`.
     pub(super) async fn codex_access(
         &self,
@@ -1516,13 +1520,12 @@ impl Runtime {
             sealed(&roots_of, &target, &who)
                 .is_some_and(|now| now.revision == revision && now.model == model)
         });
-        let charge = gateway::charge_of(&t.id);
         let line = responses::Line {
             profile: t.id.clone(),
             agent: agent.to_owned(),
             task: task.to_owned(),
         };
-        let gateway = responses::Responses::start(upstream, endpoint, line, current, charge, &salt)
+        let gateway = responses::Responses::start(upstream, endpoint, line, current, &salt)
             .await
             .map_err(|_| UNAVAILABLE)?;
         gateway.count_for(&t.home);

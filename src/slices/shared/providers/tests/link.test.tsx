@@ -119,7 +119,7 @@ test("remote catalogs gate profile creation by allowNew while preserving existin
   const remote = "/api/shared/machines/" + "a3".repeat(32) + "/providers";
   const sharedClaude: Catalog = {
     active: "p1",
-    profiles: [{ id: "p1", name: "Air Lab", kind: "claude", calls: 0, limit: 0, week: 0 }],
+    profiles: [{ id: "p1", name: "Air Lab", kind: "claude" }],
     allowNew: false,
   };
 
@@ -195,7 +195,7 @@ test("a computer of an earlier version without matching profiles says it needs t
   const remote = "/api/shared/machines/" + "b4".repeat(32) + "/providers";
   const earlier: Catalog = {
     active: "p1",
-    profiles: [{ id: "p1", name: "Air Lab", kind: "plan", calls: 0, limit: 0, week: 0 }],
+    profiles: [{ id: "p1", name: "Air Lab", kind: "plan" }],
   };
   for (const locale of ["en", "ru", "pt-BR"] as const) {
     const html = renderToStaticMarkup(
@@ -222,7 +222,7 @@ test("a computer of an earlier version without matching profiles says it needs t
 test("a sign-in on another computer ends well though its selection stayed where it was", () => {
   const catalog: Catalog = {
     active: "",
-    profiles: [{ id: "p2", name: "Tablet", kind: "plan", calls: 0, limit: 0, week: 0 }],
+    profiles: [{ id: "p2", name: "Tablet", kind: "plan" }],
   };
   const remote = "/api/shared/machines/" + "c5".repeat(32) + "/providers";
   expect(signedInProfile(remote, catalog, "plan", "p2").id).toBe("p2");
@@ -239,7 +239,7 @@ test("a sign-in on another computer says which one under the provider's name", (
     );
   expect(html("Tablet")).toContain("<small>на компьютере Tablet</small>");
   expect(html()).toContain("<small>Codex</small>");
-  const catalog: Catalog = { active: "", profiles: [{ id: "p2", name: "Codex", kind: "plan", calls: 0, limit: 0, week: 0 }] };
+  const catalog: Catalog = { active: "", profiles: [{ id: "p2", name: "Codex", kind: "plan" }] };
   const choice = renderToStaticMarkup(
     <LocaleProvider initial="ru">
       <LinkForm endpoint={localBase} provider="Codex" name="Codex" computer="Tablet" initialCatalog={catalog} onConnected={vi.fn()} onCancel={vi.fn()} onLocalModel={vi.fn()} />
@@ -266,8 +266,8 @@ test("F45: signing in again offers that profile alone: no other, no new one, no 
   const catalog: Catalog = {
     active: "p1",
     profiles: [
-      { id: "p1", name: "Work", kind: "claude", calls: 0, limit: 0, week: 0 },
-      { id: "p2", name: "Work", kind: "claude", calls: 0, limit: 0, week: 0 },
+      { id: "p1", name: "Work", kind: "claude" },
+      { id: "p2", name: "Work", kind: "claude" },
     ],
     allowNew: true,
   };

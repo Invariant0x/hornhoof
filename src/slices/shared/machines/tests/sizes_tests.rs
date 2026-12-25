@@ -626,7 +626,6 @@ async fn the_servers_refusal_of_a_request_of_the_model_is_told_to_the_line_by_it
             ("sign-in-profile", 409, "sign-in-profile"),
             ("invalid", 400, "invalid"),
             ("too-large", 413, "too-large"),
-            ("limit", 429, "limit"),
             ("unavailable", 503, "unavailable"),
             ("something-else", 502, "bad-reply"),
         ] {

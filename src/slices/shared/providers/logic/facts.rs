@@ -169,7 +169,7 @@ mod tests {
         assert!(profile_action(&json!({ "action": "drop" })));
         assert!(profile_action(&json!({ "action": "spent" })));
         assert!(profile_action(&json!({ "action": "add-spent" })));
-        for action in ["rename", "limit", ""] {
+        for action in ["rename", ""] {
             assert!(!profile_action(&json!({ "action": action })), "{action}");
         }
         assert!(!profile_action(&json!({})));

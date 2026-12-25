@@ -72,8 +72,6 @@ async fn a_request_goes_to_the_sealed_point_with_its_model_and_a_profile_that_si
     let answer = relay("mira", request.clone()).await;
     assert_eq!(answer["status"], 200, "{answer}");
     assert_eq!(answer["contentType"], "application/json", "{answer}");
-    // The turn's own charge covered this request.
-    assert_eq!(charged_to(&app, &sealed).await, 1);
     assert!(
         answer["body"]
             .as_str()
@@ -114,16 +112,13 @@ async fn a_request_goes_to_the_sealed_point_with_its_model_and_a_profile_that_si
         json!({ "refused": { "code": "invalid" } })
     );
     assert_eq!(seen.lock().unwrap().len(), 1, "something else was sent");
-    // Every further request of the turn is counted as it comes.
-    assert_eq!(relay("mira", request.clone()).await["status"], 200);
-    assert_eq!(charged_to(&app, &sealed).await, 2);
-    // At the captain's limit nothing is sent.
-    let limit = json!({"action": "limit", "id": sealed, "limit": 2});
-    decoded(profiles_change(State(app.clone()), None, Body::from(limit.to_string())).await).await;
+    // A deleted profile: nothing is sent.
+    let delete = json!({"action": "delete", "id": sealed});
+    decoded(profiles_change(State(app.clone()), None, Body::from(delete.to_string())).await).await;
     assert_eq!(
         relay("mira", request.clone()).await,
-        json!({ "refused": { "code": "limit" } })
+        json!({ "refused": { "code": "sign-in-profile" } })
     );
-    assert_eq!(seen.lock().unwrap().len(), 2, "sent past the limit");
+    assert_eq!(seen.lock().unwrap().len(), 1, "sent for a deleted profile");
     fs::write(root.join("passed"), []).unwrap();
 }
