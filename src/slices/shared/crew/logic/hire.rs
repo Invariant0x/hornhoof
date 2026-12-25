@@ -354,10 +354,8 @@ fn said(answer: &str, owners: bool, locale: &str) -> Value {
         hires.join("\n")
     } else if yes && plan.is_none() {
         word(start, locale, &[])
-    } else if lost && owners {
-        word("The goal is marked as failed.", locale, &[])
-    } else if board.is_some() {
-        // The board's own word tells it, once it is known whether it was written.
+    } else if lost || board.is_some() {
+        // The mailbox tells it, once it is known what was written.
         String::new()
     } else {
         first.clone()
@@ -382,7 +380,7 @@ fn said(answer: &str, owners: bool, locale: &str) -> Value {
     }
     // Only the captain's own word ends a voyage.
     if lost && owners {
-        out["failed"] = json!(true);
+        out["failed"] = json!(word("The goal is marked as failed.", locale, &[]));
     }
     if let Some(plan) = plan {
         out["plan"] = json!(plan.to_string());

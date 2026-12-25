@@ -353,6 +353,26 @@ async fn scenario() {
             .as_array()
             .is_some_and(|l| l.iter().any(|letter| letter["taskId"] == "t-6"))
     };
+    // With no confirmed goal there is nothing to mark: the word is refused, not taken in silence.
+    let lost = || {
+        operations::call(
+            "shared/goals",
+            &owner(),
+            "failed",
+            json!({}),
+            super::resource_grants::grant("shared/inbox"),
+        )
+        .unwrap()
+    };
+    assert_eq!(lost()["outcome"], "refused");
+    documents::commit_as("shared/goals", &owner(), |_| {
+        Some(json!({
+            "name": "Hornhoof", "title": "Sell", "onboarded": true, "confirmed": false,
+            "board": { "v": 2, "label": "", "glyph": "overview", "blocks": [] }
+        }))
+    })
+    .unwrap();
+    assert_eq!(lost()["outcome"], "refused");
     documents::commit_as("shared/goals", &owner(), |_| {
         Some(json!({
             "name": "Hornhoof", "title": "Sell", "onboarded": true, "confirmed": true,
@@ -370,6 +390,7 @@ async fn scenario() {
     )
     .unwrap();
     assert_eq!(failed, json!({}));
+    assert_eq!(lost(), json!({}), "marked already is marked");
     let (_, ark) = call(&app, "GET", "/api/directions/ship/ark", None).await;
     assert_eq!(ark["wreck"]["goal"], "Sell", "{ark}");
     assert!(app_core::ship_crew::lost_ids().contains(&agent_id));
