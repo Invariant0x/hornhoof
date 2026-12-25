@@ -1240,30 +1240,103 @@ async fn a_yes_to_the_shown_plan_is_started_until_it_is_done_and_only_once() {
     );
 }
 
-/// The officer's word of a failed goal is written by the server with the answer, once.
+/// The officer's word of a failed goal is written by the server with the answer, once, and the chat says
+/// it is marked only when it is; else the officer hears why.
 #[tokio::test]
-async fn a_failed_goal_is_written_with_the_answer_that_declares_it() {
-    let mut fx = TestFixture::new("goal-failed");
-    let written: Arc<AtomicUsize> = Arc::default();
-    let sink = written.clone();
-    fx.state.hiring = Arc::new(move |input| match input["do"].as_str() {
-        Some("said") => json!({ "text": "Understood", "failed": input["text"] == "over" }),
-        Some("fail") => {
-            sink.fetch_add(1, Ordering::SeqCst);
-            json!({})
-        }
-        _ => json!({}),
-    });
-    let turns = AtomicUsize::new(0);
-    let runner = MockRunner::new(&[("mira", binding_a())], move |_, _| {
-        let reply = ["talk", "over"][turns.fetch_add(1, Ordering::SeqCst).min(1)];
-        Box::pin(async move { Ok(reply.to_owned()) })
-    });
-    for (id, times) in [("r1", 0), ("r2", 1)] {
-        fx.send_plain("mira", id, "Word", binding_a()).await;
+async fn a_failed_goal_is_told_as_marked_only_when_it_is() {
+    let refused = json!({ "outcome": "refused", "message": "no goal" });
+    let board =
+        json!({ "text": "", "failed": "Marked", "tasks": "{}", "done": "Done", "kept": "Kept" });
+    let bare = json!({ "text": "", "failed": "Marked" });
+    for (name, said, done, shown, why) in [
+        ("marked", bare.clone(), json!({}), "Marked", &[][..]),
+        (
+            "refused",
+            bare.clone(),
+            refused.clone(),
+            "No words.",
+            &["no goal"],
+        ),
+        (
+            "unheard",
+            bare.clone(),
+            Value::Null,
+            "No words.",
+            &["cannot be reached"],
+        ),
+        (
+            "own-words",
+            json!({ "text": "So be it", "failed": "Marked" }),
+            refused.clone(),
+            "So be it",
+            &["no goal"],
+        ),
+        (
+            "not-captain",
+            json!({ "text": "" }),
+            json!({}),
+            "No words.",
+            &[],
+        ),
+        ("with-board", board.clone(), json!({}), "Marked", &["board"]),
+        (
+            "both-refused",
+            board,
+            refused,
+            "Kept",
+            &["no goal", "board"],
+        ),
+    ] {
+        let mut fx = TestFixture::new(&format!("goal-failed-{name}"));
+        fx.set_crew(
+            vec![json!({ "id": "mira", "subscriptionId": "sub-1", "machineId": "local" })],
+            vec![json!({ "id": "sub-1", "profileId": "prof-1" })],
+        );
+        let written: Arc<AtomicUsize> = Arc::default();
+        let sink = written.clone();
+        let asked = said.clone();
+        fx.state.hiring = Arc::new(move |input| match input["do"].as_str() {
+            Some("said") if input["text"] == "over" => asked.clone(),
+            Some("fail") => {
+                sink.fetch_add(1, Ordering::SeqCst);
+                done.clone()
+            }
+            _ => json!({}),
+        });
+        let turns = AtomicUsize::new(0);
+        let runner = MockRunner::new(&[("mira", binding_a())], move |_, _| {
+            let reply = ["over", "Noted"][turns.fetch_add(1, Ordering::SeqCst).min(1)];
+            Box::pin(async move { Ok(reply.to_owned()) })
+        });
+        fx.send_plain("mira", "r1", "Word", binding_a()).await;
         run_tick(&fx, runner.clone()).await;
-        assert_eq!(written.load(Ordering::SeqCst), times);
-        fx.advance(1_000);
+        let (_, answer) = fx
+            .call(Method::GET, "/mira/letters/r1", Some(owner_access()), None)
+            .await;
+        assert_eq!(answer["responseText"], shown, "{name}");
+        assert_eq!(
+            written.load(Ordering::SeqCst),
+            usize::from(said.get("failed").is_some()),
+            "{name}"
+        );
+        // What the officer is told is written by a task of its own and goes as the turn's instructions.
+        let mut heard = String::new();
+        for _ in 0..if why.is_empty() { 20 } else { 200 } {
+            run_tick(&fx, runner.clone()).await;
+            let doc = fx.state.load_doc("mira").await.unwrap();
+            let letters = doc.load_mailbox().unwrap().chronological_letters();
+            // In the captain's talk it is in the instructions, of the board alone it is the letter.
+            heard = letters[1..].iter().map(|l| l.text.clone()).collect();
+            heard.push_str(&runner.contexts.lock().unwrap()[1..].join("\n"));
+            if !heard.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert_eq!(heard.is_empty(), why.is_empty(), "{name}: {heard}");
+        for why in why {
+            assert!(heard.contains(why), "{name}: {heard}");
+        }
     }
 }
 

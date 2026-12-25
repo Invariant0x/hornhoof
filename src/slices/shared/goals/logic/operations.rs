@@ -4,6 +4,7 @@
 use app_core::access::Principal;
 use app_platform::{documents, operations::OperationError};
 use serde_json::{Value, json};
+use std::cell::Cell;
 
 const KEY: &str = "shared/goals";
 
@@ -11,8 +12,17 @@ pub(super) fn handle(_: &Principal, op: &str, input: Value) -> Result<Value, Ope
     match op {
         "approved" => Ok(write(|old| confirmed(old, &input))),
         "failed" => {
-            let now = app_core::clock::now_ms();
-            Ok(write(|old| failed(old, now)))
+            let (now, marked) = (app_core::clock::now_ms(), Cell::new(false));
+            let done = write(|old| {
+                let next = failed(old, now);
+                marked.set(next.is_some() || old["failed"].is_object());
+                next
+            });
+            Ok(if done == json!({}) && !marked.get() {
+                json!({ "outcome": "refused", "status": 409, "message": "There is no confirmed goal to mark" })
+            } else {
+                done
+            })
         }
         _ => Err(OperationError::UnknownOperation),
     }

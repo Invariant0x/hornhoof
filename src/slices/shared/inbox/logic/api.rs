@@ -2646,14 +2646,17 @@ async fn settle_complete(
     let (mut words, acts) = aboard::take(text);
     // A work turn's result is read from its words; with none the board would take the reply for a lost one.
     let work = doc.work.as_ref().is_some_and(|l| l.claim_id == claim_id);
-    if words.is_empty() && work {
+    let no_words = || {
         let locale = (state.seats)().and_then(|crew| crew.locale);
-        words = said_from(
+        said_from(
             port::SAID,
             "No words.",
             locale.as_deref().unwrap_or_default(),
             &[],
-        );
+        )
+    };
+    if words.is_empty() && work {
+        words = no_words();
     }
     let text = words.as_str();
     let held = doc.held(claim_id);
@@ -2733,6 +2736,22 @@ async fn settle_complete(
             }
         }
     }
+    // The captain's word that the goal failed for good: `said` carries it for their own word alone. The chat
+    // says it is marked only when it is.
+    if let Some(marked) = said["failed"].as_str() {
+        let done = hire_step(state, json!({ "do": "fail" })).await;
+        if done.is_object() && done["message"].is_null() {
+            if text.is_empty() {
+                text = marked;
+            }
+        } else {
+            let why = done["message"].as_str();
+            let why = why.unwrap_or("the goal cannot be reached now");
+            idle = Some(format!(
+                "About your word that the goal failed: it was not recorded. {why}"
+            ));
+        }
+    }
     let mut refused = String::new();
     if let Some(act) = said["tasks"].as_str() {
         let (written, why) = match member {
@@ -2750,14 +2769,11 @@ async fn settle_complete(
         }
         refused = why;
     }
-    // The captain's word that the goal failed for good: `said` carries it for their own word alone.
-    if said["failed"] == true {
-        let done = hire_step(state, json!({ "do": "fail" })).await;
-        if let Some(why) = done["message"].as_str() {
-            idle = Some(format!(
-                "About your word that the goal failed: it was not recorded. {why}"
-            ));
-        }
+    // Blocks alone that nothing above could tell of still answer.
+    let silent;
+    if text.is_empty() && said["text"] == "" {
+        silent = no_words();
+        text = &silent;
     }
     // A plan shown in a moment of one's own goes where a word to the captain goes: the letter itself is hidden.
     let moment = said["plan"].is_string()
@@ -2807,17 +2823,14 @@ async fn settle_complete(
     doc.answers_owed.extend(start.clone());
     let board = (!refused.is_empty())
         .then(|| format!("The board did not take this of what you asked: {refused}"));
-    let unread = unread
-        .map(|why| {
-            let why = format!("A block of your last answer was not taken: {why}. Send only that one again with a few words.");
-            board
-                .iter()
-                .fold(why, |why, board| format!("{why} {board}"))
-        })
-        .or(idle);
+    let unread = unread.map(|why| {
+        format!("A block of your last answer was not taken: {why}. Send only that one again with a few words.")
+    });
+    let unread: Vec<String> = unread.into_iter().chain(idle).collect();
     // The captain's talk carries word of a block; with none, and of the board alone, it is a letter of the board.
-    let captain = captain.filter(|_| unread.is_some());
-    let unread = unread.or(board).filter(|_| again);
+    let captain = captain.filter(|_| !unread.is_empty());
+    let unread: Vec<String> = unread.into_iter().chain(board).collect();
+    let unread = (again && !unread.is_empty()).then(|| unread.join(" "));
     let told = format!("{REPAIR}{}", lease.claim_id);
     state.save_doc(recipient, doc).await?;
     decided(recipient, acts);
