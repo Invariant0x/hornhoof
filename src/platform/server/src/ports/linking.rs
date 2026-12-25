@@ -46,6 +46,7 @@ pub fn notice_text(key: &str, lang: &str, messenger: &str) -> String {
         "no_agent" => "Nobody to pass the message to: the team has no such agent.",
         "too_many_messages" => "Too many messages in a row. Wait for an answer and write again.",
         "not_delivered" => "The message was not delivered. Open the app.",
+        "limit" => "The subscription limit is reached. The message stays in the queue.",
         _ => "You have no access to this conversation.",
     };
     crate::words::said(english, lang, &[]).replace("{m}", messenger)

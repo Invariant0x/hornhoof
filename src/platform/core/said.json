@@ -10,6 +10,7 @@
   "I do not know you: your {m} is not linked to the ship.": { "ru": "Я вас не знаю: ваш {m} не привязан к кораблю.", "pt-BR": "Não conheço você: seu {m} não está vinculado à nave." },
   "Nobody to pass the message to: the team has no such agent.": { "ru": "Некому передать сообщение: в команде нет такого агента.", "pt-BR": "Ninguém para receber a mensagem: a equipe não tem esse agente." },
   "Too many messages in a row. Wait for an answer and write again.": { "ru": "Слишком много сообщений подряд. Подождите ответа и напишите снова.", "pt-BR": "Mensagens demais seguidas. Aguarde a resposta e escreva de novo." },
+  "The subscription limit is reached. The message stays in the queue.": { "ru": "Достигнут лимит подписки. Сообщение остаётся в очереди.", "pt-BR": "O limite da assinatura foi atingido. A mensagem fica na fila." },
   "The message was not delivered. Open the app.": { "ru": "Сообщение не доставлено. Откройте приложение.", "pt-BR": "A mensagem não foi entregue. Abra o app." },
   "You have no access to this conversation.": { "ru": "Нет доступа к этой беседе.", "pt-BR": "Você não tem acesso a esta conversa." },
   "{}: a letter has been waiting for more than 30 minutes.": { "ru": "{}: письмо ждёт ответа больше 30 минут.", "pt-BR": "{}: uma carta espera resposta há mais de 30 minutos." },

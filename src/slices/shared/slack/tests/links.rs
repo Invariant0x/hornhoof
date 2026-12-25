@@ -123,6 +123,7 @@ async fn revoking_a_link_drops_what_waits_for_the_person_at_once() {
             member_id: "anna".into(),
             channel: "D1".into(),
             thread_ts: None,
+            told: false,
         });
     });
     let (code, _) = call(&stand, "DELETE", "/links/anna", Value::Null, member("anna")).await;

@@ -2650,6 +2650,7 @@ async fn an_answer_nobody_may_receive_is_not_waited_for() {
                     conversation: "direct:mira".into(),
                     chat_id: 501,
                     thread_id: None,
+                    told: false,
                 })
             })
             .unwrap();
@@ -2743,6 +2744,7 @@ async fn review_held_group_lines_do_not_crowd_out_a_personal_answer() {
                 conversation: "direct:mira".into(),
                 chat_id: 500,
                 thread_id: None,
+                told: false,
             });
         })
         .unwrap();

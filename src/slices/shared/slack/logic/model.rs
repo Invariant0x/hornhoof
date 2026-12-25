@@ -130,6 +130,9 @@ pub(crate) struct Awaiting {
     pub channel: String,
     #[serde(default)]
     pub thread_ts: Option<String>,
+    /// The person was told that the answer waits at a limit.
+    #[serde(default)]
+    pub told: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -9,7 +9,7 @@ use app_core::{
 };
 use app_platform::ports::{
     company::{letter, principal},
-    incoming,
+    incoming, linking,
 };
 use axum::http::Method;
 use serde_json::{Value, json};
@@ -66,6 +66,23 @@ impl relay::Answers for Waiting<'_> {
         // Out of a thread the answer starts with the name of the agent, so that it is clear who speaks.
         let name = item.thread_ts.is_none().then(|| self.agent_name(item));
         let _ = self.engine.change(|s| {
+            if reply == Reply::Held {
+                let mut waited = s.awaiting.iter_mut();
+                if let Some(a) = waited.find(|a| a.request_id == item.request_id && !a.told) {
+                    a.told = true;
+                    s.outgoing.push(Outgoing {
+                        id: format!("l-{}", a.request_id),
+                        member_id: Some(a.member_id.clone()),
+                        channel: a.channel.clone(),
+                        thread_ts: a.thread_ts.clone(),
+                        text: linking::notice_text("limit", &s.language, "Slack"),
+                        conversation: format!("direct:{}", a.agent_id),
+                        kind: "answer".into(),
+                        ..Default::default()
+                    });
+                }
+                return;
+            }
             let gone = relay::settle(&mut s.awaiting, |a| a.request_id == item.request_id, reply);
             if let Some((entry, text)) = gone {
                 s.outgoing.push(Outgoing {

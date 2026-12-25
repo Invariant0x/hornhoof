@@ -3407,6 +3407,10 @@ async fn letter_by_request(
     }
     let delivery_state = doc.shown_state(letter_id, meta, now);
     let mut out = json!({ "letterId": letter_id, "deliveryState": delivery_state });
+    // A messenger tells its person why they hear nothing yet.
+    if delivery_state != DeliveryState::Completed && meta.error_code.as_deref() == Some("limit") {
+        out["errorCode"] = json!("limit");
+    }
     if delivery_state == DeliveryState::Completed
         && let Some(text) = &meta.response_text
         && !text.is_empty()
