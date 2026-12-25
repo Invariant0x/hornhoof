@@ -43,9 +43,17 @@ async fn say(
     binding: &str,
     text: &str,
 ) -> Result<String, DeliveryError> {
-    d.deliver(agent, binding, text, &[], "r1", "", None)
-        .await
-        .map(|reply| reply.text)
+    d.deliver(
+        agent,
+        binding,
+        text,
+        &[],
+        "r1",
+        "",
+        app_platform::work::Line::Talk,
+    )
+    .await
+    .map(|reply| reply.text)
 }
 
 fn capture() -> (Router, Arc<Mutex<Vec<Value>>>) {

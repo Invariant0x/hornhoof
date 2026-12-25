@@ -1,8 +1,6 @@
 import type { Copy } from "#locale";
 
 const en = {
-  setup: "Create your owner profile",
-  setupAction: "Create profile",
   accept: "Join the team",
   acceptText: "Use the email address on your invitation.",
   acceptAction: "Accept invitation",
@@ -36,7 +34,6 @@ const en = {
   manual: "Copy it by hand.",
   copyLink: "Copy link",
   invitations: "Team access",
-  back: "Back to team",
   ownerOnly: "Only the owner can manage invitations.",
   newMember: "New member",
   existing: "Existing member",
@@ -65,7 +62,6 @@ const en = {
   emailError: "Enter a valid email address.",
   badLink: "This link doesn’t match your email or has expired. Ask the owner for a new link.",
   elsewhere: "Open the invitation at the ship’s public address.",
-  conflict: "The owner profile already exists. Sign in instead.",
   dup: "A link is already active. Revoke it before creating a new one.",
   expired: "Your session has expired. Sign in again.",
   slow: "Too many requests. Try again in a minute.",
@@ -74,8 +70,6 @@ const en = {
 export const copy: Copy<typeof en> = {
   en,
   ru: {
-    setup: "Профиль владельца",
-    setupAction: "Создать профиль",
     accept: "Вступить в команду",
     acceptText: "Укажите почту, на которую выдали приглашение.",
     acceptAction: "Принять приглашение",
@@ -110,7 +104,6 @@ export const copy: Copy<typeof en> = {
     manual: "Скопируйте вручную.",
     copyLink: "Скопировать ссылку",
     invitations: "Доступ к проекту",
-    back: "К экипажу",
     ownerOnly: "Управлять приглашениями может только владелец.",
     newMember: "Новый участник",
     existing: "Уже в команде",
@@ -139,15 +132,12 @@ export const copy: Copy<typeof en> = {
     emailError: "Укажите корректный адрес почты.",
     badLink: "Ссылка устарела или не подходит к указанной почте. Попросите у владельца новую ссылку.",
     elsewhere: "Откройте приглашение по публичному адресу корабля.",
-    conflict: "Профиль владельца уже создан. Войдите в него.",
     dup: "Ссылка уже выдана. Сначала отзовите действующую.",
     expired: "Сеанс завершён. Войдите снова.",
     slow: "Слишком много запросов. Повторите через минуту.",
     storage: "Недостаточно места для сохранения.",
   },
   "pt-BR": {
-    setup: "Crie seu perfil de proprietário",
-    setupAction: "Criar perfil",
     accept: "Entrar na equipe",
     acceptText: "Use o e-mail para o qual o convite foi criado.",
     acceptAction: "Aceitar convite",
@@ -182,7 +172,6 @@ export const copy: Copy<typeof en> = {
     manual: "Copie manualmente.",
     copyLink: "Copiar link",
     invitations: "Acesso ao projeto",
-    back: "Voltar à equipe",
     ownerOnly: "Somente o proprietário pode gerenciar convites.",
     newMember: "Novo membro",
     existing: "Já faz parte da equipe",
@@ -212,7 +201,6 @@ export const copy: Copy<typeof en> = {
     emailError: "Informe um endereço de e-mail válido.",
     badLink: "O link expirou ou o e-mail não corresponde ao convite. Peça um novo link ao proprietário.",
     elsewhere: "Abra o convite pelo endereço público da nave.",
-    conflict: "O perfil de proprietário já existe. Entre para continuar.",
     dup: "Este link ainda está ativo. Revogue o link antes de criar outro.",
     expired: "Sessão expirada. Entre novamente.",
     slow: "Muitas tentativas. Aguarde um minuto.",

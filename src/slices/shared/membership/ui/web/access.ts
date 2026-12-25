@@ -1,15 +1,14 @@
 import { api, ApiError } from "#api";
-import type { Language } from "#locale";
 import { copy } from "./copy";
 import type { Session } from "@contract";
 
 export const endpoint = "/api/shared/membership";
 export type Pending = { id: string; email: string; expiresAt: number; login?: boolean };
 export type Issued = { invitation: Pending; token: string };
-export type Entry = "login" | "accept" | "setup";
+export type Entry = "login" | "accept";
 
 export function post<T>(
-  action: Entry | "local" | "logout" | "invitations" | "revoke" | "remove" | "redeem" | "profile" | "email",
+  action: Entry | "setup" | "local" | "logout" | "invitations" | "revoke" | "remove" | "redeem" | "profile" | "email",
   body: object = {},
   signal?: AbortSignal,
 ) {
@@ -21,13 +20,15 @@ export const removePerson = (id: string) => post<void>("remove", { id });
 
 export function problem(error: unknown, action?: Entry | "invite") {
   if (!(error instanceof ApiError)) return "unavailable";
+  // Another window signed in meanwhile: the invitation waits until this browser signs out.
+  if (error.code === "signed_in") return "leaveToAccept";
   switch (error.status) {
     case 401:
       return "expired";
     case 403:
       return action === "invite" ? "ownerOnly" : "badLink";
     case 409:
-      return action === "invite" ? "dup" : "conflict";
+      return action === "invite" ? "dup" : "unavailable";
     case 421:
       return "elsewhere";
     case 422:
@@ -41,9 +42,6 @@ export function problem(error: unknown, action?: Entry | "invite") {
   }
 }
 export type Problem = ReturnType<typeof problem>;
-export function message(error: unknown, language: Language = "en") {
-  return copy[language][problem(error)];
-}
 
 export function origin(local: string, publicUrl?: string) {
   if (publicUrl) {
@@ -61,10 +59,6 @@ export function origin(local: string, publicUrl?: string) {
 export function invitation(base: string, token: string, login = false) {
   if (!/^[-_a-zA-Z0-9]{43}$/.test(token)) throw Error(copy.en.badLink);
   return new URL((login ? "/#login=" : "/#invite=") + token, base).href;
-}
-
-export function entry(session: Session, token?: string): Entry {
-  return token ? "accept" : session.setup ? "setup" : "login";
 }
 
 /** The local desktop opens its existing project in this tab. Explicit invitations keep their own flow. */

@@ -129,11 +129,6 @@
   max-width: 1090px;
   padding: var(--ui-space-2) var(--ui-space-4) var(--ui-space-16);
 }
-.content .back {
-  justify-self: start;
-  padding: var(--ui-space-4) 0;
-  margin-bottom: -11px;
-}
 .columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -155,12 +150,6 @@
   gap: var(--ui-space-10);
   border-top: var(--ui-border) solid var(--line);
   padding-top: var(--ui-space-12);
-}
-.result input {
-  color: var(--ice);
-  font:
-    var(--ui-size-note)/var(--ui-leading-text) Menlo,
-    monospace;
 }
 .list h3 {
   font-size: var(--ui-size-large);

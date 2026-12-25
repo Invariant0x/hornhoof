@@ -11,7 +11,6 @@
   "Give a name of up to 64 characters.": { "ru": "Укажите имя до 64 символов.", "pt-BR": "Informe um nome de até 64 caracteres." },
   "Confirm the new email with the link.": { "ru": "Подтвердите новую почту по ссылке.", "pt-BR": "Confirme o novo e-mail pelo link." },
   "This address is already in use.": { "ru": "Этот адрес уже используется.", "pt-BR": "Este endereço já está em uso." },
-  "A member with this address is already in the team.": { "ru": "Сотрудник с этим адресом уже в команде.", "pt-BR": "Um membro com este endereço já está na equipe." },
   "A link is already issued. To create a new one, revoke the current one.": { "ru": "Ссылка уже выдана. Чтобы создать новую, отзовите действующую.", "pt-BR": "Um link já foi emitido. Para criar outro, revogue o atual." },
   "Too many invitations. Revoke the links you do not need.": { "ru": "Слишком много приглашений. Отзовите ненужные ссылки.", "pt-BR": "Convites demais. Revogue os links desnecessários." },
   "The owner is already registered. Sign in to the profile.": { "ru": "Владелец уже зарегистрирован. Войдите в профиль.", "pt-BR": "O proprietário já está registrado. Entre no perfil." },

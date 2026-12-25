@@ -63,15 +63,12 @@ test("signing out is asked first, with the address the link goes to and «Cancel
 test("leaving is offered to nobody on a ship that cannot send the way back", () => {
   expect([mayLeave(guest), mayLeave({ ...guest, external: true }), mayLeave({ ...guest, mailReady: true })]).toEqual([false, false, true]);
 });
-test("registration and acceptance request only name and email", () => {
-  const setup = renderToStaticMarkup(<View session={{ ...guest, setup: true }} />);
-  const join = renderToStaticMarkup(<View session={{ ...guest, external: true }} token={token} />);
-  for (const html of [setup, join]) {
-    expect(html).toContain('name="name"');
-    expect(html).toContain('name="email"');
-    expect(html).not.toMatch(/password|HORNHOOF_INSTANCE/);
-    expect(html).not.toContain(token);
-  }
+test("acceptance requests only name and email, and a ship without an owner offers no form outside", () => {
+  const html = renderToStaticMarkup(<View session={{ ...guest, external: true }} token={token} />);
+  expect(html).toContain('name="name"');
+  expect(html).toContain('name="email"');
+  expect(html).not.toMatch(/password|HORNHOOF_INSTANCE/);
+  expect(html).not.toContain(token);
   expect(
     renderToStaticMarkup(<View session={{ ...guest, setup: true, external: true }} />),
   ).not.toContain("<form");
