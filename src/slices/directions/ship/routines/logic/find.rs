@@ -145,8 +145,9 @@ pub fn to_place(place: &Place) -> Goal {
     }
 }
 
-/// The spots of a table, a counter or a window: side by side along it, all within reach of its middle.
-fn side_by_side(place: &Place) -> [[f64; 2]; 5] {
+/// Where one stands at a table, a counter or a window: side by side along it, all within reach of its
+/// middle. Their own spot while nobody else has it, else the first free one.
+pub fn free_spot(st: &State, me: &str, place: &Place) -> [f64; 2] {
     let (dx, dy) = (
         place.at[0] - place.approach[0],
         place.at[1] - place.approach[1],
@@ -157,24 +158,15 @@ fn side_by_side(place: &Place) -> [[f64; 2]; 5] {
     } else {
         [1.0, 0.0]
     };
-    [0.0, 0.55, -0.55, 1.1, -1.1].map(|k| {
-        [
-            place.approach[0] + along[0] * k,
-            place.approach[1] + along[1] * k,
-        ]
-    })
-}
-
-/// Whether somebody there already stands at one of its spots.
-pub fn at_spot(place: &Place, room: u8, at: [f64; 2]) -> bool {
-    room == place.room
-        && side_by_side(place)
-            .iter()
-            .any(|s| places::apart(*s, at) < 0.01)
-}
-
-/// The first spot of a shared place where nobody stands or is on the way to.
-pub fn free_spot(st: &State, me: &str, place: &Place) -> [f64; 2] {
+    let spots: Vec<[f64; 2]> = std::iter::once(&0.0)
+        .chain(&place.aside)
+        .map(|k| {
+            [
+                place.approach[0] + along[0] * k,
+                place.approach[1] + along[1] * k,
+            ]
+        })
+        .collect();
     let taken = |spot: &[f64; 2]| {
         st.people.iter().filter(|p| p.id != me).any(|p| {
             let end = p.step.as_ref().and_then(|s| s.end.as_ref());
@@ -182,8 +174,11 @@ pub fn free_spot(st: &State, me: &str, place: &Place) -> [f64; 2] {
             room == place.room && places::apart(at, *spot) < 0.5
         })
     };
-    let spots = side_by_side(place);
-    let free = spots.iter().find(|s| !taken(s));
+    let mine = st.person(me).filter(|p| p.room == place.room);
+    let kept = mine.and_then(|p| spots.iter().find(|s| places::apart(**s, p.at) < 0.01));
+    let free = kept
+        .filter(|s| !taken(s))
+        .or_else(|| spots.iter().find(|s| !taken(s)));
     *free.unwrap_or(&place.approach)
 }
 

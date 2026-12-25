@@ -218,8 +218,7 @@ impl Service {
     /// A step of another slice's making did not work out: the person reads why.
     fn refused(&mut self, who: &str, why: String) {
         if let Some(p) = self.state.people.iter_mut().find(|p| p.id == who) {
-            p.told = why;
-            p.steps.clear();
+            p.refuse(why);
         }
     }
 

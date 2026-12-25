@@ -134,6 +134,19 @@ fn now(st: &State, cx: &Context, p: &Person) -> String {
         cx.catalog.room_name(p.room),
         whereabouts(cx, p),
     )];
+    let at = p.place.as_deref().and_then(|id| cx.place(id));
+    if at.is_some_and(|at| at.kind == "window") {
+        parts.push(match cx.sailed_km {
+            0 => "Through the window: the station the ship is moored at. ".into(),
+            km => {
+                format!("Through the window: open space; {km} km sailed. ")
+            }
+        });
+    }
+    parts.push(format!(
+        "You wear the {} outfit. ",
+        p.biography.wardrobe_style
+    ));
     parts.push(match &p.holding {
         Some(id) => format!("In your hands: {}. ", thing_words(st, id)),
         None => "Your hands are empty. ".into(),

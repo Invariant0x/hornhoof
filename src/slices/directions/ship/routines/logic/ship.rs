@@ -168,6 +168,7 @@ pub fn context_from(
     let mut ctx = Context::new(catalog);
     ctx.modules = modules;
     ctx.lost = app_core::ship_crew::lost_ids();
+    ctx.sailed_km = app_core::ship_crew::summary().map_or(0, |s| s.distance_covered_km);
     if let Some(crew) = values("shared/crew") {
         for m in crew["members"].as_array().into_iter().flatten() {
             let (Some(id), Some(name)) = (m["id"].as_str(), m["name"].as_str()) else {
