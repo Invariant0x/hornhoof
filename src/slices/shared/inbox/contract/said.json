@@ -109,6 +109,8 @@
   "Schedule": { "ru": "Расписание", "pt-BR": "Agenda" },
   "World": { "ru": "Мир", "pt-BR": "Mundo" },
   "No words.": { "ru": "Без слов.", "pt-BR": "Sem palavras." },
+  "{} is no longer in the crew.": { "ru": "{} больше не в команде.", "pt-BR": "{} não está mais na equipe." },
+  "{}: not removed from the crew.": { "ru": "{}: уволить не получилось.", "pt-BR": "{}: não foi possível remover da equipe." },
   "Task": { "ru": "Задача", "pt-BR": "Tarefa" },
   "Duty engineer": { "ru": "Дежурный инженер", "pt-BR": "Engenheiro de plantão" },
   "tasks: {}": { "ru": "задач: {}", "pt-BR": "tarefas: {}" },

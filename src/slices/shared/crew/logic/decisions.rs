@@ -187,6 +187,57 @@ pub(in super::super) fn vote(who: &Principal, input: Value) -> Value {
     count(&live(), who, voter, &ballot)
 }
 
+/// The captain's word to an agent, which the mailbox has checked: the card's exclusion, at once.
+pub(in super::super) fn dismiss(who: &Principal, input: &Value) -> Value {
+    if crew_actor(who).is_none() || who.owner {
+        return refusal("only the mailbox tells the captain's word");
+    }
+    dismissed(&live(), who, input["member"].as_str().unwrap_or_default())
+}
+
+fn refusal(reason: &str) -> Value {
+    json!({"outcome":"refused","reason":reason})
+}
+
+/// The agent of the crew called `word` (an id or a name), taken off as the card does.
+fn dismissed(ports: &Ports, who: &Principal, word: &str) -> Value {
+    let word = word.trim().trim_start_matches('@').to_lowercase();
+    let Some(crew) = (ports.read)() else {
+        return refusal("Crew unavailable");
+    };
+    let is = |m: &&Value, key: &str| m[key].as_str().is_some_and(|s| s.to_lowercase() == word);
+    let agents = || {
+        let members = crew["members"].as_array().into_iter().flatten();
+        members.filter(|m| m["kind"] == "agent")
+    };
+    let Some(row) = agents()
+        .find(|m| is(m, "id"))
+        .or_else(|| agents().find(|m| active(m) && is(m, "name")))
+    else {
+        return refusal("no agent of the crew has that name");
+    };
+    let (id, name) = (row["id"].as_str().unwrap_or_default(), &row["name"]);
+    let done = json!({"outcome":"dismissed","name":name});
+    if !active(row) {
+        return done;
+    }
+    if officer::is_first(&crew, id) {
+        return refusal(officer::NO_SUCCESSOR);
+    }
+    let mark = json!({"at": (ports.now)(), "by": "captain"});
+    let written = write(ports, who, &|old| {
+        let still = old["members"]
+            .as_array()?
+            .iter()
+            .any(|m| m["id"] == id && active(m));
+        still.then(|| without(old, id, &mark, None).ok()).flatten()
+    });
+    match written {
+        Ok(true) => done,
+        _ => refusal("The exclusion was not saved"),
+    }
+}
+
 fn count(ports: &Ports, who: &Principal, voter: &str, ballot: &Ballot) -> Value {
     let outcome = Cell::new("unchanged");
     // F76: a vote appoints nobody, so it never takes the first officer out.

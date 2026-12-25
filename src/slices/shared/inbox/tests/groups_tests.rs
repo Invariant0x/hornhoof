@@ -1675,6 +1675,29 @@ async fn a_task_report_does_not_go_into_an_old_group() {
     assert!(!group.contains("The report"), "{group}");
 }
 
+/// A colleague who answers with a vote alone is heard: who asked gets the vote, not that nothing came.
+#[tokio::test]
+async fn a_vote_alone_is_what_the_colleague_answered() {
+    let h = Harness::custom("answer-votes", |s| {
+        s.with_groups(Sources::fixed(vec![ops()], crew()))
+    });
+    h.say("anna", "@Zed two sentences, please", "c-1").await;
+    h.mail("zed", "group:dept-1", 1).await;
+    h.answer("zed", r#"{"action":"direct","to":"Mira","text":"Vote"}"#)
+        .await;
+    h.mail("mira", "direct:zed", 1).await;
+    let vote =
+        r#"{"action":"crew_vote","target":"eng","round":0,"decision":"exclude","text":"Idle"}"#;
+    h.answer("mira", vote).await;
+    h.mail("zed", "direct:mira", 1).await;
+    let body = Some(json!({ "binding": binding() }));
+    let (_, claimed) = h
+        .call(Method::POST, "/zed/claim", who("captain", true), body)
+        .await;
+    let claimed = claimed.to_string();
+    assert!(claimed.contains("I voted exclude: Idle"), "{claimed}");
+}
+
 /// A colleague's word "send it" is answered with words to the person: they reach the group, and who asked hears
 /// that they went, so they ask no second time.
 #[tokio::test]

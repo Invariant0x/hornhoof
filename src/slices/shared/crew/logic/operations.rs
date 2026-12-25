@@ -18,6 +18,7 @@ const KEY: &str = "shared/crew";
 pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, OperationError> {
     match op {
         "vote" => Ok(super::api::decisions::vote(who, input)),
+        "dismiss" => Ok(super::api::decisions::dismiss(who, &input)),
         "hire_step" => super::api::hire::step(who, &input),
         "join_plan" => super::api::hire::join(who, &input),
         "enroll_agent" => {

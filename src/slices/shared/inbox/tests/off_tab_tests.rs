@@ -1378,6 +1378,50 @@ async fn a_members_word_to_the_officer_reaches_the_board() {
     assert!(heard.contains("The board did not take"), "{heard}");
 }
 
+/// A dismissal that does not happen is said to the person beside whatever the agent wrote, and each one to
+/// the agent.
+#[tokio::test]
+async fn a_dismissal_that_does_not_happen_says_so() {
+    let mut fx = TestFixture::new("dismiss-word");
+    fx.set_crew(
+        vec![json!({ "id": "mira", "subscriptionId": "sub-1", "machineId": "local" })],
+        vec![json!({ "id": "sub-1", "profileId": "prof-1" })],
+    );
+    let turns = AtomicUsize::new(0);
+    let runner = MockRunner::new(&[("mira", binding_a())], move |_, _| {
+        let first = "Done.\n{\"action\":\"dismiss\",\"member\":\"Mateo\"}\n{\"action\":\"dismiss\",\"member\":\"Noor\"}";
+        let reply = [first, "Noted"][turns.fetch_add(1, Ordering::SeqCst).min(1)];
+        Box::pin(async move { Ok(reply.to_owned()) })
+    });
+    fx.send_plain("mira", "r1", "Dismiss them", binding_a())
+        .await;
+    run_tick(&fx, runner.clone()).await;
+    let (_, answer) = fx
+        .call(Method::GET, "/mira/letters/r1", Some(owner_access()), None)
+        .await;
+    // A test has no crew to reach.
+    assert_eq!(
+        answer["responseText"],
+        "Mateo: not removed from the crew.\n\nNoor: not removed from the crew.\n\nDone."
+    );
+    let mut heard = String::new();
+    for _ in 0..200 {
+        run_tick(&fx, runner.clone()).await;
+        let doc = fx.state.load_doc("mira").await.unwrap();
+        let letters = doc.load_mailbox().unwrap().chronological_letters();
+        heard = letters[1..].iter().map(|l| l.text.clone()).collect();
+        heard.push_str(&runner.contexts.lock().unwrap()[1..].join("\n"));
+        if !heard.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(
+        heard.contains("dismissal of Mateo") && heard.contains("dismissal of Noor"),
+        "{heard}"
+    );
+}
+
 /// A letter of the machinery gets no line of empty words, but a plan shown in a moment of one's own is shown.
 #[tokio::test]
 async fn a_plan_alone_in_a_moment_of_ones_own_is_shown() {

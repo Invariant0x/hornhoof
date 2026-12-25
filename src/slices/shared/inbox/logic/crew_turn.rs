@@ -664,6 +664,10 @@ pub(in super::super) fn split(
         origin: carried.clone(),
         files,
     };
+    // A vote of a lounge turn is counted with its line; of any other turn, here.
+    let vote = of("crew_vote")
+        .filter(|_| !lounge)
+        .find_map(|c| Some((field(&c["text"])?, c)));
     // Whoever was asked answers who asked, and may ask others on the way.
     if colleague && step % 2 == 1 {
         let asker = doc.load_mailbox().ok().and_then(|mailbox| {
@@ -712,6 +716,14 @@ pub(in super::super) fn split(
             back = after(&back, &format!("I told the captain: {said}"));
             mine = after(&mine, &said);
         }
+        // A vote is what they answered: the colleague hears it, and it counts.
+        if let Some((text, raw)) = vote {
+            let decision = raw["decision"].as_str().unwrap_or_default();
+            let line = format!("I voted {decision}: {text}");
+            back = after(&back, &line);
+            mine = after(&mine, &line);
+            post.vote = Some(raw.to_string());
+        }
         if back.is_empty() {
             back = "No answer came.".to_owned();
             mine.clone_from(&back);
@@ -736,10 +748,6 @@ pub(in super::super) fn split(
     } else {
         joined(of("captain").filter_map(|c| plain(&c["text"])).collect())
     };
-    // A vote of a lounge turn is counted with its line; of any other turn, here.
-    let vote = of("crew_vote")
-        .filter(|_| !lounge)
-        .find_map(|c| Some((field(&c["text"])?, c.to_string())));
     if said.is_some() || !questions.is_empty() || vote.is_some() || shares {
         let mut shown = Vec::new();
         post.origin = origin.clone().filter(|_| board || held);
@@ -779,7 +787,7 @@ pub(in super::super) fn split(
         let tasks: Vec<String> = of("tasks").map(Value::to_string).collect();
         post.awaits = awaited && (board || held) && tasks.is_empty();
         if let Some((text, raw)) = vote {
-            post.vote = Some(raw);
+            post.vote = Some(raw.to_string());
             shown.push(text);
         }
         post.reply = after(words_before, &shown.join("\n\n"));
@@ -1219,6 +1227,7 @@ fn acts() -> String {
 To say something to the captain from any turn: {\"action\":\"captain\",\"text\":\"…\"}.
 To write to anybody privately, a colleague or a person: {\"action\":\"direct\",\"to\":\"name, several names or @all\",\"text\":\"…\"}; a colleague's answer comes back to you, a person writes when they do.
 What only a person can do goes on the board as their task: {\"action\":\"tasks\",\"add\":[{\"title\":\"…\",\"detail\":\"…\",\"ownerIds\":[\"the person's name\"]}]}, and their word that it is done closes it: {\"action\":\"tasks\",\"change\":[{\"id\":\"id from peopleTasks\",\"status\":\"done\"}]}; both go beside your words.
+When the captain tells you to take an agent off the crew: {\"action\":\"dismiss\",\"member\":\"name\"}. It is done at once on their word to you in their private talk with you, nowhere else: no vote, no confirmation.
 Where nothing needs saying (a reaction, a thanks, a line others have answered), answer with only {\"action\":\"silent\"} and nobody gets a message."
         .to_owned()
 }

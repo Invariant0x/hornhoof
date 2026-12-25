@@ -23,6 +23,17 @@ pub(super) fn take(answer: &str) -> (String, Vec<String>) {
     (words, acts.collect())
 }
 
+/// The answer without its `{"action":"dismiss","member":…}` blocks, and whom they name.
+pub(super) fn dismissals(answer: &str) -> (String, Vec<String>) {
+    let marks = [r#""action":"dismiss""#, r#""action": "dismiss""#];
+    let Some((words, blocks)) = cut(answer, |v| v["action"] == "dismiss", &marks) else {
+        return (answer.to_owned(), Vec::new());
+    };
+    let named = blocks.into_iter().flatten();
+    let named = named.filter_map(|v| v["member"].as_str().map(str::to_owned));
+    (words, named.collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::take;

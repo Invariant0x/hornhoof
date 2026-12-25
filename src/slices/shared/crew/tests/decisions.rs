@@ -67,6 +67,38 @@ fn a_vote_does_not_take_the_first_officer_out() {
 }
 
 #[test]
+fn the_captains_word_takes_an_agent_off_at_once() {
+    let mut record = crew();
+    record["members"][0]["role"] = json!("First officer");
+    let record = std::sync::Arc::new(std::sync::Mutex::new(record));
+    let (read, commit) = (record.clone(), record.clone());
+    let ports = Ports {
+        read: std::sync::Arc::new(move || Some(read.lock().unwrap().clone())),
+        commit: std::sync::Arc::new(move |_, edit| {
+            let mut value = commit.lock().unwrap();
+            Ok(edit(&value).map(|next| {
+                *value = next;
+                2
+            }))
+        }),
+        publish: std::sync::Arc::new(|_| {}),
+        now: std::sync::Arc::new(|| 200),
+    };
+    let who = app_platform::documents::crew_principal("a", "a");
+    assert_eq!(dismissed(&ports, &who, "@B")["outcome"], "dismissed");
+    assert_eq!(
+        record.lock().unwrap()["members"][2]["excluded"]["by"],
+        "captain"
+    );
+    assert_eq!(dismissed(&ports, &who, "b")["outcome"], "dismissed");
+    assert_eq!(dismissed(&ports, &who, "person")["outcome"], "refused");
+    assert_eq!(
+        dismissed(&ports, &who, "subject")["reason"],
+        officer::NO_SUCCESSOR
+    );
+}
+
+#[test]
 fn withdrawal_and_exclusion_survive_round_trips() {
     let v = ballot(Decision::Exclude, 10);
     let (doc, _) = cast(&crew(), "a", &v, 11).unwrap();
