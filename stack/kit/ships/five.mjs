@@ -18,7 +18,10 @@ const tell = (point, record) => {
 };
 
 const exec = (i, command) => docker("exec", container(i), "sh", "-c", command).trim();
-const kernelKills = () => { try { return sh("sudo", ["dmesg"]).split("\n").filter((l) => /Out of memory: Killed|oom-kill:/.test(l)); } catch { return ["dmesg is not readable"]; } };
+/** A line of the kernel that names no victim, or a victim that is the stand's build: Node with the mark of a line's programs. */
+const build = /oom-kill:|\(MainThread\).*oom_score_adj:500$/;
+// The journal keeps every line with its time of day; the ring `dmesg` reads keeps only the last of the long reports.
+const kernelKills = () => { try { return sh("sudo", ["journalctl", "-k", "-b", "-o", "short-precise", "--no-pager"]).split("\n").filter((l) => /Out of memory: Killed|oom-kill:/.test(l)); } catch { return ["the kernel's journal is not readable"]; } };
 const state = (i) => { try { return docker("inspect", "-f", "{{.State.Running}} restarts={{.RestartCount}} oom={{.State.OOMKilled}}", container(i)).trim(); } catch { return "gone"; } };
 const lines = (i) => +exec(i, "ps -eo args= | grep -c '[o]pencode serve' || true");
 
@@ -85,7 +88,9 @@ async function point(title, work, steady = true) {
     const [own, lost] = [slowest(since, watching), kept(watching)];
     need(`${title}: a page`, !steady || Object.values(own).every((p) => !p.unanswered && p.worst <= 2000));
     need(`${title}: a file`, !lost.length);
-    need(`${title}: killed for memory`, !record.kills?.length);
+    // A build killed for memory is what the mark on a line's programs is for; anything else killed is a failure.
+    need(`${title}: killed for memory, not a build`, !record.kills?.some((l) => !build.test(l)));
+    need(`${title}: a command did not finish`, !notes("turns.jsonl").some((t) => t.t >= since && /ChildProcess\.|exceeding timeout/.test(t.result ?? "")));
     need(`${title}: an installer`, ![record.ok].flat().includes(false) && record.removed !== false && !record.left?.filter(Boolean).length);
     tell(title, { ...record, pages: own, ships: ships.map(state), lostSentinels: lost });
   } catch (error) {
