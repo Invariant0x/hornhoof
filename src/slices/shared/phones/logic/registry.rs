@@ -174,18 +174,17 @@ impl Registry {
             if phone.machine.is_none() {
                 self.names.note(&phone.hardware_key, &found.serial);
             }
-            phone.name = name.to_owned();
             phone.generation += 1;
             Ok(self.named(phone.clone()))
         })
     }
-    /// The phone is plugged into this machine now: the machine of the record changes (the record stays the same), and
-    /// what ran under the machine it was on is fenced off by a new generation.
-    pub fn attach(&self, id: &str, machine: &str) -> Result<Phone> {
+    /// The phone is plugged into this machine now (`None`: this computer): the machine of the record changes (the
+    /// record stays the same) and the record counts the move.
+    pub fn attach(&self, id: &str, machine: Option<&str>) -> Result<Phone> {
         self.with(|book| {
             let phone = self.at(book, id)?;
-            if phone.machine.as_deref() != Some(machine) {
-                phone.machine = Some(machine.to_owned());
+            if phone.machine.as_deref() != machine {
+                phone.machine = machine.map(str::to_owned);
                 phone.generation += 1;
             }
             Ok(self.named(phone.clone()))
@@ -214,9 +213,8 @@ impl Registry {
         self.at(&mut read(&store)?, id)
             .map(|p| self.named(p.clone()))
     }
-    /// Stop (`lending` false) and Resume, by a team member. Stop starts a new generation, so what ran
-    /// before it is fenced off; Resume only lends again.
-    pub fn set_lending(&self, _who: &Principal, id: &str, lending: bool) -> Result<Phone> {
+    /// Stop (`lending` false) and Resume, by a team member. The record counts the stops.
+    pub fn set_lending(&self, id: &str, lending: bool) -> Result<Phone> {
         self.with(|book| {
             let phone = self.at(book, id)?;
             if !lending {

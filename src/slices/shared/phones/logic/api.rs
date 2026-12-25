@@ -40,9 +40,6 @@ mod phones_line;
 #[cfg(test)]
 #[path = "../tests/phones_lines.rs"]
 mod phones_lines;
-#[cfg(test)]
-#[path = "../tests/phones_mine.rs"]
-mod phones_mine;
 
 #[cfg(test)]
 #[path = "../tests/phones_online.rs"]

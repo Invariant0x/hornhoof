@@ -172,6 +172,12 @@ impl Engine {
             && self.read(|s| s.is_bot(bot_id)) == Ok(true)
     }
 
+    /// Whether `token` is still the bot's: what an earlier one was answered says nothing about the one put
+    /// in since, of another bot or of the same.
+    fn still_connected(&self, token: &str) -> bool {
+        self.keep.token().as_deref() == Some(token)
+    }
+
     pub fn api_for(&self, token: &str) -> Arc<dyn BotApi> {
         (self.bots)(token)
     }
@@ -189,7 +195,7 @@ impl Engine {
 
     /// One `getUpdates`: whatever arrives is kept together with the new offset.
     pub async fn poll_once(&self, timeout: u64) -> Result<usize, BotError> {
-        let Some(api) = self.api() else {
+        let Some((token, api)) = self.keep.token().zip(self.api()) else {
             self.set_status("idle");
             return Ok(0);
         };
@@ -206,15 +212,19 @@ impl Engine {
         {
             Ok(result) => result,
             Err(error) => {
-                self.set_status(match error.code {
-                    Some(401 | 404) => "token_revoked",
-                    Some(409) => "bot_taken",
-                    _ => "telegram_unreachable",
-                });
+                if self.still_connected(&token) {
+                    self.set_status(match error.code {
+                        Some(401 | 404) => "token_revoked",
+                        Some(409) => "bot_taken",
+                        _ => "telegram_unreachable",
+                    });
+                }
                 return Err(error);
             }
         };
-        self.set_status("running");
+        if self.still_connected(&token) {
+            self.set_status("running");
+        }
         let kept: Vec<Kept> = result
             .as_array()
             .into_iter()
@@ -392,7 +402,7 @@ impl Engine {
                 let answer = company
                     .ask(principal, INBOX, Method::POST, sub, Some(body))
                     .await;
-                self.after_delivery(&item, answer, |s| {
+                self.after_delivery(bot_id, &item, answer, |s| {
                     let (chat, message) = (item.chat_id, item.message_id);
                     s.remember(chat, message, &agent.id, item.thread_id, &item.text);
                     s.awaiting.push(Awaiting {
@@ -422,7 +432,7 @@ impl Engine {
                 let answer = company
                     .ask(principal, INBOX, Method::POST, sub, Some(body))
                     .await;
-                self.after_delivery(&item, answer, |s| {
+                self.after_delivery(bot_id, &item, answer, |s| {
                     let (chat, message) = (item.chat_id, item.message_id);
                     s.remember(chat, message, "", item.thread_id, &item.text);
                 });
@@ -434,6 +444,7 @@ impl Engine {
     /// 2xx keeps the message, a refusal tells the sender; anything else waits for a retry.
     fn after_delivery(
         &self,
+        bot_id: i64,
         item: &Incoming,
         answer: Result<(u16, Value), ()>,
         kept: impl FnOnce(&mut State),
@@ -441,6 +452,8 @@ impl Engine {
         let update = item.update_id;
         let now = self.now();
         let _ = self.change(|s| match relay::taken(&answer, false) {
+            // Another bot was connected meanwhile: the message and its chat were the former one's.
+            _ if !s.is_bot(bot_id) => {}
             relay::Taken::Kept => {
                 s.incoming.retain(|i| i.update_id != update);
                 kept(s);
@@ -672,21 +685,24 @@ impl Engine {
         if (self.paused)() || self.status() == "token_revoked" {
             return;
         }
-        let Some(api) = self.api() else { return };
+        let Some((token, api)) = self.keep.token().zip(self.api()) else {
+            return;
+        };
         let now = self.now();
         let Ok(items) = self.read(|s| s.outgoing.clone()) else {
             return;
         };
-        let api = api.as_ref();
+        let (api, token) = (api.as_ref(), token.as_str());
         relay::send_heads(
             &items,
             |o| o.chat_id,
             |o| o.next_at,
             now,
-            || (self.paused)(),
+            // What a disconnect or another token leaves of the round is not sent with the earlier one.
+            || (self.paused)() || !self.still_connected(token),
             |o| async move {
                 if self.may_pace(o.chat_id) {
-                    self.send_one(api, o).await;
+                    self.send_one(api, token, o).await;
                 }
             },
         )
@@ -704,7 +720,7 @@ impl Engine {
             && (chat > 0 || sent.len() < GROUP_PER_MINUTE)
     }
 
-    async fn send_one(&self, api: &dyn BotApi, item: Outgoing) {
+    async fn send_one(&self, api: &dyn BotApi, token: &str, item: Outgoing) {
         let id = item.id.clone();
         // A part handed to Telegram whose success was never kept may have arrived: it is not sent again, and the
         // rest of the text goes on.
@@ -817,7 +833,7 @@ impl Engine {
                     }
                 }
                 Err(error) => {
-                    self.send_failed(&item, thread, error);
+                    self.send_failed(token, &item, thread, error);
                     return;
                 }
             }
@@ -851,7 +867,7 @@ impl Engine {
         None
     }
 
-    fn send_failed(&self, item: &Outgoing, thread: Option<i64>, error: BotError) {
+    fn send_failed(&self, token: &str, item: &Outgoing, thread: Option<i64>, error: BotError) {
         let now = self.now();
         let id = item.id.clone();
         // Telegram answered with an error or was never reached: the part was not sent, its mark goes and a
@@ -863,7 +879,9 @@ impl Engine {
         }
         if error.bot_refused() {
             // The token was revoked or replaced: the item waits for a working bot (K11).
-            self.set_status("token_revoked");
+            if self.still_connected(token) {
+                self.set_status("token_revoked");
+            }
             return;
         }
         let _ = self.change(|s| {

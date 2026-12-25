@@ -2156,6 +2156,71 @@ async fn a_topic_of_the_former_account_is_not_written_to_the_new_one() {
     assert!(link.topics.is_empty(), "{:?}", link.topics);
 }
 
+/// The bot is replaced or disconnected, or the company paused, while the company is being asked.
+#[tokio::test]
+async fn own_lines_asked_for_the_former_bot_are_not_kept_for_the_new_one() {
+    for how in ["other bot", "disconnect", "pause"] {
+        let w = world();
+        w.link("cap", 500);
+        w.engine
+            .change(|s| {
+                let link = s.links.get_mut("cap").unwrap();
+                link.topics = BTreeMap::from([("mira".into(), 7), ("ada".into(), 8)]);
+            })
+            .unwrap();
+        let (engine, keep, paused) = (
+            Arc::clone(&w.engine),
+            Arc::clone(&w.keep),
+            Arc::clone(&w.paused),
+        );
+        w.company.respond(move |m, sub, body| {
+            if !sub.ends_with("/recent") {
+                return default_company(m, sub, body);
+            }
+            match how {
+                "other bot" => engine.change(|s| s.set_bot(1234, "otherbot")).unwrap(),
+                "disconnect" => keep.set_token(None).unwrap(),
+                _ => paused.store(true, Ordering::SeqCst),
+            }
+            Ok((
+                200,
+                json!([{"letterId": "L1", "role": "user", "text": "from the app"}]),
+            ))
+        });
+        let company = CompanyRef(Arc::clone(&w.company));
+        w.engine.personal_once(&company).await;
+        assert_eq!(w.company.calls_to("/recent").len(), 1, "{how}");
+        // A pause is no other bot: what was read for this one waits for its end.
+        let kept = usize::from(how == "pause");
+        let state = w.state();
+        assert_eq!(state.outgoing.len(), kept, "{how}");
+        assert_eq!(state.links["cap"].heard.len(), kept, "{how}");
+    }
+}
+
+#[tokio::test]
+async fn a_letter_taken_after_the_bot_was_replaced_leaves_nothing_to_the_new_one() {
+    for status in [201, 403] {
+        let w = world();
+        w.link("eve", 501);
+        w.feed(vec![private(1, 501, "hello")]).await;
+        let engine = Arc::clone(&w.engine);
+        w.company.respond(move |m, sub, body| {
+            if !sub.ends_with("/send") {
+                return default_company(m, sub, body);
+            }
+            engine.change(|s| s.set_bot(1234, "otherbot")).unwrap();
+            Ok((status, json!({})))
+        });
+        w.engine.work_once().await;
+        assert_eq!(w.company.calls_to("/send").len(), 1, "{status}");
+        let state = w.state();
+        assert!(state.awaiting.is_empty(), "{status}");
+        assert!(state.replies.is_empty(), "{status}");
+        assert!(state.outgoing.is_empty(), "{status}");
+    }
+}
+
 #[tokio::test]
 async fn a_pause_takes_nobody_further_out_of_the_group() {
     let w = world();
@@ -3199,4 +3264,62 @@ async fn who_was_taken_out_of_the_former_group_is_taken_out_of_the_new_one() {
     press(&w).await;
     let banned = w.bot.of("banChatMember");
     assert_eq!(banned.last(), Some(&json!({"chat_id": -200, "user_id": 2})));
+}
+
+#[tokio::test]
+async fn a_late_refusal_of_the_earlier_token_does_not_stop_sending_with_the_new_one() {
+    let w = world();
+    w.link("cap", 500);
+    answer_for(&w, "cap", "mira", 500, "one");
+    w.bot.fail("sendMessage", Some(401), "Unauthorized", None);
+    let keep = Arc::clone(&w.keep);
+    w.bot.meanwhile("sendMessage", move || {
+        let _ = keep.set_token(Some("999:the-new-token-of-the-same-bot"));
+    });
+    w.engine.send_ready().await;
+    assert_ne!(w.engine.status(), "token_revoked");
+    w.advance(1_000);
+    w.engine.send_ready().await;
+    assert_eq!(w.bot.sent().len(), 2);
+    assert!(w.state().outgoing.is_empty());
+}
+
+#[tokio::test]
+async fn a_poll_answered_for_an_earlier_token_says_nothing_about_the_new_one() {
+    for (refused, token) in [
+        (true, Some("999:the-new-token-of-the-same-bot")),
+        (false, None),
+    ] {
+        let w = world();
+        if refused {
+            w.bot.fail("getUpdates", Some(401), "Unauthorized", None);
+        }
+        let keep = Arc::clone(&w.keep);
+        w.bot.meanwhile("getUpdates", move || {
+            let _ = keep.set_token(token);
+        });
+        let _ = w.engine.poll_once(0).await;
+        assert_eq!(w.engine.status(), "idle", "refused: {refused}");
+    }
+}
+
+#[tokio::test]
+async fn a_round_of_sending_stops_once_its_token_is_no_longer_the_bots() {
+    // Disconnected, which also empties the queue, or another token put in.
+    for token in [None, Some("999:the-new-token-of-the-same-bot")] {
+        let w = world();
+        w.link("cap", 500);
+        w.link("eve", 600);
+        answer_for(&w, "cap", "mira", 500, "one");
+        answer_for(&w, "eve", "ada", 600, "two");
+        let (keep, engine) = (Arc::clone(&w.keep), Arc::downgrade(&w.engine));
+        w.bot.meanwhile("sendMessage", move || {
+            let _ = keep.set_token(token);
+            if token.is_none() {
+                engine.upgrade().map(|e| e.change(|s| s.outgoing.clear()));
+            }
+        });
+        w.engine.send_ready().await;
+        assert_eq!(w.bot.sent().len(), 1, "{token:?}: {:?}", w.bot.sent());
+    }
 }

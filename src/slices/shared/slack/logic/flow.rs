@@ -4,7 +4,7 @@ use super::content;
 use super::engine::Engine;
 use super::model::Incoming;
 use super::queue::{ts_after, ts_key};
-use super::structure::{Seen, admit, keep_up, seen};
+use super::structure::{Connection, Seen, admit, connection, keep_up, seen};
 use super::web::{WebApi, WebError};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -21,9 +21,10 @@ fn seconds(ms: u64) -> String {
     format!("{}.000000", ms / 1000)
 }
 
-/// One round of looks: whose lines are the bot's own, when the app was connected, how many threads were
+/// One round of looks: by which connection, whose lines are the bot's own, when the app was connected, how many threads were
 /// asked, and which of those whose root is out of the look wait.
 struct Look<'a> {
+    started: &'a Connection,
     bot: &'a str,
     since: String,
     asked: usize,
@@ -43,30 +44,37 @@ impl Engine {
     /// One round of reading Slack: the direct channels of the bot, the channels that are bound and the
     /// threads in them. Whatever arrives is kept together with the new cursors.
     pub async fn poll_once(&self) -> Result<usize, WebError> {
-        let Some(api) = self.api() else {
+        // What this round reads is kept for this connection alone.
+        let Ok((app, started)) = self.read(|s| (s.app.clone(), connection(s))) else {
+            return Err(WebError::unreachable());
+        };
+        let Some((app, api)) = app.zip(self.api()) else {
             self.set_status("idle");
             return Ok(0);
         };
-        let Some(app) = self.app() else { return Ok(0) };
         keep_up(self, api.as_ref()).await;
         let found = self
-            .read_all(api.as_ref(), &app.bot_user_id, app.connected_at)
-            .await
-            .inspect_err(|e| {
-                self.set_status(if e.app_refused() {
-                    "token_revoked"
-                } else {
-                    "slack_unreachable"
-                });
-            })?;
-        self.set_status("running");
-        Ok(found)
+            .read_all(api.as_ref(), &started, &app.bot_user_id)
+            .await;
+        if self.still_connected(&app) {
+            self.set_status(match &found {
+                Ok(_) => "running",
+                Err(e) if e.app_refused() => "token_revoked",
+                Err(_) => "slack_unreachable",
+            });
+        }
+        found
     }
 
-    async fn read_all(&self, api: &dyn WebApi, bot: &str, since: u64) -> Result<usize, WebError> {
+    async fn read_all(
+        &self,
+        api: &dyn WebApi,
+        started: &Connection,
+        bot: &str,
+    ) -> Result<usize, WebError> {
         let mut total = 0;
-        let list = self.dialogs(api).await?;
-        self.follow_dialogs(&list)?;
+        let list = self.dialogs(api, started).await?;
+        self.follow_dialogs(started, &list)?;
         let links = self
             .read(|s| s.links.clone())
             .map_err(|_| WebError::unreachable())?;
@@ -98,8 +106,9 @@ impl Engine {
         self.places
             .store(dialogs.len() + bound.len(), Ordering::Relaxed);
         let mut look = Look {
+            started,
             bot,
-            since: seconds(since),
+            since: seconds(started.as_ref().map_or(0, |(_, at)| *at)),
             asked: 0,
             old: Vec::new(),
         };
@@ -109,7 +118,7 @@ impl Engine {
             let roots: Vec<&String> = roots.flat_map(|l| l.threads.values()).collect();
             let read = self.read_channel(api, dm, None, &roots, &mut look).await;
             total += self
-                .settled(None, read)
+                .settled(started, None, read)
                 .inspect_err(|_| self.cut_at(place))?;
         }
         // Of the threads of agents that are out of the look and quiet for a day, one a round.
@@ -130,18 +139,18 @@ impl Engine {
                 .read_channel(api, &id, department, &[], &mut look)
                 .await;
             total += self
-                .settled(Some(&id), read)
+                .settled(started, Some(&id), read)
                 .inspect_err(|_| self.cut_at(place))?;
         }
         self.cut_at(0);
-        total += self.reactions(api, bot).await?;
+        total += self.reactions(api, started, bot).await?;
         Ok(total)
     }
 
     /// Another app has another direct channel with the same person: the link follows the one Slack lists, and
     /// the roots posted in the earlier one are made anew.
-    fn follow_dialogs(&self, list: &Value) -> Result<(), WebError> {
-        self.change(|s| {
+    fn follow_dialogs(&self, started: &Connection, list: &Value) -> Result<(), WebError> {
+        self.change_on(started, |s| {
             for channel in list["channels"].as_array().into_iter().flatten() {
                 let (Some(id), Some(user)) = (channel["id"].as_str(), channel["user"].as_str())
                 else {
@@ -166,6 +175,7 @@ impl Engine {
     /// is blocked with its code (a bound one, so it is not asked again); anything else skips it for now.
     fn settled(
         &self,
+        started: &Connection,
         bound: Option<&str>,
         read: Result<usize, WebError>,
     ) -> Result<usize, WebError> {
@@ -179,17 +189,18 @@ impl Engine {
                 .as_ref()
                 .filter(|_| e.channel_gone() || e.permanent()),
         ) {
-            let _ = self.block(id, code);
+            let _ = self.change_on(started, |s| s.block(id, code));
         }
         Ok(0)
     }
 
     /// The direct channels change only when somebody new writes to the bot, and Slack lists them about 20
     /// times a minute: they are asked once a minute.
-    async fn dialogs(&self, api: &dyn WebApi) -> Result<Value, WebError> {
+    async fn dialogs(&self, api: &dyn WebApi, started: &Connection) -> Result<Value, WebError> {
         let now = self.now();
         if let Ok(kept) = self.dialogs.lock()
-            && let Some((at, list)) = kept.as_ref()
+            && let Some((at, by, list)) = kept.as_ref()
+            && by == started
             && now.saturating_sub(*at) < 60_000
         {
             return Ok(list.clone());
@@ -198,7 +209,7 @@ impl Engine {
             .call("conversations.list", json!({ "types": "im", "limit": 200 }))
             .await?;
         if let Ok(mut kept) = self.dialogs.lock() {
-            *kept = Some((now, list.clone()));
+            *kept = Some((now, started.clone(), list.clone()));
         }
         Ok(list)
     }
@@ -263,12 +274,12 @@ impl Engine {
             let lines =
                 !threads.is_empty() || new.iter().any(|m| content::read(m, look.bot).is_some());
             if lines || !self.holds(channel, &seen.allowed(conversation)) {
-                admit(self, api, channel, conversation).await?;
+                admit(self, api, look.started, channel, conversation).await?;
             }
         }
         // Kept before the cursor of the channel moves: a thread that cannot be read now is asked again from here.
         if !threads.is_empty() {
-            self.change(|s| {
+            self.change_on(look.started, |s| {
                 for (root, oldest) in &threads {
                     s.advance(&format!("{channel}/{root}"), oldest);
                 }
@@ -277,7 +288,7 @@ impl Engine {
         }
         let direct = department.is_none();
         let new = Value::Array(new);
-        let mut total = self.take(channel, channel, direct, None, look.bot, &new)?;
+        let mut total = self.take(channel, channel, direct, None, look, &new)?;
         for (root, oldest) in &threads {
             total += self
                 .thread(api, channel, (root, oldest), direct, look)
@@ -340,12 +351,12 @@ impl Engine {
                 channel,
                 direct,
                 Some(root),
-                look.bot,
+                look,
                 &page["messages"],
             ),
             Err(e) => Err(e),
         };
-        self.settled(None, read)
+        self.settled(look.started, None, read)
     }
 
     /// Keeps the new messages of one channel or thread, oldest first, with the new cursor.
@@ -355,14 +366,14 @@ impl Engine {
         channel: &str,
         direct: bool,
         root: Option<&str>,
-        bot: &str,
+        look: &Look<'_>,
         messages: &Value,
     ) -> Result<usize, WebError> {
         let mut found: Vec<Incoming> = messages
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|m| content::read(m, bot))
+            .filter_map(|m| content::read(m, look.bot))
             .filter(|m| root != Some(m.ts.as_str()))
             .map(|mut m| {
                 // What a stranger says is not kept at all: only that there was somebody to answer. A link
@@ -401,7 +412,7 @@ impl Engine {
             .filter(|ts| root != Some(*ts))
             .max_by_key(|ts| ts_key(ts));
         let mut kept = 0;
-        self.change(|s| {
+        self.change_on(look.started, |s| {
             for m in found {
                 let (user, channel) = (m.user.clone(), m.channel.clone());
                 match s.keep(Some(cursor), m) {

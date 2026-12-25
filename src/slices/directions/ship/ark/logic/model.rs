@@ -18,9 +18,9 @@ const DEFAULT_POD_COUNT: usize = 10;
 #[serde(rename_all = "kebab-case")]
 pub enum ColonistStatus {
     Sleeping,
+    /// An old save may call a colonist who is gone `deceased` or `exiled`: its id is in `lost_active_ids`.
+    #[serde(alias = "deceased", alias = "exiled")]
     Awake,
-    Deceased,
-    Exiled,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -446,6 +446,14 @@ pub fn state_payload(
     let active_crew = merge_active_crew(project_crew, doc);
     let counts = living_counts(doc, &active_crew);
     let berths = berth_summary(built_modules, &active_crew);
+    // A colonist who is gone is not in the archive any more.
+    let colonists: Vec<&CryoColonist> = doc
+        .colonists
+        .iter()
+        .filter(|c| {
+            c.status == ColonistStatus::Sleeping || !doc.lost_active_ids.contains(c.crew_id())
+        })
+        .collect();
 
     json!({
         "revision": doc.revision,
@@ -478,7 +486,7 @@ pub fn state_payload(
             "distanceCoveredKm": distance_covered_km,
             "activeFlightMs": active_flight_ms,
         },
-        "colonists": doc.colonists,
+        "colonists": colonists,
         "journeyLog": doc.journey_log,
         "wreck": doc.wreck,
         "flightFromMs": doc.flight_from_ms,
@@ -557,6 +565,20 @@ mod tests {
         let b2 = berth_summary(&with_quarters, &active1);
         assert_eq!(b2.capacity, 6);
         assert_eq!(b2.available, 4);
+    }
+
+    #[test]
+    fn an_old_save_with_a_colonist_who_is_gone_loads_and_does_not_show_them() {
+        for word in ["deceased", "exiled"] {
+            let mut saved = serde_json::to_value(ArkStore::with_seed(42, 1)).unwrap();
+            saved["colonists"][0]["status"] = json!(word);
+            saved["lostActiveIds"] = json!(["cryo-01"]);
+            let doc: ArkStore = serde_json::from_value(saved).unwrap();
+            let shown = state_payload(&doc, &BTreeSet::from([1]), &captain_only(), false, 0, 0);
+            assert_eq!(shown["counts"]["awake"], 1);
+            assert_eq!(shown["counts"]["sleeping"], 9);
+            assert_eq!(shown["colonists"].as_array().unwrap().len(), 9);
+        }
     }
 
     #[test]

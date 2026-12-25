@@ -1,6 +1,7 @@
 //! S8 and S9: an answer goes back exactly once, in pieces when long, and nothing leaves for Slack without
 //! the owner's decisions.
 
+use super::super::engine::Keep;
 use super::super::web::WebError;
 use super::stand::*;
 use serde_json::json;
@@ -352,4 +353,165 @@ async fn what_slack_would_read_as_markup_goes_out_as_text() {
         stand.posted()[0]["text"],
         "&lt;!channel&gt; a &lt; b &amp;&amp; c &gt; d"
     );
+}
+
+// ---------- what an earlier connection is answered late ----------
+
+/// A new key, as `connect` puts it in.
+fn replaced(stand: &Stand) {
+    let _ = stand.memory.set_token(Some("xoxb-2-2-test-token-value"));
+    let _ = stand.engine.change(|s| {
+        let app = s.app.clone().unwrap_or_default();
+        s.set_app(app, START + 1_000);
+    });
+}
+
+fn disconnected(stand: &Stand) {
+    let _ = stand.memory.set_token(None);
+    let _ = stand.engine.change(|s| {
+        s.app = None;
+        s.forget_workspace();
+    });
+}
+
+/// `change` happens while the first call of `method` is on its way.
+fn meanwhile(stand: &Stand, method: &'static str, change: impl Fn() + Send + Sync + 'static) {
+    let done = std::sync::atomic::AtomicBool::new(false);
+    stand.fake.on_call(move |called| {
+        if called == method && !done.swap(true, Ordering::Relaxed) {
+            change();
+        }
+    });
+}
+
+fn sending(channel: &str) -> std::sync::Arc<Stand> {
+    let stand = Stand::new();
+    stand.anna_with_mira();
+    stand.consent(true);
+    let _ = stand.engine.change(|s| {
+        s.channels.insert(channel.into(), Default::default());
+        s.outgoing.push(super::super::model::Outgoing {
+            id: "a-x".into(),
+            channel: channel.into(),
+            text: "Done.".into(),
+            ..Default::default()
+        });
+    });
+    std::sync::Arc::new(stand)
+}
+
+#[tokio::test]
+async fn a_late_refusal_of_the_earlier_key_does_not_stop_sending_with_the_new_one() {
+    let stand = sending("D1");
+    stand
+        .fake
+        .then("chat.postMessage", super::stand::refused("token_revoked"));
+    stand
+        .fake
+        .set("chat.postMessage", Ok(json!({ "ok": true, "ts": "1.2" })));
+    // The new key looks for the part first.
+    stand.fake.set(
+        "conversations.history",
+        Ok(json!({ "ok": true, "messages": [] })),
+    );
+    let other = std::sync::Arc::downgrade(&stand);
+    meanwhile(&stand, "chat.postMessage", move || {
+        other.upgrade().inspect(|s| replaced(s));
+    });
+    stand.engine.send_ready().await;
+    assert_ne!(stand.engine.status(), "token_revoked");
+    stand.engine.send_ready().await;
+    assert_eq!(stand.posted().len(), 2);
+    assert!(
+        stand
+            .engine
+            .read(|s| s.outgoing.is_empty())
+            .unwrap_or(false)
+    );
+}
+
+#[tokio::test]
+async fn a_late_refusal_of_the_earlier_app_records_and_closes_nothing() {
+    for change in [replaced as fn(&Stand), disconnected] {
+        let stand = sending("C9");
+        stand
+            .fake
+            .then("chat.postMessage", super::stand::refused("not_in_channel"));
+        let other = std::sync::Arc::downgrade(&stand);
+        meanwhile(&stand, "chat.postMessage", move || {
+            other.upgrade().inspect(|s| change(s));
+        });
+        stand.engine.send_ready().await;
+        let kept = stand.engine.read(|s| {
+            let blocked = s.channels.get("C9").and_then(|c| c.blocked.clone());
+            (s.failed.len(), blocked)
+        });
+        assert_eq!(kept.ok(), Some((0, None)));
+    }
+}
+
+#[tokio::test]
+async fn a_late_lost_look_of_the_earlier_app_records_nothing() {
+    let stand = sending("D1");
+    let _ = stand.engine.change(|s| {
+        s.outgoing[0].inflight = Some(super::super::model::Inflight {
+            part: 0,
+            at: START,
+            file: None,
+        });
+    });
+    stand.fake.then(
+        "conversations.history",
+        super::stand::refused("token_revoked"),
+    );
+    let other = std::sync::Arc::downgrade(&stand);
+    meanwhile(&stand, "conversations.history", move || {
+        other.upgrade().inspect(|s| disconnected(s));
+    });
+    stand.engine.send_ready().await;
+    assert_eq!(stand.engine.read(|s| s.failed.len()).ok(), Some(0));
+}
+
+#[tokio::test]
+async fn what_the_earlier_app_is_answered_about_files_says_nothing_of_the_new_one() {
+    // A late refusal does not take the right away from the new app, a late success does not give it back.
+    for (method, refusal, had) in [
+        ("files.getUploadURLExternal", Some("missing_scope"), false),
+        ("files.completeUploadExternal", None, true),
+    ] {
+        let stand = sending("D1");
+        let file = format!("[[hh-file:{:032}:3:application/pdf:report.pdf]]", 1);
+        let _ = stand.engine.change(|s| {
+            s.outgoing[0].text = file;
+            s.outgoing[0].conversation = "direct:mira".into();
+        });
+        stand.fake.set(
+            "files.getUploadURLExternal",
+            Ok(json!({ "ok": true, "upload_url": "https://files.slack.com/x", "file_id": "F1" })),
+        );
+        stand
+            .fake
+            .set("files.completeUploadExternal", Ok(json!({ "ok": true })));
+        stand
+            .fake
+            .set("chat.postMessage", Ok(json!({ "ok": true, "ts": "1.2" })));
+        if let Some(code) = refusal {
+            stand.fake.then(method, super::stand::refused(code));
+        }
+        let other = std::sync::Arc::downgrade(&stand);
+        meanwhile(&stand, method, move || {
+            other.upgrade().inspect(|s| {
+                replaced(s);
+                let _ = s.engine.change(|s| {
+                    s.app.iter_mut().for_each(|a| a.no_files = had);
+                });
+            });
+        });
+        stand.engine.send_ready().await;
+        let now = stand
+            .engine
+            .read(|s| s.app.as_ref().is_some_and(|a| a.no_files));
+        assert_eq!(stand.fake.count(method), 1, "{method}");
+        assert_eq!(now.ok(), Some(had), "{method}");
+    }
 }

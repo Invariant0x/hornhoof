@@ -256,7 +256,7 @@ pub(super) async fn pair(bridge: &Bridge, who: &Principal, asked: Pairing) -> Re
                 if added.lending {
                     return Ok(added);
                 }
-                return bridge.registry.set_lending(who, &added.id, true);
+                return bridge.registry.set_lending(&added.id, true);
             }
             Err(err) if worst.as_ref().is_none_or(|w| told(&err) > told(w)) => worst = Some(err),
             Err(_) => {}

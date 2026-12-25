@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use app_platform::documents::cabin_alone;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Placement {
@@ -17,9 +19,11 @@ pub struct Placement {
     pub by: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+/// A compartment as the shipyard draws it.
+#[derive(Clone, Debug)]
 pub struct Room {
     pub name: String,
+    pub purpose: String,
     pub at: [f64; 2],
     pub size: [f64; 2],
 }
@@ -80,8 +84,11 @@ pub struct Catalog {
     pub speed: f64,
     /// The way between compartments is this much longer than the straight one.
     pub between: f64,
+    /// From the shipyard's plan.
+    #[serde(skip)]
     pub rooms: BTreeMap<u8, Room>,
-    /// The pivot of every furniture group as built.
+    /// The pivot of every furniture group as built, from decor.
+    #[serde(skip)]
     pub furniture: BTreeMap<u32, [f64; 2]>,
     pub places: Vec<Place>,
     pub kits: Vec<Kit>,
@@ -92,7 +99,29 @@ impl Catalog {
         Catalog::parse(include_str!("../contract/places.json"))
     }
     pub fn parse(places: &str) -> Catalog {
-        serde_json::from_str(places).expect("routines/places.json")
+        let mut catalog: Catalog = serde_json::from_str(places).expect("routines/places.json");
+        let number = |v: &Value| v.as_f64().expect("a number of the drawing");
+        let plan: Value = serde_json::from_str(include_str!("../../shipyard/contract/plan.json"))
+            .expect("shipyard/plan.json");
+        for room in plan["rooms"].as_array().into_iter().flatten() {
+            let drawn = Room {
+                name: room["en"].as_str().unwrap_or_default().to_owned(),
+                purpose: room["for"].as_str().unwrap_or_default().to_owned(),
+                at: [number(&room["x"]), number(&room["y"])],
+                size: [number(&room["w"]), number(&room["d"])],
+            };
+            catalog.rooms.insert(number(&room["id"]) as u8, drawn);
+        }
+        let decor: Value =
+            serde_json::from_str(include_str!("../../decor/contract/furniture.json"))
+                .expect("decor/furniture.json");
+        for piece in decor["entries"].as_array().into_iter().flatten() {
+            let pivot = [number(&piece["pivot"][0]), number(&piece["pivot"][1])];
+            catalog
+                .furniture
+                .insert(number(&piece["code"]) as u32, pivot);
+        }
+        catalog
     }
     pub fn center(&self, room: u8) -> [f64; 2] {
         self.rooms.get(&room).map_or([0.0, 0.0], |r| r.at)
@@ -109,7 +138,7 @@ impl Catalog {
             modules.contains(&p.room)
                 && p.with_module.is_none_or(|m| modules.contains(&m))
                 && p.without_module.is_none_or(|m| !modules.contains(&m))
-                && p.alone.is_none_or(|a| a == modules.iter().all(|&m| m == 1))
+                && p.alone.is_none_or(|a| a == cabin_alone(modules))
         }) {
             let mut place = place.clone();
             let moved = place.furniture.and_then(|code| {

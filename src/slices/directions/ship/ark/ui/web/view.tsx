@@ -366,18 +366,13 @@ export default function ArkView({
           <div className={styles.colonistGrid}>
             {filteredColonists.map((person) => {
               const isAwake = person.status === "awake";
-              const isSleeping = person.status === "sleeping";
               const statusLabel = isAwake
                 ? typeof person.wokeAtKm === "number"
                   ? fillTemplate(copy.wokeAtLabel, {
                       km: formatNumber(person.wokeAtKm, language),
                     })
                   : copy.statusAwake
-                : isSleeping
-                  ? copy.statusSleeping
-                  : person.status === "exiled"
-                    ? copy.statusExiled
-                    : copy.statusDeceased;
+                : copy.statusSleeping;
               return (
                 <div
                   key={person.id}
@@ -398,7 +393,7 @@ export default function ArkView({
                         <UserCheck size={13} aria-hidden="true" />
                         {copy.statusAwake}
                       </span>
-                    ) : isSleeping ? (
+                    ) : (
                       <Button
                         variant="primary"
                         onClick={() => {
@@ -409,10 +404,6 @@ export default function ArkView({
                       >
                         {copy.awakenButton}
                       </Button>
-                    ) : (
-                      <span className={styles.badge}>
-                        {person.status === "exiled" ? copy.statusExiled : copy.statusDeceased}
-                      </span>
                     )}
                   </div>
                 </div>

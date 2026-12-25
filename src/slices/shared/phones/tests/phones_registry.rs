@@ -362,3 +362,17 @@ async fn an_emulator_is_never_added() {
     assert_eq!(refused, (409, json!({"error": "unverified"})));
     assert!(rig.registry(registry::LOCAL).list().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_phone_added_again_on_another_cable_keeps_its_name() {
+    let rig = rig();
+    let bridge = rig.local();
+    add_phone(&bridge, captain(), "Usb One", "Kitchen phone").await;
+    rig.stand.show(MOVED);
+    add_phone(&bridge, captain(), "Usb One", "Usb One").await;
+    let kept = rig.registry(registry::LOCAL).list().unwrap();
+    assert_eq!(
+        (kept.len(), kept[0].name.as_str(), kept[0].generation),
+        (1, "Kitchen phone", 1)
+    );
+}

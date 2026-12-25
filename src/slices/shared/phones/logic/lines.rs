@@ -186,7 +186,7 @@ pub(super) async fn say(bridge: &Bridge, agent: &str, body: Value) -> Answer {
         }
         Ask::Take { phone } => {
             let id = found(bridge, &phone)?;
-            let taken = bridge.lending.take(agent, &id);
+            let taken = driver::take(bridge, agent, &id).await;
             taken.map_err(|err| refused(bridge, &id, driver::code(err)))?;
             done()
         }

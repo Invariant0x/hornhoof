@@ -403,7 +403,9 @@ impl Engine {
 
     /// What was said in the app in a person's own dialogue with an agent goes into the topic of that agent.
     pub(super) async fn personal_once(&self, company: &dyn super::engine::Company) {
-        let Ok(links) = self.read(|s| s.links.clone()) else {
+        let Ok((Some(bot_id), links)) =
+            self.read(|s| (s.bot.as_ref().map(|b| b.id), s.links.clone()))
+        else {
             return;
         };
         if !relay::own_due(&self.heard_at, self.now()) {
@@ -421,6 +423,9 @@ impl Engine {
                 let Some(thread) = link.topics.get(&agent.id).copied() else {
                     continue;
                 };
+                if !self.goes_on(bot_id) {
+                    return;
+                }
                 let principal = principal(&member, &link.name, person.owner);
                 let sub = format!("{}/recent", agent.id);
                 let answer = company.ask(principal, INBOX, Method::GET, sub, None).await;
@@ -434,8 +439,11 @@ impl Engine {
                     continue;
                 }
                 let _ = self.change(|s| {
+                    // Asked for a bot that was since disconnected or replaced: its topic is not this one's.
+                    let same_bot = self.keep().token().is_some() && s.is_bot(bot_id);
                     let linked = s.links.get_mut(&member);
-                    let Some(l) = linked.filter(|l| l.telegram_id == link.telegram_id) else {
+                    let linked = linked.filter(|l| same_bot && l.telegram_id == link.telegram_id);
+                    let Some(l) = linked else {
                         return;
                     };
                     l.heard.insert(agent.id.clone(), seen);

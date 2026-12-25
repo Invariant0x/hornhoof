@@ -168,7 +168,7 @@ fn two_characters_are_told_who_they_are_differently_and_now_stays_short() {
     assert!(scenes["chen"].how.contains("speaks openly"));
     for s in scenes.values() {
         assert!(s.now.chars().count() <= 900, "{}", s.now);
-        assert!(s.now.starts_with("Ship time 07:00. You are in the bridge"));
+        assert!(s.now.starts_with("Ship time 07:00. You are in the Cockpit"));
     }
 }
 
@@ -308,9 +308,16 @@ fn the_whole_room_is_told_by_name_and_taken_by_name() {
 fn every_thing_of_the_ship_as_drawn_has_a_place_to_be_put_on() {
     let catalog = Catalog::load();
     for kit in &catalog.kits {
-        for thing in &kit.things {
-            let place = catalog.places.iter().find(|p| p.id == thing.place);
-            assert!(place.is_some_and(|p| p.room == kit.room), "{}", thing.place);
+        // The pilot's cabin alone and a ship with a module built are drawn by different models.
+        for modules in [vec![1], vec![1, kit.room.max(2)]] {
+            if !modules.contains(&kit.room) {
+                continue;
+            }
+            let there = catalog.there(&modules.into_iter().collect(), &[]);
+            for thing in &kit.things {
+                let place = there.iter().find(|p| p.id == thing.place);
+                assert!(place.is_some_and(|p| p.room == kit.room), "{}", thing.place);
+            }
         }
     }
 }

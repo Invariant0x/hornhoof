@@ -307,11 +307,17 @@ pub struct Inbox {
     pub otherwise: Mutex<Option<(u16, Value)>>,
     /// Who sees which group, from the company of the test.
     pub people: Mutex<Arc<People>>,
+    /// Something that happens while the company is being asked, by the address asked.
+    hook: Mutex<Option<Callback>>,
 }
 
 impl Inbox {
     pub fn recorded(&self) -> Vec<InboxCall> {
         lock(&self.calls).clone()
+    }
+
+    pub fn on_ask(&self, f: impl Fn(&str) + Send + Sync + 'static) {
+        *lock(&self.hook) = Some(Box::new(f));
     }
 
     /// The calls to one address (`mira/send`, `groups/ops/messages`): the others, such as the question about a
@@ -342,6 +348,9 @@ impl Company for Inbox {
             // The list of groups is a question, not a delivery: it is not recorded.
             if method == Method::GET && sub == "groups" {
                 return lock(&self.people).groups_of(&person.id);
+            }
+            if let Some(hook) = lock(&self.hook).as_ref() {
+                hook(&sub);
             }
             lock(&self.calls).push((
                 person.id.clone(),

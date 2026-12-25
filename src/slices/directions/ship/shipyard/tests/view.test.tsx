@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import { canOrder, cost, describe, lockReason, state } from "../ui/web/catalog";
 import { advance, buildTime, preview, reserve, restoredElapsed, spent } from "../ui/web/order";
 import View from "../ui/web/view";
+import plan from "../contract/plan.json";
 
 test("all 26 modules are priced, the pilot's cabin free, and each says what it is for", () => {
   const ids = Array.from({ length: 26 }, (_, i) => i + 1);
@@ -17,6 +18,12 @@ test("all 26 modules are priced, the pilot's cabin free, and each says what it i
   }
   expect(preview([1]).credits).toBe(ids.reduce((sum, id) => sum + cost(id), 0));
   expect(() => cost(27)).toThrow(RangeError);
+});
+test("the published plan names each compartment as the English yard does", () => {
+  for (const room of plan.rooms) {
+    expect(room.en).toBe(describe(room.id, []).name);
+    expect(room.for.length).toBeLessThanOrEqual(40);
+  }
 });
 test("a free place and enough materials are all an order needs; a pause holds it", () => {
   expect(canOrder(10, [1], [10], 0)).toBe(false);

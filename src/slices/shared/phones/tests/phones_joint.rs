@@ -84,6 +84,8 @@ fn key_of_third() -> String {
 #[tokio::test]
 async fn a_machine_that_reported_nothing_has_no_phone_listed() {
     let j = joint().await;
+    // The phone is on its machine: the adb of this computer does not list it.
+    j.rig.stand.show(NO_PHONE);
     j.scene.reports("m1", None);
     let shown = j.shown().await;
     assert_eq!(
@@ -95,6 +97,8 @@ async fn a_machine_that_reported_nothing_has_no_phone_listed() {
 #[tokio::test]
 async fn a_machine_that_is_offline_takes_no_order_and_its_phone_is_computer_offline() {
     let j = joint().await;
+    // The phone is on its machine: the adb of this computer does not list it.
+    j.rig.stand.show(NO_PHONE);
     j.scene.machine("m1", "offline", Some("mate"));
     assert_eq!(j.shown().await, [Some("computer_offline".into()), None]);
     assert!(!done(&j.taps(1).await));

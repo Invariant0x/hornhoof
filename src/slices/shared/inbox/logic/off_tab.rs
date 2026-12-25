@@ -1,6 +1,6 @@
 //! F72: the in-process mailbox index, one running delivery per agent and its pause.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -34,6 +34,8 @@ pub(super) struct OffTabRuntime {
     indexed: OnceCell<()>,
     /// The workers that have something to do, `(work, agent)`.
     ready: Mutex<HashSet<(bool, String)>>,
+    /// The agents whose box holds `answers_owed`: the first officer of now, or an earlier one.
+    owing: Mutex<BTreeSet<String>>,
     active: Mutex<HashSet<String>>,
     cooldown: Mutex<HashMap<String, Instant>>,
     later: Mutex<HashMap<String, (u64, Stamp)>>,
@@ -44,7 +46,12 @@ pub(super) struct OffTabRuntime {
 impl OffTabRuntime {
     /// Called under the recipient lock, after a durable write or once during recovery.
     /// A parked reply only needs acknowledgement. Other active leases must never replay.
-    pub(super) fn observe(&self, agent: &str, ready: [bool; 2]) {
+    pub(super) fn observe(&self, agent: &str, ready: [bool; 2], owes: bool) {
+        if owes {
+            lock(&self.owing).insert(agent.to_owned());
+        } else {
+            lock(&self.owing).remove(agent);
+        }
         self.observe_seat(agent, false, ready[0]);
         self.observe_seat(agent, true, ready[1]);
     }
@@ -91,7 +98,8 @@ impl OffTabRuntime {
                 for id in ids.into_iter().filter(|s| valid_agent_id(s)) {
                     let _guard = state.locks.lock(&id).await?;
                     if let Ok(doc) = state.read_doc(&id).await {
-                        self.observe(&id, doc.ready_for_worker());
+                        let owes = !doc.answers_owed.is_empty();
+                        self.observe(&id, doc.ready_for_worker(), owes);
                     }
                 }
                 Ok::<_, Failure>(())
@@ -100,6 +108,12 @@ impl OffTabRuntime {
         let mut waiting: Vec<_> = lock(&self.ready).iter().cloned().collect();
         waiting.sort();
         waiting
+    }
+
+    /// The boxes with answers the crew has not heard, found by the same one reading of the boxes.
+    pub(super) async fn owing(&self, state: &InboxState) -> Vec<String> {
+        self.waiting(state).await;
+        lock(&self.owing).iter().cloned().collect()
     }
 
     pub(super) fn is_running(&self, agent_id: &str) -> bool {

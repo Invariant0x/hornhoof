@@ -135,20 +135,12 @@ export function gesture(start: Point, end: Point, cssDistance: number, elapsed: 
       };
 }
 
-// The phones of the project's registry, as the server tells them. `mine` marks who added a phone.
+// The phones of the project's registry, as the server tells them: what the screen reads of them.
 export type Registered = {
   id: string;
   name: string;
-  owner: { id: string; name: string };
   lending: boolean;
-  state: "offline" | "owner" | "busy" | "available";
   online: boolean;
-  problem?: string | null;
-  /** The machine that reports the phone; null for a phone of this computer. */
-  machine?: string | null;
-  model?: string | null;
-  transport?: "usb" | "wifi" | null;
-  mine?: true;
   /** The name of the agent that holds it. */
   holder?: string | null;
   /** The id its screen is opened by; only for a phone of this computer that is on line. */

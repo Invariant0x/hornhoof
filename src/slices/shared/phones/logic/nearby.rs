@@ -3,6 +3,7 @@
 use super::{
     Result,
     adb::{Device, Service},
+    fleet::Sight,
     registry::{self, Phone},
     session::Bridge,
     view,
@@ -28,24 +29,54 @@ pub(super) async fn ask(bridge: &Bridge, device: &Device) {
 /// When a phone of this computer is not under its name any more (after a start, its cable pulled, Wi-Fi left), asks
 /// the unknown ones and gives the registry the name adb lists it by now. No phone is asked while all are where they
 /// were: this runs before every command of an agent.
+///
+/// A phone carried by cable between this computer and another is followed here, where adb was just looked at: from
+/// here when adb no longer lists it and exactly one machine reports it, back here when no machine reports it and adb
+/// lists the phone with its key. One both see stays where it is recorded. Who holds it keeps it.
 pub(super) async fn recognize(bridge: &Bridge, devices: &[Device]) {
     let names = &bridge.registry.names;
     let Ok(phones) = bridge.registry.list() else {
         return;
     };
     let ready = || devices.iter().filter(|d| d.status == "device");
-    let gone = |p: &&Phone| p.machine.is_none() && !ready().any(|d| d.serial == p.serial);
-    let lost: Vec<&Phone> = phones.iter().filter(gone).collect();
+    let gone = |p: &Phone| !ready().any(|d| d.serial == p.serial);
+    let lost: Vec<(&Phone, Vec<String>)> = {
+        let work = bridge.lending.work();
+        let sight = Sight::new(&*bridge.fleet, &*work);
+        let reports = |p: &Phone| sight.reporting(&p.hardware_key).into_iter().map(|r| r.0);
+        let at = phones.iter().map(|p| (p, reports(p).collect::<Vec<_>>()));
+        at.filter(|(p, at)| {
+            p.machine
+                .as_ref()
+                .map_or_else(|| gone(p), |_| at.is_empty())
+        })
+        .collect()
+    };
     if lost.is_empty() {
         return;
     }
-    for device in ready().filter(|d| !names.knows(&d.serial)) {
+    // One that may have come from another computer is known by its key alone: a name noted before proves nothing.
+    let returning = lost.iter().any(|(p, _)| p.machine.is_some());
+    for device in ready().filter(|d| returning || !names.knows(&d.serial)) {
         ask(bridge, device).await;
     }
-    for phone in lost {
+    // A ready phone that did not say who it is may be any of them: then none is said to have left.
+    let sure = ready().all(|d| names.knows(&d.serial) || names.asked(&d.serial).is_some());
+    for (phone, at) in lost {
         let same = |d: &&Device| names.asked(&d.serial).as_ref() == Some(&phone.hardware_key);
-        if let Some(device) = ready().find(same) {
-            names.note(&phone.hardware_key, &device.serial);
+        let listed = devices.iter().any(|d| d.serial == phone.serial);
+        match (ready().find(same), &phone.machine, at.as_slice()) {
+            (Some(device), from, _) => {
+                if from.is_some() {
+                    // A record that cannot be written now is moved at the next look.
+                    let _ = bridge.registry.attach(&phone.id, None);
+                }
+                names.note(&phone.hardware_key, &device.serial);
+            }
+            (None, None, [machine]) if sure && !listed => {
+                let _ = bridge.registry.attach(&phone.id, Some(machine));
+            }
+            _ => {}
         }
     }
 }

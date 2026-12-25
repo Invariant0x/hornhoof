@@ -133,8 +133,7 @@ fn joined(crew: &Value, input: &Value, locale: &str) -> Result<Option<Value>, &'
             list(crew, "subscriptions")
                 .iter()
                 .find_map(|c| available(crew, &c["id"]))
-        })
-        .ok_or("there is no connected subscription on an online computer to hire on")?;
+        });
     let seed = input["seed"].as_str().ok_or(UNREAD)?;
     let software = input["software"] == true
         || list(crew, "members").iter().any(|m| {
@@ -186,6 +185,9 @@ fn joined(crew: &Value, input: &Value, locale: &str) -> Result<Option<Value>, &'
         {
             continue;
         }
+        // Asked for only here: a plan whose people are all aboard starts without one.
+        let sub =
+            sub.ok_or("there is no connected subscription on an online computer to hire on")?;
         let picked = candidate(&people, None).ok_or("there is no free name or portrait left")?;
         let mut ordered = role.clone();
         // A duty nobody ordered by words is called by its own title.

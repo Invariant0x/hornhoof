@@ -11,9 +11,7 @@ import { Shelf, type ShelfProps } from "../ui/web/Phones";
 const connected: Registered = {
   id: "p1",
   name: "Kitchen phone",
-  owner: { id: "captain", name: "Person captain" },
   lending: true,
-  state: "busy",
   online: true,
   holder: "Lara",
   screen: "s1",

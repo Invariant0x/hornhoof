@@ -1471,6 +1471,139 @@ async fn a_new_start_drops_the_stuck_one() {
     assert_eq!(asked.last(), Some(&json!("[]")));
 }
 
+/// The yes and the closing of its plan are one write: nothing kept beside the box is needed for the plan to
+/// stay closed, should the server stop right after the yes.
+#[tokio::test]
+async fn a_started_plan_is_closed_by_the_write_that_owes_the_start() {
+    let (fx, runner, asked) = planning("approve-one-write");
+    say(&fx, &runner, "r1", "A").await;
+    say(&fx, &runner, "r2", "GO").await;
+    let _ = std::fs::remove_dir_all(fx.harness.tmp.0.join("inbox/readers"));
+    let access = Some(super::tests::owner_access());
+    let (_, body) = fx.call(Method::GET, "/summary", access, None).await;
+    assert!(body["plan"].is_null(), "{body}");
+    say(&fx, &runner, "r3", "GO").await;
+    assert_eq!(asked.lock().unwrap().len(), 1);
+}
+
+/// What an earlier version closed beside the box, in the person's readers file, stays closed.
+#[tokio::test]
+async fn a_plan_closed_in_the_readers_file_stays_closed() {
+    let (fx, runner, asked) = planning("approve-closed-before");
+    say(&fx, &runner, "r1", "A").await;
+    let file: Value = fx
+        .state
+        .store
+        .read_json("inbox/mira.json")
+        .unwrap()
+        .unwrap();
+    let (id, meta) = file["meta"].as_object().unwrap().iter().next().unwrap();
+    let person = meta["scope"].as_str().unwrap().strip_prefix("direct:");
+    let name = base64::Engine::encode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        person.unwrap(),
+    );
+    fx.state
+        .store
+        .write_json(
+            &format!("inbox/readers/{name}.json"),
+            &json!({ "closed": { "direct:mira": id } }),
+        )
+        .unwrap();
+    let access = Some(super::tests::owner_access());
+    let (_, body) = fx.call(Method::GET, "/summary", access, None).await;
+    assert!(body["plan"].is_null(), "{body}");
+    say(&fx, &runner, "r2", "GO").await;
+    assert!(asked.lock().unwrap().is_empty());
+}
+
+/// Mira's yes to "A" cannot start as the crew is full; then Ada is the first officer and the crew has room.
+async fn passed_on(name: &'static str) -> (TestFixture, Arc<MockRunner>, Arc<Mutex<Vec<Value>>>) {
+    let (mut fx, _, asked) = planning(name);
+    fx.set_crew(
+        vec![
+            json!({ "id": "mira", "subscriptionId": "sub-1", "machineId": "local" }),
+            json!({ "id": "ada", "subscriptionId": "sub-1", "machineId": "local" }),
+        ],
+        vec![json!({ "id": "sub-1", "profileId": "prof-1" })],
+    );
+    let full = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (hiring, room) = (fx.state.hiring.clone(), full.clone());
+    fx.state.hiring = Arc::new(move |input| {
+        let done = hiring(input);
+        match input["do"] == "approve" && room.load(Ordering::SeqCst) {
+            true => json!({ "refused": "the crew is full" }),
+            false => done,
+        }
+    });
+    let runner = MockRunner::new(
+        &[("mira", binding_a()), ("ada", binding_a())],
+        |_, letter| {
+            let reply = ["GO", "B", "A"]
+                .into_iter()
+                .find(|word| letter.contains(&format!("say {word}")));
+            Box::pin(async move { Ok(reply.unwrap_or("Noted").to_owned()) })
+        },
+    );
+    say(&fx, &runner, "r1", "A").await;
+    say(&fx, &runner, "r2", "GO").await;
+    full.store(false, Ordering::SeqCst);
+    fx.state.officer = Arc::new(|| Some("ada".to_owned()));
+    // The server starts again: what is owed is found in the boxes.
+    fx.restart();
+    (fx, runner, asked)
+}
+
+/// What the captain approved is carried out whoever is the first officer by then, and once.
+#[tokio::test]
+async fn an_approved_start_passes_to_the_new_officer() {
+    let (fx, _, asked) = passed_on("approve-passed-on").await;
+    let before = asked.lock().unwrap().len();
+    off_tab_worker::hire_round(fx.state.clone()).await;
+    off_tab_worker::hire_round(fx.state.clone()).await;
+    assert_eq!(asked.lock().unwrap().len(), before + 1);
+    assert!(fx.state.answers_owed("mira").await.is_empty());
+}
+
+/// Why it still cannot start is told to the officer of now, not to the former one.
+#[tokio::test]
+async fn a_stuck_start_is_told_to_the_new_officer() {
+    let (mut fx, runner, _) = passed_on("approve-stuck-passed-on").await;
+    let hiring = fx.state.hiring.clone();
+    fx.state.hiring = Arc::new(move |input| match input["do"] == "approve" {
+        true => json!({ "refused": "no subscription" }),
+        false => hiring(input),
+    });
+    off_tab_worker::hire_round(fx.state.clone()).await;
+    run_tick(&fx, runner.clone()).await;
+    let told = {
+        let contexts = runner.contexts.lock().unwrap();
+        let told = contexts.iter().filter(|c| c.contains("no subscription"));
+        told.count()
+    };
+    assert_eq!(told, 1);
+    let doc = fx.state.load_doc("ada").await.unwrap();
+    let letters = doc.load_mailbox().unwrap().chronological_letters();
+    assert_eq!(letters.len(), 1);
+}
+
+/// A plan approved with the new officer takes the place of the former one's stuck start.
+#[tokio::test]
+async fn a_new_officers_start_drops_the_former_ones() {
+    let (fx, runner, asked) = passed_on("approve-passed-replaced").await;
+    for (id, word) in [("r3", "B"), ("r4", "GO")] {
+        fx.send_plain("ada", id, &format!("say {word}"), binding_a())
+            .await;
+        run_tick(&fx, runner.clone()).await;
+        fx.advance(1_000);
+    }
+    let before = asked.lock().unwrap().len();
+    off_tab_worker::hire_round(fx.state.clone()).await;
+    off_tab_worker::hire_round(fx.state.clone()).await;
+    assert_eq!(asked.lock().unwrap()[before..], [json!("[]")]);
+    assert!(fx.state.answers_owed("mira").await.is_empty());
+}
+
 /// A plan kept by a version whose page started it itself (its letter has no time of receipt) is neither shown
 /// again nor started by a yes.
 #[tokio::test]

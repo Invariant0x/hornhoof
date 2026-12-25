@@ -106,7 +106,7 @@ fn follow(bridge: &Bridge, sight: &Sight) {
             && phone.machine.as_deref() != Some(machine.as_str())
         {
             // A record that cannot be written now is followed after the next report.
-            let _ = bridge.registry.attach(&phone.id, machine);
+            let _ = bridge.registry.attach(&phone.id, Some(machine));
         }
     }
 }

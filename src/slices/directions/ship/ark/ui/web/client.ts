@@ -1,7 +1,7 @@
 import { ApiError, api, apiCode } from "#api";
 
 export type VoyagePhase = "in-transit";
-export type ColonistStatus = "sleeping" | "awake" | "deceased" | "exiled";
+export type ColonistStatus = "sleeping" | "awake";
 
 export type ArkCoreInfo = {
   moduleId: number;

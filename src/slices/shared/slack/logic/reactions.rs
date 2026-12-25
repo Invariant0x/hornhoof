@@ -5,6 +5,7 @@
 use super::content::typed;
 use super::engine::Engine;
 use super::model::{Incoming, Reaction, State};
+use super::structure::Connection;
 use super::web::{WebApi, WebError};
 use app_platform::ports::incoming::{MAX_EXCERPT, reaction};
 use serde_json::{Value, json};
@@ -19,7 +20,12 @@ const MAX_KEPT: usize = 500;
 impl Engine {
     /// Asks for the next person's reactions when it is time. A refused app and a rate limit stop the round as
     /// anywhere else in the reading; any other refusal waits for the next turn.
-    pub(super) async fn reactions(&self, api: &dyn WebApi, bot: &str) -> Result<usize, WebError> {
+    pub(super) async fn reactions(
+        &self,
+        api: &dyn WebApi,
+        started: &Connection,
+        bot: &str,
+    ) -> Result<usize, WebError> {
         let now = self.now();
         if now < self.react_after.load(Ordering::Relaxed) {
             return Ok(0);
@@ -40,7 +46,7 @@ impl Engine {
         let params = json!({ "user": user, "limit": 100, "full": true });
         match api.call("reactions.list", params).await {
             Ok(answer) => self
-                .change(|s| {
+                .change_on(started, |s| {
                     let (kept, full) = take(s, user, bot, &answer, now);
                     if let Some(channel) = full {
                         self.notice(s, user, &channel, "too_many_messages");

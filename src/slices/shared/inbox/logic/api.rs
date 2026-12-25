@@ -280,6 +280,7 @@ impl InboxState {
             return Err(fail(StatusCode::CONFLICT, "Agent memory was reset"));
         }
         let ready = doc.ready_for_worker();
+        let owes = !doc.answers_owed.is_empty();
         let store = self.store.clone();
         let rel = storage_path(recipient);
         tokio::task::spawn_blocking(move || store.write_json(&rel, &doc))
@@ -287,7 +288,7 @@ impl InboxState {
             .map_err(|e| StoreError::Io(std::io::Error::other(e)))
             .and_then(|result| result)
             .map_err(map_store_error)
-            .inspect(|_| self.off_tab.observe(recipient, ready))
+            .inspect(|_| self.off_tab.observe(recipient, ready, owes))
     }
 }
 
@@ -730,6 +731,9 @@ struct LetterMeta {
     /// The plan the first officer put beside the words of this answer: the page draws it as a card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     plan: Option<String>,
+    /// The captain said yes to this plan: it and the plans before it are closed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    plan_started: bool,
     /// What a work turn on a task handed in, beside its answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hand_in: Option<Value>,
@@ -1777,6 +1781,7 @@ fn pending_meta(letter: &Delivery, instruction: Option<Value>, public: bool) -> 
         human_read: false,
         response_text: None,
         plan: None,
+        plan_started: false,
         hand_in: None,
         response_compacted: false,
         completed_at_ms: None,
@@ -2790,9 +2795,13 @@ async fn settle_complete(
     if let (Some(start), Some(captain)) = (start.as_mut(), captain.as_ref()) {
         start["captain"] = json!(captain);
     }
-    // A new start takes the place of one that could not pass: both must not be carried out later.
-    if start.is_some() {
+    // A new start takes the place of one that could not pass: both must not be carried out later. Its plan is
+    // marked started by the same write that owes the start.
+    if let Some(id) = start.as_ref().and_then(|start| start["id"].as_str()) {
         doc.answers_owed.retain(|owed| owed["do"] != "approve");
+        if let Some(meta) = doc.meta.get_mut(id) {
+            meta.plan_started = true;
+        }
     }
     doc.answers_owed.extend(start.clone());
     let board = (!refused.is_empty())
@@ -2812,18 +2821,6 @@ async fn settle_complete(
     state.save_doc(recipient, doc).await?;
     decided(recipient, acts);
     groups::settled(state, &lease.scope);
-    // A started plan is closed: it is offered by no card, and a later yes does not start it again. A plan
-    // finished after it stays open.
-    if let (Some(person), Some(through)) = (
-        scope.strip_prefix("direct:"),
-        start.as_ref().and_then(|start| start["id"].as_str()),
-    ) {
-        let talk = format!("direct:{recipient}");
-        let closed = read::close_plan(state, person, talk, through.to_owned()).await;
-        if closed.is_err() {
-            eprintln!("[inbox] a started plan stayed open");
-        }
-    }
     if let Some(why) = unread {
         // Apart: this agent's lock is still held here.
         let (state, agent) = (state.clone(), recipient.to_owned());

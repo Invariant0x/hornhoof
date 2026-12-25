@@ -45,17 +45,34 @@ fn channel_name(name: &str, conversation: &str) -> String {
 
 /// Whose state this is: the workspace and since when. A new token for the same workspace keeps both and the
 /// state with them; another workspace or a disconnect does not.
-type Connection = Option<(String, u64)>;
+pub(super) type Connection = Option<(String, u64)>;
 
-fn connection(s: &model::State) -> Connection {
+pub(super) fn connection(s: &model::State) -> Connection {
     let app = s.app.as_ref()?;
     Some((app.team_id.clone(), app.connected_at))
 }
 
-/// A move to Slack takes long. Nothing more of it is begun while the company is paused or once the state is
+/// A move to Slack, or a walk over everybody, takes long. Nothing more of it is begun while the company is paused or once the state is
 /// not the one it was `started` on, and what Slack answers then is not kept.
-fn goes_on(engine: &Engine, started: &Connection) -> bool {
+pub(super) fn goes_on(engine: &Engine, started: &Connection) -> bool {
     !(engine.paused)() && engine.read(connection).is_ok_and(|now| now == *started)
+}
+
+impl Engine {
+    /// Keeps what Slack answered only while the state is still the one it was asked by.
+    pub(super) fn change_on<T: Default>(
+        &self,
+        started: &Connection,
+        f: impl FnOnce(&mut model::State) -> T,
+    ) -> Result<T, ()> {
+        self.change(|s| {
+            if connection(s) == *started {
+                f(s)
+            } else {
+                T::default()
+            }
+        })
+    }
 }
 
 /// The private channel of one group, our own and kept by its id: the one already made, else a new one. Only a
@@ -118,10 +135,7 @@ async fn channel(
         .ok_or_else(WebError::unreachable)?
         .to_owned();
     let kept = engine
-        .change(|s| {
-            if connection(s) != *started {
-                return false;
-            }
+        .change_on(started, |s| {
             s.channels
                 .retain(|_, c| c.conversation.as_deref() != Some(conversation));
             let c = s.channels.entry(id.clone()).or_default();
@@ -194,10 +208,13 @@ pub(super) async fn seen(engine: &Engine) -> Result<Seen, WebError> {
 
 /// Makes the channel hold exactly the linked people who may read the conversation on the ship: they are
 /// invited, everyone else is removed. When membership cannot say, nothing is changed and it is an error.
+/// Nobody is invited while the company is paused or once the state is not the one of `started`: the channel
+/// is then not admitted, and is looked at again.
 /// Gives back whom Slack refused to invite, as (Slack id, its code).
 pub(super) async fn admit(
     engine: &Engine,
     api: &dyn WebApi,
+    started: &Connection,
     channel: &str,
     conversation: &str,
 ) -> Result<Vec<(String, String)>, WebError> {
@@ -238,6 +255,9 @@ pub(super) async fn admit(
     // An invitation only adds a reader: one Slack refuses (a removed or guest user) holds nothing up.
     let mut refused = Vec::new();
     for user in allowed.difference(&members) {
+        if !goes_on(engine, started) {
+            return Ok(refused);
+        }
         let params = json!({ "channel": channel, "users": user });
         if let Err(e) = api.call("conversations.invite", params).await {
             // A limit is no refusal of this person: the channel stays not admitted and is tried again.
@@ -272,9 +292,10 @@ pub(super) async fn admit_all(engine: &Engine) {
             .collect::<Vec<_>>()
     });
     let Some(api) = engine.api() else { return };
+    let started = engine.read(connection).ok().flatten();
     for (id, conversation) in bound.unwrap_or_default() {
         // A look that fails changes nothing: the next one, or the next line into the channel, does it.
-        let _ = admit(engine, api.as_ref(), &id, &conversation).await;
+        let _ = admit(engine, api.as_ref(), &started, &id, &conversation).await;
     }
 }
 
@@ -320,12 +341,11 @@ async fn threads(
             return Err(WebError::unreachable());
         };
         engine
-            .change(|s| {
-                let same = connection(s) == *started;
+            .change_on(started, |s| {
                 if let Some(l) = s
                     .links
                     .get_mut(member)
-                    .filter(|l| same && l.slack_id == link.slack_id)
+                    .filter(|l| l.slack_id == link.slack_id)
                 {
                     l.threads.insert(agent.clone(), ts.clone());
                 }
@@ -441,7 +461,8 @@ async fn attempt(
                 || again.contains(&id)
                 || !engine.holds(&id, &seen.allowed(&conversation))
             {
-                Ok((Some(admit(engine, api, &id, &conversation).await?), id))
+                let turned_down = admit(engine, api, started, &id, &conversation).await?;
+                Ok((Some(turned_down), id))
             } else {
                 Ok((None, id))
             }
