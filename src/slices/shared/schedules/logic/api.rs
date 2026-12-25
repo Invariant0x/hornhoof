@@ -34,7 +34,6 @@ use model::{
 pub(super) use runner::{Mailbox, WorkerDispatch};
 use runner::{Runtime, StoreAccessError};
 
-const MAX_BODY: usize = 16 * 1024;
 type Failure = (StatusCode, &'static str);
 
 fn shared_runtime() -> &'static Arc<Runtime> {
@@ -55,7 +54,7 @@ fn routes(runtime: Arc<Runtime>) -> Router {
         .route("/", get(list_schedules).post(create_schedule))
         .route("/intent", post(propose_intent))
         .route("/{id}", patch(patch_schedule).delete(remove_schedule))
-        .layer(DefaultBodyLimit::max(MAX_BODY))
+        .layer(DefaultBodyLimit::max(app_platform::BODY_BYTES))
         .with_state(runtime)
 }
 
@@ -814,7 +813,7 @@ mod tests {
             Some(json!({
                 "requestId": "i-2",
                 "actorId": "dev-1",
-                "userInstruction": "Check logs every 15 minutes",
+                "userInstruction": "Check logs every 15 minutes. ".repeat(1000),
                 "order": "Check logs",
                 "minutes": 15
             })),
