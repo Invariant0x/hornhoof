@@ -1205,6 +1205,18 @@ impl Runtime {
                 Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
             };
         }
+        // F98: what the sealed file holds, for the move of this sign-in to another computer of the owner. It only
+        // reads, under other agents' turns too.
+        if ctx.op == "export" {
+            let ep = ctx
+                .store
+                .read(ctx.loc, false)
+                .map_err(|_| StatusCode::NOT_FOUND)?;
+            return Ok(
+                json!({"protocol": ep.protocol.name(), "baseUrl": ep.base_url,
+                "model": ep.model, "key": ep.key.as_str()}),
+            );
+        }
         let Ok(mut rooms) = ctx.entry.rooms.try_lock() else {
             return Err(StatusCode::CONFLICT);
         };
@@ -1214,17 +1226,6 @@ impl Runtime {
                     room.stop().await;
                 }
                 Ok(json!({ "closed": true }))
-            }
-            // F98: what the sealed file holds, for the move of this sign-in to another computer of the owner.
-            "export" => {
-                let ep = ctx
-                    .store
-                    .read(ctx.loc, false)
-                    .map_err(|_| StatusCode::NOT_FOUND)?;
-                Ok(
-                    json!({"protocol": ep.protocol.name(), "baseUrl": ep.base_url,
-                    "model": ep.model, "key": ep.key.as_str()}),
-                )
             }
             "forget" => {
                 ProfileRooms::shutdown_all(&mut rooms).await;

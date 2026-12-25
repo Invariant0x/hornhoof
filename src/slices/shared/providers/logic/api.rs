@@ -971,7 +971,13 @@ async fn move_sign_in(state: &Shared, delegated: bool, value: &Value) -> Respons
     }
     let id = value["id"].as_str().unwrap_or_default();
     let _turns = state.removal.write().await;
-    if state.hub.busy(id) {
+    // `take` waits for the turns of the agent who moves (`""`: «+», which moves nobody): the page moves a sign-in
+    // that rotates only with its last agent. An earlier ship's order names nobody and waits for everyone.
+    let waits = match (value["action"].as_str(), value["agent"].as_str()) {
+        (Some("take"), Some(agent)) => state.hub.busy_of(id, agent),
+        _ => state.hub.busy(id),
+    };
+    if waits {
         return busy();
     }
     let done = match value["action"].as_str() {

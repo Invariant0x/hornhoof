@@ -22,6 +22,9 @@ pub(super) struct Move {
     from: String,
     to: String,
     profile_id: String,
+    /// Who moves with it (`""`: nobody), so that the source waits for those turns alone. An earlier computer does not
+    /// read it and waits for everyone.
+    agent: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -88,7 +91,7 @@ fn copy_id(from: &str, profile: &str) -> String {
     }
 }
 
-/// `POST /sign-in` `{from, to, profileId}` → `{profileId}`: the sign-in of `profileId` of `from` stands on `to`
+/// `POST /sign-in` `{from, to, profileId, agent}` → `{profileId}`: the sign-in of `profileId` of `from` stands on `to`
 /// too. The record of the crew is the screen's to rewrite, and the copy left at `from` is taken off by `/sign-in/release`
 /// after that. Refused before anything is taken: a computer that does not
 /// answer.
@@ -106,7 +109,7 @@ pub(super) async fn copy(
     if wanted.to != LOCAL {
         answers_now(&dir, &wanted.to).await?;
     }
-    let take = json!({"action": "take", "id": wanted.profile_id});
+    let take = json!({"action": "take", "id": wanted.profile_id, "agent": wanted.agent});
     let (status, Json(mut sign_in)) = on(&dir, &wanted.from, take).await?;
     if !status.is_success() {
         return Ok((status, Json(sign_in)));
@@ -310,6 +313,7 @@ mod tests {
             from: LOCAL.into(),
             to: "f".repeat(64),
             profile_id: "p1".into(),
+            agent: None,
         };
         let carried = copy(State(None), access(), None, Json(wanted)).await;
         assert_eq!(carried.err(), Some(Error::DENIED));

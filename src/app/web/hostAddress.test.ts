@@ -447,7 +447,7 @@ describe("Communications: the groups of the centre and their addresses", () => {
 
   it("Preview reads the groups once, before the address, for any signed-in user: the server gives each only their own", () => {
     // The local owner is for connecting services and settings; a member of a department sees its group without it.
-    expect(previewSrc).toContain("const groups = useCentreGroups(!!server?.session.user, start?.groupId);");
+    expect(previewSrc).toContain("const groups = useCentreGroups(!!server?.session.user, start?.groupId, ");
     expect(previewSrc).not.toMatch(/useCentreGroups\([^)]*canLink/);
     expect(previewSrc.indexOf("useCentreGroups(")).toBeLessThan(previewSrc.indexOf("useAddressHost("));
   });

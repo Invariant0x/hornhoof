@@ -46,6 +46,7 @@ describe("a move to another computer", () => {
   it("takes the subscription along and then takes the old copy off", async () => {
     const { change } = await move(record("Claude", ["mira"]));
     expect(asked()).toEqual(["/api/shared/machines/sign-in", "/api/shared/machines/sign-in/release"]);
+    expect(JSON.parse(api.mock.calls[0]![1].body)).toEqual({ from: "local", to: "tablet", profileId: "p1", agent: "mira" });
     const next = change.mock.calls[0]![0];
     expect(next.subscriptions).toEqual([expect.objectContaining({ id: "s1", machineId: "tablet", profileId: "p1" })]);
     expect(next.members[0]).toMatchObject({ subscriptionId: "s1", machineId: "tablet" });
@@ -304,7 +305,7 @@ describe("one more computer for a subscription", () => {
   it("carries a sign-in that may live on two computers, and takes nothing off", async () => {
     const { change, onLive } = await move(record("Claude", ["mira"]), true, true);
     expect(asked()).toEqual(["/api/shared/machines/sign-in"]);
-    expect(JSON.parse(api.mock.calls[0]![1].body)).toEqual({ from: "local", to: "tablet", profileId: "p1" });
+    expect(JSON.parse(api.mock.calls[0]![1].body)).toEqual({ from: "local", to: "tablet", profileId: "p1", agent: "" });
     expect(onLive).not.toHaveBeenCalled();
     const next = change.mock.calls[0]![0];
     expect(next.subscriptions).toEqual([

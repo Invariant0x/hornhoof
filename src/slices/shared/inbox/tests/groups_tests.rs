@@ -945,7 +945,7 @@ async fn two_agents_talk_privately_and_the_answer_goes_back_without_thanks() {
     let body = Some(json!({ "binding": binding() }));
     let (_, claimed) = h.call(Method::POST, "/mira/claim", owner(), body).await;
     let told = claimed["batch"]["crewContext"].as_str().unwrap();
-    assert!(told.contains("separate public note"), "{told}");
+    assert!(told.contains("note for everybody"), "{told}");
     let claim = claimed["batch"]["claimId"].clone();
     let long = format!("Топлива хватит.{}", "а".repeat(20_000));
     let done = json!({"claimId":claim,"binding":binding(),"responseText":long});
