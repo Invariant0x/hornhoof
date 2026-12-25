@@ -10,9 +10,9 @@ use std::{
 };
 use tokio::sync::Mutex;
 
-/// The room one more line asks for. An OpenCode server and the client that shows it were measured at up to
-/// 710 MB together with a stand-in model; the rest is for an agent that builds.
-const LINE: u64 = 1000 << 20;
+/// The room one more line asks for. Lines measured at work on a ship: Claude Code 150-250 MB, Antigravity
+/// 300-420 MB. An OpenCode server with its client was measured at up to 710 MB and is the one above this.
+const LINE: u64 = 500 << 20;
 /// What a start says when there is no room; a chat answers it as busy, so the letter waits.
 pub(super) const FULL: StatusCode = StatusCode::TOO_EARLY;
 /// A view has one word for a line that does not start now, whether for room, a pause or its end.

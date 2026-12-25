@@ -179,7 +179,7 @@ type Others = HashMap<PathBuf, Other>;
 static OTHER: LazyLock<Mutex<Others>> = LazyLock::new(Mutex::default);
 const STILL: Duration = Duration::from_millis(700);
 
-/// The lane's CLI was not ready in time and shows no known screen: the owner looks (`other`).
+/// The lane's CLI drew a screen that is none of the known ones and does not stand still: the owner looks (`other`).
 pub(super) fn not_ready(pane: &Path, screen: &str) {
     let screen = screen.trim().to_owned();
     wait_on(pane, Other::Starting(screen, Instant::now()));
