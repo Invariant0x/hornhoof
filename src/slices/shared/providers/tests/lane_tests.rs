@@ -883,6 +883,29 @@ async fn a_paste_the_screen_ignores_gets_no_enter_and_goes_out_once_after_esc() 
     app.lanes.revoke_profile(&rig.target.id).await;
 }
 
+/// A turn broken off between the paste and its Enter leaves the words in the input of the CLI, and no answer of
+/// theirs will ever be written: the next turn neither waits for one nor pastes after them.
+#[tokio::test]
+async fn a_turn_cut_during_its_paste_leaves_the_next_one_a_clean_line() {
+    let rig = Rig::new("cut-paste");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    lane.ask("первое").await.unwrap();
+    // A screen that draws nothing for the paste holds the turn before its Enter.
+    fs::write(rig.target.home.join("menu"), "").unwrap();
+    let before = keys(&rig).len();
+    tokio::select! {
+        answer = lane.ask("письмо") => panic!("the paste was not drawn: {answer:?}"),
+        _ = typed_since(&rig, before, 1) => {}
+    }
+    fs::remove_file(rig.target.home.join("menu")).unwrap();
+    let (next, fresh) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    assert!(fresh, "the line with the words in its input serves on");
+    // The new stand-in counts from its own start.
+    assert_eq!(next.ask("второе").await, Ok("ответ #1: второе".into()));
+    lanes.revoke_profile(&rig.target.id).await;
+}
+
 /// The window changes its size while the letter is pasted into an open menu: the menu drawn anew is not the paste.
 #[tokio::test]
 async fn a_window_resized_during_a_paste_sends_no_enter_into_a_menu() {

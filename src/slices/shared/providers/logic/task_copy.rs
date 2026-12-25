@@ -180,6 +180,12 @@ pub(super) fn end_turn(call: Call, agent: &str, task: &str, token: &str) {
     );
 }
 
+/// [`end_turn`] off the async workers.
+pub(super) async fn end_turn_aside(call: Call, agent: &str, task: &str, token: String) {
+    let (agent, task) = (agent.to_owned(), task.to_owned());
+    let _ = tokio::task::spawn_blocking(move || end_turn(call, &agent, &task, &token)).await;
+}
+
 /// H2: a new turn's token, 32 lowercase hex digits from the system's randomness.
 pub(super) fn new_token() -> String {
     use rand_core::{OsRng, RngCore};

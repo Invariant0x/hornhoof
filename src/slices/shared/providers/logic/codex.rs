@@ -478,11 +478,7 @@ impl TaskLine {
 
     /// task-copies ends the mark of `token`, off the async workers.
     async fn end_mark(&self, token: String) {
-        let (marks, agent, task) = (self.marks, self.agent.clone(), self.task.clone());
-        let _ = tokio::task::spawn_blocking(move || {
-            super::task_copy::end_turn(marks, &agent, &task, &token);
-        })
-        .await;
+        super::task_copy::end_turn_aside(self.marks, &self.agent, &self.task, token).await;
     }
 
     /// The line ended here and now: its mark ends with it.

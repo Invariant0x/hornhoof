@@ -177,12 +177,6 @@ pub(super) enum Said {
     Limit,
 }
 
-enum Ready {
-    /// Ready for work, or up and waiting for its owner (consent.rs: sign-in, trust, consent, other).
-    Yes,
-    No,
-}
-
 /// One journal record as the lane needs it.
 #[derive(Debug, PartialEq)]
 pub(super) enum Record {
@@ -1312,12 +1306,9 @@ impl NativeLane {
         terminal::start(lane.as_ref(), COLS, ROWS)
             .await
             .map_err(|_| lane.cli.says(Said::Missing))?;
-        match lane.wait_ready().await {
-            Ready::Yes => {}
-            Ready::No => {
-                lane.stop().await;
-                return Err(lane.cli.says(Said::Missing));
-            }
+        if !lane.wait_ready().await {
+            lane.stop().await;
+            return Err(lane.cli.says(Said::Missing));
         }
         Ok(lane)
     }
@@ -1326,34 +1317,34 @@ impl NativeLane {
     /// would go to a terminal that is not reading yet. F54: a screen that waits for the owner
     /// (sign-in, trust, consent) keeps the lane up and waiting, and so does a CLI that is still not
     /// ready after `CLIENT_START` (`other`): the owner answers in the real terminal. Nothing is pressed
-    /// here, ever (consent.rs).
-    async fn wait_ready(&self) -> Ready {
+    /// here, ever (consent.rs). `false`: the CLI did not stay up.
+    async fn wait_ready(&self) -> bool {
         super::consent::forget(self.dir().path());
         let deadline = Instant::now() + CLIENT_START;
         let mut last = String::new();
         let mut since = Instant::now();
         while Instant::now() < deadline {
             if !terminal::session_alive(self).await {
-                return Ready::No;
+                return false;
             }
             let screen = super::consent::picture(self).await;
             if let Some(found) = super::consent::owner_action(self.cli.name(), &screen) {
                 super::consent::remember(self.dir().path(), Some(found));
-                return Ready::Yes;
+                return true;
             }
             if screen != last {
                 last = screen;
                 since = Instant::now();
             } else if !last.is_empty() && since.elapsed() >= STILL {
-                return Ready::Yes;
+                return true;
             }
             tokio::time::sleep(POLL).await;
         }
-        if terminal::session_alive(self).await {
+        let alive = terminal::session_alive(self).await;
+        if alive {
             super::consent::not_ready(self.dir().path(), &last);
-            return Ready::Yes;
         }
-        Ready::No
+        alive
     }
 
     /// The turn that began at `since` was stopped: what it started goes; the CLI, its own session and what
@@ -1412,15 +1403,8 @@ impl NativeLane {
             return;
         };
         if let Some(LaneTask { task, way, .. }) = &self.task_copies {
-            self.end_token(way.call, task, token).await;
+            task_copy::end_turn_aside(way.call, &self.agent, task, token).await;
         }
-    }
-
-    async fn end_token(&self, call: task_copy::Call, task: &str, token: String) {
-        let (agent, task) = (self.agent.clone(), task.to_owned());
-        let _ =
-            tokio::task::spawn_blocking(move || task_copy::end_turn(call, &agent, &task, &token))
-                .await;
     }
 
     /// H2: the token of the turn this lane goes on under, when it works in a task's copy.
@@ -1445,7 +1429,7 @@ impl NativeLane {
             _ => None,
         };
         if let Some(earlier) = earlier {
-            self.end_token(way.call, task, earlier).await;
+            task_copy::end_turn_aside(way.call, &self.agent, task, earlier).await;
         }
     }
 
@@ -1692,6 +1676,20 @@ impl NativeLane {
     async fn submit(&self, text: &str) -> Result<(), String> {
         let size = super::consent::size(self).await;
         let before = super::consent::picture(self).await;
+        // Dropped from here to the Enter, the words may stand in the input, where the next letter would go
+        // after them: the line serves no further turn.
+        let unsent = Unsent(&self.spent);
+        let shown = self.show(text, size, &before).await;
+        std::mem::forget(unsent);
+        shown?;
+        // Enter as the pane's own byte, not `send-keys` through a read-only view (F66).
+        terminal::keys(self, b"\r")
+            .await
+            .map_err(|why| self.failed(&format!("Enter did not go: {why}")))
+    }
+
+    /// The paste of [`NativeLane::submit`], until the screen shows it.
+    async fn show(&self, text: &str, size: (u16, u16), before: &str) -> Result<(), String> {
         self.insert(text).await?;
         let deadline = Instant::now() + SHOWN;
         loop {
@@ -1700,17 +1698,13 @@ impl NativeLane {
                 if super::consent::size(self).await != size {
                     return Err(self.failed("the window changed its size during the paste"));
                 }
-                break;
+                return Ok(());
             }
             if Instant::now() >= deadline {
                 super::consent::ignored(self.dir().path());
                 return Err(super::consent::refusal("other"));
             }
         }
-        // Enter as the pane's own byte, not `send-keys` through a read-only view (F66).
-        terminal::keys(self, b"\r")
-            .await
-            .map_err(|why| self.failed(&format!("Enter did not go: {why}")))
     }
 
     /// F45: the limits the status line was told with the last answer; only a Claude lane in a container has one.
@@ -1756,10 +1750,6 @@ impl NativeLane {
         if let Some(kind) = super::consent::seen(self, self.cli.name(), true).await {
             return Err(super::consent::refusal(kind));
         }
-        self.turn_of(text, sent).await
-    }
-
-    async fn turn_of(&self, text: &str, sent: &mut Sent<'_>) -> Result<String, String> {
         let Ok(_turn) = self.turn.try_lock() else {
             return Err(BUSY.into());
         };
@@ -1869,21 +1859,25 @@ impl NativeLane {
         // F65 L1 (the edge): after any end of a first turn (answered, failed, paused, timed out), its
         // session is read once more, so a later turn does not take an answer of this one for its own. Not for a
         // stopped line: no turn comes after, and the run would unpack the libraries `stop` has just dropped.
-        if first
-            && !self.revoked()
-            && self
-                .opencode_session
-                .lock()
-                .is_ok_and(|session| session.is_none())
-            && let Some(id) = self
-                .opencode_run(opencode::session_line(copy, &self.bin))
-                .await
-                .and_then(|list| opencode::session_of(&list))
-            && let Ok(mut session) = self.opencode_session.lock()
-        {
-            session.get_or_insert(id);
+        if first && !self.revoked() {
+            let _ = self.opencode_id(copy).await;
         }
         result
+    }
+
+    /// The id of the lane's session, asked of `session list` while it is not known; `None`: there is none yet.
+    async fn opencode_id(&self, copy: &Lent) -> Result<Option<String>, String> {
+        if let Some(id) = self.opencode_session.lock().map_err(|_| BROKEN)?.clone() {
+            return Ok(Some(id));
+        }
+        let list = self
+            .opencode_run(opencode::session_line(copy, &self.bin))
+            .await;
+        let Some(id) = list.and_then(|list| opencode::session_of(&list)) else {
+            return Ok(None);
+        };
+        let mut session = self.opencode_session.lock().map_err(|_| BROKEN)?;
+        Ok(Some(session.get_or_insert(id).clone()))
     }
 
     /// The turn itself, its gateway's turn open from the paste to the answer (or its end).
@@ -1969,22 +1963,8 @@ impl NativeLane {
         copy: &Lent,
         before: Option<&str>,
     ) -> Result<Option<String>, String> {
-        let known = self.opencode_session.lock().map_err(|_| BROKEN)?.clone();
-        let id = match known {
-            Some(id) => id,
-            None => {
-                let Some(list) = self
-                    .opencode_run(opencode::session_line(copy, &self.bin))
-                    .await
-                else {
-                    return Ok(None);
-                };
-                let Some(id) = opencode::session_of(&list) else {
-                    return Ok(None);
-                };
-                *self.opencode_session.lock().map_err(|_| BROKEN)? = Some(id.clone());
-                id
-            }
+        let Some(id) = self.opencode_id(copy).await? else {
+            return Ok(None);
         };
         let Some(export) = self
             .opencode_run(opencode::export_line(copy, &self.bin, &id))
@@ -2231,6 +2211,14 @@ fn opencode_answer(export: &[u8]) -> Option<(String, bool)> {
     Some((id, !last["info"]["error"].is_null()))
 }
 
+/// Marks the line spent when a paste is dropped; a paste that returned forgets it.
+struct Unsent<'a>(&'a AtomicBool);
+impl Drop for Unsent<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 struct Busy<'a>(&'a AtomicBool);
 impl Drop for Busy<'_> {
     fn drop(&mut self) {
@@ -2402,12 +2390,20 @@ impl Opening {
 
     /// The turn was answered: its mark ends now unless a live lane (or a task's Codex line) holds it.
     pub(super) async fn end(mut self) {
-        if let Some((agent, task, token)) = self.opened.take() {
-            if self.held.as_ref().is_some_and(|h| h(&agent, &task, &token)) {
-                return;
-            }
-            self.lanes.end_unheld(&agent, &task, &token).await;
+        if let Some(ending) = self.ending() {
+            ending.await;
         }
+    }
+
+    /// The end of the mark the turn opened, once.
+    fn ending(&mut self) -> Option<impl Future<Output = ()> + Send + 'static> {
+        let (agent, task, token) = self.opened.take()?;
+        let (lanes, held) = (self.lanes.clone(), self.held.take());
+        Some(async move {
+            if !held.is_some_and(|h| h(&agent, &task, &token)) {
+                lanes.end_unheld(&agent, &task, &token).await;
+            }
+        })
     }
 }
 
@@ -2415,17 +2411,10 @@ impl Drop for Opening {
     /// The turn's future went before its end (the client left): the same end, off this drop, on the
     /// runtime the turn ran on. Never a panic here: without a runtime the mark stays stale by boot.
     fn drop(&mut self) {
-        let Some((agent, task, token)) = self.opened.take() else {
-            return;
-        };
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            let (lanes, held) = (self.lanes.clone(), self.held.take());
-            drop(runtime.spawn(async move {
-                if held.is_some_and(|h| h(&agent, &task, &token)) {
-                    return;
-                }
-                lanes.end_unheld(&agent, &task, &token).await
-            }));
+        if let Some(ending) = self.ending()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            drop(runtime.spawn(ending));
         }
     }
 }
@@ -2566,9 +2555,7 @@ impl Lanes {
             Err(_) => Err("storage"),
         };
         drop(copy);
-        let (call, who, what) = (copies.call, agent.to_owned(), task.to_owned());
-        let _ = tokio::task::spawn_blocking(move || task_copy::end_turn(call, &who, &what, &token))
-            .await;
+        task_copy::end_turn_aside(copies.call, agent, task, token).await;
         hand_in::answer(done)
     }
 
@@ -2600,11 +2587,7 @@ impl Lanes {
         if held.is_some_and(|lane| lane.task_token().as_deref() == Some(token)) {
             return;
         }
-        let call = self.copies.call;
-        let (agent, task, token) = (agent.to_owned(), task.to_owned(), token.to_owned());
-        let _ =
-            tokio::task::spawn_blocking(move || task_copy::end_turn(call, &agent, &task, &token))
-                .await;
+        task_copy::end_turn_aside(self.copies.call, agent, task, token.to_owned()).await;
     }
 
     fn mark(&self, key: Key, end: End) {
@@ -3012,7 +2995,7 @@ impl Lanes {
         self.revoke_where(|k, _| pick(k)).await;
     }
 
-    async fn revoke_where(&self, pick: impl Fn(&Key, &NativeLane) -> bool) -> usize {
+    async fn revoke_where(&self, pick: impl Fn(&Key, &NativeLane) -> bool) {
         let gone: Vec<_> = {
             let mut map = self.map.lock().await;
             let keys: Vec<_> = map
@@ -3024,12 +3007,10 @@ impl Lanes {
                 .filter_map(|k| map.remove(&k).map(|l| (k, l)))
                 .collect()
         };
-        let count = gone.len();
         for (k, lane) in gone {
             lane.stop().await;
             self.mark(k, End::Revoked);
         }
-        count
     }
 }
 
