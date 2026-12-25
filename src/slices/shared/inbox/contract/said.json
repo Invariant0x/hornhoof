@@ -40,7 +40,6 @@
   "Attachments are unavailable in this build": { "ru": "Вложения недоступны в этой сборке", "pt-BR": "Anexos não estão disponíveis nesta versão" },
   "Could not attach the files": { "ru": "Не удалось приложить файлы", "pt-BR": "Não foi possível anexar os arquivos" },
   "The attachment is named wrongly": { "ru": "Вложение указано неверно", "pt-BR": "O anexo foi indicado incorretamente" },
-  "Publishing needs a separate text and an answer": { "ru": "Для публикации нужны отдельный текст и ответ", "pt-BR": "Para publicar são necessários um texto separado e uma resposta" },
   "You are not in this group": { "ru": "Вы не состоите в этой группе", "pt-BR": "Você não participa deste grupo" },
   "There is no such group": { "ru": "Нет такой группы", "pt-BR": "Esse grupo não existe" },
   "Give the group a name and members": { "ru": "Укажите название и участников группы", "pt-BR": "Informe o nome e os participantes do grupo" },

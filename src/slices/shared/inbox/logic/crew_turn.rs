@@ -1,12 +1,9 @@
 //! A private chat turn can carry one explicitly authored public note. The inbox keeps the reply
 //! in the private thread and publishes only the note after the letter has been durably settled.
-use super::super::{
-    ClaimedBatch, DeliveryKind, Failure, InboxState, MailboxFile, is_public_direct_source,
-};
-use super::{CREW_ID, PostBody, failure, group, post_as};
+use super::super::{ClaimedBatch, DeliveryKind, InboxState, MailboxFile, is_public_direct_source};
+use super::{CREW_ID, PostBody, group, post_as};
 use app_core::standing;
 use app_platform::documents::crew_principal;
-use axum::http::StatusCode;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -36,7 +33,7 @@ const VOTE: &str = r#"
 To vote on a colleague's work: {"action":"crew_vote","target":"peer id","round":0,"decision":"reset","text":"brief public decision and reason"}, with the peer's id and round from "peers"; decision is reset, exclude or keep. A strict majority of all other active agents takes effect at once."#;
 
 const SHARE: &str = r#"
-Crew lounge. To share a useful result with the crew, you can answer with a JSON object {"action":"crew","reply":"private answer","text":"separate public note"}: the note is public, the rest of this chat stays between you; "files":["ID or name"] beside "text" adds files meant for the whole crew."#;
+Crew lounge. To share something with the whole crew, end your answer with {"action":"crew","text":"note for everybody"}: what you write before it stays in this chat; "files":["ID or name"] beside "text" adds files."#;
 
 /// How every agent writes to people, whatever the chat came by; `voice` puts the name and role before it.
 const WRITING: &str = "Write to people as that living person in a messenger, in that voice, noticing first what your role answers for.
@@ -249,9 +246,11 @@ fn parse_vote(raw: &str, voter: &str) -> Option<Vote> {
 
 /// Called only for a settled, addressed lounge answer. Text and the browser cannot pick the voter.
 pub(super) async fn lounge_answer(raw: &str, agent: &str, at: u64) -> String {
-    let vote = super::super::command_of(raw)
-        .and_then(|(words, command)| Some((words, parse_vote(&command.to_string(), agent)?)));
-    let Some((words, v)) = vote else {
+    let (words, acts) = commands_of(raw);
+    let vote = acts
+        .iter()
+        .find_map(|act| parse_vote(&act.to_string(), agent));
+    let Some(v) = vote else {
         return public_answer(raw);
     };
     let voter = crew_principal(agent, agent);
@@ -283,17 +282,31 @@ pub(super) async fn lounge_answer(raw: &str, agent: &str, at: u64) -> String {
 /// A group reply may only show plain public text. Never display a direct reply or a tool payload: of an answer that
 /// ends with a command, the words before it and a crew note's own line.
 pub(super) fn public_answer(text: &str) -> String {
-    let Some((words, command)) = super::super::command_of(text) else {
+    let (words, commands) = commands_of(text);
+    if commands.is_empty() {
         return text.trim().to_owned();
-    };
-    let note = command["text"]
-        .as_str()
-        .filter(|_| command["action"] == "crew")
-        .unwrap_or_default()
-        .trim();
-    let private = command["reply"].as_str().is_some_and(|s| s.trim() == note)
-        || super::super::is_action(note);
-    after(words, if private { "" } else { note })
+    }
+    let mut said = words.to_owned();
+    for command in commands.iter().filter(|c| c["action"] == "crew") {
+        let note = command["text"].as_str().unwrap_or_default().trim();
+        let private = command["reply"].as_str().is_some_and(|s| s.trim() == note)
+            || super::super::is_action(note);
+        if !private {
+            said = after(&said, note);
+        }
+    }
+    said
+}
+
+/// Every command an answer ends with, in the order they were written, and the words before the first.
+fn commands_of(answer: &str) -> (&str, Vec<Value>) {
+    let (mut words, mut commands) = ("", Vec::new());
+    let mut rest = answer;
+    while let Some((before, command)) = super::super::command_of(rest) {
+        commands.insert(0, command);
+        (words, rest) = (before, before);
+    }
+    (words, commands)
 }
 
 /// What people read of an answer: the words before its command, then what the command says to them.
@@ -429,20 +442,15 @@ pub(in super::super) fn split(
     doc: &MailboxFile,
     letter_ids: &[String],
     answer: &str,
-) -> Result<Option<Post>, Failure> {
-    let Some(metas) = letter_ids
+) -> Option<Post> {
+    let metas = letter_ids
         .iter()
         .map(|id| doc.meta.get(id))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return Ok(None);
-    };
-    let Some(sender) = metas.first().map(|m| m.sender_id.clone()) else {
-        return Ok(None);
-    };
+        .collect::<Option<Vec<_>>>()?;
+    let sender = metas.first().map(|m| m.sender_id.clone())?;
     // A meeting turn's JSON is read by the meeting itself, which the page runs.
     if metas.iter().any(|m| m.source == "meeting") {
-        return Ok(None);
+        return None;
     }
     let step = metas.iter().map(|m| m.step).max().unwrap_or(0);
     let colleague = metas
@@ -463,8 +471,8 @@ pub(in super::super) fn split(
     // The talk was begun by a letter of the board, which waits for what comes of it.
     let held = colleague && origin.as_ref().is_some_and(|id| of_the_board(doc, id));
     let heard_back = colleague && step.is_multiple_of(2);
-    let (words_before, value) = super::super::command_of(answer).unwrap_or_default();
-    let act = value["action"].as_str().unwrap_or_default();
+    let (words_before, commands) = commands_of(answer);
+    let of = |act: &'static str| commands.iter().filter(move |c| c["action"] == act);
     let plain = |v: &Value| match v {
         Value::String(s) if !s.trim().is_empty() && !super::has_disallowed_control(s) => {
             Some(s.clone())
@@ -474,27 +482,29 @@ pub(in super::super) fn split(
     // What goes to somebody else is not longer than a line; of a longer one goes the beginning, saying so, and the
     // sender's own line keeps the whole.
     let field = |v: &Value| plain(v).map(cut);
-    let whole = plain(&value["text"]);
-    let invalid = || {
-        failure(
-            StatusCode::BAD_REQUEST,
-            "invalid",
-            "Publishing needs a separate text and an answer",
-        )
-    };
-    let files = files(&value);
-    let question = (act == "direct")
-        .then(|| addressed(&value["to"]).zip(field(&value["text"])))
-        .flatten();
+    let joined = |parts: Vec<String>| (!parts.is_empty()).then(|| parts.join("\n\n"));
+    // Whom, what goes to them, what the sender's line keeps, and the files.
+    let questions: Vec<_> = of("direct")
+        .filter_map(|c| {
+            let to = addressed(&c["to"])?;
+            Some((to, field(&c["text"])?, plain(&c["text"])?, files(c)))
+        })
+        .collect();
     // A lounge turn's note is its own line there.
-    let (crew_reply, note) = if act == "crew" && !group {
-        let reply = plain(&value["reply"]).ok_or_else(invalid)?;
-        // A line of the lounge is no letter: it goes whole.
-        let text = plain(&value["text"]).ok_or_else(invalid)?;
-        (Some(reply), Some((text, colleague, files.clone())))
-    } else {
-        (None, None)
-    };
+    let crew: Vec<&Value> = of("crew").filter(|_| !group).collect();
+    // A line of the lounge is no letter: it goes whole. With none, nothing goes there.
+    let text = joined(crew.iter().filter_map(|c| plain(&c["text"])).collect());
+    // With no reply, what is there answers: the words before the blocks, else the text.
+    let reply = joined(crew.iter().filter_map(|c| plain(&c["reply"])).collect()).or_else(|| {
+        text.clone()
+            .filter(|_| words_before.is_empty() && questions.is_empty())
+    });
+    let shares = !crew.is_empty() && (reply.is_some() || !words_before.is_empty());
+    let files: Vec<String> = commands.iter().flat_map(files).collect();
+    let note = text.map(|text| {
+        let files = crew.iter().flat_map(|c| self::files(c)).collect();
+        (text, colleague, files)
+    });
     let mut post = Post {
         reply: String::new(),
         note,
@@ -521,42 +531,47 @@ pub(in super::super) fn split(
                 .find(|l| letter_ids.first() == Some(&l.id))?;
             Some(letter.sender.name.to_lowercase())
         });
-        // Without one of these `public_answer` gives the back, with the words before already in it.
-        let acted = question.is_some() || crew_reply.is_some();
-        let back = match question {
-            Some((to, text))
-                if to.to_lowercase() == sender.to_lowercase()
-                    || Some(to.to_lowercase()) == asker =>
-            {
-                text
-            }
-            Some((to, text)) => {
+        // What goes back, and what the sender's own line keeps of it.
+        let (mut back, mut mine) = (Vec::new(), Vec::new());
+        for (to, text, whole, files) in questions {
+            let lower = to.to_lowercase();
+            if lower == sender.to_lowercase() || Some(lower) == asker {
+                back.push(text);
+                mine.push(whole);
+            } else {
                 let said = format!("I asked @{to}: {text}");
-                post.letters
-                    .push(ask(to, text, next(next(step)), files.clone()));
-                said
+                post.letters.push(ask(to, text, next(next(step)), files));
+                back.push(said.clone());
+                mine.push(said);
             }
-            None => crew_reply.unwrap_or_else(|| public_answer(answer)),
-        };
-        let back = if back.is_empty() {
-            "No answer came.".to_owned()
-        } else {
-            back
-        };
-        post.reply = match &whole {
-            Some(whole) if back == cut(whole.clone()) => whole.clone(),
-            _ => back.clone(),
-        };
-        if acted {
-            post.reply = after(words_before, &post.reply);
         }
+        if let Some(reply) = reply {
+            back.push(reply.clone());
+            mine.push(reply);
+        }
+        let (mut back, mut mine) = (back.join("\n\n"), mine.join("\n\n"));
+        // With one of these the words before go to the sender's line; `public_answer` has them in already.
+        if back.is_empty() {
+            back = match shares {
+                true => words_before.to_owned(),
+                false => public_answer(answer),
+            };
+            mine.clone_from(&back);
+        } else {
+            mine = after(words_before, &mine);
+        }
+        if back.is_empty() {
+            back = "No answer came.".to_owned();
+            mine.clone_from(&back);
+        }
+        post.reply = mine;
         let with = if post.letters.is_empty() {
             files
         } else {
             Vec::new()
         };
         post.letters.push(ask(sender, back, next(step), with));
-        return Ok(Some(post));
+        return Some(post);
     }
     // Asked by the board, or finishing what it asked: a word to the captain.
     // The officer's words on a letter of the board reach the captain: nothing ends in silence.
@@ -567,45 +582,52 @@ pub(in super::super) fn split(
     let said = if words {
         plain(&Value::String(answer.to_owned()))
     } else {
-        (act == "captain").then(|| plain(&value["text"])).flatten()
+        joined(of("captain").filter_map(|c| plain(&c["text"])).collect())
     };
-    if let Some(said) = said {
-        // With no talk of the captain's here it is said in the lounge.
-        let talked = doc.meta.values().any(captains_own);
-        post.reply = after(words_before, &said);
-        post.note = (!talked).then(|| (said.clone(), false, Vec::new()));
-        post.origin = origin.clone().filter(|_| board || held);
-        post.conclusion = held.then(|| said.clone());
-        post.captain = (talked && !own).then_some(said);
-        return Ok(Some(post));
-    }
-    if let Some((to, text)) = question {
-        // In a group the private question is not shown.
-        let sent = (!group).then(|| format!("@{to}: {}", whole.as_deref().unwrap_or(&text)));
-        post.reply = after(words_before, &sent.unwrap_or_default());
-        post.letters.push(ask(to, text, next(step), files));
-        post.origin = origin.clone().filter(|_| board || held);
-        post.awaits = board || held;
-        return Ok(Some(post));
-    }
     // A vote of a lounge turn is counted with its line; of any other turn, here.
-    if act == "crew_vote"
-        && !lounge
-        && let Some(text) = field(&value["text"])
-    {
-        post.reply = after(words_before, &text);
-        post.vote = Some(value.to_string());
-        return Ok(Some(post));
-    }
-    if let Some(reply) = crew_reply {
-        post.conclusion = heard_back.then(|| reply.clone());
-        post.reply = after(words_before, &reply);
-        post.origin = origin;
-        return Ok(Some(post));
+    let vote = of("crew_vote")
+        .filter(|_| !lounge)
+        .find_map(|c| Some((field(&c["text"])?, c.to_string())));
+    if said.is_some() || !questions.is_empty() || vote.is_some() || shares {
+        let mut shown = Vec::new();
+        post.origin = origin.clone().filter(|_| board || held);
+        if let Some(said) = said {
+            // With no talk of the captain's here it is said in the lounge.
+            let talked = doc.meta.values().any(captains_own);
+            if !talked {
+                post.note = match post.note.take() {
+                    Some((text, to, files)) => Some((after(&text, &said), to, files)),
+                    None => Some((said.clone(), false, Vec::new())),
+                };
+            }
+            post.conclusion = held.then(|| said.clone());
+            post.captain = (talked && !own).then(|| said.clone());
+            shown.push(said);
+        }
+        if shares {
+            let told = reply.clone().unwrap_or_else(|| words_before.to_owned());
+            post.conclusion = post.conclusion.or_else(|| heard_back.then_some(told));
+            post.origin = origin.clone();
+            shown.extend(reply);
+        }
+        for (to, text, whole, files) in questions {
+            // In a group the private question is not shown.
+            if !group {
+                shown.push(format!("@{to}: {whole}"));
+            }
+            post.letters.push(ask(to, text, next(step), files));
+            post.awaits = board || held;
+        }
+        if let Some((text, raw)) = vote {
+            post.vote = Some(raw);
+            shown.push(text);
+        }
+        post.reply = after(words_before, &shown.join("\n\n"));
+        return Some(post);
     }
     // The board reads its own answers, JSON or words.
     if board {
-        return Ok(None);
+        return None;
     }
     let told = if held {
         answer.to_owned()
@@ -614,12 +636,12 @@ pub(in super::super) fn split(
     };
     // An act with no words beside it still ends what the board waits for.
     if !(heard_back && origin.is_some() && (held || !told.is_empty())) {
-        return Ok(None);
+        return None;
     }
     post.reply = answer.to_owned();
     post.origin = origin;
     post.conclusion = Some(told);
-    Ok(Some(post))
+    Some(post)
 }
 
 impl Post {

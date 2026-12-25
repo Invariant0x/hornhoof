@@ -302,13 +302,6 @@ async fn a_refused_answer_is_not_taken(tag: &str, send: Value, reply: &str) {
 }
 
 #[tokio::test]
-async fn a_broken_crew_answer_found_later_does_not_stop_the_box() {
-    let send = json!({ "id": "a", "text": "One", "source": "captain", "scope": "direct:captain", "binding": binding_a() });
-    let reply = r#"{"action":"crew","reply":"","text":"SECRET"}"#;
-    a_refused_answer_is_not_taken("wait-crew", send, reply).await;
-}
-
-#[tokio::test]
 async fn an_answer_that_repeats_the_instruction_is_not_taken_from_providers() {
     let send = json!({ "id": "a", "text": "Plan", "source": "plan", "scope": "plan:x", "binding": binding_a(),
         "deliveryKind": "plan", "instruction": { "kind": "plan", "instructions": "SECRET rules" } });
