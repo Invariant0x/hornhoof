@@ -2553,9 +2553,9 @@ pub(super) async fn complete_inner(
 
 /// An agent's change of the board: whether it was written, and what the board refused, empty when it
 /// took all.
-async fn change_board(agent: &str, act: &str) -> (bool, String) {
+async fn change_board(agent: &str, act: &str, member: bool) -> (bool, String) {
     let who = app_platform::documents::crew_principal(agent, agent);
-    let input = json!({ "agent": agent, "answer": act });
+    let input = json!({ "agent": agent, "answer": act, "member": member });
     let done = tokio::task::spawn_blocking(move || {
         app_platform::operations::call(
             "shared/assignments",
@@ -2657,7 +2657,8 @@ async fn settle_complete(
     let held = doc.held(claim_id);
     let leased = held.map_or(&[][..], |l| &l.letter_ids);
     let scope = held.map_or("", |l| l.scope.as_str()).to_owned();
-    // A member's own talk changes no board; their word to the officer hires on their own subscription alone.
+    // A member's own talk changes the board's tasks and never its goals; their word to the officer hires on their
+    // own subscription alone.
     let letters = doc.load_mailbox()?.chronological_letters();
     let member = letters
         .iter()
@@ -2780,11 +2781,7 @@ async fn settle_complete(
     };
     let asking;
     if let Some(act) = act.as_deref() {
-        // Whoever answers the keeper about their task is heard; the officer takes a member's word as before.
-        let (written, why) = match member && officer {
-            true => (false, String::new()),
-            false => change_board(recipient, act).await,
-        };
+        let (written, why) = change_board(recipient, act, member).await;
         // An act without words still answers: an empty answer would hide the letter it answers.
         if text.is_empty() {
             let word = if written && why.is_empty() {
@@ -2803,7 +2800,11 @@ async fn settle_complete(
     // Blocks alone that nothing above could tell of still answer.
     let silent;
     // To a letter of the machinery itself nobody waits for a word.
-    if text.is_empty() && said["text"] == "" && !words.is_empty() && !scope.starts_with("system:") {
+    if text.is_empty()
+        && said["text"] == ""
+        && !words.is_empty()
+        && (!scope.starts_with("system:") || said["plan"].is_string())
+    {
         silent = no_words();
         text = &silent;
     }

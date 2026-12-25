@@ -213,9 +213,10 @@ fn officer_says(input: &Value) -> Result<Value, OperationError> {
         .cloned()
         .unwrap_or_default();
     let excluded = app_core::exclusion::excluded();
-    let goals = documents::officer_of(&crew) == Some(agent);
-    // Every agent aboard changes the board; its goals stay the first officer's.
-    if !goals && turns::aboard(&crew, agent, &excluded).is_none() {
+    let officer = documents::officer_of(&crew) == Some(agent);
+    // Every agent aboard changes the board; its goals stay the first officer's, and not on a member's word.
+    let goals = officer && input["member"] != true;
+    if !officer && turns::aboard(&crew, agent, &excluded).is_none() {
         return Err(OperationError::Forbidden);
     }
     let now = app_core::clock::now_ms().max(1);

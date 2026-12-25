@@ -40,9 +40,10 @@
     "callers": [
       "shared/inbox"
     ],
-    "caller": "the mailbox, for any answer of the first officer or of the keeper of the board that changes it",
+    "caller": "the mailbox, for any answer of an agent that changes the board",
     "input": {
-      "agent": "the first officer or the keeper",
+      "agent": "the agent who answers",
+      "member": "whether a member who is not the captain said the word: goals stay as they are",
       "answer": "the reply with {\"action\":\"tasks\", change, add, goals}"
     },
     "output": {

@@ -269,7 +269,11 @@ impl Session {
         if let Some(b) = body {
             r = r.json(&b);
         }
-        let mut res = r.send().await.map_err(|_| bad("OpenCode is unreachable"))?;
+        // The words are also shown to people, so the cause and whether the program lives go to the log only.
+        let mut res = r.send().await.map_err(|e| {
+            eprintln!("lane: OpenCode call: exited {}: {e:?}", self.exited());
+            bad("OpenCode is unreachable")
+        })?;
         if !res.status().is_success() {
             return Err(format!("OpenCode returned {}", res.status().as_u16()));
         }

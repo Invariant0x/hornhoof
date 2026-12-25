@@ -67,8 +67,8 @@ pub(in super::super) fn of_task(task: &str) -> Option<Thread> {
 }
 
 /// The sent files the agent may see, those of its task first, the newest first. Everything of the work is the whole
-/// team's: the files of any task, the crew's, what it made, its own talk, and the meetings and groups where it
-/// receives them; another's talk is not.
+/// team's: the files of any task, the crew's, what it made, its own talk, what was passed into a department it is
+/// in, and the meetings and groups where it receives them; another's talk is not.
 pub(super) fn visible(
     store: &SliceStore,
     agent: &str,
@@ -84,7 +84,11 @@ pub(super) fn visible(
                 _ if made == Some(agent) => a.is_sent(),
                 Thread::Direct(of) => of == agent && a.is_sent(),
                 Thread::Meeting(scope) if scope.starts_with("task/") => a.is_sent(),
-                Thread::Group(crew) if crew == "crew" && a.key.is_none() => a.is_sent(),
+                // Passed into a group and bound to no line there: for those who are in it now. Who is in a room is not
+                // known here, it is open to every agent as the lounge is.
+                Thread::Group(id) if a.key.is_none() => {
+                    a.is_sent() && super::rooms::in_group(&who, id, agent).unwrap_or(false)
+                }
                 _ => super::rooms::receives(&who, thread, a, agent).unwrap_or(false),
             }
         })

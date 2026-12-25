@@ -55,7 +55,7 @@ pub(super) fn may_bind(who: &Principal, thread: &Thread) -> bool {
 }
 
 /// A department has a live roster, the inbox supplies its own groups' confirmed recipients.
-fn in_group(who: &Principal, dept: &str, agent: &str) -> Result<bool, OperationError> {
+pub(super) fn in_group(who: &Principal, dept: &str, agent: &str) -> Result<bool, OperationError> {
     if inbox_group(dept) {
         return Ok(!app_core::exclusion::is_excluded(agent));
     }
