@@ -137,7 +137,7 @@ impl Fleet {
                     Some(Liveness::Offline) => "offline",
                     Some(Liveness::Revoked) | None => "revoked",
                 };
-                json!({"id": id, "owner": machine.owner_id, "state": state, "phones": machine.phones})
+                json!({"id": id, "state": state, "phones": machine.phones})
             })
             .collect();
         json!({"seq": self.seq, "machines": machines})

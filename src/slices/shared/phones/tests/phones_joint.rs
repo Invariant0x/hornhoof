@@ -32,11 +32,11 @@ struct Joint {
     lending: Lending,
     phone: String,
 }
-/// A project whose phone is on machine `m1` (its owner is `mate`), the bridge asking the machines through the scene.
+/// A project whose phone is on machine `m1`, the bridge asking the machines through the scene.
 async fn joint() -> Joint {
     let rig = rig();
     let scene = Scene::new();
-    scene.machine("m1", "online", Some("mate"));
+    scene.machine("m1", "online");
     scene.reports("m1", Some(vec![usb(key_of_first())]));
     let linked = scene.linked();
     let lending = rig.lending_over(registry::LOCAL, Arc::new(linked.clone()));
@@ -99,7 +99,7 @@ async fn a_machine_that_is_offline_takes_no_order_and_its_phone_is_computer_offl
     let j = joint().await;
     // The phone is on its machine: the adb of this computer does not list it.
     j.rig.stand.show(NO_PHONE);
-    j.scene.machine("m1", "offline", Some("mate"));
+    j.scene.machine("m1", "offline");
     assert_eq!(j.shown().await, [Some("computer_offline".into()), None]);
     assert!(!done(&j.taps(1).await));
     assert_eq!(j.scene.count(ORDERED), 0);
@@ -110,7 +110,7 @@ async fn all_team_members_can_add_reported_phones() {
     let j = joint().await;
     let seen = vec![usb(key_of_first()), wifi(key_of_second())];
     j.scene.reports("m1", Some(seen));
-    j.scene.machine("m2", "online", None);
+    j.scene.machine("m2", "online");
     j.scene.reports("m2", Some(vec![usb(key_of_third())]));
     // Only the other computers have phones here.
     j.rig.stand.show(NO_PHONE);

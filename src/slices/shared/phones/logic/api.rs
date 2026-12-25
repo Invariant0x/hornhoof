@@ -332,9 +332,11 @@ fn routes(bridge: Bridge) -> Router {
 pub(super) fn router() -> Router {
     // Whether the server runs in a container is the platform's answer, not read here.
     let mut adb = adb::Adb::new(super::resources().in_container());
-    // On Linux without Docker Desktop the container has no name for its computer, so there is no server to borrow.
-    let unnamed = || std::net::ToSocketAddrs::to_socket_addrs("host.docker.internal:5037").is_err();
-    if adb.in_container && unnamed() {
+    // No server to borrow: the computer has no name, or `--add-host` wrote one that leads to the bridge.
+    if adb.in_container
+        && (super::resources().docker_host_in_hosts()
+            || std::net::ToSocketAddrs::to_socket_addrs("host.docker.internal:5037").is_err())
+    {
         let home = super::resources().dir("adb").ok();
         adb.own = home.map(|home| home.path().to_owned());
     }

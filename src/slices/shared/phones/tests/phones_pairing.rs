@@ -268,7 +268,7 @@ async fn near_are_the_phones_the_project_does_not_have_each_once() {
 /// A project on this computer (no phone here) with another computer `m1` on line that reports `phones`.
 fn beside(rig: &Rig, phones: Vec<Reported>) -> (std::sync::Arc<Scene>, Bridge) {
     let scene = Scene::new();
-    scene.machine("m1", "online", Some("mate"));
+    scene.machine("m1", "online");
     scene.reports("m1", Some(phones));
     let linked = scene.linked();
     let lending = rig.lending_over(registry::LOCAL, std::sync::Arc::new(linked.clone()));
@@ -314,7 +314,7 @@ async fn near_another_computer_are_shown_once_and_not_when_one_is_connected_ther
         seen("3", Standing::Offline),
     ];
     let (scene, bridge) = beside(&rig, phones);
-    scene.machine("m2", "online", Some("mate"));
+    scene.machine("m2", "online");
     let again = vec![seen("2", Standing::Unpaired), seen("3", Standing::Unpaired)];
     scene.reports("m2", Some(again));
     let (_, near) = call(

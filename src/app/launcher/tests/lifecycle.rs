@@ -291,6 +291,7 @@ case "$1" in
   info)
     case "$3" in
       *ServerVersion*) echo "24.0.7" ;;
+      *OperatingSystem*) echo "${STUB_OS:-Ubuntu 24.04 LTS}" ;;
       *) echo "8 17179869184 linux @ARCH@" ;;
     esac
     exit 0
@@ -1017,30 +1018,36 @@ fn i6_list_backup_restore_and_remove_preserve_or_confirm_data() {
 }
 
 /// The seeded container is one an earlier version made: its update is where it gets the name of this machine,
-/// and where the mail settings it was made with are carried over, the values never in an argument.
+/// and where the mail settings it was made with are carried over, the values never in an argument. Docker Desktop
+/// knows the name itself.
 #[test]
 fn an_update_names_this_machine_to_the_container_on_linux() {
-    let h = Harness::new();
-    let port = a_node_of_another_kit(&h, None);
-    let env = [("STUB_HEALTH_PORT", port.as_str())];
-    let mail = "HORNHOOF_MAIL_KEY=made-up-key\nHORNHOOF_MAIL_FROM=ship@example.com\n";
-    std::fs::write(h.state.join("env/cid-hornhoof-keel-seed"), mail).unwrap();
-    let out = h.run_with_env(&["resources", "50", "50", "40"], "keel", false, None, &env);
-    assert!(out.status.success(), "{}", text(&out));
-    let meta = std::fs::read_to_string(h.state.join("containers/hornhoof-keel.meta")).unwrap();
-    let cid = meta.lines().nth(6).unwrap();
-    assert_eq!(
-        std::fs::read_to_string(h.state.join("env").join(cid)).unwrap(),
-        mail
-    );
-    assert!(!h.calls().contains("made-up-key"), "{}", h.calls());
-    assert_eq!(
-        h.calls()
-            .contains("--add-host host.docker.internal:host-gateway"),
-        cfg!(target_os = "linux"),
-        "{}",
-        h.calls()
-    );
+    for (system, named) in [
+        ("Ubuntu 24.04 LTS", cfg!(target_os = "linux")),
+        ("Docker Desktop", false),
+    ] {
+        let h = Harness::new();
+        let port = a_node_of_another_kit(&h, None);
+        let env = [("STUB_HEALTH_PORT", port.as_str()), ("STUB_OS", system)];
+        let mail = "HORNHOOF_MAIL_KEY=made-up-key\nHORNHOOF_MAIL_FROM=ship@example.com\n";
+        std::fs::write(h.state.join("env/cid-hornhoof-keel-seed"), mail).unwrap();
+        let out = h.run_with_env(&["resources", "50", "50", "40"], "keel", false, None, &env);
+        assert!(out.status.success(), "{}", text(&out));
+        let meta = std::fs::read_to_string(h.state.join("containers/hornhoof-keel.meta")).unwrap();
+        let cid = meta.lines().nth(6).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(h.state.join("env").join(cid)).unwrap(),
+            mail
+        );
+        assert!(!h.calls().contains("made-up-key"), "{}", h.calls());
+        assert_eq!(
+            h.calls()
+                .contains("--add-host host.docker.internal:host-gateway"),
+            named,
+            "{system}: {}",
+            h.calls()
+        );
+    }
 }
 
 #[test]

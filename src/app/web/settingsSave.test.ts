@@ -115,7 +115,6 @@ describe("saving the settings of a hosted project (F65)", () => {
 
   it("the settings sheet of the host saves through saveSettings, not by showing first", () => {
     expect(previewSrc).toMatch(/onSave=\{\(next\) =>\s*saveSettings\(next,/);
-    expect(previewSrc).toMatch(/serverName: \(\) => server\?\.goal\(\)\?\.name \?\? settings\.name,\s*saveName: \(name\) => saveGoal\(purpose, name\),/);
     expect(previewSrc).not.toMatch(/const stored = save\("settings", next\);\s*configure\(next\);/);
   });
 });

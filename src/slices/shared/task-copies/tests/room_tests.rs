@@ -371,10 +371,31 @@ async fn a_task_that_is_not_finished_keeps_its_copy() {
 }
 
 #[tokio::test]
-async fn a_task_that_is_not_on_the_board_keeps_its_copy() {
+async fn a_task_off_the_board_whose_work_is_all_in_the_base_gives_up_its_copy() {
     let room = Room::pair("room-unlisted");
     *room.board.lock().unwrap() = Some(board_of(&[("t2", "done")]));
-    room.only_the_other_goes().await;
+    room.make(u64::MAX).await;
+    assert!(!room.here("t1"));
+    assert_eq!(room.record("t1").removed_at, Some(NOW));
+}
+
+#[tokio::test]
+async fn a_task_off_the_board_keeps_a_copy_with_work_kept_nowhere_else() {
+    for work in ["ahead", "uncommitted", "unsent"] {
+        let room = Room::pair(&format!("room-unlisted-{work}"));
+        match work {
+            "ahead" => {
+                room.hands_in("t1", "work.txt");
+            }
+            "uncommitted" => write(&room.copy("t1").join("notes.txt"), "not handed in\n"),
+            _ => {
+                let head = room.rig.world.mirror_ref("refs/heads/task-t1");
+                room.change("t1", |e| e.integrated = Some(mark(&head, 100)));
+            }
+        }
+        *room.board.lock().unwrap() = Some(board_of(&[("t2", "done")]));
+        room.only_the_other_goes().await;
+    }
 }
 
 #[tokio::test]

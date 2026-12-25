@@ -36,6 +36,26 @@ fn the_platform_finds_the_container_once_and_every_grant_carries_the_answer() {
 }
 
 #[test]
+fn a_hosts_file_names_the_computer_of_a_container_only_in_the_names_of_an_entry() {
+    for hosts in [
+        "172.17.0.1\thost.docker.internal\n",
+        "127.0.0.1 localhost\n172.17.0.1  gateway.docker.internal host.docker.internal # added\n",
+    ] {
+        assert!(temp::writes_docker_host(hosts), "{hosts:?}");
+    }
+    for hosts in [
+        "",
+        "127.0.0.1 localhost\n",
+        "# 172.17.0.1 host.docker.internal\n",
+        "127.0.0.1 localhost # host.docker.internal\n",
+        "host.docker.internal localhost\n",
+        "172.17.0.1 host.docker.internal.example\n",
+    ] {
+        assert!(!temp::writes_docker_host(hosts), "{hosts:?}");
+    }
+}
+
+#[test]
 fn a_slice_without_a_grant_cannot_reach_the_file_the_answer_comes_from() {
     let r = bare();
     for name in ["dockerenv", ".dockerenv", "/.dockerenv", "root"] {

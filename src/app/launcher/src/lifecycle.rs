@@ -598,8 +598,9 @@ pub fn install_door(
         &host,
         cfg!(target_os = "linux"),
     ));
-    // A model on this machine is reached as host.docker.internal: Docker Desktop knows the name, Linux does not.
-    if cfg!(target_os = "linux") && docker::knows_host_gateway(d) {
+    // A model on this machine is reached as host.docker.internal: Docker Desktop knows the name, on Linux too; a
+    // native Docker does not.
+    if crate::door::native_linux(d, cfg!(target_os = "linux")) && docker::knows_host_gateway(d) {
         flags.extend(["--add-host", "host.docker.internal:host-gateway"].map(str::to_owned));
     }
 
