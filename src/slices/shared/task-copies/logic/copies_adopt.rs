@@ -4,6 +4,9 @@
 use super::*;
 /// Lies in an adopted mirror until the repository has its base.
 const PENDING: &str = "to-push";
+/// The config a bare repository starts with.
+const PLAIN_CONFIG: &[u8] =
+    b"[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n\tlogallrefupdates = true\n";
 
 impl Place {
     /// The own mirror becomes the mirror of the address `target` names, or, where that address has one
@@ -13,25 +16,17 @@ impl Place {
         let own_rel = self.mirror_rel(own)?;
         let new_rel = self.mirror_rel(target)?;
         if self.root.exists(&own_rel) {
-            let (seal, alarm) = config_notes(&own_rel);
-            // A mirror somebody else wrote into is the owner's to look at, not to send anywhere.
-            if self.root.exists(&alarm) {
-                return Err(refuse(
-                    "unsafe_path",
-                    "the own repository's config was changed",
-                ));
-            }
-            self.take_mirror(own)?;
-            self.config_kept(&own_rel)?;
             if self.root.exists(&new_rel) {
                 self.move_into(own, target)?;
             } else {
                 self.mark_pending(&own_rel)?;
-                let _ = self.root.remove_file(seal);
+                // What the ship wrote into its own repository's config does not go to an address with its key.
+                self.root
+                    .write(own_rel.join("config"), PLAIN_CONFIG, 0o600)
+                    .map_err(|_| refuse("storage", "the mirror's config cannot be written"))?;
                 self.root
                     .rename(&own_rel, &new_rel)
                     .map_err(|_| refuse("storage", "the mirror cannot be put in its place"))?;
-                self.forget_unsealed(&own_rel);
                 self.forget_unsealed(&new_rel);
             }
         }
@@ -126,27 +121,35 @@ impl Place {
             .map_err(|_| refuse("storage", "the mirror cannot be marked"))
     }
 
-    /// The copy's `origin` is written over in its `.git/config`, as a file: the server runs no Git in a clone.
-    pub(in super::super) fn point_origin(&self, target: &Target) -> Result<(), Refusal> {
-        if self.copy_kind(target)? != CopyKind::Clone {
+    /// The copy's `origin` is moved to the address of `to`, when it is the mirror of `own` or the repository
+    /// that stood in for it inside the copy (an earlier version). Written in its `.git/config`, as a file:
+    /// the server runs no Git in a clone.
+    pub(in super::super) fn point_origin(&self, own: &Target, to: &Target) -> Result<(), Refusal> {
+        if self.copy_kind(to)? != CopyKind::Clone {
             return Ok(());
         }
-        let git = self.copy_rel(&target.task_id)?.join(".git");
+        let git = self.copy_rel(&to.task_id)?.join(".git");
         let failed = |_| refuse("storage", "the copy's origin cannot be written");
         let config = self.root.read(git.join("config")).map_err(failed)?;
         let config = String::from_utf8_lossy(&config);
-        let new = config.replace(
-            &format!("url = {ORIGIN_REPOSITORY}\n"),
-            &format!("url = {}\n", target.url),
-        );
+        let address = if to.is_own() {
+            self.mirror(to)?.to_string_lossy().into_owned()
+        } else {
+            to.url.clone()
+        };
+        let mirror = self.mirror(own)?.to_string_lossy().into_owned();
+        let mut new = config.to_string();
+        for old in [ORIGIN_REPOSITORY, &mirror] {
+            new = new.replace(&format!("url = {old}\n"), &format!("url = {address}\n"));
+        }
         if new != config {
             self.root
                 .write(git.join("config"), new.as_bytes(), 0o600)
                 .map_err(failed)?;
-            // The repository that stood in for the address is read by nobody now.
+            // The repository that stood in for the address inside the copy is read by nobody now.
             let _ = self
                 .root
-                .remove_dir_all(self.copy_rel(&target.task_id)?.join(ORIGIN_REPOSITORY));
+                .remove_dir_all(self.copy_rel(&to.task_id)?.join(ORIGIN_REPOSITORY));
         }
         Ok(())
     }

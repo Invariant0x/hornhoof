@@ -19,6 +19,7 @@ type Reason =
   | "invalid_bundle"
   | "not_on_base"
   | "base_moved"
+  | "branch_moved"
   | "unsafe_path"
   | "copies_unavailable"
   | "storage"
@@ -48,6 +49,7 @@ const en: Words = {
   invalid_bundle: "The changes failed the check — not handed in, changes kept in the copy.",
   not_on_base: "The changes do not start from the task's base — not handed in, changes kept in the copy.",
   base_moved: "The main branch moved on before the push — the task's branch is handed in, the main one is not.",
+  branch_moved: "The task's branch holds somebody else's commits, this work is not joined with them yet.",
   unsafe_path: "The copy's folder is not safe — not handed in, changes kept in the copy.",
   copies_unavailable: "The task's copies are unavailable — not handed in, changes kept in the copy.",
   storage: "The server could not save the changes — not handed in, changes kept in the copy.",
@@ -74,6 +76,7 @@ const ru: Words = {
   invalid_bundle: "Изменения не прошли проверку — не сдано, изменения в копии",
   not_on_base: "Изменения начинаются не от базы задачи — не сдано, изменения в копии",
   base_moved: "Основная ветка ушла вперёд раньше отправки — ветка задачи сдана, основная нет",
+  branch_moved: "В ветке задачи есть чужие правки, эта работа с ними ещё не соединена",
   unsafe_path: "Папка копии небезопасна — не сдано, изменения в копии",
   copies_unavailable: "Копии задач недоступны — не сдано, изменения в копии",
   storage: "Сервер не смог сохранить изменения — не сдано, изменения в копии",
@@ -100,6 +103,7 @@ const pt: Words = {
   invalid_bundle: "As alterações não passaram na verificação — não entregue, alterações na cópia.",
   not_on_base: "As alterações não partem da base da tarefa — não entregue, alterações na cópia.",
   base_moved: "O ramo principal avançou antes do envio — o ramo da tarefa foi entregue, o principal não.",
+  branch_moved: "O ramo da tarefa tem commits de outra pessoa, este trabalho ainda não foi unido a eles.",
   unsafe_path: "A pasta da cópia não é segura — não entregue, alterações na cópia.",
   copies_unavailable: "As cópias das tarefas estão indisponíveis — não entregue, alterações na cópia.",
   storage: "O servidor não conseguiu salvar as alterações — não entregue, alterações na cópia.",
@@ -127,6 +131,7 @@ const reasons: readonly Reason[] = [
   "invalid_bundle",
   "not_on_base",
   "base_moved",
+  "branch_moved",
   "unsafe_path",
   "copies_unavailable",
   "storage",

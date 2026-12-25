@@ -6,7 +6,7 @@
 
 use super::super::super::Lent;
 use super::super::task_copy::{self, Copies};
-use super::hand_in::{GIT, MAX_BUNDLE, ORIGIN, bundled, head_of, line_of, pushed};
+use super::hand_in::{GIT, MAX_BUNDLE, bundled, head_of, line_of};
 use super::{Lanes, lanes_root};
 use app_platform::operations::OperationError;
 use serde_json::{Value, json};
@@ -18,6 +18,30 @@ const PACKAGE: &str = "package";
 const BUNDLE: &str = "bundle";
 const HEAD: &str = "head";
 const CLEAN: &str = "clean";
+
+/// In the copy of a task of the ship's own repository: what stands in for it, the copy's `origin`.
+pub(super) const ORIGIN: &str = ".git/origin.git";
+
+/// Git's arguments bringing the base the turn pushed into its `origin` into the copy's base, forward only.
+/// Taken from the clone's own record of the push (`origin/<base>`): `origin` itself is written anew by any
+/// package, a turn torn before its hand-up and begun again included.
+fn pushed(base: &str) -> Vec<String> {
+    let spec = format!("refs/remotes/origin/{base}:refs/heads/{base}");
+    [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--update-head-ok",
+        ".",
+        spec.as_str(),
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
 
 /// In the copy, when the ship's repository is its own: the name of its base.
 const SHIP_BASE: &str = ".git/ship-base";
@@ -232,7 +256,7 @@ fn ship_repository(rest: &[u8]) -> Result<(Own<'_>, &[u8]), &'static str> {
 }
 
 /// The ship's own repository as the package has it, put where the copy's `origin` reads it (a bare
-/// repository that borrows the copy's objects), as the ship does for a copy of its own.
+/// repository that borrows the copy's objects): the ship itself is out of this computer's reach.
 async fn stand_in(
     copy: &Lent,
     home: &Path,

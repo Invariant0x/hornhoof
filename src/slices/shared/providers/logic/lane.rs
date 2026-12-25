@@ -2633,7 +2633,10 @@ impl Lanes {
                 (Some(held), Some(now)) => held.identity() == now.dir.identity(),
                 (held, now) => held.is_none() && now.is_none(),
             };
-            let fit = same_copy && !existing.spent.load(Ordering::SeqCst);
+            // So does the address of the ship's repository in its environment; a reply still running keeps it.
+            let moved =
+                !existing.unfinished() && existing.vault.as_ref().is_some_and(|v| v.moved(agent));
+            let fit = same_copy && !moved && !existing.spent.load(Ordering::SeqCst);
             if fit && existing.alive().await {
                 // H2b: this turn's token is the lane's from now on; its earlier mark ends after that.
                 if let Some(work) = task {

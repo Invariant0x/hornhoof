@@ -974,6 +974,15 @@ impl MailboxFile {
         }
     }
 
+    /// The task the turn on a task's work is on now, unless that turn is `claim_id`'s own.
+    fn at_work(&self, claim_id: &str, now: u64) -> Option<String> {
+        let lease = self.work.as_ref();
+        let lease = lease.filter(|l| l.claim_id != claim_id && !l.over(now))?;
+        let letters = self.load_mailbox().ok()?.chronological_letters();
+        let mut held = letters.iter().filter(|l| lease.letter_ids.contains(&l.id));
+        held.find_map(work_task).map(str::to_owned)
+    }
+
     fn held(&self, claim_id: &str) -> Option<&ActiveLease> {
         self.leases().find(|lease| lease.claim_id == claim_id)
     }

@@ -39,10 +39,18 @@ fn briefing_keeps_the_goal_the_agents_tasks_and_handoff_only() {
     let tasks = json!({"items":[
         {"title":"secret","ownerIds":["other"],"status":"active"},
         {"title":"accepted","ownerIds":["me"],"status":"done"},
-        {"title":"recover","handoff":{"from":"past","to":"me"},"output":{"text":"already verified"},"status":"handed-off"}
+        {"id":"r","title":"recover","handoff":{"from":"past","to":"me"},"output":{"text":"already verified"},"status":"handed-off"}
     ]});
-    let value = project("me", &json!({"title":"Build the receiver"}), &tasks);
+    let value = project(
+        "me",
+        &json!({"title":"Build the receiver"}),
+        &tasks,
+        Some("r"),
+    );
     assert_eq!(value["goal"], "Build the receiver");
     assert_eq!(value["assignments"][0]["result"], "already verified");
     assert!(!value.to_string().contains("secret"));
+    let now = "another line of yours is working on it right now, in its own copy";
+    assert_eq!(value["assignments"][0]["now"], now);
+    assert!(value["assignments"][1]["now"].is_null());
 }

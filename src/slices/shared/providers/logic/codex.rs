@@ -1574,8 +1574,11 @@ impl Lane {
         if *self.life.borrow() {
             return Err(StatusCode::CONFLICT);
         }
+        // A line told another address of the ship's repository than it is now is started anew.
         if let Some(server) = &live.server
             && !server.exited()
+            && (server.at_turn.load(Ordering::SeqCst)
+                || !server.vault.as_ref().is_some_and(|v| v.moved(&self.agent)))
         {
             return Ok(server.clone());
         }

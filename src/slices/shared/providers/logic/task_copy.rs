@@ -135,20 +135,14 @@ pub(super) fn outbox(open: Open, agent: &str, task: &str) -> Result<Lent, &'stat
 }
 
 /// The head of the task's branch as the repository's mirror has it (task-copies `head`), none when it
-/// cannot say and the whole branch is handed in; and the base, when it is handed in too (the ship's own
-/// repository).
-pub(super) fn mirrored(call: Call, agent: &str, task: &str) -> (Option<String>, Option<String>) {
+/// cannot say and the whole branch is handed in.
+pub(super) fn mirrored(call: Call, agent: &str, task: &str) -> Option<String> {
     let who = app_platform::documents::crew_principal(agent, agent);
-    let Ok(answer) = call(&who, "head", json!({ "taskId": task })) else {
-        return (None, None);
-    };
+    let answer = call(&who, "head", json!({ "taskId": task })).ok()?;
     let commit = answer["commit"]
         .as_str()
         .filter(|c| c.len() == 40 && c.bytes().all(|b| b.is_ascii_hexdigit()));
-    let base = answer["base"]
-        .as_str()
-        .filter(|b| app_core::git_ref::valid_branch(b));
-    (commit.map(str::to_owned), base.map(str::to_owned))
+    commit.map(str::to_owned)
 }
 
 /// Decision B: the member's work turn hands in the bundle it left in the outbox, at exactly `commit`

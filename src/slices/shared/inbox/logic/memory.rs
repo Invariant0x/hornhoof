@@ -201,7 +201,8 @@ impl MailboxFile {
     }
 }
 
-pub(super) fn project(agent: &str, goal: &Value, tasks: &Value) -> Value {
+/// `now` is the task another line of the agent is at work on.
+pub(super) fn project(agent: &str, goal: &Value, tasks: &Value, now: Option<&str>) -> Value {
     let mut assigned: Vec<_> = tasks["items"]
         .as_array()
         .into_iter()
@@ -231,11 +232,16 @@ pub(super) fn project(agent: &str, goal: &Value, tasks: &Value) -> Value {
         .into_iter()
         .take(5)
         .map(|t| {
-            json!({
+            let mut row = json!({
                 "title":pick(&t["title"],140),"status":pick(&t["status"],30),
                 "from":pick(&t["handoff"]["from"],64),"result":pick(&t["output"]["text"],280),
                 "blocker":pick(&t["reason"],128),"success":pick(&t["acceptanceCriteria"],160)
-            })
+            });
+            if now.is_some_and(|now| t["id"] == now) {
+                row["now"] =
+                    json!("another line of yours is working on it right now, in its own copy");
+            }
+            row
         })
         .collect();
     json!({"project":pick(&goal["name"],120),"goal":pick(&goal["title"],400),"assignments":work})

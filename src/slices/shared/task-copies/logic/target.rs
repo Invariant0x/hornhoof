@@ -150,12 +150,18 @@ fn refuse(code: &'static str, message: &str) -> Refusal {
     }
 }
 
+/// The ship's own repository, which a line works in from its start; `None` once an address is named.
+pub(super) fn own_target() -> Result<Option<Target>, Refusal> {
+    let board = json!({ "items": [{ "id": SHIP }] });
+    Ok(Some(choose(&board, SHIP, ship()?)?).filter(Target::is_own))
+}
+
 /// The ship's own repository and, when an address is named, the target of that address: what an adoption
 /// goes from and to. `None` without an address.
 pub(super) fn named_later() -> Option<(Target, Target)> {
-    let board = json!({ "items": [{ "id": "ship" }] });
-    let to = choose(&board, "ship", Some(ship().ok()??)).ok()?;
-    let from = choose(&board, "ship", None).ok()?;
+    let board = json!({ "items": [{ "id": SHIP }] });
+    let to = choose(&board, SHIP, Some(ship().ok()??)).ok()?;
+    let from = choose(&board, SHIP, None).ok()?;
     Some((from, to))
 }
 

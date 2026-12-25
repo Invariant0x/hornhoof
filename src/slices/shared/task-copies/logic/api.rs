@@ -258,7 +258,7 @@ fn adopted(
                 ..to.clone()
             };
             // A copy whose config cannot be read keeps what it has.
-            let _ = place.point_origin(&entry.target);
+            let _ = place.point_origin(from, &entry.target);
             moved = true;
         }
         Ok(((), moved))
@@ -422,6 +422,19 @@ fn path_answer(place: &Place, data: &Copies, task: &str, who: &Principal, turn: 
     }
 }
 
+/// Operation `own`: the address and branch of the ship's own repository for a line of the ship's computer,
+/// its mirror made when there is none; nothing once an outside address is named.
+pub(super) fn own() -> Result<Value, OperationError> {
+    let place = production_place().map_err(|_| OperationError::Internal)?;
+    let failed = |_| OperationError::Internal;
+    let Some(target) = target::own_target().map_err(failed)? else {
+        return Ok(json!({}));
+    };
+    place.fetch(&target).map_err(failed)?;
+    let url = place.mirror(&target).map_err(failed)?;
+    Ok(json!({ "url": url.to_string_lossy(), "branch": target.base }))
+}
+
 /// The head commit of a task's branch.
 fn head_answer(place: &Place, data: &Copies, task: &str, who: &Principal, board: &Value) -> Value {
     if !may_work(who, &target::owners_in(board, task)) {
@@ -433,11 +446,7 @@ fn head_answer(place: &Place, data: &Copies, task: &str, who: &Principal, board:
     };
     match place.status(&entry.target) {
         Ok(status) if !status.head.is_empty() => {
-            let mut answer = json!({ "outcome": "ready", "commit": status.head });
-            if entry.target.is_own() {
-                answer["base"] = json!(entry.target.base);
-            }
-            answer
+            json!({ "outcome": "ready", "commit": status.head })
         }
         Ok(_) => json!({ "outcome": "refused", "reason": "no_copy" }),
         Err(refusal) => json!({ "outcome": "refused", "reason": not_seen(&refusal) }),
@@ -570,13 +579,12 @@ fn open_turn_in(
     record_step(store, place, |data| {
         let lent = lend_answer(place, data, task, who, turn)?;
         let entry = data.copies.get_mut(task).ok_or(OperationError::Internal)?;
-        // Too large does not pass by itself: said as it is, never asked again as `storage` is.
-        place.refresh_origin(&entry.target).map_err(|r| {
-            OperationError::Invalid(match r.code {
-                "too_large" => "too_large",
-                _ => "storage",
-            })
-        })?;
+        // A copy of an earlier version still has the repository inside it as `origin`.
+        if entry.target.is_own() {
+            place
+                .point_origin(&entry.target, &entry.target)
+                .map_err(|_| OperationError::Invalid("storage"))?;
+        }
         entry
             .turns
             .retain(|mark| mark.boot == boot() && mark.token != token);
@@ -773,8 +781,7 @@ fn accept_work_in(
         let status = place.status(&entry.target).map_err(refused)?;
         let outbox = place.outbox(task).map_err(refused)?;
         let bundle = format!("{}.bundle", entry.target.branch());
-        // In the ship's own repository a turn may have merged and committed nothing: the bundle is looked at.
-        let outcome = if status.head == commit && !entry.target.is_own() {
+        let outcome = if status.head == commit {
             "unchanged"
         } else {
             if let Ok(stat) = outbox.stat(&bundle) {
@@ -784,13 +791,18 @@ fn accept_work_in(
                     return Err(OperationError::Invalid("no_room"));
                 }
             }
-            place
-                .accept_from(&outbox, &entry.target, commit)
-                .map_err(refused)?;
-            if status.head == commit {
-                "unchanged"
+            // In the ship's own repository others push into the branch too: forward only there.
+            let taken = if entry.target.is_own() {
+                place.accept_kept_from(&outbox, &entry.target, commit)
             } else {
+                place
+                    .accept_from(&outbox, &entry.target, commit)
+                    .map(|_| true)
+            };
+            if taken.map_err(refused)? {
                 "taken"
+            } else {
+                "unchanged"
             }
         };
         let _ = outbox.remove_file(&bundle);

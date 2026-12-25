@@ -177,10 +177,6 @@ fn call(who: &Principal, op: &str, input: Value) -> Result<Value, OperationError
         }
         "head" => {
             let task = input["taskId"].as_str().unwrap_or_default();
-            // The ship's own repository: the base is handed in beside the task's branch.
-            if task == "hb-base" {
-                return Ok(json!({ "outcome": "ready", "base": "main" }));
-            }
             Ok(match HAVE.lock().unwrap().iter().find(|(t, _)| t == task) {
                 Some((_, commit)) => json!({ "outcome": "ready", "commit": commit }),
                 None => json!({ "outcome": "refused", "reason": "no_copy" }),
@@ -252,38 +248,22 @@ async fn the_branch_is_bundled_into_the_outbox_and_handed_in_at_its_head() {
     assert_eq!(again.outcome, "unchanged");
 }
 
-/// The turn pushed into the base of its `origin` and was torn before its hand-in; the next opening wrote
-/// `origin` anew. The hand-in still brings what was pushed.
+/// The mirror's head is a colleague's push the copy never saw: the whole branch is bundled instead.
 #[tokio::test]
-async fn a_pushed_base_is_handed_in_after_origin_was_written_anew() {
-    let (copy, lane, path, _) = prepared("hb-base");
-    let start = git(&path, &["rev-parse", "HEAD"]);
-    git(&path, &["branch", "main"]);
-    git(
-        &path,
-        &["init", "-q", "--bare", "--template=", ".git/origin.git"],
-    );
-    git(&path, &["remote", "add", "origin", ".git/origin.git"]);
-    git(&path, &["push", "-q", "origin", "main"]);
-    git(&path, &["commit", "-q", "--allow-empty", "-m", "Merged"]);
-    let head = git(&path, &["rev-parse", "HEAD"]);
-    git(&path, &["push", "-q", "origin", "HEAD:main"]);
-    let origin = path.join(".git/origin.git");
-    git(&origin, &["update-ref", "refs/heads/main", &start]);
+async fn a_head_the_copy_does_not_have_does_not_stop_the_hand_in() {
+    let (copy, lane, _, head) = prepared("hb-unseen");
+    HAVE.lock()
+        .unwrap()
+        .push(("hb-unseen".into(), "a".repeat(40)));
     let copies = Copies {
         path_of: never_path_of,
         open,
         call,
     };
-    run(&copy, &lane, HOME, "mira", "hb-base", &copies)
+    let handed = run(&copy, &lane, HOME, "mira", "hb-unseen", &copies)
         .await
         .unwrap();
-    let bundle = shared().path().join("outbox-hb-base/task-hb-base.bundle");
-    let heads = git(&path, &["bundle", "list-heads", bundle.to_str().unwrap()]);
-    assert!(
-        heads.contains(&format!("{head} refs/heads/main")),
-        "{heads}"
-    );
+    assert_eq!(handed.commit, head);
 }
 
 /// A repository whose history is larger than a hand-in may be: the work of the task alone is handed in,
