@@ -69,6 +69,54 @@ fn a_newcomers_skills_go_into_the_profile_and_no_connection_is_told() {
     assert!(joined(&alone, &none, "en").is_err());
 }
 
+/// The answer a living officer gave to "Yes, we start" with a wish: hires, the changed plan and the yes.
+#[test]
+fn a_yes_beside_hires_and_a_changed_plan_is_still_a_yes() {
+    let plan = r#"{"title":"Site","result":"r","branches":[{"title":"b","reason":"r","tasks":[
+        {"title":"t","detail":"d","role":"Developer"}]}]}"#;
+    let answer = format!("We start!\n{ORDER}\n{plan}\n{{\"approve\":true}}");
+    let said = said(&answer, true, "en");
+    assert_eq!(said["text"], "We start!", "{said}");
+    assert_eq!(said["go"], true, "{said}");
+    assert!(
+        said["plan"].is_string() && said["refused"].is_null(),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_yes_beside_a_plan_that_cannot_be_read_starts_nothing() {
+    for plan in [
+        r#"{"title":"Site","branches":[{"title":"#,
+        r#"{"title":"Site","branches":[]}"#,
+    ] {
+        let said = said(
+            &format!("We start!\n{plan}\n{{\"approve\":true}}"),
+            true,
+            "en",
+        );
+        assert_eq!(said["go"], false, "{said}");
+        let why = said["refused"].as_str().unwrap();
+        assert!(why.contains("your yes started nothing"), "{why}");
+    }
+    // A broken block that is no plan holds nothing back.
+    let hire = r#"Go. {"action":"hire","role": {"approve":true}"#;
+    assert_eq!(said(hire, true, "en")["go"], true);
+}
+
+/// A post hired by its title and named by the plan or the standing duties is one newcomer.
+#[test]
+fn a_post_hired_by_its_title_comes_aboard_once() {
+    let hire = r#"{"action":"hire","role":"Architecture reviewer","subscriptionId":"main"}"#;
+    let hired = order(&crew(), hire, "hire-r1", None).expect("staged");
+    let plan = json!({ "software": true, "seed": "x", "roles": [] });
+    let next = joined(&hired, &plan, "en").unwrap().expect("the watch");
+    let reviewers = list(&next, "hiring")
+        .iter()
+        .filter(|q| q["person"]["skills"] == json!(["eng-architecture-check"]));
+    assert_eq!(reviewers.count(), 1, "{next}");
+}
+
 #[test]
 fn a_yes_that_is_not_one_goes_back_to_the_officer() {
     let said = said(r#"Go. {"approve":"true"}"#, true, "en");

@@ -1427,6 +1427,9 @@ fn planning(name: &'static str) -> (TestFixture, Arc<MockRunner>, Arc<Mutex<Vec<
         Some("said") if input["text"] == "GO" => {
             json!({ "text": "Go", "go": true, "unshown": "No plan" })
         }
+        Some("said") if input["text"] == "CHANGE" => {
+            json!({ "text": "We start!", "go": true, "unshown": "No plan", "plan": "[2]" })
+        }
         Some("approve") => {
             sink.lock().unwrap().push(input["plan"].clone());
             // The first plan cannot pass as things stand.
@@ -1441,7 +1444,7 @@ fn planning(name: &'static str) -> (TestFixture, Arc<MockRunner>, Arc<Mutex<Vec<
         _ => json!({}),
     });
     let runner = MockRunner::new(&[("mira", binding_a())], |_, letter| {
-        let reply = ["GO", "B", "A"]
+        let reply = ["CHANGE", "GO", "B", "A"]
             .into_iter()
             .find(|word| letter.contains(&format!("say {word}")));
         Box::pin(async move { Ok(reply.unwrap_or("Noted").to_owned()) })
@@ -1509,6 +1512,50 @@ async fn a_second_yes_is_told_the_plan_is_started_already() {
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
     panic!("the officer was not told that the plan is started already");
+}
+
+/// The captain's yes with a wish: the officer's answer changes the plan and starts that one, once.
+#[tokio::test]
+async fn a_yes_beside_a_changed_plan_starts_the_changed_one() {
+    let (fx, runner, asked) = planning("approve-changed");
+    say(&fx, &runner, "r1", "A").await;
+    say(&fx, &runner, "r2", "CHANGE").await;
+    assert_eq!(*asked.lock().unwrap(), [json!("[2]")]);
+    let access = Some(super::tests::owner_access());
+    let (_, body) = fx.call(Method::GET, "/summary", access, None).await;
+    assert!(body["plan"].is_null(), "{body}");
+    say(&fx, &runner, "r3", "GO").await;
+    assert_eq!(asked.lock().unwrap().len(), 1);
+}
+
+/// With no plan shown before, the answer's own plan waits for the captain and the officer hears it.
+#[tokio::test]
+async fn a_yes_beside_the_first_plan_starts_nothing_and_the_officer_is_told() {
+    let (fx, runner, asked) = planning("approve-first");
+    say(&fx, &runner, "r1", "CHANGE").await;
+    assert!(asked.lock().unwrap().is_empty());
+    let (_, answer) = fx
+        .call(Method::GET, "/mira/letters/r1", Some(owner_access()), None)
+        .await;
+    // The made-up plan has nothing to show under the words, as a real one would.
+    assert_eq!(answer["responseText"].as_str().unwrap().trim(), "We start!");
+    let mut told = false;
+    for _ in 0..200 {
+        run_tick(&fx, runner.clone()).await;
+        told = runner
+            .contexts
+            .lock()
+            .unwrap()
+            .join("\n")
+            .contains("had not seen the plan");
+        if told {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(told);
+    say(&fx, &runner, "r2", "GO").await;
+    assert_eq!(*asked.lock().unwrap(), [json!("[2]")]);
 }
 
 /// A yes sent before the changed plan was there starts the plan the captain saw; the changed one stays open.

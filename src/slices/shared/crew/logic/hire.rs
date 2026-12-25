@@ -145,15 +145,7 @@ fn joined(crew: &Value, input: &Value, locale: &str) -> Result<Option<Value>, &'
     let mut roles = input["roles"].as_array().ok_or(UNREAD)?.clone();
     // A role the plan calls by a duty's own title is that duty: its newcomer is not doubled below.
     for role in &mut roles {
-        let named = |d: &&Value| {
-            d["title"].as_object().is_some_and(|titles| {
-                let word = role["role"].as_str().unwrap_or_default().to_lowercase();
-                titles
-                    .values()
-                    .any(|t| t.as_str().is_some_and(|t| t.to_lowercase() == word))
-            })
-        };
-        if let Some(duty) = duties.iter().find(named) {
+        if let Some(duty) = duty(role) {
             role["duty"] = duty["skill"].clone();
         }
     }
@@ -264,10 +256,14 @@ fn learn(person: &mut Value, words: &[Value], people: &[&Value]) {
     }
 }
 
-/// The standing duty the order names, if it names one.
+/// The standing duty the order names: by its skill, or by calling the role by the duty's own title.
 fn duty(order: &Value) -> Option<Value> {
     let duties: Vec<Value> = serde_json::from_str(DUTIES).ok()?;
-    duties.into_iter().find(|d| d["skill"] == order["duty"])
+    let role = fold(order["role"].as_str().unwrap_or_default());
+    duties.into_iter().find(|d| {
+        let titles = d["title"].as_object().into_iter().flat_map(|t| t.values());
+        d["skill"] == order["duty"] || titles.filter_map(Value::as_str).any(|t| fold(t) == role)
+    })
 }
 
 /// A plan, a yes to it, a hire order or a change of the board.
@@ -308,9 +304,14 @@ fn said(answer: &str, owners: bool, locale: &str) -> Value {
     };
     let (mut board, mut plan, mut yes, mut lost) = (None, None, false, false);
     let (mut hires, mut refused) = (Vec::new(), Vec::new());
+    // A plan that was sent and cannot be read: the yes beside it must not start the one before.
+    let mut unreadable = false;
     for block in &blocks {
         match block {
-            Err(head) => refused.push(format!("the one beginning `{head}` is not valid JSON")),
+            Err(head) => {
+                unreadable |= !head.contains("\"action\"") && !head.contains("\"approve\"");
+                refused.push(format!("the one beginning `{head}` is not valid JSON"));
+            }
             Ok(block) if block["action"] == "tasks" => gather(&mut board, block),
             Ok(block) if block["action"] == "hire" && officers_role(&block["role"]) => {
                 let why = "the first officer is aboard already: hire under another role, then the captain presses \"Remove from crew\" on the present officer and names the newcomer";
@@ -323,7 +324,10 @@ fn said(answer: &str, owners: bool, locale: &str) -> Value {
                 refused.push("a yes is exactly {\"approve\":true}".to_owned());
             }
             Ok(block) => match unread(block) {
-                Some(why) => refused.push(why.to_owned()),
+                Some(why) => {
+                    unreadable = true;
+                    refused.push(why.to_owned());
+                }
                 None => {
                     let mut shown = block.clone();
                     mask_keys(&mut shown);
@@ -332,8 +336,11 @@ fn said(answer: &str, owners: bool, locale: &str) -> Value {
             },
         }
     }
-    // Only an answer to the captain's own word takes their yes, and not to a plan shown in this same answer.
-    let go = yes && owners && plan.is_none();
+    // Only an answer to the captain's own word takes their yes; which plan it starts, if any, the mailbox knows.
+    let go = yes && owners && !unreadable;
+    if yes && owners && unreadable {
+        refused.push("so your yes started nothing: the plan you send again waits on its card for the captain's yes".to_owned());
+    }
     let start = if go {
         "Here we go."
     } else {
