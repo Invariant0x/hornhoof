@@ -417,3 +417,57 @@ fn a_refused_step_does_not_keep_the_next_ones_from_being_done() {
         "window"
     );
 }
+
+#[test]
+fn the_ship_is_told_to_be_theirs_too() {
+    let (st, cx) = world(&["mira"], &[]);
+    let how = &scene::scenes(&st, &cx)["mira"].how;
+    assert!(how.contains("as much yours as the captain's"), "{how}");
+    assert!(how.contains("beside one already there"), "{how}");
+}
+
+#[test]
+fn a_compartment_is_ordered_beside_one_named() {
+    let (mut st, cx) = world(&["mira"], &[]);
+    let json = r#"{"steps":[{"build":"Galley","beside":"the Cockpit"}]}"#;
+    let effects = decided(&mut st, &cx, "mira", json, 1.0);
+    assert!(
+        matches!(
+            &effects[..],
+            [Effect::Build {
+                room: 11,
+                beside: Some(1),
+                ..
+            }]
+        ),
+        "{effects:?}"
+    );
+    let json = r#"{"steps":[{"build":"Galley","beside":"the moon"}]}"#;
+    assert!(decided(&mut st, &cx, "mira", json, 1.0).is_empty());
+    assert_eq!(told(&st, "mira"), "There is no compartment \"the moon\".");
+}
+
+#[test]
+fn people_learn_what_is_being_built_what_is_new_and_who_had_it_built() {
+    let (mut st, mut cx) = world(&["mira", "chen"], &[]);
+    let now = |st: &State, cx: &Context, who: &str| scene::scenes(st, cx)[who].now.clone();
+    assert!(!now(&st, &cx, "mira").contains("Newest"));
+    st.event("mira", "built", &[("room", 11.into())], None);
+    cx.building = Some(11);
+    assert!(now(&st, &cx, "chen").contains("Being built: Galley, ordered by mira. "));
+    assert!(now(&st, &cx, "mira").contains("Being built: Galley, ordered by you. "));
+    cx.building = None;
+    cx.modules.insert(11);
+    run(&mut st, &cx, 0.0);
+    assert!(now(&st, &cx, "chen").contains("Newest aboard: Galley, ordered by mira. "));
+    cx.building = Some(10);
+    assert!(
+        now(&st, &cx, "chen").contains("Being built: Living Quarters, ordered by the captain. ")
+    );
+    cx.building = None;
+    cx.modules.insert(10);
+    run(&mut st, &cx, 0.0);
+    assert!(
+        now(&st, &cx, "mira").contains("Newest aboard: Living Quarters, ordered by the captain. ")
+    );
+}

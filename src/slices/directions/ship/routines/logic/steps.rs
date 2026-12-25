@@ -247,15 +247,19 @@ impl Run<'_> {
             Act::Give { to, now } => self.give(&act, to, now.clone()),
             Act::Pose(pose) => self.pose(&act, pose),
             Act::Move { what, x, y, turn } => self.shift(&act, what, (*x, *y, *turn)),
-            Act::Build { room, joint } => {
-                let room = find::room(self.cx, room)
-                    .ok_or_else(|| format!("There is no compartment \"{room}\"."))?;
+            Act::Build { room, beside } => {
+                let number = |word: &str| {
+                    find::room(self.cx, word)
+                        .ok_or_else(|| format!("There is no compartment \"{word}\"."))
+                };
+                let room = number(room)?;
+                let beside = beside.as_deref().map(number).transpose()?;
                 let (who, name) = (self.me().id.clone(), self.me().name.clone());
                 self.effects.push(Effect::Build {
                     who,
                     name,
                     room,
-                    joint: joint.clone(),
+                    beside,
                 });
                 Ok(())
             }

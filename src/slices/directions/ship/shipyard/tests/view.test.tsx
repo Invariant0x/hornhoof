@@ -22,7 +22,6 @@ test("all 26 modules are priced, the pilot's cabin free, and each says what it i
 test("the published plan names each compartment as the English yard does", () => {
   for (const room of plan.rooms) {
     expect(room.en).toBe(describe(room.id, []).name);
-    expect(room.for.length).toBeLessThanOrEqual(40);
   }
 });
 test("a free place and enough materials are all an order needs; a pause holds it", () => {

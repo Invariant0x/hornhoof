@@ -10,7 +10,7 @@ use super::{
     character, find, places,
     places::{Catalog, Place, Placement},
     progression,
-    state::{Spot, Step},
+    state::{Event, Newest, Spot, Step},
 };
 
 /// A member missing from the context this long (seconds) really left.
@@ -41,6 +41,8 @@ pub struct Context {
     pub alarm: Option<Alarm>,
     /// Words for the person: what could be built, what stands movable in a compartment.
     pub offers: String,
+    /// The compartment the yard is building now.
+    pub building: Option<u8>,
     /// The way the ship has sailed; none while it is still moored at the station.
     pub sailed_km: u64,
     pub furniture: BTreeMap<u8, String>,
@@ -60,6 +62,7 @@ impl Context {
             catalog,
             alarm: None,
             offers: String::new(),
+            building: None,
             sailed_km: 0,
             furniture: BTreeMap::new(),
             board: None,
@@ -144,6 +147,7 @@ pub fn floor_spot(st: &State, cx: &Context, room: u8) -> [f64; 2] {
 pub fn sync(st: &mut State, cx: &Context) -> bool {
     let before = st.clone();
     leave(st, cx);
+    arrivals(st, cx);
     install(st, cx);
     resettle(st, cx);
     join(st, cx);
@@ -188,6 +192,29 @@ fn leave(st: &mut State, cx: &Context) {
         );
         st.event(&id, "left", &[], None);
     }
+}
+
+/// Who had a compartment built: the colleague whose order the events keep, else it was the captain.
+pub fn ordered_by(st: &State, room: u8) -> Option<&str> {
+    let ordered =
+        |e: &&Event| e.key == "built" && e.params.as_ref().is_some_and(|p| p["room"] == room);
+    st.events.iter().rev().find(ordered).map(|e| e.who.as_str())
+}
+
+/// Notes the compartment that is new aboard. What was there when the world first looked is no news.
+fn arrivals(st: &mut State, cx: &Context) {
+    // With nobody to tell there is also no ship to go by yet.
+    if cx.members.is_empty() {
+        return;
+    }
+    let new: Vec<u8> = cx.modules.difference(&st.known).copied().collect();
+    if !st.known.is_empty()
+        && let Some(&room) = new.last()
+    {
+        let by = ordered_by(st, room).map(str::to_owned);
+        st.newest = Some(Newest { room, by });
+    }
+    st.known.extend(new);
 }
 
 /// The things of every built compartment are brought aboard once, by their ids.
