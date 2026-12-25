@@ -4,6 +4,7 @@ use super::super::{model::Awaiting, web::WebError};
 use super::helpers::{inbox_says, queue_answer};
 use super::stand::*;
 use serde_json::json;
+use std::sync::atomic::Ordering;
 
 fn line(n: u32, name: &str) -> String {
     format!("[[hh-file:{n:032}:3:application/pdf:{name}]]")
@@ -168,6 +169,53 @@ async fn nothing_more_of_an_answer_goes_after_the_app_is_disconnected() {
     assert_eq!(stand.fake.count("files.completeUploadExternal"), 0);
     assert_eq!(stand.fake.count("files.getUploadURLExternal"), 1);
     assert!(said(&stand).is_empty());
+}
+
+/// The pause is pressed while Slack is being asked where to put the file.
+fn pause_during_the_upload(stand: &Stand) {
+    let paused = stand.paused.clone();
+    stand.fake.on_call(move |method| {
+        if method == "files.getUploadURLExternal" {
+            paused.store(true, Ordering::Relaxed);
+        }
+    });
+}
+
+fn resume(stand: &Stand) {
+    stand.fake.on_call(|_| {});
+    stand.paused.store(false, Ordering::Relaxed);
+}
+
+#[tokio::test]
+async fn a_pause_during_an_upload_holds_the_file_until_the_pause_is_over() {
+    let stand = stand();
+    pause_during_the_upload(&stand);
+    queue_answer(&stand, "a-x", &line(1, "report.pdf"));
+    stand.engine.work_once().await;
+    assert_eq!(stand.fake.count("files.completeUploadExternal"), 0);
+    resume(&stand);
+    stand.engine.work_once().await;
+    assert_eq!(stand.fake.count("files.completeUploadExternal"), 1);
+    assert!(stand.engine.read(|s| s.outgoing.is_empty()).unwrap_or(false));
+}
+
+#[tokio::test]
+async fn a_pause_during_a_refused_upload_holds_the_name_of_the_file_too() {
+    let stand = stand();
+    stand.fake.set(
+        "files.getUploadURLExternal",
+        Err(WebError {
+            error: Some("missing_scope".into()),
+            retry_after: None,
+        }),
+    );
+    pause_during_the_upload(&stand);
+    queue_answer(&stand, "a-x", &line(1, "report.pdf"));
+    stand.engine.work_once().await;
+    assert!(said(&stand).is_empty());
+    resume(&stand);
+    stand.engine.work_once().await;
+    assert_eq!(said(&stand), ["report.pdf"]);
 }
 
 #[tokio::test]

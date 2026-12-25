@@ -108,9 +108,12 @@ impl Engine {
     }
 
     /// Whether this item may still go out, asked right before each send: it is still in the queue, the person is
-    /// still linked and membership still lets them in, the channel still bound. `None` is no answer from
-    /// membership: the item waits, it is neither sent nor dropped.
+    /// still linked and membership still lets them in, the channel still bound. `None` is a pause or no answer
+    /// from membership: the item waits, it is neither sent nor dropped.
     fn still_wanted(&self, item: &Outgoing) -> Option<bool> {
+        if (self.paused)() {
+            return None;
+        }
         // A disconnect empties the queue while an item is being sent.
         if !self
             .read(|s| s.outgoing.iter().any(|o| o.id == item.id))
@@ -191,8 +194,9 @@ impl Engine {
                         self.mark_sent(&id, n);
                         continue;
                     }
-                    Filed::Named => {}
-                    Filed::Stop => return,
+                    // The name is a send too, and the refusal may have come after a long upload.
+                    Filed::Named if self.still_wanted(&item) == Some(true) => {}
+                    Filed::Named | Filed::Stop => return,
                 }
             }
             // A part that was handed to Slack and not marked as sent may be there already: look first.
