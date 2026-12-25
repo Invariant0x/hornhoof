@@ -7,7 +7,7 @@ use std::sync::Arc;
 use super::{
     Alarm, Person, State, Thing,
     biography::{self, MemoryEntry},
-    character, places,
+    character, find, places,
     places::{Catalog, Place, Placement},
     progression,
     state::{Spot, Step},
@@ -253,13 +253,16 @@ fn resettle(st: &mut State, cx: &Context) {
             p.pose = "stand".into();
         }
         if let Some(place) = place {
-            let p = &mut st.people[i];
-            p.room = place.room;
-            p.at = if place.single() {
+            // Moved furniture takes its people along; who already stands at it stays where they are.
+            let at = if place.single() {
                 [place.at[0], place.at[1]]
+            } else if find::at_spot(place, st.people[i].room, st.people[i].at) {
+                st.people[i].at
             } else {
-                place.approach
+                find::free_spot(st, &st.people[i].id, place)
             };
+            let p = &mut st.people[i];
+            (p.room, p.at) = (place.room, at);
         } else if !cx.built(st.people[i].room) {
             let at = floor_spot(st, cx, 1);
             let p = &mut st.people[i];

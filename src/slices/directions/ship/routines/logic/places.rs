@@ -56,9 +56,9 @@ pub struct Place {
 }
 
 impl Place {
-    /// A seat, a bed, a wall or a window takes one person; a table or a locker any number.
+    /// A seat, a bed or a wall takes one person; a table, a locker or a window any number.
     pub fn single(&self) -> bool {
-        matches!(self.kind.as_str(), "seat" | "bed" | "wall" | "window")
+        matches!(self.kind.as_str(), "seat" | "bed" | "wall")
     }
 }
 

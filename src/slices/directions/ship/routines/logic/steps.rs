@@ -198,7 +198,7 @@ impl Run<'_> {
     }
 
     /// Starts a walk unless already there; `false` when there is nothing to walk.
-    fn walk(&mut self, goal: Goal, to: Option<String>) -> Result<bool, String> {
+    fn walk(&mut self, mut goal: Goal, to: Option<String>) -> Result<bool, String> {
         let me = self.st.people[self.i].clone();
         if !self.cx.built(goal.room) {
             return Err("That compartment is not built.".into());
@@ -210,6 +210,9 @@ impl Run<'_> {
         let place = goal.place.as_deref().and_then(|id| self.cx.place(id));
         if let Some(p) = place.filter(|p| occupied(self.st, p, &me.id)) {
             return Err(format!("The {} is taken.", p.name));
+        }
+        if let Some(p) = place.filter(|p| !p.single()) {
+            goal.at = find::free_spot(self.st, &me.id, p);
         }
         if me.room == goal.room && places::apart(me.at, goal.at) < 0.05 {
             self.me().place = goal.place;

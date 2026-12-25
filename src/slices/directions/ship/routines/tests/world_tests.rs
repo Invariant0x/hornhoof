@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::*;
-use super::{decision::Act, state::Spot};
+use super::{decision::Act, places, state::Spot};
 
 fn context(names: &[&str], modules: &[u8]) -> Context {
     let mut cx = Context::new(Arc::new(Catalog::parse(include_str!("places.json"))));
@@ -342,5 +342,21 @@ fn a_name_copied_with_its_brackets_or_said_in_ones_own_words_is_found() {
         let json = format!(r#"{{"steps":[{{"go":"{word}"}}]}}"#);
         decided(&mut st, &cx, "mira", &json, 60.0);
         assert_eq!(told(&st, "mira"), "Done as you decided.", "{word}");
+    }
+}
+
+#[test]
+fn two_at_one_window_or_counter_stand_side_by_side() {
+    for place in ["window", "counter"] {
+        let (mut st, cx) = world(&["mira", "chen"], &[]);
+        let json = format!(r#"{{"steps":[{{"go":"{place}"}}]}}"#);
+        decided(&mut st, &cx, "mira", &json, 60.0);
+        decided(&mut st, &cx, "chen", &json, 60.0);
+        assert_eq!(told(&st, "chen"), "Done as you decided.", "{place}");
+        // And they stay apart while the world goes on.
+        decided_more(&mut st, &cx, 10.0);
+        let (a, b) = (st.person("mira").unwrap(), st.person("chen").unwrap());
+        assert_eq!(a.place, b.place, "{place}");
+        assert!(places::apart(a.at, b.at) > 0.5, "{place}");
     }
 }
