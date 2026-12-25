@@ -404,6 +404,21 @@ async fn isolated_clients_and_attached_sessions() {
             Body::from(body.to_string()),
         )
     };
+    // F98: a key stays where it is too, so a move waits for the turns of the agent who moves and for nobody else's:
+    // with others at work on the subscription there may never be a quiet moment. "" is «+», which moves nobody.
+    let turn = app.hub.reserve(&lent, "olha", false).unwrap();
+    for (agent, expected) in [
+        ("mira", StatusCode::OK),
+        ("", StatusCode::OK),
+        ("olha", StatusCode::CONFLICT),
+    ] {
+        let taken = order(json!({"action":"take","id":lent,"agent":agent}), true).await;
+        assert_eq!(taken.status(), expected, "{agent}");
+    }
+    // An order that names nobody is an earlier ship's: it waits for everyone, as it did.
+    let unnamed = order(json!({"action":"take","id":lent}), true).await;
+    assert_eq!(unnamed.status(), StatusCode::CONFLICT);
+    drop(turn);
     let take = json!({"action":"take","id":lent});
     assert_eq!(
         order(take.clone(), false).await.status(),
@@ -655,6 +670,10 @@ fn native_turns_are_reserved_per_agent_and_provider() {
     assert!(hub.reserve("p1", "anna", false).is_err());
     assert!(hub.reserve("p1", "mira", false).is_ok());
     assert!(hub.reserve("p2", "anna", false).is_ok());
+    let task = hub.reserve("p3", "olha", true).unwrap();
+    assert!(hub.busy_of("p3", "olha"));
+    assert!(!hub.busy_of("p3", "mira"));
+    drop(task);
     first.begin("Visible");
     assert!(hub.busy("p1"));
     drop(first);

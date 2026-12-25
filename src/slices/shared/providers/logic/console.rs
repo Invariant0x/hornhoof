@@ -47,11 +47,18 @@ impl Hub {
         Ok(map.entry(key).or_default().clone())
     }
     pub(super) fn busy(&self, id: &str) -> bool {
+        self.busy_where(id, |_| true)
+    }
+    /// A turn of this agent on the profile, its talk's or a task's.
+    pub(super) fn busy_of(&self, id: &str, agent: &str) -> bool {
+        self.busy_where(id, |of| of == agent)
+    }
+    fn busy_where(&self, id: &str, whose: impl Fn(&str) -> bool) -> bool {
         self.0
             .lock()
             .map(|map| {
                 map.iter()
-                    .any(|((p, ..), s)| p == id && s.lock().is_ok_and(|s| s.busy))
+                    .any(|((p, a, _), s)| p == id && whose(a) && s.lock().is_ok_and(|s| s.busy))
             })
             .unwrap_or(true)
     }

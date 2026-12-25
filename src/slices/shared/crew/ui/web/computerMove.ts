@@ -61,10 +61,11 @@ async function whenFree<T>(move: Move, path: string, body: string, waiting?: () 
   }
 }
 
-/** The copy of the sign-in on the other computer. A turn in progress is waited for. Nothing is answered once the screen
+/** The copy of the sign-in on the other computer. A turn of the agent who moves is waited for. Nothing is answered once the screen
  * is closed: what it knows of the crew is old by then, and written it would take newer changes back. */
 async function copy(move: Move, sub: Connection, to: string, person?: Member) {
-  const body = JSON.stringify({ from: sub.machineId, to, profileId: sub.profileId });
+  const agent = person?.id ?? "";
+  const body = JSON.stringify({ from: sub.machineId, to, profileId: sub.profileId, agent });
   const waiting = () => move.mark(person?.id ?? sub.id, { to, waiting: true });
   const answer = await whenFree<{ profileId: string }>(move, "/api/shared/machines/sign-in", body, waiting);
   return move.open() ? answer?.profileId : undefined;

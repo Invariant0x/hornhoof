@@ -306,6 +306,8 @@ fn commands_of(answer: &str) -> (&str, Vec<Value>) {
         commands.insert(0, command);
         (words, rest) = (before, before);
     }
+    // A model that repeats its block means it once.
+    commands.dedup();
     (words, commands)
 }
 
