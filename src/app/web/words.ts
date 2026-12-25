@@ -6,7 +6,6 @@ const en = {
 
   invite: "Invite a teammate",
   canon: "Approve a canon rule",
-  join: "Connect a subscription",
   provider: "Connect service",
   phone: "Send to phone",
   terminal: "Terminal",
@@ -25,7 +24,6 @@ const en = {
   paused: "Everything is paused, Captain.",
   noSubscription: workChatCopy.en.noSubscription,
   unavailable: workChatCopy.en.unavailable,
-  empty: "Connect a subscription",
   board: "On board",
   away: "Off the ship",
   off: "No subscription",
@@ -33,7 +31,6 @@ const en = {
   cancel: "Cancel",
   inviteOnly: "Invitations require an installed project.",
   noAccess: "Only the owner can change this project.",
-  loading: "Loading…",
   atWork: "Busy with other work, answers after it.",
   noAnswer: "The model did not respond.",
   computerAway: "The computer is away: the letter waits for it.",
@@ -41,7 +38,6 @@ const en = {
   subscriptionGone: "There is no subscription: the letter waits for one.",
   tooLong: "The request is larger than the model’s window.",
   limitReached: "The limit is used up for now.",
-  dismiss: "Dismiss",
 };
 export const words: Copy<typeof en> = {
   en,
@@ -51,7 +47,6 @@ export const words: Copy<typeof en> = {
 
     invite: "Пригласить участника",
     canon: "Утвердить правило канона",
-    join: "Подключить подписку",
     provider: "Подключить сервис",
     phone: "На телефон",
     terminal: "Терминал",
@@ -70,7 +65,6 @@ export const words: Copy<typeof en> = {
     paused: "Процессы остановлены, капитан.",
     noSubscription: workChatCopy.ru.noSubscription,
     unavailable: workChatCopy.ru.unavailable,
-    empty: "Подключить подписку",
     board: "На борту",
     away: "Покинул корабль",
     off: "Без подписки",
@@ -78,7 +72,6 @@ export const words: Copy<typeof en> = {
     cancel: "Отмена",
     inviteOnly: "Приглашения доступны в установленном проекте.",
     noAccess: "Только владелец может изменить проект.",
-    loading: "Загрузка…",
     atWork: "Сейчас за другой работой, ответит после неё.",
     noAnswer: "Модель не ответила.",
     computerAway: "Компьютер не в сети, письмо дождётся его.",
@@ -86,7 +79,6 @@ export const words: Copy<typeof en> = {
     subscriptionGone: "Подписки нет, письмо дождётся её.",
     tooLong: "Запрос больше окна модели.",
     limitReached: "Лимит пока исчерпан.",
-    dismiss: "Скрыть",
   },
   "pt-BR": {
     cancelled: "Solicitação cancelada.",
@@ -94,7 +86,6 @@ export const words: Copy<typeof en> = {
 
     invite: "Convidar participante",
     canon: "Aprovar uma regra do cânone",
-    join: "Conectar uma assinatura",
     provider: "Conectar serviço",
     phone: "Enviar ao celular",
     terminal: "Terminal",
@@ -113,7 +104,6 @@ export const words: Copy<typeof en> = {
     paused: "Tudo em pausa, capitão.",
     noSubscription: workChatCopy["pt-BR"].noSubscription,
     unavailable: workChatCopy["pt-BR"].unavailable,
-    empty: "Conectar assinatura",
     board: "A bordo",
     away: "Fora da nave",
     off: "Sem assinatura",
@@ -121,7 +111,6 @@ export const words: Copy<typeof en> = {
     cancel: "Cancelar",
     inviteOnly: "Convites requerem um projeto instalado.",
     noAccess: "Apenas o proprietário pode alterar o projeto.",
-    loading: "Carregando…",
     atWork: "Em outro trabalho, responde depois dele.",
     noAnswer: "O modelo não respondeu.",
     computerAway: "O computador está fora do ar, a carta espera por ele.",
@@ -129,6 +118,5 @@ export const words: Copy<typeof en> = {
     subscriptionGone: "Não há assinatura, a carta espera por uma.",
     tooLong: "O pedido é maior que a janela do modelo.",
     limitReached: "O limite acabou por enquanto.",
-    dismiss: "Fechar",
   },
 };

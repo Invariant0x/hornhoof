@@ -98,7 +98,9 @@ async fn a_chunk_that_is_not_the_next_or_too_big_or_for_no_capture_is_refused_an
     };
     assert_eq!(ask(&p.server, &p.machine, not_base64).await.0, 400);
     assert_eq!(
-        p.server.read(|book| book.fleet.frame_of(&id)).unwrap(),
+        p.server
+            .read(|book| book.fleet.frames.get(&id).cloned())
+            .unwrap(),
         Some(vec![])
     );
     // What is refused left nothing: the picture goes up from the start, and then a repeated chunk is out of order.
@@ -110,7 +112,9 @@ async fn a_chunk_that_is_not_the_next_or_too_big_or_for_no_capture_is_refused_an
         409
     );
     assert_eq!(
-        p.server.read(|book| book.fleet.frame_of(&id)).unwrap(),
+        p.server
+            .read(|book| book.fleet.frames.get(&id).cloned())
+            .unwrap(),
         Some(bytes.clone())
     );
     assert_eq!(

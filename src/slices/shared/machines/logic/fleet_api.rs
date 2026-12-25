@@ -241,12 +241,12 @@ pub(super) async fn revoke(
     delegated: Option<Extension<Delegated>>,
     Json(body): Json<Revoke>,
 ) -> Result<StatusCode> {
-    let who = person(&access, &delegated)?;
+    person(&access, &delegated)?;
     if !super::protocol::valid_id(&body.machine) {
         return Err(Error::INVALID);
     }
     let dir = dir.ok_or(Error::STORAGE)?;
-    dir.update(|book| book.fleet.revoke(who, &body.machine))?;
+    dir.update(|book| book.fleet.revoke(&body.machine))?;
     dir.report_finished();
     // phones is told before the person is answered; the revocation stands whether phones takes it or not.
     dir.push_state().await;

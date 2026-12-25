@@ -845,15 +845,7 @@ async fn a_removed_computer_given_a_new_line_is_connected_again() {
     let first = join(code_for(&server, "alice")).await;
     assert_eq!(first, client::Begun::Joined);
     let id = computer.client().unwrap().unwrap().machine_id;
-    let owner = Principal {
-        id: "alice".into(),
-        name: "alice".into(),
-        email: String::new(),
-        owner: true,
-    };
-    server
-        .update(|book| book.fleet.revoke(&owner, &id))
-        .unwrap();
+    server.update(|book| book.fleet.revoke(&id)).unwrap();
     assert!(computer.client_round().await.is_err());
     assert!(computer.client().unwrap().is_none(), "it knows it is out");
     assert_eq!(

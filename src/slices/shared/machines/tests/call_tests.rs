@@ -16,9 +16,12 @@ fn lane() -> fleet::Lane {
         model: Some("m-1".into()),
     }
 }
+fn in_lane(lane: fleet::Lane) -> fleet::Told {
+    fleet::Told::Lane(fleet::Laned { lane, letter: None })
+}
 fn lane_of(answer: std::result::Result<Option<fleet::Lane>, fleet::NoLane>) -> fleet::LaneOf {
     fleet::LaneOf(Arc::new(move |_, _, _, _| {
-        answer.clone().map(|found| found.map(Into::into))
+        answer.clone().map(|found| found.map(in_lane))
     }))
 }
 async fn work(lanes: fleet::LaneOf) -> Work {
@@ -364,16 +367,10 @@ async fn a_call_nobody_answers_is_504_and_leaves_nothing_behind_not_even_the_ord
 async fn a_machine_that_is_ended_while_the_call_waits_ends_the_call_with_revoked() {
     let _pause_guard = app_platform::work::pause_test_guard().await;
     let work = work(lane_of(Ok(Some(lane())))).await;
-    let captain = Principal {
-        id: "captain".into(),
-        name: "Captain".into(),
-        email: String::new(),
-        owner: true,
-    };
     let ending = async {
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
         work.server
-            .update(|book| book.fleet.revoke(&captain, &work.id))
+            .update(|book| book.fleet.revoke(&work.id))
             .unwrap();
     };
     let ((status, told), ()) = tokio::join!(chat(&work), ending);
@@ -614,7 +611,7 @@ fn the_lane_is_read_in_the_form_fleet_lane_answers_and_in_no_other() {
             let told = json!({"lane": {"kind": kind, "protocol": protocol, "model": "m-1"}});
             assert_eq!(
                 lane_of_answer(&told),
-                Ok(Some(fleet::Told::from(fleet::Lane {
+                Ok(Some(in_lane(fleet::Lane {
                     kind: kind.into(),
                     protocol: protocol.into(),
                     model: Some("m-1".into()),

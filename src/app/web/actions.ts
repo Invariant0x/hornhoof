@@ -9,10 +9,9 @@ import {
   type ConsentPorts,
   type Mode,
 } from "../../slices/shared/team-log/ui/web";
-import { parseScheduleAction as readScheduleAction, scheduleToolPrompt, type ParsedSchedule } from "../../slices/shared/schedules/ui/web";
+import { parseScheduleAction as readScheduleAction, type ParsedSchedule } from "../../slices/shared/schedules/ui/web";
 
-export const parseScheduleAction = (raw: string): ParsedSchedule => readScheduleAction(raw, { plain });
-export { scheduleToolPrompt };
+const parseScheduleAction = (raw: string): ParsedSchedule => readScheduleAction(raw, { plain });
 
 /** Bind the same roster and inbox lookup to chat, meeting replies and consent checks. */
 export function createChatActions(dismissed: readonly string[]) {

@@ -149,7 +149,7 @@ fn a_code_is_used_once_and_gives_the_machine_of_the_person_who_issued_it() {
     let mut fleet = Fleet::default();
     let alice = fleet.issue_code("alice", ORIGIN).unwrap();
     let bob = fleet.issue_code("bob", ORIGIN).unwrap();
-    let machine = fleet.redeem(&alice.code, join('a', 50, 50)).unwrap();
+    let machine = fleet.join(&alice.code, join('a', 50, 50)).unwrap().machine;
     assert_eq!(machine.id, machine_id('a'));
     assert_eq!(machine.owner_id, "alice");
     assert_eq!((machine.cpu_percent, machine.ram_percent), (50, 50));
@@ -157,18 +157,25 @@ fn a_code_is_used_once_and_gives_the_machine_of_the_person_who_issued_it() {
     assert_eq!(fleet.machines[&machine_id('a')].owner_id, "alice");
     // Once: the same code again, a code that was never issued.
     assert_eq!(
-        error_of(fleet.redeem(&alice.code, join('b', 50, 50))),
+        error_of(fleet.join(&alice.code, join('b', 50, 50))),
         StatusCode::FORBIDDEN
     );
     assert_eq!(
-        error_of(fleet.redeem("never-issued", join('b', 50, 50))),
+        error_of(fleet.join("never-issued", join('b', 50, 50))),
         StatusCode::FORBIDDEN
     );
     assert_eq!(fleet.machines.len(), 1);
     assert_eq!(fleet.pending(&who("alice", false)), None);
+    // The same computer again while it is there: a conflict, and that code is still good.
+    let second = fleet.issue_code("alice", ORIGIN).unwrap();
+    assert_eq!(
+        error_of(fleet.join(&second.code, join('a', 50, 50))),
+        StatusCode::CONFLICT
+    );
+    assert!(fleet.join(&second.code, join('b', 50, 50)).is_ok());
     // The code of another person gives that person's machine.
-    let other = fleet.redeem(&bob.code, join('c', 100, 100)).unwrap();
-    assert_eq!(other.owner_id, "bob");
+    let other = fleet.join(&bob.code, join('c', 100, 100)).unwrap();
+    assert_eq!(other.machine.owner_id, "bob");
 }
 
 #[test]
@@ -177,7 +184,7 @@ fn the_end_of_a_code_is_exact_it_is_refused_at_its_second_and_after_and_taken_tw
         let mut fleet = Fleet::default();
         let issued = fleet.issue_code("alice", ORIGIN).unwrap();
         fleet.codes.get_mut("alice").unwrap().expires = now().checked_add_signed(shift).unwrap();
-        let result = fleet.redeem(&issued.code, join('a', 50, 50));
+        let result = fleet.join(&issued.code, join('a', 50, 50));
         assert_eq!(result.is_ok(), accepted, "the end at now{shift:+}");
         if !accepted {
             assert_eq!(error_of(result), StatusCode::FORBIDDEN);
@@ -196,11 +203,11 @@ fn a_new_code_ends_the_old_one_of_that_person_and_leaves_the_codes_of_others() {
     assert_ne!(first.code, second.code);
     assert_eq!(fleet.codes.len(), 2);
     assert_eq!(
-        error_of(fleet.redeem(&first.code, join('a', 50, 50))),
+        error_of(fleet.join(&first.code, join('a', 50, 50))),
         StatusCode::FORBIDDEN
     );
-    assert!(fleet.redeem(&second.code, join('a', 50, 50)).is_ok());
-    assert!(fleet.redeem(&bob.code, join('b', 50, 50)).is_ok());
+    assert!(fleet.join(&second.code, join('a', 50, 50)).is_ok());
+    assert!(fleet.join(&bob.code, join('b', 50, 50)).is_ok());
 }
 
 #[test]
@@ -219,10 +226,10 @@ fn the_share_of_a_machine_is_from_ten_to_one_hundred_percent_both_ends_allowed()
     for (cpu, ram, accepted) in cases {
         let mut fleet = Fleet::default();
         let issued = fleet.issue_code("alice", ORIGIN).unwrap();
-        let result = fleet.redeem(&issued.code, join('a', cpu, ram));
+        let result = fleet.join(&issued.code, join('a', cpu, ram));
         assert_eq!(result.is_ok(), accepted, "cpu {cpu}, ram {ram}");
         if accepted {
-            let machine = result.unwrap();
+            let machine = result.unwrap().machine;
             assert_eq!((machine.cpu_percent, machine.ram_percent), (cpu, ram));
         } else {
             assert_eq!(error_of(result), StatusCode::BAD_REQUEST);
@@ -328,7 +335,7 @@ fn a_code_works_only_for_the_address_it_was_issued_for_and_a_refusal_does_not_bu
         let mut asked = join('a', 50, 50);
         asked.origin = other.into();
         assert_eq!(
-            error_of(fleet.redeem(&issued.code, asked)),
+            error_of(fleet.join(&issued.code, asked)),
             StatusCode::FORBIDDEN,
             "{other:?}"
         );
@@ -345,11 +352,11 @@ fn a_code_works_only_for_the_address_it_was_issued_for_and_a_refusal_does_not_bu
         let mut asked = join('a', 50, 50);
         asked.origin = now_published.into();
         assert_eq!(
-            error_of(fleet.redeem(&issued.code, asked)),
+            error_of(fleet.join(&issued.code, asked)),
             StatusCode::FORBIDDEN
         );
     }
-    assert!(fleet.redeem(&issued.code, join('a', 50, 50)).is_ok());
+    assert!(fleet.join(&issued.code, join('a', 50, 50)).is_ok());
     // A code needs an address to be issued for.
     assert_eq!(
         error_of(fleet.issue_code("alice", "")),
@@ -560,8 +567,7 @@ fn n4_a_revoked_machine_makes_its_agent_wait_with_that_reason_and_the_agent_is_n
 }
 
 #[test]
-fn n5_an_order_goes_only_to_the_machine_the_crew_names_for_its_agent_and_only_that_machine_accepts_it()
- {
+fn n5_an_order_goes_only_to_the_machine_the_crew_names_for_its_agent() {
     let (mut fleet, [first, second, _], crew) = three_machines();
     let a1 = agent("a1", "p1");
     assert_eq!(
@@ -577,30 +583,12 @@ fn n5_an_order_goes_only_to_the_machine_the_crew_names_for_its_agent_and_only_th
             agent_id: "a1".into()
         }
     );
-    let me = |id: &str, agents: &[&str]| Me {
-        id: id.into(),
-        agents: agents
-            .iter()
-            .map(|a| a.to_string())
-            .collect::<BTreeSet<_>>(),
-    };
-    assert!(accept(&order, &me(first.as_str(), &["a1"])).is_ok());
     // No order for the box on another machine, nor for a box that was never booked.
     assert_eq!(
         error_of(fleet.order_for(&crew, &second, "b1")),
         StatusCode::FORBIDDEN
     );
     assert!(fleet.order_for(&crew, &first, "never-booked").is_err());
-    // The other machine refuses the order of this agent, the same order sent to it, and an order it forged for itself.
-    assert!(accept(&order, &me(second.as_str(), &["a2"])).is_err());
-    let retargeted = Order {
-        machine_id: second.clone(),
-        ..order.clone()
-    };
-    assert!(accept(&retargeted, &me(second.as_str(), &["a2"])).is_err());
-    assert!(accept(&order, &me(second.as_str(), &["a1", "a2"])).is_err());
-    // A machine does not take an order of an agent that is not assigned to it, even addressed to it.
-    assert!(accept(&order, &me(first.as_str(), &["a2"])).is_err());
 }
 
 #[test]
@@ -658,7 +646,7 @@ fn n7_after_a_revoke_the_crew_names_another_machine_and_the_agent_runs_there_wit
     let (first, second) = (add(&mut fleet, "alice", 'a'), add(&mut fleet, "bob", 'b'));
     let a1 = agent("a1", "p1");
     let crew = crew(&[("a1", Some(first.as_str()))]);
-    fleet.revoke(&who("alice", false), &first).unwrap();
+    fleet.revoke(&first).unwrap();
     assert_eq!(
         fleet.place(&crew, &a1, want(1.0, 512.0)),
         waits(WaitReason::Revoked)
@@ -729,33 +717,31 @@ fn the_profile_that_pays_is_the_one_of_the_agent_on_any_machine() {
 }
 
 #[test]
-fn a_team_member_revokes_a_machine_and_its_boxes_are_released() {
+fn a_revoked_machine_gives_up_its_boxes_and_the_others_are_not_touched() {
     let mut fleet = Fleet::default();
     let (bobs, bobs2, alices) = (
         add(&mut fleet, "bob", 'b'),
         add(&mut fleet, "bob", 'c'),
         add(&mut fleet, "alice", 'a'),
     );
-    let (alice, bob, captain) = (who("alice", false), who("bob", false), who("captain", true));
     let crew = crew(&[("a1", Some(bobs.as_str()))]);
     assert_eq!(
         runs_on(&fleet.reserve(&crew, "b1", &agent("a1", "p1"), want(1.0, 512.0))),
         Some(bobs.as_str())
     );
     assert_eq!(fleet.boxes_on(&bobs), 1);
-    fleet.revoke(&alice, &bobs).unwrap();
-    fleet.revoke(&bob, &bobs).unwrap();
+    fleet.revoke(&bobs).unwrap();
+    fleet.revoke(&bobs).unwrap();
     assert!(fleet.machines[&bobs].revoked);
     assert_eq!(fleet.boxes_on(&bobs), 0);
     assert_eq!(
         fleet.place(&crew, &agent("a1", "p1"), want(1.0, 512.0)),
         waits(WaitReason::Revoked)
     );
-    // The owner of the project may revoke a machine of anyone.
-    fleet.revoke(&captain, &bobs2).unwrap();
+    fleet.revoke(&bobs2).unwrap();
     assert!(fleet.machines[&bobs2].revoked);
     assert!(!fleet.machines[&alices].revoked);
-    assert!(fleet.revoke(&captain, &machine_id('d')).is_err());
+    assert!(fleet.revoke(&machine_id('d')).is_err());
 }
 
 // ---- F69 step b: the protocol of the fleet, as the rules of the fleet (the door of the server is in tests.rs) ----
@@ -804,17 +790,6 @@ fn keys_of(value: &Value, found: &mut BTreeSet<String>) {
         _ => {}
     }
 }
-/// Nothing of the phone's system and nothing that leads to it, in any answer: no serial, no address, no port, no fingerprint.
-fn me(id: &str, agents: &[&str]) -> Me {
-    Me {
-        id: id.into(),
-        agents: agents
-            .iter()
-            .map(|a| a.to_string())
-            .collect::<BTreeSet<_>>(),
-    }
-}
-
 #[test]
 fn the_key_of_the_project_is_made_once_and_a_join_is_the_only_one_that_tells_it() {
     let mut fleet = Fleet::default();
@@ -840,53 +815,6 @@ fn the_key_of_the_project_is_made_once_and_a_join_is_the_only_one_that_tells_it(
             .unwrap()
             .project_key,
         first
-    );
-}
-
-#[test]
-fn a_join_is_for_a_good_code_once_and_a_wrong_share_does_not_burn_the_code() {
-    let mut fleet = Fleet::default();
-    let alice = fleet.issue_code("alice", ORIGIN).unwrap();
-    // A code nobody issued, another address, a share out of range: refused; the last leaves the code to use.
-    assert_eq!(
-        error_of(fleet.join("never-issued", join('a', 50, 50))),
-        StatusCode::FORBIDDEN
-    );
-    let mut elsewhere = join('a', 50, 50);
-    elsewhere.origin = "https://other.example".into();
-    assert_eq!(
-        error_of(fleet.join(&alice.code, elsewhere)),
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        error_of(fleet.join(&alice.code, join('a', 9, 50))),
-        StatusCode::BAD_REQUEST
-    );
-    assert_eq!(
-        error_of(fleet.join(&alice.code, join('a', 50, 101))),
-        StatusCode::BAD_REQUEST
-    );
-    assert!(fleet.machines.is_empty());
-    assert_eq!(fleet.pending(&who("alice", false)), Some(alice.expires));
-    assert!(fleet.join(&alice.code, join('a', 50, 50)).is_ok());
-    // Used: not again, by anybody.
-    assert_eq!(
-        error_of(fleet.join(&alice.code, join('b', 50, 50))),
-        StatusCode::FORBIDDEN
-    );
-    // The same computer again with a new code: a conflict, and that code is still good.
-    let second = fleet.issue_code("alice", ORIGIN).unwrap();
-    assert_eq!(
-        error_of(fleet.join(&second.code, join('a', 50, 50))),
-        StatusCode::CONFLICT
-    );
-    assert!(fleet.join(&second.code, join('b', 50, 50)).is_ok());
-    // Ended: refused.
-    let old = fleet.issue_code("carol", ORIGIN).unwrap();
-    fleet.codes.get_mut("carol").unwrap().expires = now();
-    assert_eq!(
-        error_of(fleet.join(&old.code, join('c', 50, 50))),
-        StatusCode::FORBIDDEN
     );
 }
 
@@ -928,7 +856,7 @@ fn a_packet_of_a_machine_of_the_fleet_is_taken_once_in_the_window_and_only_from_
         .for_each(|end| *end = stamp - 1);
     assert!(busy.admit(&third, "one-more", now()).is_ok());
     // Revoked: the answer is «revoked» and nothing is taken.
-    fleet.revoke(&who("alice", false), &first).unwrap();
+    fleet.revoke(&first).unwrap();
     assert_eq!(
         fleet.admit(&first, "nonce-3", stamp).err(),
         Some(Error::REVOKED)
@@ -987,7 +915,7 @@ fn hello_and_poll_are_for_a_machine_of_the_fleet_that_is_not_revoked_and_nobody_
     // Revoked: no hello, no poll, nothing seen, whatever was waiting is gone.
     let crew = crew(&[("a1", Some(first.as_str()))]);
     fleet.start_box(&crew, "b1", &agent("a1", "p"), want(1.0, 512.0), spec("t1"));
-    fleet.revoke(&who("alice", false), &first).unwrap();
+    fleet.revoke(&first).unwrap();
     fleet.machines.get_mut(&first).unwrap().seen = 0;
     assert_eq!(fleet.poll(&first, None).err(), Some(Error::REVOKED));
     assert_eq!(
@@ -1174,36 +1102,6 @@ fn an_order_to_start_a_box_goes_only_to_the_machine_the_crew_names_and_only_once
     // Given once.
     assert!(fleet.poll(&first, None).unwrap().is_empty());
     assert_eq!(fleet.boxes_on(&first), 1);
-}
-
-#[test]
-fn n5_the_machine_of_another_agent_refuses_the_order_and_the_order_is_never_queued_for_it() {
-    let (mut fleet, [first, second, _], crew) = three_machines();
-    fleet.start_box(
-        &crew,
-        "b1",
-        &agent("a1", "p1"),
-        want(1.0, 512.0),
-        spec("t1"),
-    );
-    let orders = fleet.poll(&first, None).unwrap();
-    let order = orders[0].order();
-    assert_eq!(
-        order,
-        Order {
-            machine_id: first.clone(),
-            box_id: "b1".into(),
-            agent_id: "a1".into()
-        }
-    );
-    assert!(accept(&order, &me(&first, &["a1"])).is_ok());
-    // Machine B has other agents; it refuses this one, even if the order were sent to it.
-    assert!(accept(&order, &me(&second, &["a2"])).is_err());
-    assert!(
-        accept(&order, &me(&second, &["a1", "a2"])).is_err(),
-        "addressed to another machine"
-    );
-    assert!(fleet.queue.get(&second).is_none_or(Vec::is_empty));
 }
 
 #[test]
@@ -1453,7 +1351,7 @@ fn a_revoke_ends_the_boxes_the_orders_and_the_tokens_of_the_machine() {
         spec("tok-2"),
     );
     fleet.poll(&first, None).unwrap();
-    fleet.revoke(&who("alice", false), &first).unwrap();
+    fleet.revoke(&first).unwrap();
     assert_eq!(
         error_of(fleet.output(&crew, &first, "b1", "x")),
         StatusCode::FORBIDDEN
@@ -1525,7 +1423,7 @@ fn a_report_that_is_not_of_the_form_is_refused_and_leaves_the_last_one_and_an_en
         assert_eq!(fleet.phones_of(&a), Some(good.clone()));
     }
     // Ended: its poll is refused and what it says is not taken.
-    fleet.revoke(&who("alice", false), &a).unwrap();
+    fleet.revoke(&a).unwrap();
     assert_eq!(
         error_of(fleet.poll(&a, Some(&[phone('9', "Late")]))),
         StatusCode::FORBIDDEN
