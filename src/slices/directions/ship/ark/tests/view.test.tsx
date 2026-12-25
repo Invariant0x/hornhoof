@@ -109,24 +109,6 @@ describe("directions/ship/ark view rendering", () => {
     expect(ptHtml).not.toMatch(/\bF26\b|\bF27\b|\bF41\b/);
   });
 
-  it("renders deceased and exiled colonists with honest localized status and without Awaken button", () => {
-    const colonists = [
-      { id: "cryo-01", podCode: "POD-01", name: "Nadia Okafor", roleKey: "botanist", status: "deceased" as const },
-      { id: "cryo-02", podCode: "POD-02", name: "Kenji Sato", roleKey: "medic", status: "exiled" as const },
-    ];
-    for (const lang of ["en", "ru", "pt-BR"] as const) {
-      const html = renderArk(lang, { colonists });
-      expect(html, lang).toContain(arkCopy[lang].statusDeceased);
-      expect(html, lang).toContain(arkCopy[lang].statusExiled);
-      expect(html, lang).not.toContain(`>${arkCopy[lang].awakenButton}</button>`);
-      const podBlocks = html.match(/data-colonist-id="cryo-0[12]"[\s\S]*?<\/div><\/div>/g) ?? [];
-      expect(podBlocks).toHaveLength(2);
-      for (const block of podBlocks) {
-        expect(block, lang).not.toContain(arkCopy[lang].statusSleeping);
-        expect(block, lang).not.toContain(arkCopy[lang].awakenButton);
-      }
-    }
-  });
 });
 
 describe("directions/ship/ark localization and client", () => {

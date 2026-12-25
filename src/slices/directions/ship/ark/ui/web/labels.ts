@@ -49,8 +49,6 @@ const en = {
   podLabel: "Pod",
   statusSleeping: "Sleeping",
   statusAwake: "Awake",
-  statusDeceased: "Deceased",
-  statusExiled: "Exiled",
   wokeAtLabel: "Awakened at {km} km",
   awakenButton: "Awaken",
   awakeningBusy: "Waking…",
@@ -100,8 +98,6 @@ const en = {
     voyageStarted: "Ark departed: {awake} active, {sleeping} sleeping ({total} total living).",
     awakened: "{name} ({pod}) awakened by {actor}. Counts: {awake} active, {sleeping} sleeping ({total} living).",
     voyageEnded: "The ship was wrecked: the goal “{goal}” failed.",
-    personLost: "{name} lost from active duty ({awake} active, {sleeping} sleeping remaining).",
-    personExiled: "{name} departed through the airlock ({awake} active, {sleeping} sleeping remaining).",
     legacyWaypoint: "Historical record: passed {place} at {km} km.",
     legacyApproach: "Historical record: reached {place} at {km} km.",
     legacyLanded: "Historical record logged by {actor}: {total} total ({awake} active, {cryo} in cryo).",
@@ -160,8 +156,6 @@ export const arkCopy: Copy<typeof en> = {
     podLabel: "Капсула",
     statusSleeping: "Спит",
     statusAwake: "Бодрствует",
-    statusDeceased: "Погиб",
-    statusExiled: "Изгнан",
     wokeAtLabel: "Пробуждён на {km} км",
     awakenButton: "Пробудить",
     awakeningBusy: "Пробуждение…",
@@ -211,8 +205,6 @@ export const arkCopy: Copy<typeof en> = {
       voyageStarted: "Ковчег вышел в полёт: {awake} активных, {sleeping} в крио (всего живых: {total}).",
       awakened: "{name} ({pod}) пробуждён(а) капитаном {actor}. На борту: {awake} активных, {sleeping} спят (живых: {total}).",
       voyageEnded: "Корабль разбился: цель «{goal}» провалена.",
-      personLost: "{name} выбыл(а) из активного состава (осталось: {awake} активных, {sleeping} спящих).",
-      personExiled: "{name} покинул(а) борт через шлюз (осталось: {awake} активных, {sleeping} спящих).",
       legacyWaypoint: "Архивная запись: пройден {place} на отметке {km} км.",
       legacyApproach: "Архивная запись: достигнут {place} на отметке {km} км.",
       legacyLanded: "Архивная запись ({actor}): всего {total} ({awake} активных, {cryo} в крио).",
@@ -268,8 +260,6 @@ export const arkCopy: Copy<typeof en> = {
     podLabel: "Cápsula",
     statusSleeping: "Adormecido",
     statusAwake: "Desperto",
-    statusDeceased: "Falecido",
-    statusExiled: "Exilado",
     wokeAtLabel: "Desperto aos {km} km",
     awakenButton: "Despertar",
     awakeningBusy: "Despertando…",
@@ -319,8 +309,6 @@ export const arkCopy: Copy<typeof en> = {
       voyageStarted: "A arca partiu: {awake} ativos, {sleeping} em criogenia ({total} vivos).",
       awakened: "{name} ({pod}) desperto(a) por {actor}. Contagem: {awake} ativos, {sleeping} em criogenia ({total} vivos).",
       voyageEnded: "A nave foi destruída: o objetivo “{goal}” fracassou.",
-      personLost: "{name} perdido(a) do serviço ativo ({awake} ativos, {sleeping} em criogenia restantes).",
-      personExiled: "{name} partiu pela eclusa ({awake} ativos, {sleeping} em criogenia restantes).",
       legacyWaypoint: "Registro histórico: passou por {place} aos {km} km.",
       legacyApproach: "Registro histórico: alcançou {place} aos {km} km.",
       legacyLanded: "Registro histórico ({actor}): total {total} ({awake} ativos, {cryo} em criogenia).",
@@ -390,18 +378,6 @@ export function formatJourneyEntry(entry: JourneyLogEntry, copy: ArkCopy, langua
       });
     case "voyage-ended":
       return wreckLine(copy, str("goal"));
-    case "person-lost":
-      return fillTemplate(copy.logTemplates.personLost, {
-        name: str("name"),
-        awake: num("awake"),
-        sleeping: num("sleeping"),
-      });
-    case "person-exiled":
-      return fillTemplate(copy.logTemplates.personExiled, {
-        name: str("name"),
-        awake: num("awake"),
-        sleeping: num("sleeping"),
-      });
     case "waypoint-reached":
       return fillTemplate(copy.logTemplates.legacyWaypoint, {
         place: copy.legacyRecordPlace,

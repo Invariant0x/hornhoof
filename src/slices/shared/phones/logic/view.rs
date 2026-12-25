@@ -9,7 +9,6 @@ use super::{
     registry::{Holds, Phone},
     session::Bridge,
 };
-use app_core::access::Principal;
 use serde_json::{Value, json};
 
 /// What adb lists now. A server that does not answer lists nothing, and says so: every phone is then away.
@@ -65,18 +64,6 @@ pub(super) async fn one(bridge: &Bridge, phone: &Phone) -> Value {
         .get(&phone.id)
         .unwrap_or_else(|_| phone.clone());
     of(bridge, &phone, &listing, &sight)
-}
-
-/// Attribution is personal.
-pub(super) fn seen_by(bridge: &Bridge, me: &Principal, mut view: Value) -> Value {
-    let id = view["id"].as_str().unwrap_or_default();
-    let phone = bridge.registry.get(id).ok();
-    if let (Some(phone), Some(object)) = (phone, view.as_object_mut())
-        && phone.owner == me.id
-    {
-        object.insert("mine".into(), json!(true));
-    }
-    view
 }
 
 /// offline: it is not there ready. owner: its person stopped it. busy: a session holds it. available: free.

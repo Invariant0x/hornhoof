@@ -72,3 +72,25 @@ async fn the_agent_holds_the_phone_in_all_its_lines_until_it_releases_it() {
     assert_eq!(post(&bridge, &task, of_phone("release")).await.0, 200);
     assert_eq!(post(&bridge, &two, tap()).await.0, 200);
 }
+
+#[tokio::test]
+async fn the_first_command_after_a_restart_finds_the_phone() {
+    let (rig, mut bridge, [chat, _, _]) = lines_of();
+    // Nothing is known of how adb names the phone.
+    bridge.lending.registry.names = Default::default();
+    bridge.registry = bridge.lending.registry.clone();
+    let (status, answer) = post(&bridge, &chat, tap()).await;
+    assert_eq!((status, words(&answer).as_str()), (200, ""));
+    assert_eq!(rig.stand.inputs(), ["input tap 1 2"]);
+}
+
+#[tokio::test]
+async fn a_phone_that_was_away_at_the_last_look_is_taken_when_it_is_back() {
+    let (rig, bridge, [chat, _, _]) = lines_of();
+    views(&bridge, captain()).await;
+    rig.stand.show(NO_PHONE);
+    views(&bridge, captain()).await;
+    rig.stand.show(TWO);
+    let (status, answer) = post(&bridge, &chat, of_phone("take")).await;
+    assert_eq!((status, words(&answer).as_str()), (200, ""));
+}

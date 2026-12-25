@@ -20,7 +20,10 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, atomic::Ordering},
+};
 
 /// The messages Slack could not say anything about, while they are still held with their mark: to whom and
 /// when. The start of the text is given only for a group channel and the owner's own direct one, never for another person's private talk.
@@ -124,6 +127,11 @@ pub(super) async fn connect(
         "slack_private_storage_missing",
     );
     let replaced = token_with_state(&engine, Some(&token), refused, |s| s.set_app(app, now))?;
+    if replaced {
+        engine.forget_refused();
+    }
+    // The new token may have the right to read reactions that the earlier one was left alone for.
+    engine.react_after.store(0, Ordering::Relaxed);
     engine.set_status("idle");
     Ok(Json(json!({ "app": shown, "replaced": replaced })))
 }
@@ -154,6 +162,7 @@ pub(super) async fn disconnect(
         s.app = None;
         s.forget_workspace();
     })?;
+    engine.forget_refused();
     Ok(Json(json!({ "app": null })))
 }
 

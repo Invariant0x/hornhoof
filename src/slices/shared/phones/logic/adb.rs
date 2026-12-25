@@ -311,10 +311,11 @@ impl Adb {
     /// Puts the apk on the phone, streamed into its package manager: nothing is written on this computer. Gives what
     /// the package manager said.
     pub async fn install(&self, id: u64, apk: &[u8]) -> Result<String> {
-        let command = format!("cmd package install -r -S {}", apk.len());
+        // A refusal ends in zero too, so that its reason is read; a failure then is one of adb or the cable.
+        let command = format!("cmd package install -r -S {} 2>&1 || :", apk.len());
         let args = ["shell", "-T", command.as_str()];
         let said = self
-            .run(Some(id), &args, apk, META_LIMIT, INSTALL_TIMEOUT)
+            .run(Some(id), &args, apk, SHELL_LIMIT, INSTALL_TIMEOUT)
             .await?;
         Ok(String::from_utf8_lossy(&said).into_owned())
     }

@@ -48,7 +48,7 @@ pub fn room(cx: &Context, text: &str) -> Option<u8> {
             cx.catalog
                 .rooms
                 .iter()
-                .find(|(_, r)| r.name == text)
+                .find(|(_, r)| r.name.to_lowercase() == text)
                 .map(|(n, _)| *n)
         })
 }

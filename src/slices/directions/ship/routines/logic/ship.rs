@@ -108,8 +108,10 @@ fn offers_words(yard: &Value, catalog: &Catalog) -> String {
             let id = u8::try_from(o["compartment"].as_u64()?).ok()?;
             let joint = o["joints"][0]["joint"].as_str()?;
             let name = catalog.room_name(id);
+            let purpose = catalog.rooms.get(&id).map(|r| r.purpose.as_str());
+            let purpose = purpose.unwrap_or_default();
             Some(format!(
-                "{name} (compartment {id}, joint {joint}, price {})",
+                "{name}: {purpose} (compartment {id}, joint {joint}, price {})",
                 o["price"]
             ))
         })

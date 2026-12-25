@@ -101,7 +101,7 @@ async fn an_order_for_a_phone_that_is_not_there_stopped_or_not_whole_sends_nothi
         hardware_key: usb_key(),
     };
     let here = registry.register(&owner, found, "Here").unwrap();
-    registry.set_lending(&owner, &here.id, false).unwrap();
+    registry.set_lending(&here.id, false).unwrap();
     let stopped = act(&p, &usb_key(), "shell", tap, 5_000).await;
     assert_eq!(
         stopped,

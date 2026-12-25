@@ -1068,8 +1068,8 @@ mod tests {
         stand.set_clock(0, Some(10_000));
         live_boot(&stand.deps);
         let failed = json!({ "title": "Shop", "at": 14_000 });
-        let goal = |title: &str| json!({ "title": title, "confirmed": true, "failed": failed });
-        *stand.goals.lock().unwrap() = goal("Shop");
+        *stand.goals.lock().unwrap() =
+            json!({ "title": "Shop", "confirmed": true, "failed": failed });
         stand.now.store(14_000, Ordering::SeqCst);
         let (st, first) = stand.call("GET", "/", None, Some(access(true))).await;
         assert_eq!(st, StatusCode::OK);

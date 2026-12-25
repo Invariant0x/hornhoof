@@ -2,8 +2,8 @@
 //! decision. Rights are checked again before each send. Notices (a hint or a refusal) go the same way.
 
 use super::engine::Engine;
-use super::model::{Inflight, Outgoing, State};
-use super::structure::admit;
+use super::model::{App, Inflight, Outgoing, State};
+use super::structure::{admit, connection};
 use super::web::{WebApi, WebError};
 use app_core::relay;
 use app_platform::{
@@ -91,7 +91,9 @@ impl Engine {
         {
             return;
         }
-        let Some(api) = self.api() else { return };
+        let Some((app, api)) = self.app().zip(self.api()) else {
+            return;
+        };
         let now = self.now();
         let Ok(items) = self.read(|s| s.outgoing.clone()) else {
             return;
@@ -102,7 +104,7 @@ impl Engine {
             |o| o.next_at,
             now,
             || (self.paused)(),
-            |o| self.send_one(api.as_ref(), o),
+            |o| self.send_one(api.as_ref(), &app, o),
         )
         .await;
     }
@@ -140,20 +142,21 @@ impl Engine {
         }
     }
 
-    async fn send_one(&self, api: &dyn WebApi, item: Outgoing) {
+    async fn send_one(&self, api: &dyn WebApi, app: &App, item: Outgoing) {
         let id = item.id.clone();
         let now = self.now();
         // A line goes out only into a channel that holds those who may read it, checked right now.
         if item.kind == "line" {
+            let started = self.read(connection).ok().flatten();
             let bound = self.read(|s| {
                 let channel = s.channels.get(&item.channel);
                 channel.and_then(|c| c.conversation.clone())
             });
             if let Ok(Some(conversation)) = bound
-                && let Err(error) = admit(self, api, &item.channel, &conversation).await
+                && let Err(error) = admit(self, api, &started, &item.channel, &conversation).await
             {
                 if error.permanent() && !error.rate_limited() {
-                    return self.send_failed(&item, &error, now);
+                    return self.send_failed(app, &item, &error, now);
                 }
                 let _ = self.change(|s| {
                     if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == id) {
@@ -189,7 +192,7 @@ impl Engine {
             // A mark without a file's id on a file's part is of its name: the name is on its way.
             let named = mark.is_some_and(|m| m.file.is_none());
             if let Some(line) = file.filter(|_| !named) {
-                match self.send_file(api, &item, n, line, now).await {
+                match self.send_file(api, app, &item, n, line, now).await {
                     Filed::Sent => {
                         self.mark_sent(&id, n);
                         continue;
@@ -207,7 +210,7 @@ impl Engine {
                         continue;
                     }
                     Ok(false) => {}
-                    Err(e) => return self.delivery_unknown(&item, now, e.retry_after),
+                    Err(e) => return self.delivery_unknown(app, &item, now, e.retry_after),
                 }
             }
             // The mark is kept before the call. A mark that could not be kept means no call.
@@ -234,7 +237,7 @@ impl Engine {
             }
             match api.call("chat.postMessage", params).await {
                 Ok(_) => self.mark_sent(&id, n),
-                Err(e) => return self.send_failed(&item, &e, now),
+                Err(e) => return self.send_failed(app, &item, &e, now),
             }
         }
         let _ = self.change(|s| {
@@ -248,6 +251,7 @@ impl Engine {
     async fn send_file(
         &self,
         api: &dyn WebApi,
+        app: &App,
         item: &Outgoing,
         part: usize,
         line: &str,
@@ -262,7 +266,7 @@ impl Engine {
                 Ok(true) => return Filed::Sent,
                 Ok(false) => {}
                 Err(e) => {
-                    self.delivery_unknown(item, now, e.retry_after);
+                    self.delivery_unknown(app, item, now, e.retry_after);
                     return Filed::Stop;
                 }
             }
@@ -298,14 +302,14 @@ impl Engine {
         let asked = json!({ "filename": name, "length": bytes.len() });
         let given = match api.call("files.getUploadURLExternal", asked).await {
             Ok(given) => given,
-            Err(e) => return self.file_refused(item, &e, now),
+            Err(e) => return self.file_refused(app, item, &e, now),
         };
         let (Some(url), Some(sent)) = (given["upload_url"].as_str(), given["file_id"].as_str())
         else {
-            return self.file_refused(item, &WebError::unreachable(), now);
+            return self.file_refused(app, item, &WebError::unreachable(), now);
         };
         if let Err(e) = api.upload(url, bytes).await {
-            return self.file_refused(item, &e, now);
+            return self.file_refused(app, item, &e, now);
         }
         // The right is asked again: the upload may have taken long.
         if self.still_wanted(item) != Some(true) {
@@ -333,25 +337,29 @@ impl Engine {
         }
         match api.call("files.completeUploadExternal", params).await {
             Ok(_) => {
-                let _ = self.change(|s| {
-                    if let Some(app) = &mut s.app {
-                        app.no_files = false;
-                    }
-                });
+                if self.still_connected(app) {
+                    let _ = self.change(|s| {
+                        if let Some(app) = &mut s.app {
+                            app.no_files = false;
+                        }
+                    });
+                }
                 Filed::Sent
             }
-            Err(e) => self.file_refused(item, &e, now),
+            Err(e) => self.file_refused(app, item, &e, now),
         }
     }
 
     /// Slack refused the file for certain: its name goes instead. Anything that may pass is waited for.
-    fn file_refused(&self, item: &Outgoing, error: &WebError, now: u64) -> Filed {
+    fn file_refused(&self, app: &App, item: &Outgoing, error: &WebError, now: u64) -> Filed {
         if !error.permanent() {
-            self.send_failed(item, error, now);
+            self.send_failed(app, item, error, now);
             return Filed::Stop;
         }
+        let current = self.still_connected(app);
         let _ = self.change(|s| {
-            if error.error.as_deref() == Some("missing_scope")
+            if current
+                && error.error.as_deref() == Some("missing_scope")
                 && let Some(app) = &mut s.app
             {
                 app.no_files = true;
@@ -429,7 +437,10 @@ impl Engine {
     }
 
     /// Slack could not say whether the part is there: it is kept, not sent, and the owner sees why.
-    fn delivery_unknown(&self, item: &Outgoing, now: u64, retry_after: Option<u64>) {
+    fn delivery_unknown(&self, app: &App, item: &Outgoing, now: u64, retry_after: Option<u64>) {
+        if !self.still_connected(app) {
+            return;
+        }
         let _ = self.change(|s| {
             if !s
                 .failed
@@ -444,17 +455,20 @@ impl Engine {
         });
     }
 
-    fn send_failed(&self, item: &Outgoing, error: &WebError, now: u64) {
+    fn send_failed(&self, app: &App, item: &Outgoing, error: &WebError, now: u64) {
         let id = item.id.clone();
+        let current = self.still_connected(app);
         if error.app_refused() {
-            self.set_status("token_revoked");
+            if current {
+                self.set_status("token_revoked");
+            }
             return;
         }
         let code = error
             .error
             .clone()
             .unwrap_or_else(|| "slack_unreachable".into());
-        if error.channel_gone() || (error.permanent() && !error.rate_limited()) {
+        if current && (error.channel_gone() || (error.permanent() && !error.rate_limited())) {
             let _ = self.change(|s| {
                 s.outgoing.retain(|o| o.id != id);
                 s.record_failure(&id, &item.channel, &code, now);

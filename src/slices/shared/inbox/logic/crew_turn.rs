@@ -378,6 +378,7 @@ fn say(doc: &mut MailboxFile, origin: &str, said: &str, now: u64) -> Option<Stri
         human_read: false,
         response_text: Some(said.to_owned()),
         plan: None,
+        plan_started: false,
         response_compacted: false,
         owners_word: false,
         completed_at_ms: Some(now),

@@ -11,7 +11,7 @@ use super::{
     view,
 };
 use serde_json::json;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// What is asked of a phone.
 pub(super) enum Verb {
@@ -64,6 +64,14 @@ pub(super) fn message(code: &str) -> &'static str {
     }
 }
 
+/// Takes the phone for the agent. adb of this computer is looked at first, for any phone: one carried here by cable
+/// from another computer is found so, and the taking goes by what is there now and by the name adb has for it now.
+/// The devices of that look come with the record.
+pub(super) async fn take(bridge: &Bridge, agent: &str, id: &str) -> Result<(Phone, Vec<Device>)> {
+    let devices = view::listed(bridge, true).await.devices;
+    Ok((bridge.lending.take(agent, id)?, devices))
+}
+
 /// Takes the phone `id` for `agent` and carries `verb` out on it.
 pub(super) async fn serve(
     bridge: &Bridge,
@@ -71,7 +79,7 @@ pub(super) async fn serve(
     id: &str,
     verb: Verb,
 ) -> std::result::Result<Reached, &'static str> {
-    let phone = bridge.lending.take(agent, id).map_err(code)?;
+    let (phone, devices) = take(bridge, agent, id).await.map_err(code)?;
     if late() {
         return Err("timeout");
     }
@@ -79,12 +87,20 @@ pub(super) async fn serve(
     let done = match phone.machine {
         Some(_) => far(bridge, agent, &phone, verb).await,
         None => {
-            // The look at adb that tells which transport the phone has now.
-            let listed = view::listed(bridge, true).await.devices;
-            let device = listed
+            // The look of the taking tells which transport the phone has now.
+            let device = devices
                 .into_iter()
                 .find(|d| d.serial == phone.serial && d.status == "device");
-            on_adb(bridge, device, verb).await
+            let held = guard(bridge, agent, &phone.id);
+            if held().is_err() {
+                Err(Error::Gone)
+            } else {
+                // Dropping the command kills its adb. One that changes the phone may have reached it by then.
+                tokio::select! {
+                    done = on_adb(bridge, device, verb) => done,
+                    () = lapsed(held) => Err(if changes { Error::Delivered } else { Error::Gone }),
+                }
+            }
         }
     };
     // What a phone that was stopped meanwhile answered is not given; a command that has gone is not said undone.
@@ -117,8 +133,8 @@ async fn far(bridge: &Bridge, agent: &str, phone: &Phone, verb: Verb) -> Result<
     }
     Ok(Reached::Output(String::from_utf8_lossy(&said).into_owned()))
 }
-/// What must still hold when an order is given out to its machine: no pause since it was asked, the phone is the
-/// agent's still.
+/// What must still hold when an order is given out to its machine, and while a command goes through adb of this
+/// computer: no pause since it was asked, the phone is the agent's still.
 fn guard(bridge: &Bridge, agent: &str, phone: &str) -> Guard {
     let (bridge, agent, phone) = (bridge.clone(), agent.to_owned(), phone.to_owned());
     let epoch = bridge.pause.epoch();
@@ -126,6 +142,13 @@ fn guard(bridge: &Bridge, agent: &str, phone: &str) -> Guard {
         let held = !bridge.pause.paused_since(epoch) && bridge.lending.has(&phone, &agent);
         held.then_some(()).ok_or(Error::SessionGone)
     })
+}
+
+/// Returns when `held` no longer holds; looked at only while a command is going.
+async fn lapsed(held: Guard) {
+    while held().is_ok() {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
 }
 
 /// The command through adb of this computer, to the device of the phone; also what an order of the server does here.

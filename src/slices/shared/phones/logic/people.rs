@@ -1,7 +1,7 @@
 //! What people of the project do with the phones of the registry (V1 routes): list, show, add, Stop and Resume. The phones
 //! the machines report and the registry does not have are listed for the team to add by an explicit act.
 use super::{
-    Access, Json, Payload, Principal, Result, fleet, nearby,
+    Access, Json, Payload, Result, fleet, nearby,
     pairing::{self, Pairing},
     parse, person, registry,
     session::Bridge,
@@ -23,26 +23,16 @@ pub(super) struct Addition {
     device: String,
     name: String,
 }
-pub(super) async fn phones(
-    State(bridge): State<Bridge>,
-    Extension(access): Extension<Access>,
-) -> Result<Response> {
-    let me = person(&access)?;
+pub(super) async fn phones(State(bridge): State<Bridge>) -> Result<Response> {
     let views = view::all(&bridge).await?;
-    let told: Vec<_> = views
-        .into_iter()
-        .map(|v| view::seen_by(&bridge, me, v))
-        .collect();
-    Ok(Json(json!({"phones":told})).into_response())
+    Ok(Json(json!({"phones":views})).into_response())
 }
 pub(super) async fn phone(
     State(bridge): State<Bridge>,
-    Extension(access): Extension<Access>,
     Path(id): Path<String>,
 ) -> Result<Response> {
-    let me = person(&access)?;
     let found = bridge.registry.get(&id)?;
-    Ok(shown(&bridge, me, &found).await)
+    Ok(shown(&bridge, &found).await)
 }
 /// The phones seen here and reported by the machines that the registry does not have: what the team may connect, with
 /// no key in it.
@@ -82,7 +72,7 @@ pub(super) async fn add(
         Err(_) => registry::found(&bridge.adb, &bridge.salt, &*bridge.keys, &body.device).await?,
     };
     let added = bridge.registry.register(me, found, &body.name)?;
-    let mut response = shown(&bridge, me, &added).await;
+    let mut response = shown(&bridge, &added).await;
     *response.status_mut() = StatusCode::CREATED;
     Ok(response)
 }
@@ -93,32 +83,28 @@ pub(super) async fn pair(
 ) -> Result<Response> {
     let me = person(&access)?;
     let added = pairing::pair(&bridge, me, parse(payload)?).await?;
-    Ok(shown(&bridge, me, &added).await)
+    Ok(shown(&bridge, &added).await)
 }
-/// One phone as its person or a member sees it.
-async fn shown(bridge: &Bridge, me: &Principal, phone: &registry::Phone) -> Response {
-    let seen = view::seen_by(bridge, me, view::one(bridge, phone).await);
-    Json(seen).into_response()
+/// One phone as it is seen now.
+async fn shown(bridge: &Bridge, phone: &registry::Phone) -> Response {
+    Json(view::one(bridge, phone).await).into_response()
 }
-async fn lend(bridge: Bridge, access: Access, id: String, lending: bool) -> Result<Response> {
-    let me = person(&access)?;
-    let changed = bridge.registry.set_lending(me, &id, lending)?;
+async fn lend(bridge: Bridge, id: String, lending: bool) -> Result<Response> {
+    let changed = bridge.registry.set_lending(&id, lending)?;
     if !lending {
         bridge.lending.stop(&id);
     }
-    Ok(shown(&bridge, me, &changed).await)
+    Ok(shown(&bridge, &changed).await)
 }
 pub(super) async fn pause_lending(
     State(bridge): State<Bridge>,
-    Extension(access): Extension<Access>,
     Path(id): Path<String>,
 ) -> Result<Response> {
-    lend(bridge, access, id, false).await
+    lend(bridge, id, false).await
 }
 pub(super) async fn resume_lending(
     State(bridge): State<Bridge>,
-    Extension(access): Extension<Access>,
     Path(id): Path<String>,
 ) -> Result<Response> {
-    lend(bridge, access, id, true).await
+    lend(bridge, id, true).await
 }

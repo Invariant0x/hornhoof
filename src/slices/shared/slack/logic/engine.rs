@@ -3,6 +3,7 @@
 //! nothing. The loops that move messages are in `flow.rs` and `outflow.rs`.
 
 use super::model::{App, Person, State};
+use super::structure::Connection;
 use super::web::{Clients, WebApi};
 use app_core::relay::Journal;
 use app_platform::ports::incoming::{Carry, Receive};
@@ -48,8 +49,8 @@ pub(crate) struct Engine {
     pub setup: tokio::sync::Mutex<()>,
     /// Whom each department channel was last made to hold: a change of rights on the ship shows against it.
     holds: Mutex<BTreeMap<String, BTreeSet<String>>>,
-    /// The direct channels of the bot, as last listed, and when.
-    pub dialogs: Mutex<Option<(u64, Value)>>,
+    /// The direct channels of the bot, as last listed: when, and by which connection.
+    pub dialogs: Mutex<Option<(u64, Connection, Value)>>,
     /// Strangers already answered, by channel and account. Forgotten at a restart.
     pub answered: Mutex<BTreeSet<(String, String)>>,
     /// How many requests of one method the last round of reading made: the pause follows it.
@@ -196,11 +197,14 @@ impl Engine {
 
     /// Nothing more goes to or from the channel under this code; a gone one is made anew.
     pub(super) fn block(&self, channel: &str, code: &str) -> Result<(), ()> {
-        self.change(|s| {
-            if let Some(c) = s.channels.get_mut(channel) {
-                c.blocked = Some(code.to_owned());
-            }
-        })
+        self.change(|s| s.block(channel, code))
+    }
+
+    /// The refusals of a workspace that was left are not shown for the next one.
+    pub(super) fn forget_refused(&self) {
+        if let Ok(mut refused) = self.refused.lock() {
+            refused.clear();
+        }
     }
 
     pub fn keep(&self) -> &dyn Keep {
@@ -217,6 +221,14 @@ impl Engine {
 
     pub fn app(&self) -> Option<App> {
         self.read(|s| s.app.clone()).ok().flatten()
+    }
+
+    /// Whether `app` is still the connection: what an earlier token was answered says nothing about the one
+    /// put in since.
+    pub(super) fn still_connected(&self, app: &App) -> bool {
+        self.app().is_some_and(|now| {
+            (now.connected_at, now.connections) == (app.connected_at, app.connections)
+        })
     }
 
     /// The person behind a link, by the server's records right now.

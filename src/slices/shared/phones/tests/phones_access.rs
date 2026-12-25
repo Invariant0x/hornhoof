@@ -110,8 +110,7 @@ async fn a_phone_of_another_project_is_neither_seen_nor_reachable_from_this_one(
     );
     assert_eq!(here.get(&theirs.id).unwrap_err(), Error::NotAllowed);
     assert_eq!(
-        here.set_lending(&principal("captain", true), &theirs.id, false)
-            .unwrap_err(),
+        here.set_lending(&theirs.id, false).unwrap_err(),
         Error::NotAllowed
     );
     let bridge = rig.bridge(here.clone());

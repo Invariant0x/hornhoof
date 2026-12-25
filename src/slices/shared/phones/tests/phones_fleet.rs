@@ -156,6 +156,8 @@ async fn each_phone_has_its_own_holder_and_stop() {
 #[tokio::test]
 async fn a_machine_that_is_away_takes_only_its_phones_and_a_phone_that_comes_back_is_the_same() {
     let p = pair();
+    // The phone is on its machine: the adb of this computer does not list it.
+    p.l.rig.stand.show(NO_PHONE);
     let ids = (p.l.phone.clone(), p.second.clone());
     p.l.rig
         .facts
@@ -347,5 +349,74 @@ async fn the_panel_of_this_computer_lists_only_its_own_phones_and_no_answer_has_
                 "{text}"
             );
         }
+    }
+}
+
+/// The phone of `line()` on the ship, with the machines of the test beside it.
+fn shipped() -> (Line, Arc<Machines>, Bridge) {
+    let l = line();
+    l.rig.facts.machine("m1", super::lending::Machine::Online);
+    let fleet = Arc::new(Machines::default());
+    let mut bridge = l.rig.bridge_on(&l.lending);
+    bridge.fleet = fleet.clone();
+    bridge.connect();
+    (l, fleet, bridge)
+}
+async fn place(bridge: &Bridge, id: &str) -> (Option<String>, String) {
+    let seen = views(bridge, captain()).await;
+    let phone = of(&seen, id);
+    let text = |k: &str| phone[k].as_str().map(str::to_owned);
+    (text("machine"), text("connection").unwrap())
+}
+fn on(machine: Option<&str>) -> (Option<String>, String) {
+    (machine.map(str::to_owned), "ready".to_owned())
+}
+
+/// The machine of the record after a look at the adb of the ship.
+async fn looked(bridge: &Bridge, id: &str) -> Option<String> {
+    super::view::listed(bridge, true).await;
+    bridge.registry.get(id).unwrap().machine
+}
+
+#[tokio::test]
+async fn a_phone_carried_by_cable_from_the_ship_to_a_computer_and_back_stays_one_record() {
+    let (l, fleet, bridge) = shipped();
+    assert_eq!(looked(&bridge, &l.phone).await, None);
+    l.take("a1").unwrap();
+    l.rig.stand.show(NO_PHONE);
+    fleet.report("m1", vec![usb(key_of_first())]);
+    assert_eq!(looked(&bridge, &l.phone).await.as_deref(), Some("m1"));
+    assert!(l.lending.has(&l.phone, "a1"), "the agent keeps it");
+    fleet.report("m1", vec![]);
+    l.rig.stand.show(TWO);
+    assert_eq!(looked(&bridge, &l.phone).await, None);
+    assert!(l.lending.has(&l.phone, "a1"));
+    let kept = l.lending.registry.list().unwrap();
+    assert_eq!((kept.len(), kept[0].generation), (1, 2));
+}
+
+#[tokio::test]
+async fn an_agent_that_takes_a_phone_carried_back_to_the_ship_finds_it_here() {
+    let (l, fleet, bridge) = shipped();
+    l.lending.registry.attach(&l.phone, Some("m1")).unwrap();
+    fleet.report("m1", vec![]);
+    l.rig.stand.show(TWO);
+    let taken = super::driver::take(&bridge, "a1", &l.phone).await;
+    assert_eq!(taken.unwrap().0.machine, None);
+}
+
+#[tokio::test]
+async fn a_phone_both_the_ship_and_a_computer_see_stays_where_it_is_recorded() {
+    let (l, fleet, mut bridge) = shipped();
+    fleet.report("m1", vec![wifi(key_of_first())]);
+    // Also by a process that has just started and has no name for it yet.
+    bridge.lending.registry.names = Default::default();
+    bridge.registry = bridge.lending.registry.clone();
+    for _ in 0..2 {
+        assert_eq!(place(&bridge, &l.phone).await, on(None));
+    }
+    l.lending.registry.attach(&l.phone, Some("m1")).unwrap();
+    for _ in 0..2 {
+        assert_eq!(place(&bridge, &l.phone).await, on(Some("m1")));
     }
 }

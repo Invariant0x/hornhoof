@@ -120,7 +120,8 @@ const BUSY_TOLD_MS: u64 = 15_000;
 struct Readers {
     #[serde(default)]
     conversations: BTreeMap<String, Cursor>,
-    /// The answer whose plan the person closed, by conversation.
+    /// The answer whose plan an earlier version closed here, by conversation; now the box marks it
+    /// (`plan_started`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     closed: BTreeMap<String, String>,
 }
@@ -344,18 +345,19 @@ async fn keep(
     Ok(cursor)
 }
 
-/// The plan of this talk up to the answer `through` is started, so it is closed for the person.
-pub(super) async fn close_plan(
-    state: &InboxState,
-    person: &str,
-    conversation: String,
-    through: String,
-) -> Result<(), Failure> {
-    let key = readers_path(person);
-    let _guard = state.locks.lock(&format!("reader:{key}")).await?;
-    let mut readers: Readers = read_json(state, &key).await?.unwrap_or_default();
-    readers.closed.insert(conversation, through);
-    write_json(state, &key, &readers).await
+/// When the last started plan of this talk was shown: it and the ones before it are closed. `kept` names
+/// what an earlier version closed in the person's readers file.
+fn started_until<'a>(
+    doc: &MailboxFile,
+    scope: &str,
+    kept: impl Iterator<Item = &'a String>,
+) -> Option<u64> {
+    doc.meta
+        .values()
+        .filter(|m| m.scope == scope && m.plan_started)
+        .chain(kept.filter_map(|id| doc.meta.get(id)))
+        .filter_map(|m| m.completed_at_ms)
+        .max()
 }
 
 /// The last plan shown in this talk by the time `said_at`, the one the person's words are about:
@@ -379,13 +381,8 @@ pub(super) async fn plan_open(
         .filter_map(|(id, m)| Some((m.completed_at_ms?, id, m.shown_plan()?)))
         .filter(|(at, ..)| *at <= said_at)
         .max();
-    // The box is one agent's, the closed plan is named by conversation: any of them that is here.
-    let closed = readers
-        .closed
-        .values()
-        .filter_map(|id| doc.meta.get(id))
-        .filter_map(|m| m.completed_at_ms)
-        .max();
+    // What was kept beside the box is named by conversation: any of it that is here.
+    let closed = started_until(doc, scope, readers.closed.values());
     Ok(shown.map(|(at, id, block)| {
         closed
             .is_none_or(|closed| at > closed)
@@ -445,11 +442,8 @@ async fn summary(
         if count > 0 {
             unread_by.insert((*agent).clone(), json!(count));
         }
-        let closed = readers
-            .closed
-            .get(&format!("direct:{agent}"))
-            .and_then(|id| doc.meta.get(id)?.completed_at_ms)
-            .unwrap_or(0);
+        let kept = readers.closed.get(&format!("direct:{agent}"));
+        let closed = started_until(&doc, &own, kept.into_iter()).unwrap_or(0);
         for answer in dialogue.answers.iter().filter(|a| a.at_ms > closed) {
             let newer = plan.as_ref().is_none_or(|p| answer.at_ms > p.0);
             if let (true, Some(block)) = (newer, &answer.plan) {

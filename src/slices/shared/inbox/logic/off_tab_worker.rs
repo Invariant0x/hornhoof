@@ -255,7 +255,7 @@ async fn tell_stuck(state: &InboxState, officer: &str, owed: &Value, why: &str) 
 /// How long a start may fail without saying why before the captain hears of it.
 const START_SILENT_MS: u64 = 600_000;
 
-/// Tells the crew the officer's kept answers, then writes into their box, once, the letter that configures
+/// Tells the crew the officers' kept answers, then writes into their box, once, the letter that configures
 /// each hire of the crew's queue. Neither needs a tab.
 pub(in super::super) async fn hire_round(state: InboxState) {
     if state.is_paused() {
@@ -265,7 +265,23 @@ pub(in super::super) async fn hire_round(state: InboxState) {
     let Some(officer) = state.officer() else {
         return;
     };
-    for answer in state.answers_owed(&officer).await {
+    // What the captain approved is owed by the box it was said in, whoever is the first officer by now; the
+    // crew itself takes no hire order of a former one.
+    let mut owed = Vec::new();
+    for holder in state.off_tab.owing(&state).await {
+        for answer in state.answers_owed(&holder).await {
+            owed.push((holder.clone(), answer));
+        }
+    }
+    // A start approved with the officer of now takes the place of one an earlier officer still owes.
+    let replaced = owed
+        .iter()
+        .any(|(holder, answer)| *holder == officer && answer["do"] == "approve");
+    for (holder, answer) in owed {
+        if replaced && holder != officer && answer["do"] == "approve" {
+            state.answer_told(&holder, &answer).await;
+            continue;
+        }
         let request = answer["requestId"].as_str().unwrap_or_default();
         let Some(_held) = hold_hiring(&state, request) else {
             continue;
@@ -290,7 +306,7 @@ pub(in super::super) async fn hire_round(state: InboxState) {
             }
             state.off_tab.set_cooldown(request);
         } else {
-            state.answer_told(&officer, &answer).await;
+            state.answer_told(&holder, &answer).await;
         }
     }
     let due = hire_step(&state, json!({ "do": "due" })).await;

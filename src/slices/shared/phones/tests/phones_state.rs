@@ -32,6 +32,8 @@ impl Joint {
 async fn a_snapshot_no_newer_than_the_last_is_skipped_and_one_older_than_fifteen_seconds_says_nothing()
  {
     let j = joint().await;
+    // The phone is on its machine: the adb of this computer does not list it.
+    j.rig.stand.show(NO_PHONE);
     let owned = || j.bridge.owned_by("mate");
     let online = [machine("m1", "online", Some("mate"), true)];
     let revoked = [machine("m1", "revoked", Some("mate"), true)];
@@ -52,6 +54,7 @@ async fn a_snapshot_no_newer_than_the_last_is_skipped_and_one_older_than_fifteen
     assert!(!done(&j.taps(1).await));
     assert_eq!(j.scene.count(ORDERED), 0);
     // A phone of this computer does not depend on the machines.
+    j.rig.stand.show(TWO);
     let added = add_phone(&j.bridge, captain(), "Wifi Two", "Hall phone").await;
     assert_eq!(added.0, 201);
 }
@@ -60,6 +63,8 @@ async fn a_snapshot_no_newer_than_the_last_is_skipped_and_one_older_than_fifteen
 async fn a_machine_not_in_the_snapshot_is_not_there_the_worker_follows_a_moved_phone_and_a_bad_snapshot_changes_nothing()
  {
     let j = joint().await;
+    // The phone is on its machine: the adb of this computer does not list it.
+    j.rig.stand.show(NO_PHONE);
     j.told(100, &[machine("m1", "online", Some("mate"), true)])
         .unwrap();
     let asleep = machine("m1", "asleep", None, false);

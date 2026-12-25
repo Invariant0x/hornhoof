@@ -912,6 +912,41 @@ async fn two_agents_talk_privately_and_the_answer_goes_back_without_thanks() {
     );
 }
 
+/// The words that come back from a colleague are no copy of a started plan: a newer plan stays on the card.
+#[tokio::test]
+async fn a_word_back_from_a_colleague_leaves_a_newer_plan_open() {
+    let h = Harness::custom("plan-said", |mut s| {
+        // What was said later is later: the order of the plans goes by the clock.
+        let clock = AtomicU64::new(1_000_000);
+        s.clock = Arc::new(move || clock.fetch_add(1, Ordering::SeqCst));
+        s.hiring = Arc::new(|input| {
+            let text = input["text"].as_str().unwrap_or_default();
+            match input["do"].as_str() {
+                Some("said") if text.starts_with('A') => json!({ "text": text, "plan": "{}" }),
+                Some("said") if text == "B" => json!({ "text": "B", "plan": "[]" }),
+                Some("said") if text == "GO" => json!({ "text": "Go", "go": true }),
+                _ => json!({}),
+            }
+        });
+        s.with_groups(Sources::fixed(vec![ops()], crew()))
+    });
+    let owner = || who("captain", true);
+    let mut ask = "A\n".to_owned();
+    ask += r#"{"action":"direct","to":"Zed","text":"Fuel?"}"#;
+    for (id, answer) in [("t-1", ask.as_str()), ("t-2", "GO"), ("t-3", "B")] {
+        let send = json!({ "id": id, "text": "Word", "binding": binding() });
+        h.call(Method::POST, "/mira/send", owner(), Some(send))
+            .await;
+        h.answer("mira", answer).await;
+    }
+    assert_eq!(h.mail("zed", "direct:mira", 1).await, 1);
+    h.answer("zed", "Enough").await;
+    assert_eq!(h.mail("mira", "direct:zed", 1).await, 1);
+    h.answer("mira", "Zed says enough").await;
+    let (_, body) = h.call(Method::GET, "/summary", owner(), None).await;
+    assert_eq!(body["plan"]["block"], "[]", "{body}");
+}
+
 #[tokio::test]
 async fn an_agent_writes_to_several_and_the_one_asked_asks_further() {
     let h = Harness::custom("further", |s| {

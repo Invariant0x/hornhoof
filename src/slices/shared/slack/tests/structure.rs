@@ -1,10 +1,10 @@
 //! S6 and S10: channels and threads, for each person alone; and the live client against a Slack on 127.0.0.1.
 
 use super::super::{model::State, web::WebError};
-use super::helpers::{loopback, queue_line, reach_of};
+use super::helpers::{inbox_says, loopback, queue_line, reach_of};
 use super::stand::*;
 use serde_json::{Value, json};
-use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, atomic::Ordering};
 
 // ---------- S6: channels ----------
 
@@ -402,8 +402,8 @@ async fn a_pause_in_the_middle_of_the_move_holds_the_rest_until_it_is_lifted() {
     assert_eq!(press(&stand).await, (200, json!({ "created": 1 })));
     assert_eq!(stand.fake.count("conversations.create"), 1);
     assert_eq!(stand.posted().len(), 0);
+    assert_eq!(stand.fake.count("conversations.invite"), 0);
     let bob = json!({ "name": "bob", "reason": "user_is_restricted" });
-    assert_eq!(refused_on_panel(&stand).await, json!([bob]));
     // Lifted, and paused again at the first thread.
     let paused = stand.paused.clone();
     stand.fake.on_call(move |method| {
@@ -493,6 +493,228 @@ async fn a_new_token_for_the_same_workspace_does_not_stop_the_move() {
         assert_eq!(state.channels.len(), 2, "{method}");
         let threads: usize = state.links.values().map(|l| l.threads.len()).sum();
         assert_eq!(threads, 3, "{method}");
+    }
+}
+
+#[tokio::test]
+async fn in_a_pause_who_lost_the_right_is_removed_and_nobody_is_invited_until_it_is_lifted() {
+    let stand = two_departments();
+    assert_eq!(press(&stand).await.0, 200);
+    stand.people.may_join("bob", "group:design", Some(false));
+    stand.people.may_join("anna", "group:design", Some(true));
+    stand.fake.set(
+        "conversations.members",
+        Ok(json!({ "ok": true, "members": ["U0BOT", "U2"] })),
+    );
+    stand.fake.set(
+        "conversations.history",
+        Ok(json!({ "ok": true, "messages": [] })),
+    );
+    stand.fake.set(
+        "conversations.list",
+        Ok(json!({ "ok": true, "channels": [] })),
+    );
+    let asked = stand.fake.count("conversations.invite");
+    stand.paused.store(true, Ordering::Relaxed);
+    let _ = stand.engine.poll_once().await;
+    let out = params(&stand, "conversations.kick");
+    assert!(
+        out.contains(&json!({ "channel": "C2", "user": "U2" })),
+        "{out:?}"
+    );
+    assert_eq!(stand.fake.count("conversations.invite"), asked);
+    stand.paused.store(false, Ordering::Relaxed);
+    let _ = stand.engine.poll_once().await;
+    let invited = params(&stand, "conversations.invite");
+    assert!(
+        invited[asked..].contains(&json!({ "channel": "C2", "users": "U1" })),
+        "{invited:?}"
+    );
+}
+
+#[tokio::test]
+async fn nobody_is_invited_once_the_app_is_gone_while_the_members_are_asked() {
+    let changes: [fn(&mut State); 2] = [disconnected, |s| connected(s, "T2")];
+    for change in changes {
+        let stand = two_departments();
+        press_while(&stand, "conversations.members", change).await;
+        assert_eq!(stand.fake.count("conversations.invite"), 0);
+    }
+}
+
+// ---------- what an earlier connection was answered is not kept in the next one ----------
+
+/// Reads Slack once while `change` happens at the first call of `method`; gives the state right after it.
+async fn read_while(
+    stand: &Stand,
+    method: &'static str,
+    change: fn(&mut State),
+) -> Arc<Mutex<Option<State>>> {
+    let (engine, changed) = (stand.engine.clone(), Arc::new(Mutex::new(None)));
+    let kept = changed.clone();
+    stand.fake.on_call(move |called| {
+        let mut kept = lock(&kept);
+        if called == method && kept.is_none() {
+            let _ = engine.change(change);
+            *kept = engine.read(Clone::clone).ok();
+        }
+    });
+    let _ = stand.engine.poll_once().await;
+    changed
+}
+
+/// Anna with a line and a reply waiting in Slack.
+fn something_to_read() -> Stand {
+    let stand = Stand::new();
+    stand.anna_with_mira();
+    stand.fake.set(
+        "conversations.history#D1",
+        Ok(json!({ "ok": true, "messages": [
+            { "ts": "1700000001.000100", "user": "U1", "text": "hello" },
+            { "ts": ROOT, "user": "U0BOT", "text": "Mira", "latest_reply": "1700000002.000100" },
+        ] })),
+    );
+    stand.in_thread(&[("1700000002.000100", "a reply")]);
+    stand
+}
+
+#[tokio::test]
+async fn what_slack_answers_to_a_connection_that_was_left_is_not_kept() {
+    let other: fn(&mut State) = |s| connected(s, "T2");
+    // The new workspace has its channel already: the earlier key must not close it.
+    let moved: fn(&mut State) = |s| {
+        connected(s, "T2");
+        s.channels.entry("C9".into()).or_default().conversation = Some("group:ops".into());
+    };
+    for (method, change) in [
+        ("conversations.list", other),
+        ("conversations.history", disconnected),
+        ("conversations.history", moved),
+        ("conversations.replies", other),
+        ("reactions.list", other),
+    ] {
+        let stand = something_to_read();
+        if method == "conversations.list" {
+            stand.fake.set(
+                method,
+                Ok(json!({ "ok": true, "channels": [{ "id": "D7", "user": "U1" }] })),
+            );
+        }
+        stand
+            .fake
+            .set("conversations.history#C9", refused("channel_not_found"));
+        let changed = read_while(&stand, method, change).await;
+        let changed = lock(&changed).clone();
+        assert!(changed.is_some(), "{method} was not asked");
+        assert_eq!(Some(state_of(&stand)), changed, "{method}");
+    }
+    // A new token for the same workspace stops nothing.
+    let stand = something_to_read();
+    read_while(&stand, "conversations.history", |s| connected(s, "T1")).await;
+    assert_eq!(state_of(&stand).incoming.len(), 2);
+}
+
+#[tokio::test]
+async fn a_refusal_of_the_earlier_token_says_nothing_about_the_new_one() {
+    let stand = something_to_read();
+    stand
+        .fake
+        .set("conversations.history#D1", refused("token_revoked"));
+    read_while(&stand, "conversations.history", |s| connected(s, "T1")).await;
+    assert_ne!(stand.engine.status(), "token_revoked");
+}
+
+#[tokio::test]
+async fn the_direct_channels_listed_for_an_earlier_connection_are_asked_anew() {
+    let stand = something_to_read();
+    let _ = stand.engine.poll_once().await;
+    let _ = stand.engine.change(|s| {
+        let app = s.app.clone().unwrap_or_default();
+        disconnected(s);
+        s.set_app(app, START + 1_000);
+    });
+    let _ = stand.engine.poll_once().await;
+    assert_eq!(stand.fake.count("conversations.list"), 2);
+}
+
+#[tokio::test]
+async fn what_the_earlier_app_was_refused_is_forgotten_with_it() {
+    for another in [true, false] {
+        let stand = two_departments();
+        stand
+            .fake
+            .set("conversations.invite", refused("user_is_restricted"));
+        assert_eq!(press(&stand).await.0, 200);
+        let (code, _) = if another {
+            stand.fake.set(
+                "auth.test",
+                Ok(json!({ "ok": true, "team_id": "T2", "user_id": "U0BOT" })),
+            );
+            put_app(&stand, TOKEN).await
+        } else {
+            call(&stand, "DELETE", "/app", Value::Null, captain()).await
+        };
+        assert_eq!(code, 200);
+        assert_eq!(refused_on_panel(&stand).await, json!([]), "{another}");
+    }
+}
+
+#[tokio::test]
+async fn a_new_token_is_asked_for_reactions_at_once() {
+    let stand = something_to_read();
+    stand.fake.set("reactions.list", refused("missing_scope"));
+    let _ = stand.engine.poll_once().await;
+    assert_eq!(connect_with(&stand, TOKEN).await.0, 200);
+    let _ = stand.engine.poll_once().await;
+    assert_eq!(stand.fake.count("reactions.list"), 2);
+}
+
+#[tokio::test]
+async fn a_letter_delivered_while_the_workspace_changes_waits_for_no_answer_in_the_new_one() {
+    let stand = Stand::new();
+    stand.anna_with_mira();
+    stand.anna_says_hello();
+    let _ = stand.engine.poll_once().await;
+    let engine = stand.engine.clone();
+    stand.inbox.on_ask(move |sub| {
+        if sub == "mira/send" {
+            let _ = engine.change(|s| connected(s, "T2"));
+        }
+    });
+    stand.engine.work_once().await;
+    assert_eq!(stand.inbox.sends(), 1);
+    assert!(state_of(&stand).awaiting.is_empty());
+}
+
+#[tokio::test]
+async fn own_lines_asked_for_an_earlier_connection_are_not_kept_and_nobody_else_is_asked() {
+    let changes: [fn(&mut State); 2] = [disconnected, |s| connected(s, "T2")];
+    for change in changes {
+        let stand = Stand::new();
+        stand.anna_with_mira();
+        stand.consent(true);
+        stand.link("bob", "U2", "D2", false);
+        stand
+            .people
+            .can_reach("bob", reach_of(&[("mira", "Mira")], None));
+        let _ = stand.engine.change(|s| {
+            if let Some(l) = s.links.get_mut("bob") {
+                l.threads.insert("mira".into(), ROOT.into());
+            }
+        });
+        let turns = json!([{ "letterId": "L1", "role": "user", "text": "from the app" }]);
+        inbox_says(&stand, 200, turns);
+        let engine = stand.engine.clone();
+        stand.inbox.on_ask(move |sub| {
+            if sub == "mira/recent" {
+                let _ = engine.change(change);
+            }
+        });
+        stand.engine.work_once().await;
+        assert_eq!(stand.inbox.sent_to("mira/recent").len(), 1);
+        let state = state_of(&stand);
+        assert!(state.outgoing.is_empty(), "{:?}", state.outgoing);
+        assert!(state.links.values().all(|l| l.heard.is_empty()));
     }
 }
 

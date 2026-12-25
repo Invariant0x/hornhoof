@@ -316,6 +316,13 @@ impl State {
         gone
     }
 
+    /// Nothing more goes to or from the channel under this code; a gone one is made anew.
+    pub fn block(&mut self, channel: &str, code: &str) {
+        if let Some(c) = self.channels.get_mut(channel) {
+            c.blocked = Some(code.to_owned());
+        }
+    }
+
     pub fn member_by_slack(&self, slack_id: &str) -> Option<(&String, &Link)> {
         self.links.iter().find(|(_, l)| l.slack_id == slack_id)
     }

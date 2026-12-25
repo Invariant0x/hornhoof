@@ -34,6 +34,10 @@ fn the_newcomers_of_a_plan_wait_once_and_a_duty_is_not_doubled() {
         json!(["eng-architecture-check"])
     );
     assert_eq!(joined(&next, &input, "en"), Ok(None));
+    // Nobody is left to hire: a repeat needs no connection to hire on.
+    let mut unconnected = next.clone();
+    unconnected["subscriptions"] = json!([]);
+    assert_eq!(joined(&unconnected, &input, "en"), Ok(None));
     let mut declined = crew();
     declined["declinedDuties"] = json!(["ops-task-watch", "eng-architecture-check"]);
     let none = json!({ "software": true, "seed": "x", "roles": [] });

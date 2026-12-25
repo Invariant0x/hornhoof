@@ -2,6 +2,7 @@
 
 use super::engine::{Company, Engine, INBOX};
 use super::model::{Awaiting, Outgoing, Person};
+use super::structure::{connection, goes_on};
 use app_core::{
     access::Principal,
     relay::{self, Gate, LAST_LINES, Letter, Reply},
@@ -117,7 +118,9 @@ impl Engine {
     /// What a linked person and an agent said in their own dialogue in the app goes to the person's direct
     /// channel, into the agent's thread when there is one. It is read as that person: nobody else's talk leaves.
     async fn personal_once(&self, company: &dyn Company) {
-        let Ok((true, links)) = self.read(|s| (s.consent.send, s.links.clone())) else {
+        let Ok((true, started, links)) =
+            self.read(|s| (s.consent.send, connection(s), s.links.clone()))
+        else {
             return;
         };
         if !relay::own_due(&self.heard_at, self.now()) {
@@ -133,6 +136,9 @@ impl Engine {
                 let Some(thread_ts) = link.threads.get(&agent) else {
                     continue;
                 };
+                if !goes_on(self, &started) {
+                    return;
+                }
                 let principal = principal(&member, &link.name, person.owner);
                 let sub = format!("{agent}/recent");
                 let answer = company.ask(principal, INBOX, Method::GET, sub, None).await;
@@ -145,7 +151,7 @@ impl Engine {
                 if known == Some(&seen) {
                     continue;
                 }
-                let _ = self.change(|s| {
+                let _ = self.change_on(&started, |s| {
                     let linked = s.links.get_mut(&member);
                     let Some(l) = linked.filter(|l| l.slack_id == link.slack_id) else {
                         return;

@@ -6,6 +6,7 @@ use super::super::TempDir;
 use super::server::Platform;
 use super::tests::{access, json_body, request};
 use super::*;
+use super::{keys::Keys, phones_rig};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
 use std::{net::TcpListener, path::PathBuf, process::Command as Std, time::Duration};
@@ -327,4 +328,98 @@ async fn a_container_with_no_name_for_its_computer_starts_an_adb_server_of_its_o
     assert!(adb.list(&SALT).await.is_err());
     assert_eq!(rig.runs(), [["-P", "5037", "start-server"]]);
     assert!(rig.environment().contains(&"HOME".to_owned()));
+}
+
+/// A phone added to the project that this stand-in lists, its adb a real process.
+fn lent(rig: &Rig, server: &TcpListener) -> (phones_rig::Rig, Bridge, lending::Lending, String) {
+    let stand = phones_rig::rig();
+    let lending = stand.lending(registry::LOCAL);
+    let found = registry::Found {
+        machine: None,
+        serial: "FAKE0001".to_owned(),
+        hardware_key: phones_rig::Made.key("brand", "FAKE0001").unwrap(),
+    };
+    let captain = phones_rig::principal("captain", true);
+    let added = lending.registry.register(&captain, found, "Kitchen");
+    let phone = added.unwrap().id;
+    let mut bridge = stand.bridge_on(&lending);
+    bridge.adb = rig.adb(Platform::LinuxNative, server.local_addr().unwrap());
+    (stand, bridge, lending, phone)
+}
+
+/// Lists and says who the phone is; a command or a picture hangs, with the mark `hung` once it has started.
+const HANGS: &str = r##"shift 4
+if [ "$1" = "-t" ]; then shift 2; fi
+case "$1" in
+  devices) /bin/cat "$D/devices" ;;
+  shell) case "$3" in getprop*) /bin/cat "$D/identity" ;; *) : > "$D/hung"; exec /bin/sleep 30 ;; esac ;;
+  exec-out) : > "$D/hung"; exec /bin/sleep 30 ;;
+esac
+"##;
+
+#[tokio::test]
+async fn a_command_that_is_running_is_cut_short_by_stop_release_and_pause() {
+    let _one = SERIAL.lock().await;
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    for (verb, ends, refusal) in [
+        ("shell", "stop", "outcome_unknown"),
+        ("shell", "release", "outcome_unknown"),
+        ("shell", "pause", "outcome_unknown"),
+        ("screen", "stop", "phone_stopped"),
+        ("screen", "pause", "unavailable"),
+    ] {
+        let rig = rig(HANGS);
+        let (_stand, bridge, lending, phone) = lent(&rig, &server);
+        let mut body = json!({ "do": verb, "phone": phone });
+        if verb == "shell" {
+            body["command"] = "input tap 1 2".into();
+        }
+        let asked = lines::say(&bridge, "a1", body);
+        let then = async {
+            until("the command to reach the phone", || rig.at("hung").exists()).await;
+            match ends {
+                "stop" => lending.stop(&phone),
+                "release" => lending.release(&phone, "a1"),
+                _ => bridge.pause.set(true),
+            }
+        };
+        let (answer, ()) = tokio::join!(tokio::time::timeout(Duration::from_secs(5), asked), then);
+        let Ok(answer) = answer else {
+            panic!("{verb} goes on after {ends}");
+        };
+        assert_eq!(
+            answer.err().map(|no| no.code),
+            Some(refusal),
+            "{verb}, {ends}"
+        );
+        let pid = rig.pid();
+        until("the adb of the command to die", || !alive(pid)).await;
+    }
+}
+
+/// The package manager of the phone refuses: the command line runs in a shell, as on the phone.
+const REFUSES: &str = r##"shift 4
+if [ "$1" = "-t" ]; then shift 2; fi
+case "$1" in
+  devices) /bin/cat "$D/devices" ;;
+  shell) case "$3" in
+    getprop*) /bin/cat "$D/identity" ;;
+    *) cmd() { echo 'Failure [INSTALL_FAILED_OLDER_SDK]' >&2; return 1; }; eval "$3" ;;
+  esac ;;
+esac
+"##;
+
+#[tokio::test]
+async fn why_the_package_manager_refused_an_apk_reaches_the_agent() {
+    let _one = SERIAL.lock().await;
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let rig = rig(REFUSES);
+    let (_stand, bridge, _, phone) = lent(&rig, &server);
+    let apk = driver::Verb::Install(axum::body::Bytes::from_static(b"apk"));
+    match driver::serve(&bridge, "a1", &phone, apk).await {
+        Ok(driver::Reached::Output(said)) => {
+            assert!(said.contains("INSTALL_FAILED_OLDER_SDK"), "{said}");
+        }
+        other => panic!("the reason is told, got {:?}", other.err()),
+    }
 }

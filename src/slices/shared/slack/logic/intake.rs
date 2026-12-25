@@ -5,6 +5,7 @@
 use super::engine::{Agent, Company, Engine, INBOX};
 use super::model::{Awaiting, Incoming, Link, Person, State};
 use super::queue::request_id;
+use super::structure::{Connection, connection};
 use super::web::WebApi;
 use app_core::{
     access::Principal,
@@ -143,10 +144,11 @@ impl Engine {
     /// Takes the next incoming message; `false` when nothing is ready.
     async fn incoming_once(&self, company: &dyn Company) -> bool {
         let now = self.now();
-        let Ok(Some((item, team))) = self.read(|s| {
+        let Ok(Some((item, team, started))) = self.read(|s| {
             Some((
                 s.incoming.get(s.next_incoming(now)?)?.clone(),
                 s.app.as_ref()?.team_id.clone(),
+                connection(s),
             ))
         }) else {
             return false;
@@ -185,7 +187,7 @@ impl Engine {
                 let answer = company
                     .ask(principal, INBOX, Method::POST, sub, Some(body))
                     .await;
-                self.after_delivery(&item, answer, |s| {
+                self.after_delivery(&item, &started, answer, |s| {
                     s.awaiting.push(Awaiting {
                         request_id: id.clone(),
                         agent_id: agent.id.clone(),
@@ -213,7 +215,9 @@ impl Engine {
                     .as_ref()
                     .ok()
                     .and_then(|(_, v)| v["message"]["id"].as_str().map(str::to_owned));
-                self.after_delivery(&item, answer, |s| remember_line(s, &channel, line));
+                self.after_delivery(&item, &started, answer, |s| {
+                    remember_line(s, &channel, line)
+                });
             }
         }
         true
@@ -245,11 +249,12 @@ impl Engine {
     fn after_delivery(
         &self,
         item: &Incoming,
+        started: &Connection,
         answer: Result<(u16, Value), ()>,
         kept: impl FnOnce(&mut State),
     ) {
         let now = self.now();
-        let _ = self.change(|s| match relay::taken(&answer, false) {
+        let _ = self.change_on(started, |s| match relay::taken(&answer, false) {
             relay::Taken::Kept => {
                 forget(s, item);
                 kept(s);
