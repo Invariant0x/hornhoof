@@ -1,5 +1,6 @@
 // The phones of the screen: the project's registry and the phones seen near it that the project does not have, read
 // again every few seconds.
+import { pollVisible } from "#api";
 import { useCallback, useEffect, useState } from "react";
 import { add, lend, offered, problem, registered, type Offered, type Problem, type Registered } from "./client";
 
@@ -26,23 +27,13 @@ export function useShelf(paused: boolean): Shelved {
   const reread = useCallback(() => setAttempt((n) => n + 1), []);
   useEffect(() => {
     if (paused) return;
-    const ctrl = new AbortController();
-    let timer = 0;
     // A read that fails changes nothing: what is on the screen stays.
-    const load = async () => {
-      if (!document.hidden) {
-        await Promise.allSettled([
-          registered(ctrl.signal).then((r) => !ctrl.signal.aborted && setPhones(r.phones)),
-          offered(ctrl.signal).then((r) => !ctrl.signal.aborted && setNearby(r)),
-        ]);
-      }
-      if (!ctrl.signal.aborted) timer = window.setTimeout(load, 5000);
-    };
-    void load();
-    return () => {
-      ctrl.abort();
-      window.clearTimeout(timer);
-    };
+    return pollVisible(5000, (signal) =>
+      Promise.allSettled([
+        registered(signal).then((r) => !signal.aborted && setPhones(r.phones)),
+        offered(signal).then((r) => !signal.aborted && setNearby(r)),
+      ]),
+    );
   }, [paused, attempt]);
   const run = useCallback(
     async (id: string, work: () => Promise<unknown>) => {
