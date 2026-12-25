@@ -4,6 +4,7 @@
 use super::super::web::WebError;
 use super::stand::*;
 use serde_json::json;
+use std::sync::atomic::Ordering;
 
 // ---------- S8: the answer goes out once ----------
 
@@ -204,6 +205,32 @@ async fn a_person_turned_away_between_two_pieces_gets_no_more() {
             .unwrap_or(false),
         "the rest is dropped unsent"
     );
+}
+
+#[tokio::test]
+async fn a_pause_between_two_pieces_holds_the_rest_and_it_goes_after_the_pause() {
+    let stand = Stand::new();
+    long_answer_for_anna(&stand);
+    stand.fake.set(
+        "chat.postMessage",
+        Ok(json!({ "ok": true, "ts": "1700000009.000100" })),
+    );
+    let paused = stand.paused.clone();
+    stand.fake.on_call(move |method| {
+        if method == "chat.postMessage" {
+            paused.store(true, Ordering::Relaxed);
+        }
+    });
+    stand.engine.work_once().await;
+    assert_eq!(stand.posted().len(), 1, "no piece goes during a pause");
+    assert_eq!(state_of(&stand).outgoing[0].sent_parts, 1);
+    stand.fake.on_call(|_| {});
+    stand.paused.store(false, Ordering::Relaxed);
+    stand.engine.work_once().await;
+    let posted = stand.posted();
+    assert_eq!(posted.len(), 2, "only the rest goes: {posted:?}");
+    assert_ne!(posted[0]["text"], posted[1]["text"]);
+    assert!(state_of(&stand).outgoing.is_empty());
 }
 
 // ---------- S9: the owner's decisions ----------
