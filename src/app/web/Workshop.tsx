@@ -298,11 +298,12 @@ export function useWorkshop(
     if (incoming.job && shown?.id === incoming.job.id)
       incoming = { ...incoming, job: { ...incoming.job, elapsed: Math.max(incoming.job.elapsed, shown.elapsed) } };
     store(incoming, false);
+    cancel();
     if (incoming.job) {
       // An order placed by the crew takes the yard's window: the bridge behind it must be drawn again.
       rearrange(false);
       setOpen(false);
-    } else cancel();
+    }
   }
   return {
     inspection,

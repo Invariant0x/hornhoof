@@ -71,9 +71,12 @@ fn approve(
         let departments = json!({ "departments": planned.departments });
         steps.push((DEPARTMENTS, departments));
     }
-    // Last: a start that was cut short never looks launched. A goal confirmed already stays as it is: a later
-    // plan only adds to it.
-    if goal["title"].as_str().is_none_or(str::is_empty) || goal["confirmed"] == false {
+    // Last: a start that was cut short never looks launched. A goal confirmed already stays as it is and a later
+    // plan only adds to it, unless it failed: then the plan's goal takes its place, the same words included.
+    if goal["title"].as_str().is_none_or(str::is_empty)
+        || goal["confirmed"] == false
+        || goal["failed"].is_object()
+    {
         let confirmed = json!({ "title": plan["title"], "result": plan["result"] });
         steps.push((GOALS, confirmed));
     }

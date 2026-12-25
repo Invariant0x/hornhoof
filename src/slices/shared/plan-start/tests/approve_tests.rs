@@ -156,3 +156,15 @@ fn a_launched_goal_is_only_added_to() {
     .unwrap();
     assert_eq!(asked, [CREW, MEDIA, BOARD, DEPARTMENTS]);
 }
+
+#[test]
+fn a_failed_goal_is_stated_anew_by_the_next_start() {
+    let goal = json!({ "title": "Shop", "confirmed": true, "failed": { "title": "Shop" } });
+    let mut last = String::new();
+    approve(&crew(), &goal, &input(), |slice, _| {
+        last = slice.to_owned();
+        Ok(json!({}))
+    })
+    .unwrap();
+    assert_eq!(last, GOALS);
+}
