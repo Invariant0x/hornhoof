@@ -1,7 +1,7 @@
 //! Voice messages become text by themselves. One thread takes them in turn and has the platform hear each on this
 //! machine; the words lie beside the bytes, so every record of the same bytes reads them. A recording that could not
 //! be heard stays what it was. Those still waiting are named in one record of the slice, so that a server that
-//! started again hears them too.
+//! started again hears them too; one the model did not come for stays there for that, or for the model to come.
 
 use app_platform::storage::SliceStore;
 use std::{
@@ -50,27 +50,22 @@ fn queued() -> MutexGuard<'static, BTreeMap<String, bool>> {
 
 pub(crate) fn start(store: SliceStore) {
     let (queue, voices) = channel::<Voice>();
-    for voice in std::mem::take(&mut *recall(&store)) {
+    let mut left = recall(&store).lock().unwrap_or_else(|e| e.into_inner());
+    for voice in left.drain(..) {
         let _ = queue.send(voice);
     }
+    drop(left);
     if QUEUE.set(queue).is_err() {
         return;
     }
-    std::thread::spawn(move || {
-        for voice in voices {
-            take(&store, voice, |blob| work(&store, blob));
-        }
-    });
+    std::thread::spawn(move || serve(&store, voices, ready, |blob| work(&store, blob)));
 }
 
 /// The recordings that waited when the server stopped are in the queue again, once, for [`start`] to take. A
 /// letter asks too: the mailbox starts before this slice does.
-pub(crate) fn recall(store: &SliceStore) -> MutexGuard<'static, Vec<Voice>> {
+pub(crate) fn recall(store: &SliceStore) -> &'static Mutex<Vec<Voice>> {
     static RECALLED: OnceLock<Mutex<Vec<Voice>>> = OnceLock::new();
-    RECALLED
-        .get_or_init(|| Mutex::new(restore(store, || model().is_some())))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+    RECALLED.get_or_init(|| Mutex::new(restore(store, || model().is_some())))
 }
 
 /// Lines up what the record names; a recording that is gone, or that the server stopped on too often, leaves it.
@@ -110,7 +105,30 @@ pub(super) fn enter(store: &SliceStore, blob: &str, held: bool) -> Voice {
     line_up(blob, held)
 }
 
-/// One recording's turn. However it ends, the recording leaves the queue and the thread goes on.
+/// The queue's turns. A recording is tried only once the model is `ready`: without it the recording only leaves
+/// the queue. When it is, those left behind earlier are heard too.
+pub(super) fn serve(
+    store: &SliceStore,
+    voices: impl IntoIterator<Item = Voice>,
+    ready: impl Fn() -> Result<(), String>,
+    heard: impl Fn(&str) -> Result<(), String>,
+) {
+    let mut left = Vec::new();
+    for voice in voices {
+        let came = catch_unwind(AssertUnwindSafe(&ready));
+        if let Err(why) = came.unwrap_or_else(|_| Err("its download broke".into())) {
+            eprintln!("[message-media] a voice message waits for the model: {why}");
+            left.push(voice.blob.clone());
+            continue;
+        }
+        take(store, voice, &heard);
+        for blob in left.drain(..) {
+            take(store, line_up(&blob, true), &heard);
+        }
+    }
+}
+
+/// One recording's recognition. However it ends, the recording leaves the queue and the thread goes on.
 pub(super) fn take(
     store: &SliceStore,
     voice: Voice,
@@ -165,14 +183,16 @@ fn model() -> Option<PathBuf> {
     dir.exists(MODEL).then(|| dir.join(MODEL).ok()).flatten()
 }
 
+/// Fetches the model unless it is there.
+fn ready() -> Result<(), String> {
+    match model() {
+        Some(_) => Ok(()),
+        None => fetch(),
+    }
+}
+
 fn work(store: &SliceStore, blob: &str) -> Result<(), String> {
-    let model = match model() {
-        Some(model) => model,
-        None => {
-            fetch()?;
-            model().ok_or("the model is not there")?
-        }
-    };
+    let model = model().ok_or("the model is not there")?;
     let (audio, _) = store
         .open_blob(blob)
         .map_err(|e| e.to_string())?
