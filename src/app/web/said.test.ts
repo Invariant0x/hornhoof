@@ -1,0 +1,68 @@
+import { expect, test } from "vitest";
+import { say } from "#api";
+import platform from "../../platform/core/said.json";
+import type { Said } from "../../platform/web/said";
+import { learnSaid } from "./said";
+
+learnSaid();
+
+const slices = import.meta.glob<Said>("../../slices/**/contract/said.json", { eager: true, import: "default" });
+const files: [string, Said][] = [["platform/core/said.json", platform], ...Object.entries(slices)];
+const keys = new Set(files.flatMap(([, words]) => Object.keys(words)));
+
+// The server's own code: each sentence in it has an entry or a reason to have none.
+const rust = import.meta.glob<string>(["../../{slices,platform}/**/*.rs", "../server/**/*.rs", "!../../**/tests/**", "!../../**/*tests.rs"], {
+  eager: true,
+  query: "?raw",
+  import: "default",
+});
+/** Sentences no person reads on a screen: where they stand, and why. */
+const unseen: readonly [RegExp, string][] = [
+  [/^platform\/core\/src\/(\w+_words|ship_crew)\.rs|^slices\/shared\/inbox\/logic\/(crew_turn|memory)\.rs|^slices\/shared\/crew\/logic\/hire\.rs/, "what an agent is told"],
+  [/^slices\/shared\/inbox\/logic\/(api|port|off_tab_worker)\.rs: (This letter|A restart|Your yes|The board did|A block of|About your|The start)/, "what an agent is told"],
+  [/^slices\/shared\/(assignments\/logic\/(officer_board\.rs|turns\.rs: (Another|Do the|Result so|No result|The task "))|operations\/logic\/api\.rs: \{\} is stopped|task-copies\/logic\/api\.rs: Task)/, "what an agent is told"],
+  [/^slices\/directions\/ship\/(shipyard|decor)\/logic\/operations\.rs/, "what an agent is told"],
+  [/^slices\/directions\/ship\/routines\/logic\/(crew|hands|rearrange|scene|service|ship|steps)\.rs/, "what a person aboard is told"],
+  [/\/logic\/lines\.rs|^slices\/shared\/machines\/logic\/\w+\.rs: The ship/, "an agent's own command line"],
+  [/^platform\/(resources\/|server\/src\/(open_rule|resources\/|system\.rs|storage\/|storage\.rs: (?!The application keeps)|resources\.rs|words\.rs: \{\}: на|work\/module_runner\/mod\.rs|machine_door|owner_link|sessions\/remembered|work\/module_runner\/web_client))|^server\/|^slices\/shared\/control\/logic\/api\.rs: Company clock/, "the build, the log and the terminal"],
+  [/^platform\/server\/src\/documents\/journal\.rs: .*dempotency/, "a client's own programming error"],
+  [/^slices\/shared\/(providers\/logic\/(usage|setup_token|opencode_lane|attachments|runtime\/(gateway|responses))|phones\/logic\/(adb|actions)|task-copies\/logic\/copies\w*)\.rs/, "another program's words, matched or sent to it"],
+  [/^slices\/directions\/ship\/[^/]+\/logic\/(model|instructions)\.rs|^slices\/directions\/ship\/(ark\/logic\/api\.rs: (Cryo-awakened|Awakened|\{\} lost)|hulls\/logic\/api\.rs: (Pinned|Explicitly))/, "the ship's own records"],
+  [/^slices\/shared\/(membership\/logic\/mail\.rs|assignments\/logic\/turns\.rs: (O |A |Repositório|Esse |[А-Я]))/, "written per language where it stands"],
+  [/^slices\/shared\/(task-copies\/logic\/room|task-turns\/logic\/boot)\.rs|^slices\/shared\/crew\/logic\/officer\.rs: First officer/, "a stored name"],
+];
+
+const blanks = (sentence: string) => sentence.replace(/\{[^{}]*\}/g, "{}");
+
+test("the client is handed the sentences of the platform and of every slice", () => {
+  expect(say("Repository not found", "ru")).toBe("Репозиторий не найден");
+  expect(say("Mira: sign-in needed.", "pt-BR")).toBe("Mira: é preciso entrar.");
+});
+
+test("a sentence is written once, in every language", () => {
+  const places = new Map<string, string[]>();
+  for (const [file, words] of files)
+    for (const [key, said] of Object.entries(words)) {
+      places.set(key, [...(places.get(key) ?? []), file]);
+      expect(said.ru && said["pt-BR"], `${file}: ${key}`).toBeTruthy();
+    }
+  expect([...places].filter(([, where]) => where.length > 1)).toEqual([]);
+});
+
+test("every sentence of the server can be said in the person's language", () => {
+  const said = new Set([...keys].map(blanks));
+  const missing: string[] = [];
+  for (const [path, source] of Object.entries(rust)) {
+    const file = path.replace(/^(\.\.\/)+/, "");
+    for (const line of source.split(/#\[cfg\(test\)\]\s*mod \w+ \{/)[0]!.replace(/\\\n\s*/g, "").split("\n")) {
+      if (/^\s*\/\/|eprintln!|println!|panic!|expect\(|assert|unreachable!/.test(line)) continue;
+      for (const [, text = ""] of line.matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
+        const sentence = blanks(text.replace(/\\(["\\])/g, "$1"));
+        // Words beginning with a capital letter or a value; a text of several lines is a prompt.
+        if (!/^(?:[A-ZА-Я]|\{\}:? )[^\n]* [a-zа-я]/.test(sentence) || text.includes("\\n") || said.has(sentence)) continue;
+        if (!unseen.some(([place]) => place.test(`${file}: ${sentence}`))) missing.push(`${file}: ${sentence}`);
+      }
+    }
+  }
+  expect([...new Set(missing)].sort()).toEqual([]);
+});

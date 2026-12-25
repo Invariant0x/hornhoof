@@ -1,0 +1,9 @@
+{
+  "id": "directions/ship/hulls",
+  "screen": true,
+  "title": "Choose the ship hull at start",
+  "acceptance": [
+    "The first delivery offers only «Киль»: it is fixed by itself, with no window, question or hull passport. A failure to fix it shows as one line with «Повторить».",
+    "Adding a test hull makes a choice appear without edits to Get Started. The save pins the hull identifier and version. A vanished hull is not replaced by another."
+  ]
+}

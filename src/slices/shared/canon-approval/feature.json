@@ -1,0 +1,11 @@
+{
+  "id": "shared/canon-approval",
+  "screen": true,
+  "title": "Approve a canon rule",
+  "acceptance": [
+    "Only the owner of the whole system approves a canon rule; their identity is bound by a command on the machine and stored outside the project. A project captain, administrator, other member or agent is refused without the list of candidates.",
+    "The screen shows the exact revision: version, identifier and hash, changes against the current one and consequences computed from releases. Approval requires typing the identifier.",
+    "The server refuses a substituted revision (hash mismatch), a stale one (the current one changed) and wrong input. Rejection does not change the current revision; approving again appends nothing.",
+    "The confirmation and history are in system storage, each history line is part of a hash chain; a broken chain is visible on screen and blocks further decisions."
+  ]
+}
