@@ -1,8 +1,9 @@
 //! The Antigravity queries (`models`, usage) run the CLI with a working folder in the slice's own temporary space
 //! (`Scratch::temporary()`), never a raw temp path: a fixture CLI answers both, and neither query is `None`.
 //! No account, network or real client is used.
+use super::super::lane::tests::clean_child;
 use super::*;
-use std::{env, fs, os::unix::fs::PermissionsExt, process::Command};
+use std::{env, fs, os::unix::fs::PermissionsExt};
 
 const CHILD: &str = "HORNHOOF_NATIVE_QUERY_FIXTURE";
 /// Answers only from a fresh `.hh-claude-…` folder in the slice's `staging` scratch folder, which is also its
@@ -22,34 +23,21 @@ esac
 
 #[tokio::test]
 async fn antigravity_queries_run_in_the_slices_own_temporary_space() {
-    let Some(root) = env::var_os(CHILD).map(PathBuf::from) else {
+    if env::var_os(CHILD).is_none() {
         let temp = super::super::super::resources().temp("native").unwrap();
         let root = temp.path();
         let agy = root.join("agy");
         fs::write(&agy, AGY).unwrap();
         fs::set_permissions(&agy, fs::Permissions::from_mode(0o700)).unwrap();
-        let run = Command::new(env::current_exe().unwrap())
-            .args([
-                "--exact",
-                std::thread::current().name().unwrap(),
-                "--nocapture",
-            ])
-            .env_clear()
-            .env(CHILD, root)
-            .env("HOME", root)
-            .env("TMPDIR", root)
-            .env("APP_DATA_DIR", root.join("data"))
-            .env("HORNHOOF_PRIVATE_DIR", root.join("private"))
-            .env("HORNHOOF_ANTIGRAVITY_BIN", &agy)
-            .output()
-            .unwrap();
-        let output = format!(
-            "{}{}",
-            String::from_utf8_lossy(&run.stdout),
-            String::from_utf8_lossy(&run.stderr)
+        clean_child(
+            CHILD,
+            root,
+            &[
+                ("APP_DATA_DIR", root.join("data")),
+                ("HORNHOOF_PRIVATE_DIR", root.join("private")),
+                ("HORNHOOF_ANTIGRAVITY_BIN", agy),
+            ],
         );
-        assert!(run.status.success(), "{output}");
-        assert!(root.join("tested").exists(), "{output}");
         return;
     };
     // A profile home is in the data grant, named from the grant's real path.
@@ -68,5 +56,4 @@ async fn antigravity_queries_run_in_the_slices_own_temporary_space() {
         ..target
     };
     assert!(query_antigravity(&other, true).await.is_none());
-    fs::write(root.join("tested"), []).unwrap();
 }

@@ -1030,13 +1030,12 @@ async fn a_providers_refusal_has_the_gateways_words() {
 /// The same for the Responses gateway: a pause stops typed requests after one has passed.
 #[tokio::test]
 async fn a_pause_refuses_typed_requests_after_one_has_passed() {
-    let Some(root) = super::super::tests::in_own_process("HORNHOOF_PAUSE_TYPED_RESPONSES") else {
+    if super::super::tests::in_own_process("HORNHOOF_PAUSE_TYPED_RESPONSES").is_none() {
         return;
-    };
+    }
     let st = stage().await;
     assert_eq!(st.post(&body()).await.status, 200);
     app_core::pause::set(true);
     st.post(&body()).await.refused(403, "outside_turn");
     assert_eq!(st.seen(), 1);
-    std::fs::write(root.join("passed"), []).unwrap();
 }

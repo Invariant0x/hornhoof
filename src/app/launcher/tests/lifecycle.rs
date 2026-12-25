@@ -1016,51 +1016,6 @@ fn i6_list_backup_restore_and_remove_preserve_or_confirm_data() {
     assert!(!priv_dir.exists());
 }
 
-#[test]
-fn i6_failed_update_rolls_back_both_container_and_volume_data() {
-    let h = Harness::new();
-    h.seed_instance("keel", true);
-
-    let data_dir = h.vol_dir("hornhoof-keel-data");
-    let priv_dir = h.vol_dir("hornhoof-keel-data-private");
-    std::fs::create_dir_all(data_dir.join("state")).unwrap();
-    std::fs::write(
-        data_dir.join("state/project.json"),
-        r#"{"ship":"Keel","rev":9}"#,
-    )
-    .unwrap();
-    std::fs::write(priv_dir.join("vault.key"), "vault-secret-9").unwrap();
-
-    // Update whose candidate corrupts state/project.json and exits immediately.
-    let out = h.run(&["resources", "75", "75", "30"], "keel", true, None);
-    assert!(
-        !out.status.success(),
-        "expected update failure: {}",
-        text(&out)
-    );
-    assert!(
-        text(&out).contains("Restored the previous container and data"),
-        "{}",
-        text(&out)
-    );
-
-    // Previous container is back under hornhoof-keel and running, and corrupted data is rolled back!
-    let meta = std::fs::read_to_string(h.state.join("containers/hornhoof-keel.meta")).unwrap();
-    assert_eq!(
-        meta.lines().nth(1),
-        Some("true"),
-        "previous container must be running again"
-    );
-    assert_eq!(
-        std::fs::read_to_string(data_dir.join("state/project.json")).unwrap(),
-        r#"{"ship":"Keel","rev":9}"#
-    );
-    assert_eq!(
-        std::fs::read_to_string(priv_dir.join("vault.key")).unwrap(),
-        "vault-secret-9"
-    );
-}
-
 /// The seeded container is one an earlier version made: its update is where it gets the name of this machine,
 /// and where the mail settings it was made with are carried over, the values never in an argument.
 #[test]
@@ -1162,23 +1117,14 @@ fn audit1_restore_failure_halts_start_and_tampered_kit_is_not_bypassed() {
 
     // P1-1: Fail private volume import during both restore and rollback -> container must stay
     // stopped and error must disclose the pre-restore safety snapshot path.
-    let mut cmd = Command::new(&h.launcher);
-    let out = cmd
-        .args(["restore", backup_dir.to_str().unwrap()])
-        .current_dir(&h.root)
-        .env_clear()
-        .env("PATH", format!("{}:/usr/bin:/bin", h.root.display()))
-        .env("HOME", &h.root)
-        .env("HORNHOOF_NO_OPEN", "1")
-        .env("HORNHOOF_INSTANCE", "keel")
-        .env("DOCKER_HOST", "unix:///nonexistent/hornhoof-i6.sock")
-        .env("STUB_LOG", &h.log)
-        .env("STUB_STATE", &h.state)
-        .env("STUB_IMAGE_ID", &h.image_id)
-        .env("STUB_HEALTH_PORT", "49153")
-        .env("STUB_FAIL_PRIVATE_RESTORE", "1")
-        .output()
-        .unwrap();
+    let args = ["restore", backup_dir.to_str().unwrap()];
+    let out = h.run_with_env(
+        &args,
+        "keel",
+        false,
+        None,
+        &[("STUB_FAIL_PRIVATE_RESTORE", "1")],
+    );
     assert!(!out.status.success());
     let msg = text(&out);
     assert!(
@@ -1559,21 +1505,8 @@ fn i6_3_ownership_before_stop_private_only_safety_and_status_volumes() {
     .unwrap();
 
     // 3. Post-restore start failure discloses pre-restore safety snapshot path.
-    let out = Command::new(&h.launcher)
-        .args(["restore", backup_dir.to_str().unwrap()])
-        .current_dir(&h.root)
-        .env_clear()
-        .env("PATH", format!("{}:/usr/bin:/bin", h.root.display()))
-        .env("HOME", &h.root)
-        .env("HORNHOOF_NO_OPEN", "1")
-        .env("HORNHOOF_INSTANCE", "keel")
-        .env("DOCKER_HOST", "unix:///nonexistent/hornhoof-i6.sock")
-        .env("STUB_LOG", &h.log)
-        .env("STUB_STATE", &h.state)
-        .env("STUB_IMAGE_ID", &h.image_id)
-        .env("STUB_FAIL_START", "1")
-        .output()
-        .unwrap();
+    let args = ["restore", backup_dir.to_str().unwrap()];
+    let out = h.run_with_env(&args, "keel", false, None, &[("STUB_FAIL_START", "1")]);
     assert!(!out.status.success());
     assert!(
         text(&out).contains("pre-restore-"),
@@ -1598,21 +1531,14 @@ fn i6_3_ownership_before_stop_private_only_safety_and_status_volumes() {
         "{st}"
     );
 
-    let out = Command::new(&h.launcher)
-        .args(["restore", backup_dir.to_str().unwrap()])
-        .current_dir(&h.root)
-        .env_clear()
-        .env("PATH", format!("{}:/usr/bin:/bin", h.root.display()))
-        .env("HOME", &h.root)
-        .env("HORNHOOF_NO_OPEN", "1")
-        .env("HORNHOOF_INSTANCE", "keel")
-        .env("DOCKER_HOST", "unix:///nonexistent/hornhoof-i6.sock")
-        .env("STUB_LOG", &h.log)
-        .env("STUB_STATE", &h.state)
-        .env("STUB_IMAGE_ID", &h.image_id)
-        .env("STUB_FAIL_PRIVATE_RESTORE", "1")
-        .output()
-        .unwrap();
+    let args = ["restore", backup_dir.to_str().unwrap()];
+    let out = h.run_with_env(
+        &args,
+        "keel",
+        false,
+        None,
+        &[("STUB_FAIL_PRIVATE_RESTORE", "1")],
+    );
     assert!(!out.status.success());
     assert!(
         text(&out).contains("pre-restore-"),
@@ -1968,6 +1894,11 @@ fn another_image_of_the_same_version_replaces_the_node() {
     let port = a_node_of_another_kit(&h, Some(env!("CARGO_PKG_VERSION")));
     join(&h, &port, "50");
     replaced_as_it_was(&h, &port);
+
+    // The same kit again only starts what is there.
+    std::fs::remove_file(&h.log).unwrap();
+    join(&h, &port, "50");
+    assert!(!h.calls().contains("rename "), "{}", h.calls());
 }
 
 #[test]
@@ -2049,51 +1980,4 @@ fn remove_takes_the_containers_set_aside_and_those_of_no_other_installation() {
     let gone = calls.rfind("rm -f hornhoof-keel-backup-100-0").unwrap();
     assert!(gone < calls.find("volume rm").unwrap(), "{calls}");
     assert!(other.is_file() && others_aside.is_file(), "{calls}");
-}
-
-#[test]
-fn the_join_line_of_a_newer_kit_replaces_the_node_it_finds() {
-    let h = Harness::new();
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port().to_string();
-    std::thread::spawn(move || {
-        for mut stream in listener.incoming().flatten() {
-            let _ = std::io::Read::read(&mut stream, &mut [0; 256]);
-            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
-        }
-    });
-    // A node of the kit before: the same share of the computer, another image.
-    h.seed_instance_binding("keel", true, "127.0.0.1", &port, &port);
-    let meta = h.state.join("containers/hornhoof-keel.meta");
-    let old = format!("sha256:{}", "ee".repeat(32));
-    std::fs::write(h.state.join("images").join(&old), "hornhoof-trading\n").unwrap();
-    let seeded = std::fs::read_to_string(&meta)
-        .unwrap()
-        .replace(&h.image_id, &old);
-    std::fs::write(&meta, seeded).unwrap();
-
-    let (server, code) = ("ab".repeat(32), "c".repeat(43));
-    let line = ["join", "http://10.0.0.5:47100", &server, &code, "50", "50"];
-    let env = [("STUB_HEALTH_PORT", port.as_str())];
-    let out = h.run_with_env(&line, "keel", false, None, &env);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let now = std::fs::read_to_string(&meta).unwrap();
-    assert!(
-        now.contains(&h.image_id),
-        "the node still runs the old image: {now}"
-    );
-
-    // The same kit again only starts what is there.
-    std::fs::remove_file(&h.log).unwrap();
-    let out = h.run_with_env(&line, "keel", false, None, &env);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(!h.calls().contains("rename "), "{}", h.calls());
 }

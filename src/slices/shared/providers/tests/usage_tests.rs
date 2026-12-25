@@ -1,3 +1,4 @@
+use super::super::lane::tests::clean_child;
 use super::*;
 
 #[test]
@@ -82,22 +83,7 @@ sleep 5
 "#;
         std::fs::write(&binary, script).unwrap();
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let run = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap()])
-            .env_clear()
-            .env(CHILD, &root.0)
-            .env("HOME", &root.0)
-            .env("TMPDIR", &root.0)
-            .env("APP_DATA_DIR", &root.0)
-            .env("HORNHOOF_PRIVATE_DIR", &root.0)
-            .env("HORNHOOF_CLAUDE_BIN", &binary)
-            .output()
-            .unwrap();
-        assert!(
-            run.status.success() && root.0.join("tested").exists(),
-            "{}",
-            String::from_utf8_lossy(&run.stdout)
-        );
+        clean_child(CHILD, &root.0, &[("HORNHOOF_CLAUDE_BIN", binary)]);
         return;
     };
     let profile = super::super::session::rig_root("usage-ended");
@@ -106,7 +92,6 @@ sleep 5
         std::fs::read_to_string(root.join("calls")).unwrap(),
         "auth status --json\n"
     );
-    std::fs::write(root.join("tested"), []).unwrap();
 }
 /// The CLI writes into its home for a while after the hangup: the folder is removed after it has ended,
 /// or what it writes then would stay in the temporary folder.
@@ -129,22 +114,7 @@ while :; do sleep 0.1; done
 "#;
         std::fs::write(&binary, script).unwrap();
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let run = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap()])
-            .env_clear()
-            .env(CHILD, &root.0)
-            .env("HOME", &root.0)
-            .env("TMPDIR", &root.0)
-            .env("APP_DATA_DIR", &root.0)
-            .env("HORNHOOF_PRIVATE_DIR", &root.0)
-            .env("HORNHOOF_CLAUDE_BIN", &binary)
-            .output()
-            .unwrap();
-        assert!(
-            run.status.success() && root.0.join("tested").exists(),
-            "{}",
-            String::from_utf8_lossy(&run.stdout)
-        );
+        clean_child(CHILD, &root.0, &[("HORNHOOF_CLAUDE_BIN", binary)]);
         return;
     };
     let profile = super::super::session::rig_root("usage-home");
@@ -159,7 +129,6 @@ while :; do sleep 0.1; done
     let beside = profile.parent().unwrap();
     assert!(Path::new(home.trim()).starts_with(beside), "{home}");
     assert!(!left.exists(), "{}", left.display());
-    std::fs::write(root.join("tested"), []).unwrap();
 }
 
 /// The status line's JSON holds the limits after an answer; a window the plan has not is left out, and
@@ -266,22 +235,7 @@ esac
 "#;
         std::fs::write(&binary, script).unwrap();
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let run = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap()])
-            .env_clear()
-            .env(CHILD, &root.0)
-            .env("HOME", &root.0)
-            .env("TMPDIR", &root.0)
-            .env("APP_DATA_DIR", &root.0)
-            .env("HORNHOOF_PRIVATE_DIR", &root.0)
-            .env("HORNHOOF_CLAUDE_BIN", &binary)
-            .output()
-            .unwrap();
-        assert!(
-            run.status.success() && root.0.join("tested").exists(),
-            "{}",
-            String::from_utf8_lossy(&run.stdout)
-        );
+        clean_child(CHILD, &root.0, &[("HORNHOOF_CLAUDE_BIN", binary)]);
         return;
     };
     let token = |name: &str| {
@@ -383,7 +337,6 @@ esac
         "no_usage"
     );
     assert_eq!(asked().lines().count(), 6);
-    std::fs::write(root.join("tested"), []).unwrap();
 }
 
 #[test]

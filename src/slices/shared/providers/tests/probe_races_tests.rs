@@ -92,7 +92,7 @@ async fn others_write_during(root: &Path, probing: impl Future<Output = ()> + Se
 #[tokio::test]
 async fn a_probe_of_one_profile_loses_no_write_made_while_the_client_answers() {
     let Some(root) = env::var_os(CHILD).map(std::path::PathBuf::from) else {
-        run_in_child(std::thread::current().name().unwrap(), write_race_profiles);
+        run_in_child(write_race_profiles);
         return;
     };
     let state: Shared = Arc::new(Bridge::default());
@@ -100,13 +100,12 @@ async fn a_probe_of_one_profile_loses_no_write_made_while_the_client_answers() {
         let _ = profiles::settle(PROBED, &state.runtime).await;
     })
     .await;
-    fs::write(root.join("tested"), []).unwrap();
 }
 
 #[tokio::test]
 async fn a_list_that_probes_loses_no_write_made_while_the_client_answers() {
     let Some(root) = env::var_os(CHILD).map(std::path::PathBuf::from) else {
-        run_in_child(std::thread::current().name().unwrap(), write_race_profiles);
+        run_in_child(write_race_profiles);
         return;
     };
     let state: Shared = Arc::new(Bridge::default());
@@ -114,5 +113,4 @@ async fn a_list_that_probes_loses_no_write_made_while_the_client_answers() {
         profiles::list(&state.runtime).await.unwrap();
     })
     .await;
-    fs::write(root.join("tested"), []).unwrap();
 }

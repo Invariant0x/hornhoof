@@ -2,6 +2,7 @@
 //! The steps cover Claude, Kimi and Antigravity: a stale or foreign attempt never finishes or cancels the
 //! current one, every way out removes the staging directory, a failed attempt takes no profile slot, and
 //! neither the link nor the code reaches an error body, the server's output.
+use super::super::lane::tests::clean_child;
 use super::super::staging::Scratch;
 use super::super::{Operation, Shared, lane, operate, profiles, profiles_change};
 use super::*;
@@ -15,7 +16,6 @@ use std::{
     env, fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 const CHILD: &str = "HORNHOOF_F45_LOGIN_FIXTURE";
@@ -466,24 +466,21 @@ async fn only_a_renewed_sign_in_ends_old_lanes(run: &mut Run, profile: &str, goo
     }
 }
 
-fn child(name: &str, root: &Path, wires: bool) -> std::process::Output {
-    let mut cmd = Command::new(env::current_exe().unwrap());
-    cmd.args(["--exact", name, "--nocapture"])
-        .env_clear()
-        .env(CHILD, root)
-        .env("HOME", root)
-        .env("TMPDIR", root)
-        .env("APP_DATA_DIR", root)
-        .env("HORNHOOF_PRIVATE_DIR", root);
+fn child(root: &Path, wires: bool) -> String {
+    let mut vars = vec![];
     if wires {
         fs::write(root.join("codex-code-mode-host"), []).unwrap();
-        cmd.env("HORNHOOF_CLAUDE_BIN", root.join("claude"))
-            .env("HORNHOOF_NODE_BIN", root.join("node"))
-            .env("HORNHOOF_KIMI_JS", root.join("main.mjs"))
-            .env("HORNHOOF_ANTIGRAVITY_BIN", root.join("agy"))
-            .env("HORNHOOF_CODEX_BIN", root.join("codex"));
+        vars = [
+            ("HORNHOOF_CLAUDE_BIN", "claude"),
+            ("HORNHOOF_NODE_BIN", "node"),
+            ("HORNHOOF_KIMI_JS", "main.mjs"),
+            ("HORNHOOF_ANTIGRAVITY_BIN", "agy"),
+            ("HORNHOOF_CODEX_BIN", "codex"),
+        ]
+        .map(|(name, file)| (name, root.join(file)))
+        .to_vec();
     }
-    cmd.output().unwrap()
+    clean_child(CHILD, root, &vars)
 }
 
 #[tokio::test]
@@ -491,14 +488,7 @@ async fn sign_in_races_cleanup_and_secrets_for_claude_kimi_and_antigravity() {
     let Some(root) = env::var_os(CHILD).map(PathBuf::from) else {
         let root = Scratch::temporary().unwrap();
         write_fixtures(&root.0);
-        let run = child(std::thread::current().name().unwrap(), &root.0, true);
-        let output = format!(
-            "{}{}",
-            String::from_utf8_lossy(&run.stdout),
-            String::from_utf8_lossy(&run.stderr)
-        );
-        assert!(run.status.success(), "{output}");
-        assert!(root.0.join("tested").exists(), "{output}");
+        let output = child(&root.0, true);
         // The server's own output (everything the process printed) never carries a link or a code.
         for secret in SECRETS {
             assert!(
@@ -518,18 +508,13 @@ async fn sign_in_races_cleanup_and_secrets_for_claude_kimi_and_antigravity() {
             assert!(!text.contains(secret), "a response leaked {secret}: {text}");
         }
     }
-    fs::write(root.join("tested"), []).unwrap();
 }
 
 #[tokio::test]
 async fn a_delegated_machine_cannot_rename_or_limit_a_profile() {
     let Some(root) = env::var_os(CHILD).map(PathBuf::from) else {
         let root = Scratch::temporary().unwrap();
-        let run = child(std::thread::current().name().unwrap(), &root.0, false);
-        let mut output = String::from_utf8_lossy(&run.stdout).into_owned();
-        output.push_str(&String::from_utf8_lossy(&run.stderr));
-        assert!(run.status.success(), "{output}");
-        assert!(root.0.join("tested").exists(), "{output}");
+        child(&root.0, false);
         return;
     };
     let state = Shared::default();
@@ -558,7 +543,6 @@ async fn a_delegated_machine_cannot_rename_or_limit_a_profile() {
     assert_eq!(status, StatusCode::OK, "{text}");
     let (status, _, text) = send(json!({"action":"select","id":"main"}), true).await;
     assert_eq!(status, StatusCode::OK, "{text}");
-    fs::write(root.join("tested"), []).unwrap();
 }
 
 #[tokio::test]
@@ -566,14 +550,7 @@ async fn a_codex_sign_in_needs_its_ticket_and_a_stranger_gets_nothing_and_ends_n
     let Some(root) = env::var_os(CHILD).map(PathBuf::from) else {
         let root = Scratch::temporary().unwrap();
         write_fixtures(&root.0);
-        let run = child(std::thread::current().name().unwrap(), &root.0, true);
-        let output = format!(
-            "{}{}",
-            String::from_utf8_lossy(&run.stdout),
-            String::from_utf8_lossy(&run.stderr)
-        );
-        assert!(run.status.success(), "{output}");
-        assert!(root.0.join("tested").exists(), "{output}");
+        child(&root.0, true);
         return;
     };
     let mut run = Run {
@@ -651,5 +628,4 @@ async fn a_codex_sign_in_needs_its_ticket_and_a_stranger_gets_nothing_and_ends_n
         .send(Operation::Check, mine.clone(), StatusCode::OK)
         .await;
     assert_eq!(late["status"], "failed");
-    fs::write(root.join("tested"), []).unwrap();
 }

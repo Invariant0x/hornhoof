@@ -10,9 +10,9 @@ use std::sync::{
 
 #[tokio::test]
 async fn an_agent_bound_to_another_machine_is_refused_here_and_costs_nothing() {
-    let Some(root) = own_process("HORNHOOF_OTHER_MACHINE") else {
+    if own_process("HORNHOOF_OTHER_MACHINE").is_none() {
         return;
-    };
+    }
     let model_calls = Arc::new(AtomicUsize::new(0));
     let counted = model_calls.clone();
     let crew = Arc::new(StdMutex::new(Value::Null));
@@ -91,7 +91,6 @@ async fn an_agent_bound_to_another_machine_is_refused_here_and_costs_nothing() {
         assert_eq!(body["reply"], "OpenCode answered", "{agent:?} {body}");
     }
     assert_eq!(model_calls.load(SeqCst), 3);
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 /// The agent `a` of `role` on the subscription `s`; a `machineId` is there when one is given.

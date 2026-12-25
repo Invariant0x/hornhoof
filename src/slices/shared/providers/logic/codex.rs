@@ -2350,6 +2350,7 @@ mod task_tests;
 
 #[cfg(test)]
 mod tests {
+    use super::super::lane::tests::clean_child;
     use super::super::{Bridge, Shared, chat_reply};
     use super::*;
 
@@ -2987,7 +2988,6 @@ mod tests {
         fs::set_permissions(&codex_home, fs::Permissions::from_mode(0o700)).unwrap();
         super::super::profiles::set_connected("main", true).unwrap();
         a_photo_and_a_voice_reach_codex_as_far_as_it_takes_files(&app, &root.join("logs")).await;
-        fs::write(root.join("passed"), []).unwrap();
     }
 
     async fn a_photo_and_a_voice_reach_codex_as_far_as_it_takes_files(
@@ -3076,9 +3076,9 @@ mod tests {
     /// F94: the trial of a downloaded Codex asks its app-server to `initialize`, as a line does.
     #[tokio::test]
     async fn f94_a_trial_of_codex_takes_a_turn_through_the_app_server() {
-        let Some(root) = in_codex_sandbox().await else {
+        if in_codex_sandbox().await.is_none() {
             return;
-        };
+        }
         let bin = session::codex_bin_path().unwrap();
         let home = resources().temp("cx94").unwrap();
         let second = Duration::from_secs(30);
@@ -3086,7 +3086,6 @@ mod tests {
         assert!(reply.is_some_and(|r| !r.is_empty()));
         let none = turn(Path::new("/usr/bin/false"), home.path(), "one", second).await;
         assert_eq!(none, None);
-        fs::write(root.join("passed"), "1").unwrap();
     }
 
     /// Runs the calling test again in a child process with a stand-in Codex (this test binary as
@@ -3186,26 +3185,16 @@ esac
         fs::write(&tmux_bin, tmux_script).unwrap();
         fs::set_permissions(&tmux_bin, fs::Permissions::from_mode(0o700)).unwrap();
 
-        let out = std::process::Command::new(&exe)
-            .arg("--exact")
-            .arg(&test_name)
-            .env_clear()
-            .env(SUB_MARKER, temp)
-            .env("HOME", temp)
-            .env("TMPDIR", temp)
-            .env("APP_DATA_DIR", temp.join("data"))
-            .env("HORNHOOF_PRIVATE_DIR", temp.join("private"))
-            .env("HORNHOOF_CODEX_BIN", &codex_bin)
-            .env("HORNHOOF_TMUX_BIN", &tmux_bin)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "stdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+        clean_child(
+            SUB_MARKER,
+            temp,
+            &[
+                ("APP_DATA_DIR", temp.join("data")),
+                ("HORNHOOF_PRIVATE_DIR", temp.join("private")),
+                ("HORNHOOF_CODEX_BIN", codex_bin),
+                ("HORNHOOF_TMUX_BIN", tmux_bin),
+            ],
         );
-        assert!(temp.join("passed").exists());
         None
     }
 
@@ -3459,7 +3448,5 @@ esac
 
         // 5. The owner opens the terminal through the mirror: the lane starts, nothing is asked.
         opening_the_terminal_from_the_mirror_starts_the_lane(&app, &log_dir).await;
-
-        fs::write(root.join("passed"), []).unwrap();
     }
 }

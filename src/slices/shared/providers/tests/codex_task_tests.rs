@@ -6,6 +6,7 @@
 //! Codex, a gateway or a model.
 use super::super::super::TempDir;
 use super::super::console::Hub;
+use super::super::lane::tests::clean_child;
 use super::super::lane::{COPY_MOVED, TaskWork};
 use super::*;
 use std::{
@@ -67,16 +68,9 @@ fn managed() -> Manager {
 /// home holds the sign-in beside the user's config with an MCP server and a history. Its tasks' lines go on
 /// the same profile as a `codex_api` one (`task_target`).
 struct Stage {
-    root: PathBuf,
     log: PathBuf,
     target: Target,
     task_target: Target,
-}
-
-impl Stage {
-    fn passed(&self) {
-        fs::write(self.root.join("passed"), "").unwrap();
-    }
 }
 
 /// `None` in the outer test (it ran the child and checked it) and in the stand-in Codex (it served).
@@ -110,7 +104,6 @@ async fn stage() -> Option<Stage> {
     Some(Stage {
         task_target,
         log: root.join("logs"),
-        root,
         target,
     })
 }
@@ -203,28 +196,18 @@ esac
     fs::write(&tmux_bin, tmux).unwrap();
     fs::set_permissions(&tmux_bin, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(codex_bin.with_file_name("codex-code-mode-host"), []).unwrap();
-    let out = std::process::Command::new(&exe)
-        .arg("--exact")
-        .arg(&test)
-        .env_clear()
-        .env(CHILD, temp)
-        .env("HOME", temp)
-        .env("TMPDIR", temp)
-        .env("XDG_RUNTIME_DIR", temp.join("xdg-runtime"))
-        .env("XDG_CACHE_HOME", temp.join("xdg-cache"))
-        .env("APP_DATA_DIR", temp.join("data"))
-        .env("HORNHOOF_PRIVATE_DIR", temp.join("private"))
-        .env("HORNHOOF_CODEX_BIN", &codex_bin)
-        .env("HORNHOOF_TMUX_BIN", &tmux_bin)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "stdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+    clean_child(
+        CHILD,
+        temp,
+        &[
+            ("XDG_RUNTIME_DIR", temp.join("xdg-runtime")),
+            ("XDG_CACHE_HOME", temp.join("xdg-cache")),
+            ("APP_DATA_DIR", temp.join("data")),
+            ("HORNHOOF_PRIVATE_DIR", temp.join("private")),
+            ("HORNHOOF_CODEX_BIN", codex_bin),
+            ("HORNHOOF_TMUX_BIN", tmux_bin),
+        ],
     );
-    assert!(temp.join("passed").exists(), "the test ran in its child");
 }
 
 /// A task's copy as task-copies gives it: a folder in a scene of its own, lent by name.
@@ -378,7 +361,6 @@ async fn a_task_lines_server_is_the_entry_of_its_copy_and_works_there() {
         0,
         "the line wrote into the copy"
     );
-    stage.passed();
 }
 
 /// A copy that is no longer the lent folder at its path (moved away, another folder put in its place) gets
@@ -398,7 +380,6 @@ async fn a_copy_swapped_before_the_start_starts_no_server() {
     );
     assert_eq!(starts(&stage), 0, "a Codex was started");
     assert!(mgr.server_for_test("main", "mira", Some("t1")).is_none());
-    stage.passed();
 }
 
 /// A `codex_api` profile signs in through its gateway only: with none, it has no line, with a task or
@@ -419,7 +400,6 @@ async fn without_its_gateway_a_codex_api_profile_has_no_codex_line() {
     assert_eq!(starts(&stage), 0, "a Codex was started");
     assert!(turn(&mgr, &stage, None).await.is_ok());
     assert_eq!(starts(&stage), 1);
-    stage.passed();
 }
 
 /// The profile alone owns the sign-in (K3): a task's line gets none of it. Its home is its own, inside the
@@ -459,7 +439,6 @@ async fn a_task_line_has_no_sign_in_and_reaches_the_model_through_the_gateway() 
     let profile = &stage.target.home;
     assert!(!profile.join("sessions.jsonl").exists(), "written back");
     assert_eq!(fs::read_to_string(profile.join("auth.json")).unwrap(), AUTH);
-    stage.passed();
 }
 
 /// Rule (b): another folder lent for the same task (the copy made again elsewhere) stops the line that
@@ -492,7 +471,6 @@ async fn another_copy_for_the_same_task_stops_its_line_and_starts_anew() {
         real_b,
         "the line without a task entered a copy"
     );
-    stage.passed();
 }
 
 /// One server per line: the employee's line without a task and the line of each task are separate
@@ -558,7 +536,6 @@ async fn each_line_has_its_server_and_ends_on_its_own() {
     assert!(!alive(two), "forget_agent left the task's server");
     assert!(!two_folder.exists(), "forget_agent left the task's folder");
     assert!(mgr.server_for_test("main", "mira", Some("t2")).is_none());
-    stage.passed();
 }
 
 /// The TUI command a line's stand-in tmux was given, by the line's folder.
@@ -611,7 +588,6 @@ async fn a_task_lines_server_and_tui_start_without_notify_or_telemetry() {
             "TUI, {flag}: {tui:?}"
         );
     }
-    stage.passed();
 }
 
 /// Whether a piece of Codex's command line names a profile (`--profile`, `-p <name>`, `-c profile=…`).
@@ -696,7 +672,6 @@ async fn the_profiles_config_never_leads_a_task_line_past_the_gateway() {
             .any(|piece| names_a_profile(piece)),
         "{tui:?}"
     );
-    stage.passed();
 }
 
 /// A task's work turn of `mira` on `main` as the chat makes it (`chat::reply`), with its task's copy.
@@ -777,7 +752,6 @@ async fn a_task_turn_on_a_codex_profile_goes_to_its_own_line_or_starts_nothing()
             .server_for_test("main", "mira", Some("t1"))
             .is_none()
     );
-    stage.passed();
 }
 
 /// The marks task-copies was asked to end (`end_turn`), by their tokens, in order.
@@ -894,7 +868,6 @@ async fn a_task_line_holds_its_copys_mark_while_its_server_lives() {
         .unwrap();
     super::super::capacity::end_task_line(&[state.codex.lines()]).await;
     assert_eq!(ended().last(), Some(&fifth));
-    stage.passed();
 }
 
 /// V2, §2: every turn of a task's line ends its gateway turn once it is over (the slot closes, what still
@@ -910,7 +883,6 @@ async fn every_turn_of_a_task_line_ends_its_gateway_turn() {
             .unwrap();
         assert_eq!(ENDED_TURNS.load(Ordering::SeqCst), n);
     }
-    stage.passed();
 }
 
 /// The thread was given its context before its turn failed, so it counts as briefed.
@@ -954,7 +926,6 @@ async fn a_thread_whose_first_turn_failed_counts_as_briefed() {
     let talk = mgr.reply_in(&stage.target, after_work, model.clone(), model, &held, None);
     let error = talk.await.unwrap_err();
     assert!(super::super::failure::of(&error).is_none(), "{error}");
-    stage.passed();
 }
 
 /// F54: with no limit on a turn the pause is what ends one: Codex's turn of a silent model ends by it.
@@ -991,7 +962,6 @@ async fn f54_a_pause_ends_a_codex_turn_of_a_silent_model() {
     let (end, ()) = tokio::join!(tokio::time::timeout(Duration::from_secs(20), talk), stop);
     assert!(end.expect("the pause did not end the turn").is_err());
     app_core::pause::set(false);
-    stage.passed();
 }
 
 /// A turn dropped in flight ends its app-server inside the drop: a live one could start something after
@@ -1046,7 +1016,6 @@ async fn a_dropped_codex_turn_has_killed_its_server_before_anything_else_runs() 
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(!running(), "the server outlived the drop");
-    stage.passed();
 }
 
 /// The lines of a server that runs in a container: a subscription's task line needs no gateway.
@@ -1086,7 +1055,6 @@ async fn a_subscriptions_task_line_in_a_container_works_in_the_copy_with_full_ri
         serde_json::from_str(&fs::read_to_string(stage.log.join("turn-1-1.json")).unwrap())
             .unwrap();
     assert_eq!(asked["sandboxPolicy"], json!({"type": "dangerFullAccess"}));
-    stage.passed();
 }
 
 /// Chat and task of one subscription are two lines at once, each a server of its own over the one sign-in.
@@ -1118,7 +1086,6 @@ async fn chat_and_task_of_one_subscription_are_two_lines_over_one_sign_in() {
         fs::read_to_string(stage.target.home.join("auth.json")).unwrap(),
         AUTH
     );
-    stage.passed();
 }
 
 /// The owner types into the terminal of such a task line as into any other.
@@ -1139,7 +1106,6 @@ async fn the_terminal_of_a_task_line_in_a_container_takes_keystrokes() {
         .server_for_test("main", "mira", Some("t1"))
         .expect("a live line");
     assert!(server.typing());
-    stage.passed();
 }
 
 /// The scene of a test that hands work in: the task's copy, a clone with a commit on its branch, and outbox.
@@ -1288,7 +1254,6 @@ async fn a_codex_task_letter_is_paid_once_also_after_a_restart() {
     app_core::pause::set(true);
     running.await.unwrap();
     app_core::pause::set(false);
-    stage.passed();
 }
 
 /// A stop in the middle of a task's turn ends it; what stands in the copy stays and nothing is handed in.
@@ -1308,7 +1273,6 @@ async fn a_stop_ends_a_codex_task_turn_and_hands_nothing_in() {
     assert_eq!(TAKEN.load(Ordering::SeqCst), 0, "a stopped turn handed in");
     assert_eq!(fs::read_to_string(copy.join("half.txt")).unwrap(), "half\n");
     assert_eq!(git(&copy, &["rev-parse", "HEAD"]), head);
-    stage.passed();
 }
 
 /// The work of a Codex task line is handed in by the very function a lane calls: the branch of the clone in
@@ -1327,7 +1291,6 @@ async fn a_codex_task_line_hands_in_the_branch_of_its_copy() {
         mgr.hand_in("mira", "t1", ways).await,
         Some(json!({ "outcome": "taken", "commit": head }))
     );
-    stage.passed();
 }
 
 /// The constant part of the letters is a new thread's own (`developerInstructions`); a part it did not have
@@ -1377,5 +1340,4 @@ async fn a_thread_is_started_with_the_constant_block_and_leaves_only_that_out_of
     assert_eq!(read("inject-1-1.txt"), "Use English.\nnews");
     assert_eq!(read("inject-1-2.txt"), "Use English.\nnew block\nnews");
     assert_eq!(read("inject-1-3.txt"), "Use English.\nnew block\nnews");
-    stage.passed();
 }

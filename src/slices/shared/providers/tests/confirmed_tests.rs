@@ -4,9 +4,10 @@
 //! client, as a list does, and goes on only when that says it is signed in; a draft is never probed again. The
 //! Codex client here is a stand-in script that notes each call in `ran`; no account, network or real client is
 //! used.
+use super::lane::tests::clean_child;
 use super::*;
 use axum::{body::to_bytes, http::HeaderValue};
-use std::{env, fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
+use std::{env, fs, os::unix::fs::PermissionsExt, path::Path};
 
 const CHILD: &str = "HORNHOOF_F45_CONFIRMED_FIXTURE";
 const DRAFT: &str = "pb2";
@@ -122,36 +123,24 @@ fn chat_target_ok(profile: &str) -> bool {
 }
 
 /// The calling test again in a process of its own, with the stand-in Codex and the files `fixture` writes;
-/// it passes when the child did and said so (`tested` in its folder).
-fn run_in_child(name: &str, fixture: fn(&Path)) {
+/// it passes when the child did.
+fn run_in_child(fixture: fn(&Path)) {
     let root = staging::Scratch::temporary().unwrap();
     let temp = &root.0;
     write_codex(temp);
     fs::write(temp.join("codex-code-mode-host"), []).unwrap();
     fixture(temp);
-    let output = Command::new(env::current_exe().unwrap())
-        .args(["--exact", name])
-        .arg("--nocapture")
-        .env_clear()
-        .env(CHILD, temp)
-        .env("HOME", temp)
-        .env("TMPDIR", temp)
-        .env("APP_DATA_DIR", temp)
-        .env("HORNHOOF_PRIVATE_DIR", temp)
-        .env("HORNHOOF_CODEX_BIN", temp.join("codex"))
-        .env("HORNHOOF_NODE_BIN", temp.join("unused"))
-        .env("HORNHOOF_KIMI_JS", temp.join("unused"))
-        .env("HORNHOOF_ANTIGRAVITY_BIN", temp.join("unused"))
-        .env("HORNHOOF_CLAUDE_BIN", temp.join("unused"))
-        .output()
-        .unwrap();
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    clean_child(
+        CHILD,
+        temp,
+        &[
+            ("HORNHOOF_CODEX_BIN", temp.join("codex")),
+            ("HORNHOOF_NODE_BIN", temp.join("unused")),
+            ("HORNHOOF_KIMI_JS", temp.join("unused")),
+            ("HORNHOOF_ANTIGRAVITY_BIN", temp.join("unused")),
+            ("HORNHOOF_CLAUDE_BIN", temp.join("unused")),
+        ],
     );
-    assert!(output.status.success(), "{text}");
-    assert!(temp.join("tested").exists(), "{text}");
 }
 
 /// A turn or a read for a profile that is not confirmed is refused with the profile's own words. Its limits say
@@ -169,7 +158,7 @@ async fn refused(state: &Shared, profile: &str, told: &str) {
 #[tokio::test]
 async fn only_a_confirmed_profile_is_chatted_with_or_read_for_limits() {
     let Some(root) = env::var_os(CHILD).map(std::path::PathBuf::from) else {
-        run_in_child(std::thread::current().name().unwrap(), write_profiles);
+        run_in_child(write_profiles);
         return;
     };
     let state: Shared = Arc::new(Bridge::default());
@@ -234,7 +223,6 @@ async fn only_a_confirmed_profile_is_chatted_with_or_read_for_limits() {
         "an unconfirmed profile is listed: {listed}"
     );
     assert!(profiles::confirmed(SIGNED_OUT).is_err());
-    fs::write(root.join("tested"), []).unwrap();
 }
 
 /// GET /rates of the same profile at the same moment, and twice more in a row, starts the client once; a sign-out and a new sign-in make the
@@ -242,7 +230,7 @@ async fn only_a_confirmed_profile_is_chatted_with_or_read_for_limits() {
 #[tokio::test]
 async fn the_limits_of_a_profile_are_read_once_a_minute_and_again_after_a_sign_out() {
     let Some(root) = env::var_os(CHILD).map(std::path::PathBuf::from) else {
-        run_in_child(std::thread::current().name().unwrap(), write_profiles);
+        run_in_child(write_profiles);
         return;
     };
     let state: Shared = Arc::new(Bridge::default());
@@ -270,7 +258,6 @@ async fn the_limits_of_a_profile_are_read_once_a_minute_and_again_after_a_sign_o
     profiles::set_connected(SIGNED, true).unwrap();
     assert_eq!(rates(&state, SIGNED).await["available"], true);
     assert_eq!(calls(&root, "app-server"), 2, "the old answer was served");
-    fs::write(root.join("tested"), []).unwrap();
 }
 
 /// A check with no ticket and no attempt under way only asks the sign-in's status:
@@ -278,7 +265,7 @@ async fn the_limits_of_a_profile_are_read_once_a_minute_and_again_after_a_sign_o
 #[tokio::test]
 async fn asking_the_status_of_a_sign_in_does_not_clear_the_stored_limits() {
     let Some(root) = env::var_os(CHILD).map(std::path::PathBuf::from) else {
-        run_in_child(std::thread::current().name().unwrap(), write_profiles);
+        run_in_child(write_profiles);
         return;
     };
     let state: Shared = Arc::new(Bridge::default());
@@ -296,13 +283,12 @@ async fn asking_the_status_of_a_sign_in_does_not_clear_the_stored_limits() {
         1,
         "a status read cleared the limits"
     );
-    fs::write(root.join("tested"), []).unwrap();
 }
 
 #[tokio::test]
 async fn the_button_signs_in_anew_into_a_profile_written_down_as_signed_out() {
     let Some(root) = env::var_os(CHILD).map(std::path::PathBuf::from) else {
-        run_in_child(std::thread::current().name().unwrap(), write_profiles);
+        run_in_child(write_profiles);
         return;
     };
     let state: Shared = Arc::new(Bridge::default());
@@ -321,7 +307,7 @@ mod probe_races_tests;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sign_in_that_hangs_holds_no_turn_of_another_profile() {
     let Some(root) = env::var_os(CHILD).map(std::path::PathBuf::from) else {
-        run_in_child(std::thread::current().name().unwrap(), write_profiles);
+        run_in_child(write_profiles);
         return;
     };
     // A turn asks the stored crew who the officer is, and this child process has no catalog yet.
@@ -358,5 +344,4 @@ async fn a_sign_in_that_hangs_holds_no_turn_of_another_profile() {
     );
     assert!(!sign_in.is_finished(), "the sign-in did not hang");
     sign_in.abort();
-    fs::write(root.join("tested"), []).unwrap();
 }

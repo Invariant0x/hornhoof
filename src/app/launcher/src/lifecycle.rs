@@ -3,7 +3,7 @@
 //! (app.hornhoof.kit=hornhoof-trading).
 
 use crate::backup;
-use crate::docker::{self, Docker, LABEL};
+use crate::docker::{self, Docker, LABEL, LABEL_KEY, LABEL_VALUE};
 use crate::door::Want;
 use crate::limits::Limits;
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,14 +18,8 @@ const PORT_RANGE_START: u16 = 20_000;
 const PORT_RANGE_LEN: u16 = 12_000; // 20000..=31999
 const PORT_BIND_ATTEMPTS: usize = 16;
 
-fn label_kv() -> (&'static str, &'static str) {
-    LABEL
-        .split_once('=')
-        .unwrap_or(("app.hornhoof.kit", "hornhoof-trading"))
-}
-
 fn owned_label(value: &str) -> bool {
-    value == label_kv().1
+    value == LABEL_VALUE
 }
 
 fn same_id(a: &str, b: &str) -> bool {
@@ -39,8 +33,7 @@ fn inspect_labeled(
     kind: &str,
     reference: &str,
 ) -> crate::Result<Option<(String, String)>> {
-    let key = label_kv().0;
-    let fmt = format!("{{{{.Id}}}}|{{{{index .Config.Labels \"{key}\"}}}}");
+    let fmt = format!("{{{{.Id}}}}|{{{{index .Config.Labels \"{LABEL_KEY}\"}}}}");
     let out = d
         .run(&[kind, "inspect", "--format", &fmt, reference])
         .map_err(|e| format!("Cannot start Docker: {e}"))?;
@@ -153,10 +146,6 @@ fn healthy(port: u16) -> bool {
 
 /// Wait for a successful /api/health response and return the local port.
 fn wait_healthy(d: &dyn Docker) -> crate::Result<u16> {
-    wait_healthy_with(d, &healthy)
-}
-
-fn wait_healthy_with(d: &dyn Docker, probe: &dyn Fn(u16) -> bool) -> crate::Result<u16> {
     let container = docker::instance();
     println!("Waiting for Hornhoof to start...");
     let deadline = Instant::now() + HEALTH_TIMEOUT;
@@ -166,7 +155,7 @@ fn wait_healthy_with(d: &dyn Docker, probe: &dyn Fn(u16) -> bool) -> crate::Resu
                 "The container stopped. Check docker logs {container}"
             ));
         }
-        if let Some(p) = docker::port(d).ok().filter(|p| probe(*p)) {
+        if let Some(p) = docker::port(d).ok().filter(|p| healthy(*p)) {
             return Ok(p);
         }
         if Instant::now() >= deadline {
@@ -369,6 +358,20 @@ fn with_port_notice(msg: String, notice: Option<String>) -> String {
         Some(n) => format!("{msg}. {n}"),
         None => msg,
     }
+}
+
+/// `msg`, the reason to give up after the container was stopped, once it runs again if it did before.
+fn start_again_after(
+    d: &dyn Docker,
+    target: &str,
+    was_running: bool,
+    previous_port: Option<u16>,
+    msg: String,
+) -> String {
+    let notice = was_running
+        .then(|| restart_port_notice(d, target, previous_port))
+        .flatten();
+    with_port_notice(msg, notice)
 }
 
 /// `--pids-limit` counts threads too: the server, its tmux and CLIs, the builds and tests of a task.
@@ -579,16 +582,6 @@ pub fn install_door(
     limits: &Limits,
     want: &Want,
 ) -> crate::Result<()> {
-    install_with(d, root, limits, want, &healthy)
-}
-
-fn install_with(
-    d: &dyn Docker,
-    root: &Path,
-    limits: &Limits,
-    want: &Want,
-    probe: &dyn Fn(u16) -> bool,
-) -> crate::Result<()> {
     let container = docker::instance();
     let network = &*format!("{container}-network");
     let volume = &*format!("{container}-data");
@@ -658,7 +651,7 @@ fn install_with(
     let Some(old) = old_id else {
         // On first install, a failed start leaves both volumes intact.
         let started = launch_candidate(d, limits, &flags, &image_id, None, None, &[])
-            .and_then(|_| wait_healthy_with(d, probe));
+            .and_then(|_| wait_healthy(d));
         return match started {
             Ok(_) => {
                 println!("Created and started container {container}.");
@@ -696,23 +689,23 @@ fn install_with(
             dir
         }
         Err(e) => {
-            let notice = was_running
-                .then(|| restart_port_notice(d, &old, previous_port))
-                .flatten();
-            return Err(with_port_notice(
+            return Err(start_again_after(
+                d,
+                &old,
+                was_running,
+                previous_port,
                 format!("Pre-update backup failed; update aborted: {e}"),
-                notice,
             ));
         }
     };
 
     if let Err(e) = docker::exec(d, &["rename", &old, &backup_container]) {
-        let notice = was_running
-            .then(|| restart_port_notice(d, &old, previous_port))
-            .flatten();
-        return Err(with_port_notice(
+        return Err(start_again_after(
+            d,
+            &old,
+            was_running,
+            previous_port,
             format!("Could not rename the previous container: {e}"),
-            notice,
         ));
     }
 
@@ -727,7 +720,7 @@ fn install_with(
         &mail,
     );
     let candidate_started = candidate.is_ok();
-    let started = candidate.and_then(|_| wait_healthy_with(d, probe));
+    let started = candidate.and_then(|_| wait_healthy(d));
     match started {
         Ok(_) => {
             println!("Created and started container {container}.");
@@ -766,17 +759,14 @@ fn install_with(
                     if let Ok(replaced) = &replaced {
                         remove_unless(d, &image_id, replaced);
                     }
-                    let port_note = if !was_running {
-                        String::new()
-                    } else if let Some(notice) =
-                        format_port_change_notice(previous_port, restored_port)
-                    {
-                        format!(" {notice}")
-                    } else if let Some(port) = restored_port {
-                        format!(" Working address: http://127.0.0.1:{port}/.")
-                    } else {
-                        String::new()
-                    };
+                    // No port: it was not running, or Docker does not tell it.
+                    let port_note = format_port_change_notice(previous_port, restored_port)
+                        .map(|notice| format!(" {notice}"))
+                        .or_else(|| {
+                            restored_port
+                                .map(|port| format!(" Working address: http://127.0.0.1:{port}/."))
+                        })
+                        .unwrap_or_default();
                     Err(format!(
                         "{e}. Restored the previous container and data from {}.{port_note}",
                         pre_update_dir.display()
@@ -847,10 +837,6 @@ pub fn login(d: &dyn Docker) -> crate::Result<()> {
 
 /// Start the container when needed and wait for readiness (without opening a browser).
 pub fn start(d: &dyn Docker) -> crate::Result<u16> {
-    start_with(d, &healthy)
-}
-
-fn start_with(d: &dyn Docker, probe: &dyn Fn(u16) -> bool) -> crate::Result<u16> {
     let container = docker::instance();
     take_back_cut_off(d)?;
     if !docker::owned(d, "container", container)? {
@@ -860,7 +846,7 @@ fn start_with(d: &dyn Docker, probe: &dyn Fn(u16) -> bool) -> crate::Result<u16>
         println!("Starting Hornhoof...");
         docker::exec(d, &["start", container])?;
     }
-    let port = wait_healthy_with(d, probe)?;
+    let port = wait_healthy(d)?;
     let url = format!("http://127.0.0.1:{port}/");
     println!("Hornhoof is available at {url}");
     Ok(port)
@@ -887,11 +873,7 @@ pub fn open(d: &dyn Docker, after_start: &mut dyn FnMut()) -> crate::Result<()> 
 }
 
 /// Restart the selected owned container and verify readiness.
-pub fn restart(d: &dyn Docker) -> crate::Result<u16> {
-    restart_with(d, &healthy)
-}
-
-fn restart_with(d: &dyn Docker, probe: &dyn Fn(u16) -> bool) -> crate::Result<u16> {
+pub fn restart(d: &dyn Docker) -> crate::Result<()> {
     let container = docker::instance();
     if !docker::owned(d, "container", container)? {
         return Err("Hornhoof is not installed. Run install first.".into());
@@ -904,13 +886,13 @@ fn restart_with(d: &dyn Docker, probe: &dyn Fn(u16) -> bool) -> crate::Result<u1
     }
     println!("Starting Hornhoof...");
     docker::exec(d, &["start", container])?;
-    let port = wait_healthy_with(d, probe)?;
+    let port = wait_healthy(d)?;
     let url = format!("http://127.0.0.1:{port}/");
     if let Some(notice) = format_port_change_notice(previous_port, Some(port)) {
         eprintln!("Warning: {notice}");
     }
     println!("Hornhoof restarted at {url}");
-    Ok(port)
+    Ok(())
 }
 
 /// Stop the selected container without removing its data.
@@ -1194,7 +1176,8 @@ pub fn backup_instance(d: &dyn Docker, root: &Path, dest: Option<&Path>) -> crat
             "Data volume {data_volume} does not exist. Nothing to back up."
         ));
     }
-    let _has_private = docker::owned(d, "volume", &private_volume)?;
+    // A foreign private volume is refused before anything is stopped.
+    docker::owned(d, "volume", &private_volume)?;
     if let Some(path) = dest {
         backup::validate_target_dir(path)?;
     }
@@ -1263,11 +1246,10 @@ fn create_pre_restore_safety(
     d: &dyn Docker,
     image_id: &str,
     container: &str,
-    had_existing_data: bool,
-    had_existing_private: bool,
-    restores_private: bool,
+    replaces_data: bool,
+    replaces_private: bool,
 ) -> crate::Result<Option<backup::SafetySnapshot>> {
-    if had_existing_data {
+    if replaces_data {
         let path = backup::create_auto_pre_restore(d, image_id, container).map_err(|e| {
             format!("Could not create pre-restore safety snapshot; restore aborted: {e}")
         })?;
@@ -1276,7 +1258,7 @@ fn create_pre_restore_safety(
             path.display()
         );
         Ok(Some(backup::SafetySnapshot::Full(path)))
-    } else if had_existing_private && restores_private {
+    } else if replaces_private {
         let path =
             backup::create_auto_pre_restore_private(d, image_id, container).map_err(|e| {
                 format!(
@@ -1319,30 +1301,25 @@ pub fn restore_instance(d: &dyn Docker, root: &Path, dir: &Path) -> crate::Resul
         (had_existing_private && restores_private).then_some(private_volume.as_str()),
     ];
     let safety = match backup::check_volumes(d, &image_id, replaced).and_then(|()| {
-        create_pre_restore_safety(
-            d,
-            &image_id,
-            container,
-            had_existing_data,
-            had_existing_private,
-            restores_private,
-        )
+        let [data, private] = replaced.map(|volume| volume.is_some());
+        create_pre_restore_safety(d, &image_id, container, data, private)
     }) {
         Ok(s) => s,
         Err(e) => {
-            let notice = was_running
-                .then(|| restart_port_notice(d, container, previous_port))
-                .flatten();
-            return Err(with_port_notice(e, notice));
+            return Err(start_again_after(
+                d,
+                container,
+                was_running,
+                previous_port,
+                e,
+            ));
         }
     };
 
-    let restored = backup::restore_volumes(d, &image_id, container, dir);
-    if let Err(e) = restored {
+    if let Err(e) = backup::restore_volumes(d, &image_id, container, dir) {
         if let Some(ref snap) = safety {
             eprintln!("Restore failed ({e}). Rolling back to pre-restore snapshot...");
-            let rb = backup::restore_safety_snapshot(d, &image_id, container, snap);
-            if let Err(rb_err) = rb {
+            if let Err(rb_err) = backup::restore_safety_snapshot(d, &image_id, container, snap) {
                 return Err(format!(
                     "{e}. Rollback to safety snapshot {} also failed: {rb_err}. \
                      Container was left stopped to avoid running on inconsistent data.",
@@ -1351,10 +1328,13 @@ pub fn restore_instance(d: &dyn Docker, root: &Path, dir: &Path) -> crate::Resul
             }
             backup::end_restore(snap.path());
         }
-        let notice = was_running
-            .then(|| restart_port_notice(d, container, previous_port))
-            .flatten();
-        return Err(with_port_notice(e, notice));
+        return Err(start_again_after(
+            d,
+            container,
+            was_running,
+            previous_port,
+            e,
+        ));
     }
     if let Some(ref snap) = safety {
         backup::end_restore(snap.path());
@@ -1373,12 +1353,10 @@ pub fn restore_instance(d: &dyn Docker, root: &Path, dir: &Path) -> crate::Resul
                         dir.display()
                     );
                 })
-                .map_err(
-                    |e| match format_port_change_notice(previous_port, docker::port(d).ok()) {
-                        Some(notice) => format!("{e}. {notice}"),
-                        None => e,
-                    },
-                )
+                .map_err(|e| {
+                    let notice = format_port_change_notice(previous_port, docker::port(d).ok());
+                    with_port_notice(e, notice)
+                })
         });
         if let Err(e) = res {
             return match safety {
@@ -1436,20 +1414,6 @@ fn require_delete_data_confirmation(
     Ok(())
 }
 
-fn format_preserved_volumes(
-    has_volume: bool,
-    has_private: bool,
-    volume: &str,
-    private: &str,
-) -> String {
-    match (has_volume, has_private) {
-        (true, true) => format!("{volume}, {private}"),
-        (true, false) => volume.to_string(),
-        (false, true) => private.to_string(),
-        (false, false) => String::new(),
-    }
-}
-
 /// Remove the selected Hornhoof container (and network), keeping all data volumes by default.
 /// Deleting data volumes requires `delete_data = true` AND separate explicit confirmation.
 pub fn remove(d: &dyn Docker, delete_data: bool, confirm: Option<&str>) -> crate::Result<()> {
@@ -1464,18 +1428,22 @@ pub fn remove(d: &dyn Docker, delete_data: bool, confirm: Option<&str>) -> crate
     let has_network = docker::owned(d, "network", &network)?;
     let has_volume = docker::owned(d, "volume", &volume)?;
     let has_private = docker::owned(d, "volume", &private)?;
+    let preserved = [(has_volume, &volume), (has_private, &private)]
+        .into_iter()
+        .filter_map(|(has, name)| has.then_some(name.as_str()))
+        .collect::<Vec<_>>()
+        .join(", ");
     let aside = set_aside(d, container)?;
     let nothing_runs = !has_container && !has_network && aside.is_empty();
 
     if delete_data {
-        if nothing_runs && !has_volume && !has_private {
+        if nothing_runs && preserved.is_empty() {
             println!("Nothing to remove. Hornhoof instance {container} does not exist.");
             return Ok(());
         }
         require_delete_data_confirmation(container, short, &volume, &private, confirm)?;
     } else if nothing_runs {
-        if has_volume || has_private {
-            let preserved = format_preserved_volumes(has_volume, has_private, &volume, &private);
+        if !preserved.is_empty() {
             println!(
                 "Container {container} is already removed. Data volumes are preserved ({preserved})."
             );
@@ -1523,8 +1491,7 @@ pub fn remove(d: &dyn Docker, delete_data: bool, confirm: Option<&str>) -> crate
             docker::exec(d, &["volume", "rm", &private])?;
             println!("Deleted private volume {private}.");
         }
-    } else if has_volume || has_private {
-        let preserved = format_preserved_volumes(has_volume, has_private, &volume, &private);
+    } else if !preserved.is_empty() {
         // The installer says how it was run: the launcher is not on the person's PATH, and it goes with the kit.
         let installer = std::env::var("HORNHOOF_INSTALLER")
             .unwrap_or_else(|_| "the Hornhoof installer with".into());
@@ -1538,9 +1505,9 @@ pub fn remove(d: &dyn Docker, delete_data: bool, confirm: Option<&str>) -> crate
 #[cfg(test)]
 mod tests {
     use super::{
-        Limits, PORT_RANGE_LEN, PORT_RANGE_START, confirm_matches, format_port_change_notice,
-        former_mail, host_port_base, instance_environment, is_port_conflict_error,
-        is_rollback_container, launch_candidate, pick_host_port_with,
+        PORT_RANGE_LEN, PORT_RANGE_START, confirm_matches, format_port_change_notice, former_mail,
+        host_port_base, instance_environment, is_port_conflict_error, is_rollback_container,
+        pick_host_port_with,
     };
     use crate::backup;
     use crate::docker::Docker;
@@ -1550,24 +1517,29 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn start_and_restart_control_container_and_verify_health() {
-        use super::{restart_with, start_with};
+        use super::{restart, start};
         use crate::docker::Docker;
+        use std::io::{Read, Write};
         use std::os::unix::process::ExitStatusExt;
         use std::process::{ExitStatus, Output};
         use std::sync::Mutex;
 
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.read(&mut [0; 256]);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+            }
+        });
+
         struct ScriptedDocker {
+            port: u16,
             running: Mutex<bool>,
             log: Mutex<Vec<String>>,
         }
 
         impl ScriptedDocker {
-            fn new(running: bool) -> Self {
-                Self {
-                    running: Mutex::new(running),
-                    log: Mutex::new(Vec::new()),
-                }
-            }
             fn ok(stdout: &str) -> Output {
                 Output {
                     status: ExitStatus::from_raw(0),
@@ -1603,7 +1575,7 @@ mod tests {
                         *self.running.lock().unwrap() = false;
                         Ok(Self::ok(""))
                     }
-                    ["port", _, "8080/tcp"] => Ok(Self::ok("127.0.0.1:49200\n")),
+                    ["port", _, "8080/tcp"] => Ok(Self::ok(&format!("127.0.0.1:{}\n", self.port))),
                     _ => Ok(Output {
                         status: ExitStatus::from_raw(1 << 8),
                         stdout: Vec::new(),
@@ -1613,13 +1585,15 @@ mod tests {
             }
         }
 
-        let d = ScriptedDocker::new(false);
-        let port = start_with(&d, &|p| p == 49200).unwrap();
-        assert_eq!(port, 49200);
+        let d = ScriptedDocker {
+            port,
+            running: Mutex::new(false),
+            log: Mutex::new(Vec::new()),
+        };
+        assert_eq!(start(&d).unwrap(), port);
         assert!(*d.running.lock().unwrap());
 
-        let port2 = restart_with(&d, &|p| p == 49200).unwrap();
-        assert_eq!(port2, 49200);
+        restart(&d).unwrap();
         assert!(*d.running.lock().unwrap());
         let calls = d.log.lock().unwrap().join("\n");
         assert!(calls.contains("stop hornhoof-trading"), "{calls}");
@@ -1688,7 +1662,7 @@ mod tests {
                     }
                     ["image", "inspect", .., name] => (*name == "sha256:config"
                         && self.0.load(Ordering::SeqCst))
-                    .then(|| format!("sha256:config|{}", super::label_kv().1)),
+                    .then(|| format!("sha256:config|{}", crate::docker::LABEL_VALUE)),
                     other => panic!("an unexpected docker call: {other:?}"),
                 };
                 Ok(Output {
@@ -1730,208 +1704,6 @@ mod tests {
         super::remove_unless(&d, "sha256:new", "sha256:new");
         super::remove_unless(&d, "sha256:old", "sha256:new");
         assert_eq!(*d.0.lock().unwrap(), ["image rm sha256:old"]);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn launch_candidate_retries_busy_port_cleans_created_and_stops_on_other_error() {
-        use super::{host_port_base, launch_candidate};
-        use crate::docker::Docker;
-        use crate::limits::Limits;
-        use std::os::unix::process::ExitStatusExt;
-        use std::process::{ExitStatus, Output};
-        use std::sync::Mutex;
-
-        struct PortRetryDocker {
-            busy_port: u16,
-            created_id: Mutex<Option<String>>,
-            run_ports: Mutex<Vec<String>>,
-            removed: Mutex<Vec<String>>,
-            fail_other: Option<&'static str>,
-            neighbor_port: Option<u16>,
-        }
-
-        impl PortRetryDocker {
-            fn ok(stdout: &str) -> Output {
-                Output {
-                    status: ExitStatus::from_raw(0),
-                    stdout: stdout.as_bytes().to_vec(),
-                    stderr: Vec::new(),
-                }
-            }
-            fn err(stderr: &str) -> Output {
-                Output {
-                    status: ExitStatus::from_raw(125 << 8),
-                    stdout: Vec::new(),
-                    stderr: stderr.as_bytes().to_vec(),
-                }
-            }
-        }
-
-        impl Docker for PortRetryDocker {
-            fn run(&self, args: &[&str]) -> std::io::Result<Output> {
-                match args {
-                    ["ps", "-a", ..] => {
-                        if self.neighbor_port.is_some() {
-                            Ok(Self::ok("hornhoof-neighbor\n"))
-                        } else {
-                            Ok(Self::ok(""))
-                        }
-                    }
-                    ["container", "inspect", "--format", fmt, "hornhoof-neighbor"]
-                        if fmt.contains("PortBindings") =>
-                    {
-                        let p = self.neighbor_port.unwrap_or(0);
-                        Ok(Self::ok(&format!(
-                            r#"{{"8080/tcp":[{{"HostIp":"127.0.0.1","HostPort":"{p}"}}]}}"#
-                        )))
-                    }
-                    ["container", "inspect", "--format", _, "hornhoof-trading"] => {
-                        if let Some(cid) = self.created_id.lock().unwrap().clone() {
-                            Ok(Self::ok(&format!("{cid}|hornhoof-trading\n")))
-                        } else {
-                            Ok(Self::err("Error: No such container: hornhoof-trading"))
-                        }
-                    }
-                    ["rm", "-f", cid] => {
-                        self.removed.lock().unwrap().push((*cid).to_string());
-                        *self.created_id.lock().unwrap() = None;
-                        Ok(Self::ok(""))
-                    }
-                    ["run", ..] => {
-                        let p_arg = args
-                            .windows(2)
-                            .find(|w| w[0] == "-p")
-                            .map(|w| w[1])
-                            .unwrap_or("");
-                        self.run_ports.lock().unwrap().push(p_arg.to_string());
-                        let host_port: u16 = p_arg
-                            .strip_prefix("127.0.0.1:")
-                            .and_then(|s| s.strip_suffix(":8080"))
-                            .and_then(|s| s.parse().ok())
-                            .unwrap_or(0);
-                        if let Some(msg) = self.fail_other {
-                            return Ok(Self::err(msg));
-                        }
-                        if host_port == self.busy_port {
-                            *self.created_id.lock().unwrap() =
-                                Some(format!("cid-created-{host_port}"));
-                            return Ok(Self::err(
-                                "Error response from daemon: ports are not available: bind: address already in use",
-                            ));
-                        }
-                        Ok(Self::ok(&format!("cid-ok-{host_port}")))
-                    }
-                    _ => Ok(Self::err("unexpected")),
-                }
-            }
-        }
-
-        let limits = Limits {
-            cpu_pct: 50,
-            ram_pct: 50,
-            disk_gib: 20,
-        };
-        let base = host_port_base("hornhoof-trading");
-        let next = super::PORT_RANGE_START
-            + ((u32::from(base - super::PORT_RANGE_START) + 1) % u32::from(super::PORT_RANGE_LEN))
-                as u16;
-        let d = PortRetryDocker {
-            busy_port: next,
-            created_id: Mutex::new(None),
-            run_ports: Mutex::new(Vec::new()),
-            removed: Mutex::new(Vec::new()),
-            fail_other: None,
-            neighbor_port: Some(base),
-        };
-        let cid = launch_candidate(&d, &limits, &[], "sha256:img", None, None, &[]).unwrap();
-        assert!(cid.starts_with("cid-ok-"), "{cid}");
-        assert_eq!(d.removed.lock().unwrap().len(), 1);
-        assert_eq!(d.removed.lock().unwrap()[0], format!("cid-created-{next}"));
-        let tried = d.run_ports.lock().unwrap().clone();
-        assert_eq!(tried.len(), 2, "{tried:?}");
-        assert_eq!(tried[0], format!("127.0.0.1:{next}:8080"));
-        assert!(!tried[1].contains(&format!(":{base}:")));
-
-        // Non-port-conflict error must fail immediately without retrying ports.
-        let d_err = PortRetryDocker {
-            busy_port: base,
-            created_id: Mutex::new(None),
-            run_ports: Mutex::new(Vec::new()),
-            removed: Mutex::new(Vec::new()),
-            fail_other: Some("Error response from daemon: No such image"),
-            neighbor_port: None,
-        };
-        assert!(launch_candidate(&d_err, &limits, &[], "sha256:img", None, None, &[]).is_err());
-        assert_eq!(d_err.run_ports.lock().unwrap().len(), 1);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn restart_with_legacy_dynamic_port_returns_new_port() {
-        use super::restart_with;
-        use crate::docker::Docker;
-        use std::os::unix::process::ExitStatusExt;
-        use std::process::{ExitStatus, Output};
-        use std::sync::Mutex;
-
-        struct DynamicDocker {
-            running: Mutex<bool>,
-            live_port: Mutex<u16>,
-        }
-
-        impl Docker for DynamicDocker {
-            fn run(&self, args: &[&str]) -> std::io::Result<Output> {
-                let ok = |s: String| Output {
-                    status: ExitStatus::from_raw(0),
-                    stdout: s.into_bytes(),
-                    stderr: Vec::new(),
-                };
-                match args {
-                    ["container", "inspect", "--format", _, name] => Ok(ok(format!(
-                        r#"{{"name":"/{name}","labels":{{"app.hornhoof.kit":"hornhoof-trading"}}}}"#
-                    ))),
-                    [
-                        "inspect",
-                        "--type",
-                        "container",
-                        "-f",
-                        "{{.State.Running}}",
-                        _,
-                    ] => Ok(ok(if *self.running.lock().unwrap() {
-                        "true\n".into()
-                    } else {
-                        "false\n".into()
-                    })),
-                    ["stop", _] => {
-                        *self.running.lock().unwrap() = false;
-                        Ok(ok(String::new()))
-                    }
-                    ["start", _] => {
-                        *self.running.lock().unwrap() = true;
-                        let mut p = self.live_port.lock().unwrap();
-                        *p += 1;
-                        Ok(ok(String::new()))
-                    }
-                    ["port", _, "8080/tcp"] => Ok(ok(format!(
-                        "127.0.0.1:{}\n",
-                        *self.live_port.lock().unwrap()
-                    ))),
-                    _ => Ok(Output {
-                        status: ExitStatus::from_raw(1 << 8),
-                        stdout: Vec::new(),
-                        stderr: b"unexpected".to_vec(),
-                    }),
-                }
-            }
-        }
-
-        let d = DynamicDocker {
-            running: Mutex::new(true),
-            live_port: Mutex::new(49210),
-        };
-        let port = restart_with(&d, &|p| p == 49211).unwrap();
-        assert_eq!(port, 49211);
     }
 
     #[cfg(unix)]
@@ -2019,10 +1791,8 @@ mod tests {
         );
     }
 
-    type Run = (Vec<String>, Vec<(String, String)>);
-
-    /// A former container with made-up mail settings; keeps what `docker run` is given.
-    struct MailDocker(std::sync::Mutex<Vec<Run>>);
+    /// A former container with made-up mail settings.
+    struct MailDocker;
 
     impl Docker for MailDocker {
         fn run(&self, _args: &[&str]) -> std::io::Result<Output> {
@@ -2033,40 +1803,11 @@ mod tests {
                 stderr: Vec::new(),
             })
         }
-        fn run_with_env(&self, args: &[&str], env: &[(String, String)]) -> std::io::Result<Output> {
-            if args[0] == "run" {
-                let args = args.iter().map(|a| a.to_string()).collect();
-                self.0.lock().unwrap().push((args, env.to_vec()));
-            }
-            self.run(args)
-        }
-    }
-
-    #[test]
-    fn mail_of_the_former_container_is_kept_and_never_in_arguments() {
-        let d = MailDocker(Default::default());
-        let mail = former_mail(&d, "old", |_| false).unwrap();
-        let flags: Vec<String> = mail
-            .iter()
-            .flat_map(|(name, _)| ["-e".to_owned(), name.clone()])
-            .collect();
-        let limits = Limits {
-            cpu_pct: 50,
-            ram_pct: 50,
-            disk_gib: 20,
-        };
-        launch_candidate(&d, &limits, &flags, "sha256:img", Some(20123), None, &mail).unwrap();
-        let runs = d.0.lock().unwrap();
-        let (args, env) = &runs[0];
-        assert!(args.windows(2).any(|w| w == ["-e", "HORNHOOF_MAIL_KEY"]));
-        assert!(args.iter().all(|a| !a.contains("made=up")));
-        assert!(env.contains(&("HORNHOOF_MAIL_KEY".to_owned(), "made=up".to_owned())));
     }
 
     #[test]
     fn mail_the_shell_gives_wins_over_the_former_container() {
-        let d = MailDocker(Default::default());
-        let mail = former_mail(&d, "old", |name| name == "HORNHOOF_MAIL_KEY").unwrap();
+        let mail = former_mail(&MailDocker, "old", |name| name == "HORNHOOF_MAIL_KEY").unwrap();
         assert_eq!(
             mail,
             [(

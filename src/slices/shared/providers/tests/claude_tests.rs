@@ -1,5 +1,6 @@
 // Only the temporary fixture executable below is launched. No user home,
 // real command, account or network is required.
+use super::super::lane::tests::clean_child;
 use super::*;
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
@@ -76,30 +77,9 @@ async fn private_login_can_be_cancelled_retried_and_used_without_tools() {
     // A sign-in stages beside the profile home, so the home lives in the data grant: a child process whose
     // grant is the fixture's own folder.
     const CHILD: &str = "HORNHOOF_CLAUDE_LOGIN_FIXTURE";
-    let Some(root) = env::var_os(CHILD).map(PathBuf::from) else {
+    if env::var_os(CHILD).is_none() {
         let (root, client, _) = fixture();
-        let run = std::process::Command::new(env::current_exe().unwrap())
-            .args([
-                "--exact",
-                std::thread::current().name().unwrap(),
-                "--nocapture",
-            ])
-            .env_clear()
-            .env(CHILD, &root.0)
-            .env("HOME", &root.0)
-            .env("TMPDIR", &root.0)
-            .env("APP_DATA_DIR", &root.0)
-            .env("HORNHOOF_PRIVATE_DIR", &root.0)
-            .env("HORNHOOF_CLAUDE_BIN", &client.binary)
-            .output()
-            .unwrap();
-        assert!(
-            run.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&run.stdout),
-            String::from_utf8_lossy(&run.stderr)
-        );
-        assert!(root.0.join("tested").exists());
+        clean_child(CHILD, &root.0, &[("HORNHOOF_CLAUDE_BIN", client.binary)]);
         return;
     };
     let client = Client::installed();
@@ -157,7 +137,6 @@ async fn private_login_can_be_cancelled_retried_and_used_without_tools() {
     assert!(!link.contains(TOKEN));
     drop(cancelled);
     assert!(client.signed_in(&home).await.unwrap());
-    fs::write(root.join("tested"), []).unwrap();
 }
 
 #[test]
@@ -222,25 +201,14 @@ echo 'Logged in using ChatGPT'
         .unwrap();
         fs::set_permissions(&codex, fs::Permissions::from_mode(0o700)).unwrap();
         fs::write(root.0.join("codex-code-mode-host"), []).unwrap();
-        let execution = std::process::Command::new(env::current_exe().unwrap())
-            .arg("--exact")
-            .arg(std::thread::current().name().unwrap())
-            .env_clear()
-            .env(CHILD, &root.0)
-            .env("HOME", &root.0)
-            .env("TMPDIR", &root.0)
-            .env("APP_DATA_DIR", &root.0)
-            .env("HORNHOOF_PRIVATE_DIR", &root.0)
-            .env("HORNHOOF_CLAUDE_BIN", client.binary)
-            .env("HORNHOOF_CODEX_BIN", codex)
-            .output()
-            .unwrap();
-        assert!(
-            execution.status.success(),
-            "{}",
-            String::from_utf8_lossy(&execution.stdout)
+        clean_child(
+            CHILD,
+            &root.0,
+            &[
+                ("HORNHOOF_CLAUDE_BIN", client.binary),
+                ("HORNHOOF_CODEX_BIN", codex),
+            ],
         );
-        assert!(root.0.join("tested").exists());
         return;
     };
     assert!(
@@ -367,7 +335,6 @@ echo 'Logged in using ChatGPT'
     asked(|| profiles_change(State(state.clone()), None, Body::from(body.to_string()))).await;
     let standalone = asked(|| operate(state.clone(), json!({}), Operation::Start, false)).await;
     assert_eq!(standalone["status"], "connected");
-    fs::write(root.join("tested"), []).unwrap();
 }
 
 #[test]

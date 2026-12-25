@@ -25,9 +25,9 @@ fn asked(endpoint: &str) -> Value {
 
 #[tokio::test]
 async fn a_chat_goes_to_the_relay_named_in_the_request_and_reads_nothing_of_this_installation() {
-    let Some(root) = own_process("HORNHOOF_FLEET_CHAT") else {
+    if own_process("HORNHOOF_FLEET_CHAT").is_none() {
         return;
-    };
+    }
     let seen: Arc<StdMutex<Vec<Noted>>> = Arc::default();
     let noted = seen.clone();
     let mock: runtime::gateway::MockHandler = Arc::new(move |req| {
@@ -100,7 +100,6 @@ async fn a_chat_goes_to_the_relay_named_in_the_request_and_reads_nothing_of_this
 
     // The crew was never read, and the profile state (held above) never waited for.
     assert_eq!(crew_reads.load(SeqCst), 0);
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 /// F69: a fleet machine's line gets no files. A letter that ends with a file line is refused before the line and
@@ -108,9 +107,9 @@ async fn a_chat_goes_to_the_relay_named_in_the_request_and_reads_nothing_of_this
 /// that does not end the letter, is text like any other and the turn goes on.
 #[tokio::test]
 async fn a_letter_with_a_file_is_refused_before_the_fleet_line_and_only_the_letter_is_looked_at() {
-    let Some(root) = own_process("HORNHOOF_FLEET_FILES") else {
+    if own_process("HORNHOOF_FLEET_FILES").is_none() {
         return;
-    };
+    }
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = calls.clone();
     let mock: runtime::gateway::MockHandler = Arc::new(move |_| {
@@ -155,7 +154,6 @@ async fn a_letter_with_a_file_is_refused_before_the_fleet_line_and_only_the_lett
         assert_eq!(answer["reply"], "done", "{answer}");
     }
     assert!(calls.load(SeqCst) >= 2);
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 fn unasked(
@@ -230,9 +228,9 @@ fn in_session(session: &str) -> Value {
 /// asked. A session that is no name stays 400. The same conversation with no session goes on.
 #[tokio::test]
 async fn a_chat_with_a_session_is_refused_before_the_line_and_the_model() {
-    let Some(root) = own_process("HORNHOOF_FLEET_SESSION") else {
+    if own_process("HORNHOOF_FLEET_SESSION").is_none() {
         return;
-    };
+    }
     let (app, calls) = counted();
     let _held = app.removal.write().await;
     for name in ["", "a b", "a/b"] {
@@ -254,7 +252,6 @@ async fn a_chat_with_a_session_is_refused_before_the_line_and_the_model() {
     let answer = decoded(fleet_chat(&app, true, asked("http://127.0.0.1:4711")).await).await;
     assert_eq!(answer["reply"], "done", "{answer}");
     assert_eq!(app.fleet.folders_for_test(), 1);
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 /// A machine's chat through the platform's port, as `shared/machines` calls it.
@@ -277,9 +274,9 @@ async fn over_the_port(app: &Shared, request: Value) -> Result<StatusCode, Statu
 /// its history.
 #[tokio::test]
 async fn a_machines_request_larger_than_a_chats_is_read_and_its_letter_reaches_the_model_whole() {
-    let Some(root) = own_process("HORNHOOF_FLEET_BODY") else {
+    if own_process("HORNHOOF_FLEET_BODY").is_none() {
         return;
-    };
+    }
     super::super::super::ensure_catalog();
     let seen: Arc<StdMutex<Vec<String>>> = Arc::default();
     let noted = seen.clone();
@@ -351,7 +348,6 @@ async fn a_machines_request_larger_than_a_chats_is_read_and_its_letter_reaches_t
         route(false, &ordinary).await.status(),
         StatusCode::PAYLOAD_TOO_LARGE
     );
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 // ---- a session's folder goes by itself, not only when the next turn comes ------------------------
@@ -408,9 +404,9 @@ fn leftovers(count: usize) {
 
 #[tokio::test]
 async fn an_idle_fleet_session_goes_without_a_new_turn() {
-    let Some(root) = own_process("HORNHOOF_FLEET_IDLE") else {
+    if own_process("HORNHOOF_FLEET_IDLE").is_none() {
         return;
-    };
+    }
     let (app, _, gate) = held_back();
     gate.close();
     assert_eq!(turn(&app).await, StatusCode::OK);
@@ -421,28 +417,26 @@ async fn an_idle_fleet_session_goes_without_a_new_turn() {
     assert_eq!(app.fleet.folders_for_test(), 0);
     assert_eq!(turn(&app).await, StatusCode::OK);
     assert_eq!(app.fleet.folders_for_test(), 1);
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 #[tokio::test]
 async fn the_leftovers_of_an_earlier_process_go_without_a_turn() {
-    let Some(root) = own_process("HORNHOOF_FLEET_LEFTOVERS") else {
+    if own_process("HORNHOOF_FLEET_LEFTOVERS").is_none() {
         return;
-    };
+    }
     let (app, ..) = held_back();
     leftovers(2);
     assert_eq!(app.fleet.folders_for_test(), 2);
     app.fleet.tidy();
     assert_eq!(app.fleet.folders_for_test(), 0);
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 /// A running turn keeps its session however old, and the idle time counts from the turn's end.
 #[tokio::test]
 async fn a_running_turn_is_left_alone_and_is_idle_only_after_it_ends() {
-    let Some(root) = own_process("HORNHOOF_FLEET_RUNNING") else {
+    if own_process("HORNHOOF_FLEET_RUNNING").is_none() {
         return;
-    };
+    }
     let (app, entered, gate) = held_back();
     let (status, ()) = tokio::join!(turn(&app), async {
         entered.notified().await;
@@ -457,15 +451,14 @@ async fn a_running_turn_is_left_alone_and_is_idle_only_after_it_ends() {
     app.fleet.age_for_test();
     app.fleet.tidy();
     assert_eq!(app.fleet.folders_for_test(), 0);
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 /// The first sweep and a new session at once: the session's folder is not a leftover.
 #[tokio::test]
 async fn a_session_opened_during_the_first_sweep_keeps_its_folder() {
-    let Some(root) = own_process("HORNHOOF_FLEET_SWEEP_RACE") else {
+    if own_process("HORNHOOF_FLEET_SWEEP_RACE").is_none() {
         return;
-    };
+    }
     let (app, _, gate) = held_back();
     gate.close();
     leftovers(300);
@@ -474,14 +467,13 @@ async fn a_session_opened_during_the_first_sweep_keeps_its_folder() {
     assert_eq!(turn(&app).await, StatusCode::OK);
     sweep.join().unwrap();
     assert_eq!(app.fleet.folders_for_test(), 1);
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 #[tokio::test]
 async fn a_folder_that_cannot_be_removed_is_removed_by_a_later_pass() {
-    let Some(root) = own_process("HORNHOOF_FLEET_JAMMED") else {
+    if own_process("HORNHOOF_FLEET_JAMMED").is_none() {
         return;
-    };
+    }
     let (app, _, gate) = held_back();
     gate.close();
     assert_eq!(turn(&app).await, StatusCode::OK);
@@ -495,15 +487,14 @@ async fn a_folder_that_cannot_be_removed_is_removed_by_a_later_pass() {
     app.fleet.tidy();
     assert_eq!(app.fleet.folders_for_test(), 0);
     assert_eq!(turn(&app).await, StatusCode::OK);
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 /// A folder that stays jammed is one line of the log, not one a pass; after it went, a new failure is told again.
 #[tokio::test]
 async fn a_folder_that_cannot_be_removed_is_written_to_the_log_once() {
-    let Some(root) = own_process("HORNHOOF_FLEET_JAMMED_LOG") else {
+    if own_process("HORNHOOF_FLEET_JAMMED_LOG").is_none() {
         return;
-    };
+    }
     let (app, _, gate) = held_back();
     gate.close();
     assert_eq!(turn(&app).await, StatusCode::OK);
@@ -520,15 +511,14 @@ async fn a_folder_that_cannot_be_removed_is_written_to_the_log_once() {
     app.fleet.jam_for_test(true);
     app.fleet.tidy();
     assert_eq!(app.fleet.lines_for_test(), 2);
-    fs::write(root.join("passed"), []).unwrap();
 }
 
 /// The same token with another point while a turn runs: its room and folder are not taken from under it.
 #[tokio::test]
 async fn another_point_of_a_running_session_is_refused_and_its_folder_stays() {
-    let Some(root) = own_process("HORNHOOF_FLEET_BUSY") else {
+    if own_process("HORNHOOF_FLEET_BUSY").is_none() {
         return;
-    };
+    }
     let (app, entered, gate) = held_back();
     let moved = || fleet_chat(&app, true, asked("http://127.0.0.1:4712"));
     let private = super::super::super::resources().dir("private").unwrap();
@@ -552,5 +542,4 @@ async fn another_point_of_a_running_session_is_refused_and_its_folder_stays() {
     assert_eq!(moved().await.status(), StatusCode::OK);
     assert_eq!(app.fleet.folders_for_test(), 1);
     assert!(private.stat(marker()).is_err(), "a new folder");
-    fs::write(root.join("passed"), []).unwrap();
 }

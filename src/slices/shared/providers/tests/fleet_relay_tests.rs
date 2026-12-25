@@ -11,9 +11,9 @@ type Seen = Arc<StdMutex<Vec<(String, Option<(String, String)>, Value)>>>;
 #[tokio::test]
 async fn a_request_goes_to_the_sealed_point_with_its_model_and_a_profile_that_signs_in_sends_nothing()
  {
-    let Some(root) = own_process("HORNHOOF_FLEET_RELAY") else {
+    if own_process("HORNHOOF_FLEET_RELAY").is_none() {
         return;
-    };
+    }
     let seen: Seen = Arc::default();
     let noted = seen.clone();
     let app: Shared = Arc::new(Bridge::with_runtime(runtime::Runtime::with_test_mock(
@@ -120,5 +120,4 @@ async fn a_request_goes_to_the_sealed_point_with_its_model_and_a_profile_that_si
         json!({ "refused": { "code": "sign-in-profile" } })
     );
     assert_eq!(seen.lock().unwrap().len(), 1, "sent for a deleted profile");
-    fs::write(root.join("passed"), []).unwrap();
 }
