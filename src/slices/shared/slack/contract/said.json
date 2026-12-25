@@ -1,0 +1,7 @@
+{
+  "Slack gave no link to the file": { "ru": "Slack не дал ссылку на файл", "pt-BR": "O Slack não deu o link do arquivo" },
+  "Slack is not connected": { "ru": "Slack не подключён", "pt-BR": "O Slack não está conectado" },
+  "Slack did not give the file: the app has no files:read": { "ru": "Slack не отдал файл: у приложения нет files:read", "pt-BR": "O Slack não entregou o arquivo: o app não tem files:read" },
+  "Slack did not give the file (http {})": { "ru": "Slack не отдал файл (http {})", "pt-BR": "O Slack não entregou o arquivo (http {})" },
+  "Slack did not answer": { "ru": "Slack не ответил", "pt-BR": "O Slack não respondeu" }
+}

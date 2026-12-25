@@ -1,0 +1,67 @@
+.root {
+  display: grid;
+  gap: var(--ui-space-12);
+  min-width: 0;
+  color: var(--ui-text);
+  font:
+    var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
+}
+
+button.pick[aria-haspopup][type] {
+  min-height: 36px;
+}
+
+.list {
+  display: grid;
+  gap: var(--ui-space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: grid;
+  gap: var(--ui-space-6);
+  padding: var(--ui-space-8) 0;
+  border-bottom: var(--ui-border) solid var(--ui-line);
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-8);
+  font-size: var(--ui-size-small);
+  color: var(--ui-accent);
+}
+
+.sender {
+  font-weight: var(--ui-bold);
+  color: var(--ui-text);
+}
+
+.reading {
+  padding: var(--ui-border) var(--ui-space-6);
+  border: var(--ui-border) solid var(--ui-deep);
+  font-size: var(--ui-size-small);
+  color: var(--ui-text);
+}
+
+.text {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ui-text);
+}
+
+.empty {
+  margin: 0;
+  color: var(--ui-accent);
+  font-size: var(--ui-size-note);
+}
+
+.pager {
+  display: flex;
+  justify-content: flex-start;
+}
