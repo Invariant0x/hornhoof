@@ -1,9 +1,8 @@
 //! F05: persistent per-member biography, temperament, wardrobe style, and bounded personal memory.
 //! Pure deterministic helpers derived from `(seed, member_id, traits)`.
 
-use super::{Person, State, Traits, fnv, mix};
+use super::{Person, Traits, fnv, mix};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 pub const ORIGINS: [&str; 8] = [
     "orbital-dock",
@@ -36,7 +35,17 @@ pub const TEMPERAMENTS: [&str; 6] = [
     "pragmatic",
 ];
 
-pub const WARDROBE_STYLES: [&str; 4] = ["tailored", "field", "minimal", "accent"];
+/// The outfits there are (`contract/outfits.json`), one line for each.
+pub fn outfits() -> &'static [String] {
+    static OUTFITS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+        let file = include_str!("../contract/outfits.json");
+        serde_json::from_str::<std::collections::BTreeMap<String, serde_json::Value>>(file)
+            .expect("outfits.json")
+            .into_keys()
+            .collect()
+    });
+    &OUTFITS
+}
 
 pub const MAX_MEMORY_ENTRIES: usize = 24;
 pub const MAX_TITLE_CHARS: usize = 120;
@@ -94,7 +103,7 @@ pub fn biography_for(seed: u64, id: &str, traits: &Traits, joined_at: f64) -> Bi
     let mut z = seed ^ fnv(id) ^ 0x4249_4f47_5241_5048;
     let origin = ORIGINS[(mix(&mut z) as usize) % ORIGINS.len()].to_owned();
     let motivation = MOTIVATIONS[(mix(&mut z) as usize) % MOTIVATIONS.len()].to_owned();
-    let wardrobe_style = WARDROBE_STYLES[(mix(&mut z) as usize) % WARDROBE_STYLES.len()].to_owned();
+    let wardrobe_style = outfits()[(mix(&mut z) as usize) % outfits().len()].clone();
     let temperament = pick_temperament(seed, id, traits).to_owned();
     Biography {
         origin,
@@ -115,7 +124,7 @@ pub fn ensure_biography(person: &mut Person, seed: u64) {
     if !missing {
         return;
     }
-    let fresh = biography_for(seed, &person.id, &person.traits, person.woke_at);
+    let fresh = biography_for(seed, &person.id, &person.traits, person.biography.joined_at);
     let b = &mut person.biography;
     if b.origin.is_empty() {
         b.origin = fresh.origin;
@@ -156,180 +165,6 @@ pub fn record_memory(bio: &mut Biography, mut entry: MemoryEntry) -> bool {
         bio.memory.drain(..extra);
     }
     true
-}
-
-fn push_for(st: &mut State, person_id: &str, entry: MemoryEntry) {
-    if let Some(p) = st.people.iter_mut().find(|p| p.id == person_id) {
-        record_memory(&mut p.biography, entry);
-    }
-}
-
-fn partner_of(params: &[(&str, Value)]) -> Option<String> {
-    params
-        .iter()
-        .find(|(k, _)| *k == "with")
-        .and_then(|(_, v)| v.as_str())
-        .map(str::to_owned)
-}
-
-pub fn record_life_event(
-    st: &mut State,
-    at: f64,
-    who: &str,
-    key: &str,
-    params: &[(&str, Value)],
-    item: Option<&str>,
-) {
-    if who.is_empty() {
-        return;
-    }
-    let stamp = at.round() as i64;
-    let partner = partner_of(params);
-    match key {
-        "relation.friends" | "relation.cooled" => {
-            if let Some(other) = partner {
-                record_relation_event(st, at, stamp, who, &other, key);
-            }
-        }
-        "help.drink" | "help.food" | "help.dishes" => {
-            if let Some(other) = partner {
-                record_help_event(st, at, stamp, who, &other, item.unwrap_or(key));
-            }
-        }
-        "rearrange.done" => record_rearrange_event(st, at, stamp, who, params),
-        "evacuation.safe" => {
-            let alarm_id = st.alarm.as_ref().map_or(stamp as u64, |a| a.id);
-            push_for(
-                st,
-                who,
-                MemoryEntry {
-                    id: format!("evac:{who}:{alarm_id}"),
-                    at,
-                    kind: "life".into(),
-                    key: "memory.evacuated".into(),
-                    ..MemoryEntry::default()
-                },
-            );
-        }
-        _ => {}
-    }
-}
-
-fn record_relation_event(st: &mut State, at: f64, stamp: i64, who: &str, other: &str, key: &str) {
-    let mem_key = if key == "relation.friends" {
-        "memory.friends"
-    } else {
-        "memory.cooled"
-    };
-    let pair = super::pair_key(who, other);
-    let base = format!("{mem_key}:{pair}:{stamp}");
-    for (a, b) in [(who, other), (other, who)] {
-        push_for(
-            st,
-            a,
-            MemoryEntry {
-                id: format!("{base}:{a}"),
-                at,
-                kind: "relation".into(),
-                key: mem_key.into(),
-                with: vec![b.to_owned()],
-                ..MemoryEntry::default()
-            },
-        );
-    }
-}
-
-fn record_help_event(st: &mut State, at: f64, stamp: i64, who: &str, other: &str, tag: &str) {
-    push_for(
-        st,
-        who,
-        MemoryEntry {
-            id: format!("helped:{who}:{other}:{tag}:{stamp}"),
-            at,
-            kind: "relation".into(),
-            key: "memory.helped".into(),
-            with: vec![other.to_owned()],
-            ..MemoryEntry::default()
-        },
-    );
-    push_for(
-        st,
-        other,
-        MemoryEntry {
-            id: format!("was_helped:{other}:{who}:{tag}:{stamp}"),
-            at,
-            kind: "relation".into(),
-            key: "memory.was_helped".into(),
-            with: vec![who.to_owned()],
-            ..MemoryEntry::default()
-        },
-    );
-}
-
-fn record_rearrange_event(
-    st: &mut State,
-    at: f64,
-    stamp: i64,
-    who: &str,
-    params: &[(&str, Value)],
-) {
-    let code = params
-        .iter()
-        .find(|(k, _)| *k == "code")
-        .and_then(|(_, v)| v.as_u64())
-        .unwrap_or(0);
-    push_for(
-        st,
-        who,
-        MemoryEntry {
-            id: format!("rearrange:{who}:{code}:{stamp}"),
-            at,
-            kind: "life".into(),
-            key: "memory.rearranged".into(),
-            ..MemoryEntry::default()
-        },
-    );
-}
-
-pub fn free_time_weight(bio: &Biography, activity: &str) -> f64 {
-    match (activity, bio.temperament.as_str(), bio.motivation.as_str()) {
-        ("read", "inquisitive" | "methodical", _) => 0.12,
-        ("read", _, "preserve-ship-log" | "master-hull-craft") => 0.08,
-        ("chat", "warm", _) | ("chat", _, "keep-crew-steady" | "mentor-newcomers") => 0.1,
-        ("walk", "vigilant", _) | ("walk", _, "map-quiet-routes" | "bring-ark-safe") => 0.1,
-        _ => 0.0,
-    }
-}
-
-pub fn preferred_topic(bio: &Biography, topics: &[u8]) -> Option<u8> {
-    let want = match bio.motivation.as_str() {
-        "map-quiet-routes" | "bring-ark-safe" => 10,
-        "preserve-ship-log" | "mentor-newcomers" => 11,
-        "master-hull-craft" | "build-reliable-watches" => 12,
-        "keep-crew-steady" | "refine-daily-order" => 13,
-        _ => return None,
-    };
-    topics.contains(&want).then_some(want)
-}
-
-/// Picks a chat topic with a mild preference for the speaker's motivation/temperament.
-pub fn pick_chat_topic(bio: &Biography, topics: &[u8], roll: f64, fallback_idx: usize) -> i64 {
-    if let Some(pref) = preferred_topic(bio, topics)
-        && roll < 0.25
-    {
-        pref as i64
-    } else {
-        topics[fallback_idx] as i64
-    }
-}
-
-/// Applies mild personality weights to available free-time activities without overriding zero weights.
-pub fn apply_free_time_weights(bio: &Biography, options: &mut [(&str, f64)]) {
-    for (name, weight) in options {
-        if *weight > 0.0 {
-            *weight += free_time_weight(bio, name);
-        }
-    }
 }
 
 const TEMP_LABELS: [(&str, [&str; 3]); 6] = [

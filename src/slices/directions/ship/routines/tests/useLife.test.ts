@@ -1,18 +1,16 @@
 import { expect, test } from "vitest";
-import type { LifeSnapshot } from "@contract";
+import type { WorldSnapshot } from "../contract/world";
 import { newer } from "../ui/web/useLife";
 
-const snapshot = (revision: number): LifeSnapshot => ({
+const snapshot = (revision: number): WorldSnapshot => ({
   revision,
   seconds: revision * 10,
   paused: false,
-  initiative: true,
+  alive: true,
   people: [],
-  items: [],
-  surfaces: [],
-  goods: { tea: 1, cocoa: 1, rations: 1, reserve: 1, order: 50 },
+  things: [],
+  places: [],
   events: [],
-  initiatives: [],
 });
 
 test("a slow older life snapshot never replaces a newer one; 204 keeps the current one", () => {

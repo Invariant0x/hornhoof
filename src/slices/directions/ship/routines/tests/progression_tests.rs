@@ -1,5 +1,7 @@
 use super::super::*;
-use super::{accepted_task, board, ctx_with, member, open_task, xp_of};
+use super::{
+    accepted_task, advance, board, ctx_with, from_persisted, member, open_task, to_persisted, xp_of,
+};
 use progression::{BoardTask, DEFAULT_SCALE, extract_board};
 use serde_json::json;
 

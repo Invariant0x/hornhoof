@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { LifeSnapshot } from "@contract";
+import type { WorldSnapshot } from "../../contract/world";
 import { api } from "#api";
 
 export const LIFE_ID = "directions/ship/routines";
@@ -7,7 +7,7 @@ export const LIFE_ENDPOINT = `/api/${LIFE_ID}`;
 const LIFE_POLL_MS = 1_500;
 
 /** Keep the newest snapshot: a slow response never replaces a fresher one. */
-export function newer(current: LifeSnapshot | undefined, next: LifeSnapshot | undefined) {
+export function newer(current: WorldSnapshot | undefined, next: WorldSnapshot | undefined) {
   if (!next) return current;
   if (!current) return next;
   return next.revision >= current.revision ? next : current;
@@ -17,11 +17,11 @@ export function newer(current: LifeSnapshot | undefined, next: LifeSnapshot | un
  * Only the visible bridge polls. The member profile reuses the latest snapshot.
  */
 export function useLife(enabled: boolean) {
-  const [snapshot, setSnapshot] = useState<LifeSnapshot>();
+  const [snapshot, setSnapshot] = useState<WorldSnapshot>();
   const [error, setError] = useState("");
-  const latest = useRef<LifeSnapshot>(undefined);
+  const latest = useRef<WorldSnapshot>(undefined);
 
-  const accept = useCallback((next: LifeSnapshot | undefined) => {
+  const accept = useCallback((next: WorldSnapshot | undefined) => {
     const chosen = newer(latest.current, next);
     if (chosen === latest.current) return;
     latest.current = chosen;
@@ -40,7 +40,7 @@ export function useLife(enabled: boolean) {
       current = controller;
       const since = latest.current?.revision;
       const path = since === undefined ? LIFE_ENDPOINT : `${LIFE_ENDPOINT}?since=${since}`;
-      void api<LifeSnapshot | undefined>(path, { signal: controller.signal })
+      void api<WorldSnapshot | undefined>(path, { signal: controller.signal })
         .then((value) => {
           if (controller.signal.aborted) return;
           accept(value);
@@ -74,6 +74,6 @@ export function useLife(enabled: boolean) {
 }
 
 /** Whether the life snapshot has this member among its people. */
-export function hasPerson(snapshot: LifeSnapshot | undefined, id: string): boolean {
+export function hasPerson(snapshot: WorldSnapshot | undefined, id: string): boolean {
   return !!snapshot?.people.some((p) => p.id === id);
 }
