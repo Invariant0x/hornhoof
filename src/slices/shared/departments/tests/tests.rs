@@ -173,7 +173,8 @@ async fn a_department_written_before_repositories_reads_with_none() {
         .write_json(
             STORE_PATH,
             &json!({ "revision": 3, "nextSeq": 1, "departments": [{
-                "id": "dept-1", "name": "Старый", "purpose": "", "createdAt": 1, "updatedAt": 1
+                "id": "dept-1", "name": "Старый", "purpose": "", "createdAt": 1, "updatedAt": 1,
+                "agentIds": ["a1"]
             }] }),
         )
         .unwrap();
@@ -182,7 +183,8 @@ async fn a_department_written_before_repositories_reads_with_none() {
         .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(state["departments"][0]["repositories"], json!([]));
-    assert_eq!(state["departments"][0]["agentIds"], json!([]));
+    // The list an earlier version stored is kept as written and no longer read.
+    assert_eq!(state["departments"][0]["agentIds"], json!(["a1"]));
     assert_eq!(state["departments"][0]["personIds"], json!([]));
     assert_eq!(
         read_roster(&rig, &Value::Null),
@@ -204,22 +206,17 @@ fn read_roster(rig: &Rig, crew: &Value) -> Value {
 }
 
 #[tokio::test]
-async fn a_department_keeps_its_agents_and_people_and_the_roster_shows_only_them() {
+async fn a_department_keeps_its_people_and_the_roster_shows_only_who_is_in_it() {
     let rig = Rig::new("roster");
     let (st, created) = create(
         &rig,
         0,
         json!({ "name": "Разработка", "purpose": "секретное назначение", "leadId": "lead-agent",
-                "agentIds": ["a1", " a2 ", "a1"], "personIds": ["p1"] }),
+                "personIds": ["p1", " p1 "] }),
     )
     .await;
     assert_eq!(st, StatusCode::CREATED, "{created}");
     let dept = &created["department"];
-    assert_eq!(
-        dept["agentIds"],
-        json!(["a1", "a2"]),
-        "trimmed, without repeats"
-    );
     assert_eq!(dept["personIds"], json!(["p1"]));
     let dev = dept["id"].as_str().unwrap().to_owned();
     let rev = created["revision"].as_u64().unwrap();
@@ -231,7 +228,7 @@ async fn a_department_keeps_its_agents_and_people_and_the_roster_shows_only_them
     assert_eq!(
         roster,
         json!([
-            { "id": dev, "name": "Разработка", "leadId": "lead-agent", "agentIds": ["a1", "a2", "lead-agent"], "personIds": ["p1"] },
+            { "id": dev, "name": "Разработка", "leadId": "lead-agent", "agentIds": ["lead-agent"], "personIds": ["p1"] },
             { "id": mkt, "name": "Маркетинг", "agentIds": [], "personIds": [] }
         ])
     );
@@ -240,7 +237,7 @@ async fn a_department_keeps_its_agents_and_people_and_the_roster_shows_only_them
     }
     assert_eq!(
         read_roster(&rig, &Value::Null)[0]["agentIds"],
-        json!(["a1", "a2"]),
+        json!([]),
         "without crew the lead is not guessed an agent"
     );
 }
@@ -249,19 +246,19 @@ async fn a_department_keeps_its_agents_and_people_and_the_roster_shows_only_them
 #[tokio::test]
 async fn the_roster_follows_the_department_an_agent_was_moved_to() {
     let rig = Rig::new("roster-moved");
-    let draft = json!({ "name": "Разработка", "leadId": "lead", "agentIds": ["old", "stays"] });
+    let draft = json!({ "name": "Разработка", "leadId": "lead" });
     let (_, created) = create(&rig, 0, draft).await;
     let rev = created["revision"].as_u64().unwrap();
     create(&rig, rev, json!({ "name": "Учёт" })).await;
     let crew = json!({ "members": [
         { "id": "lead", "kind": "agent", "department": "" },
-        { "id": "stays", "kind": "agent" },
+        { "id": "stays", "kind": "agent", "department": "Разработка" },
         { "id": "old", "kind": "agent", "department": "Учет" },
         { "id": "new", "kind": "agent", "department": " разработка " },
         { "id": "ann", "kind": "human", "department": "Разработка" }
     ] });
     let roster = read_roster(&rig, &crew);
-    assert_eq!(roster[0]["agentIds"], json!(["stays", "lead", "new"]));
+    assert_eq!(roster[0]["agentIds"], json!(["lead", "stays", "new"]));
     assert_eq!(roster[1]["agentIds"], json!(["old"]));
 }
 
@@ -270,11 +267,10 @@ async fn a_roster_has_at_most_150_valid_ids() {
     let rig = Rig::new("roster-limits");
     let many: Vec<String> = (0..151).map(|i| format!("a{i}")).collect();
     for (mut draft, why) in [
-        (json!({ "agentIds": many }), "151 agents"),
         (json!({ "personIds": many }), "151 people"),
-        (json!({ "agentIds": ["a b"] }), "space"),
+        (json!({ "personIds": ["a b"] }), "space"),
         (json!({ "personIds": ["../x"] }), "path"),
-        (json!({ "agentIds": [""] }), "empty"),
+        (json!({ "personIds": [""] }), "empty"),
     ] {
         draft["name"] = json!("Много");
         let (st, _) = create(&rig, 0, draft).await;
@@ -282,9 +278,9 @@ async fn a_roster_has_at_most_150_valid_ids() {
     }
     // 150 repeated ids are 150 ids.
     let repeated: Vec<String> = (0..300).map(|i| format!("a{}", i % 150)).collect();
-    let (st, ok) = create(&rig, 0, json!({ "name": "Много", "agentIds": repeated })).await;
+    let (st, ok) = create(&rig, 0, json!({ "name": "Много", "personIds": repeated })).await;
     assert_eq!(st, StatusCode::CREATED, "{ok}");
-    assert_eq!(ok["department"]["agentIds"].as_array().unwrap().len(), 150);
+    assert_eq!(ok["department"]["personIds"].as_array().unwrap().len(), 150);
 }
 
 #[test]
@@ -312,7 +308,7 @@ async fn conversations_are_the_groups_in_roster_order_with_only_id_and_name() {
             Some(owner_access()),
             Some(json!({ "expectedRevision": 0, "department": {
                 "name": "Разработка", "purpose": "секретное назначение", "leadId": "lead-agent",
-                "agentIds": ["a1"], "personIds": ["p1"]
+                "personIds": ["p1"]
             } })),
         )
         .await;
@@ -342,7 +338,6 @@ async fn conversations_are_the_groups_in_roster_order_with_only_id_and_name() {
     assert_eq!(ids, roster, "the order of roster");
     let text = answer.to_string();
     for private in [
-        "a1",
         "p1",
         "lead-agent",
         "секретное",

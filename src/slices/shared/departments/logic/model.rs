@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 pub(super) const MAX_DEPARTMENTS: usize = 32;
 pub(super) const MAX_NAME: usize = 80;
 pub(super) const MAX_PURPOSE: usize = 400;
-/// Agents and people of a department's group (D1 `roster`), each.
+/// People of a department's group (D1 `roster`).
 pub(super) const MAX_MEMBERS: usize = 150;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,9 +18,6 @@ pub(super) struct Department {
     pub(super) purpose: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) lead_id: Option<String>,
-    /// D1: the agents of the department's group (crew ids), without repeats.
-    #[serde(default)]
-    pub(super) agent_ids: Vec<String>,
     /// D1: the people of the department's group (membership ids), without repeats.
     #[serde(default)]
     pub(super) person_ids: Vec<String>,
@@ -52,8 +49,6 @@ pub(super) struct DepartmentDraft {
     pub(super) purpose: String,
     #[serde(default)]
     pub(super) lead_id: Option<String>,
-    #[serde(default)]
-    pub(super) agent_ids: Vec<String>,
     #[serde(default)]
     pub(super) person_ids: Vec<String>,
     /// A repeated creation (the first officer asks again): when a department of this name exists, use it
@@ -157,7 +152,6 @@ pub(super) fn create_department(
     let purpose = clean_text(&draft.purpose, MAX_PURPOSE)
         .ok_or(ModelError::BadRequest("invalid department purpose"))?;
     let lead_id = clean_opt_id(draft.lead_id.as_deref())?;
-    let agent_ids = clean_members(&draft.agent_ids)?;
     let person_ids = clean_members(&draft.person_ids)?;
     store.next_seq += 1;
     let dept = Department {
@@ -165,7 +159,6 @@ pub(super) fn create_department(
         name,
         purpose,
         lead_id,
-        agent_ids,
         person_ids,
         repositories: Vec::new(),
         created_at: now,

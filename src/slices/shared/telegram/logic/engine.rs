@@ -942,7 +942,7 @@ impl Engine {
         });
     }
 
-    /// The file of an item. Without it the item waits, or is closed when the file is refused.
+    /// The file of an item. Without it the item waits, or becomes words when the file is refused.
     fn file(&self, item: &Outgoing, id: &str) -> Option<Value> {
         let got = (self.carry)(json!({"thread": item.conversation, "id": id, "most": MOST_FILE}));
         if let Ok(file) = &got
@@ -951,11 +951,23 @@ impl Engine {
             return got.ok();
         }
         let now = self.now();
+        let russian = self.locale().is_some_and(|l| l.starts_with("ru"));
+        let lost = match russian {
+            true => "⚠ Файл не отправлен: в этом разговоре его нет.",
+            false => "⚠ A file was not sent: this conversation does not have it.",
+        };
         let _ = self.change(|s| {
-            if !matches!(got, Err(OperationError::Internal)) {
-                s.outgoing.retain(|o| o.id != item.id);
-            } else if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == item.id) {
+            let Some(o) = s.outgoing.iter_mut().find(|o| o.id == item.id) else {
+                return;
+            };
+            if matches!(got, Err(OperationError::Internal)) {
                 relay::postpone(&mut o.attempts, &mut o.next_at, now, None);
+            } else {
+                // Never without a word: the item goes on as the line that says so.
+                o.file = None;
+                o.text = format!("{}\n{lost}", o.text.trim_end())
+                    .trim_start()
+                    .to_owned();
             }
         });
         None

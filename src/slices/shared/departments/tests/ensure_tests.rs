@@ -84,7 +84,7 @@ async fn a_repeat_with_another_lead_and_group_changes_nothing() {
     let (_, first) = create(
         &rig,
         0,
-        json!({ "name": "Магазин", "leadId": "agent-1", "agentIds": ["agent-1"], "personIds": ["p-1"] }),
+        json!({ "name": "Магазин", "leadId": "agent-1", "personIds": ["p-1"] }),
     )
     .await;
     let before = read(&rig);
@@ -93,7 +93,7 @@ async fn a_repeat_with_another_lead_and_group_changes_nothing() {
         first["revision"].as_u64().unwrap(),
         json!({
             "name": "магазин", "reuse": true, "purpose": "другое", "leadId": "agent-2",
-            "agentIds": ["agent-9"], "personIds": [],
+            "personIds": ["p-9"],
         }),
     )
     .await;

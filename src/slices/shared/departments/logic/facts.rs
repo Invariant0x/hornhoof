@@ -2,7 +2,7 @@
 //! read access for signed-in local members, closed to outsiders at the published address.
 use app_platform::facts::{Facts, Methods, Route, Sub, Who};
 
-// The roster of a department's group (agentIds, personIds) is set only by the owner's POST above; other
+// The people of a department's group (personIds) are set only by the owner's POST above; other
 // slices read it through the in-process operation `roster` (contract/operations.json), not a route.
 pub(super) const FACTS: Facts = Facts {
     access: &[

@@ -5,7 +5,7 @@
 //! the server's own records, so a name or a type in the request is never trusted.
 use app_core::access::Principal;
 use app_platform::operations::OperationError;
-use app_platform::ports::incoming::{LINE, MAX_FILES, line};
+use app_platform::ports::incoming::{LINE, MAX_FILES, file_of, line};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -122,6 +122,22 @@ pub(super) fn passed(
         text.push_str(&out.as_ref().and_then(line).ok_or_else(|| file.clone())?);
     }
     Ok(text)
+}
+
+/// `text` with each file line it already has passed on into `thread`: whoever carries the conversation finds the
+/// file there. A line whose file is not the agent's stays as written.
+pub(super) fn placed(call: Call, who: &Principal, agent: &str, thread: &str, text: &str) -> String {
+    let lines = text.lines().map(|line| {
+        let Some((id, ..)) = file_of(line.trim()) else {
+            return line.to_owned();
+        };
+        let id = [id.to_owned()];
+        match passed(call, who, agent, &id, thread, String::new()) {
+            Ok(passed) => passed.trim_start().to_owned(),
+            Err(_) => line.to_owned(),
+        }
+    });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// The conversation the files belong to: a department's group, or the owner's direct

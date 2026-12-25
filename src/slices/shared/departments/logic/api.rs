@@ -236,8 +236,8 @@ fn conversations_answer(data: &DepartmentsStore) -> Value {
         .collect()
 }
 
-/// Only who is in each group: ids and the department's name. An agent is in the department the crew record
-/// has it in (moving an agent writes only there); the stored ids count for an agent the record places nowhere.
+/// Only who is in each group: ids and the department's name. An agent is in the department its crew record
+/// names, and nowhere else is that written.
 /// The lead, when the crew knows it as an agent, is always in the group. No repositories or anything else
 /// about a person.
 fn roster_answer(data: &DepartmentsStore, crew: &Value) -> Value {
@@ -254,19 +254,11 @@ fn roster_answer(data: &DepartmentsStore, crew: &Value) -> Value {
         .iter()
         .map(|dept| {
             let here = Some(fold_name(&dept.name));
-            let mut agents = dept.agent_ids.clone();
-            agents.retain(|id| {
-                !crew
-                    .iter()
-                    .any(|(a, place)| a == id && place.is_some() && *place != here)
-            });
-            for (id, place) in &crew {
-                if (*place == here || dept.lead_id.as_deref() == Some(*id))
-                    && !agents.iter().any(|a| a == id)
-                {
-                    agents.push((*id).to_owned());
-                }
-            }
+            let agents: Vec<&str> = crew
+                .iter()
+                .filter(|(id, place)| *place == here || dept.lead_id.as_deref() == Some(*id))
+                .map(|(id, _)| *id)
+                .collect();
             let mut row = json!({
                 "id": dept.id,
                 "name": dept.name,
