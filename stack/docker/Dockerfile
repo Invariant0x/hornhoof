@@ -72,8 +72,9 @@ LABEL app.hornhoof.commit="$HORNHOOF_COMMIT"
 ENV HORNHOOF_IMAGE=1
 # The server's memory after a year of mail: 114 MB instead of 308.
 ENV MALLOC_ARENA_MAX=2
+# The user's shell is the clients' own (below): Codex takes its commands' shell from here and reads no SHELL.
 RUN groupadd --gid 65532 app \
- && useradd --uid 65532 --gid 65532 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin app \
+ && useradd --uid 65532 --gid 65532 --no-create-home --home-dir /nonexistent --shell /usr/local/lib/hornhoof/bash app \
  && mkdir -p /app /data/state /var/lib/hornhoof-private \
  && echo "hornhoof-trading" > /data/state/.initialized \
  && chown -R 65532:65532 /data /var/lib/hornhoof-private \
@@ -87,6 +88,7 @@ COPY --from=fatedier/frpc:v0.71.1@sha256:7a0a18bc9c83dc106a7e5213a890f521affdf90
 COPY --from=server /app-server /app/app-server
 COPY --from=web /build/dist /app/dist
 COPY stack/kit/install.sh stack/kit/install.ps1 /app/dist/
+COPY src/slices/shared/providers/logic/runtime/bash /usr/local/lib/hornhoof/bash
 # They name the release of this version for the kits the ship does not carry.
 COPY Cargo.toml /tmp/version.toml
 RUN v=$(sed -nE 's/^version = "([0-9.]+)"$/\1/p' /tmp/version.toml) && [ -n "$v" ] \

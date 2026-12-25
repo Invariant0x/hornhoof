@@ -25,6 +25,17 @@ use tokio::{
 pub(in super::super) type Result<T> = std::result::Result<T, StatusCode>;
 pub(in super::super) const VIEWER_IDLE_TTL: Duration = Duration::from_secs(15);
 const NAME: &str = "orchestrator";
+
+/// The shell a client runs its commands with: the image's own (`bash` beside this file), and bash itself where
+/// there is none.
+pub(super) fn shell() -> &'static str {
+    let own = "/usr/local/lib/hornhoof/bash";
+    if std::path::Path::new(own).exists() {
+        own
+    } else {
+        "/bin/bash"
+    }
+}
 const FRESH_FIRST_FRAME_WAIT: Duration = Duration::from_millis(1600);
 const RESUME_FIRST_FRAME_WAIT: Duration = Duration::from_millis(350);
 const FIRST_FRAME_POLL: Duration = Duration::from_millis(80);
@@ -475,7 +486,7 @@ pub(in super::super) async fn start(t: &dyn PaneTarget, cols: u16, rows: u16) ->
     ]);
     // tmux hands a single word to `default-shell`, which runs nothing here: `env` makes it two. It also
     // puts that shell in the pane's SHELL, and a client runs its own commands with SHELL.
-    c.args(["/usr/bin/env", "SHELL=/bin/bash"]);
+    c.args(["/usr/bin/env", &format!("SHELL={}", shell())]);
     // In the pane's program and what it starts, not in tmux or in a viewer of it.
     if let Some(tag) = t.tag() {
         c.arg(format!("{}={tag}", app_platform::processes::MARK));

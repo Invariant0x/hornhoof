@@ -1042,6 +1042,57 @@ async fn a_lines_program_is_taken_before_the_server() {
     lanes.revoke_profile(&rig.target.id).await;
 }
 
+/// The shell of a client's commands: what a command reads and says passes through it, a command ended by a signal
+/// is reported at once and with its number, and a stop of the group leaves nothing of it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_command_that_kills_itself_returns_at_once_and_says_how() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::os::unix::process::CommandExt;
+    use std::process::{Child, Command, Stdio};
+    let at = std::env::temp_dir().join(format!("client-shell-{}", std::process::id()));
+    fs::write(&at, include_str!("../logic/runtime/bash")).unwrap();
+    let start = |command: &str| -> Child {
+        Command::new("/bin/sh")
+            .arg(&at)
+            .args(["-c", command, "_", "word"])
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+
+    let mut child = start("cat; echo \" $1 $(cat /proc/self/oom_score_adj)\"; exit 7");
+    child.stdin.take().unwrap().write_all(b"in").unwrap();
+    let said = child.wait_with_output().unwrap();
+    assert_eq!(said.status.code(), Some(7));
+    assert_eq!(String::from_utf8_lossy(&said.stdout), "in word 800\n");
+
+    let ended = start("kill -9 $$").wait().unwrap();
+    assert_eq!(ended.code(), Some(128 + 9));
+
+    let began = Instant::now();
+    let mut child = start("sleep 30 & echo up; sleep 30");
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    let stop = format!("kill -TERM -- -{}", child.id());
+    assert!(
+        Command::new("/bin/bash")
+            .args(["-c", &stop])
+            .status()
+            .unwrap()
+            .success()
+    );
+    // The pipe ends only when the last process that holds it has ended.
+    out.read_to_string(&mut line).unwrap();
+    child.wait().unwrap();
+    assert!(began.elapsed() < Duration::from_secs(20));
+    fs::remove_file(at).unwrap();
+}
+
 /// A turn broken off between the paste and its Enter leaves the words in the input of the CLI, and no answer of
 /// theirs will ever be written: the line is at no turn and goes without waiting for the next letter.
 #[tokio::test]
