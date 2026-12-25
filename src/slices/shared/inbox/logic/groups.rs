@@ -50,7 +50,7 @@ const MAX_CLIENT_ID: usize = 80;
 const DEFAULT_LIMIT: usize = 50;
 const MAX_LIMIT: usize = 200;
 /// The scope of every letter of a group, and the key of the group in WorkChat and Telegram.
-const SCOPE_PREFIX: &str = "group:";
+pub(super) const SCOPE_PREFIX: &str = "group:";
 pub(super) const LOUNGE: &str = "group:crew";
 /// The owner of the departments and of their rosters.
 const DEPARTMENTS: &str = "shared/departments";
@@ -359,6 +359,92 @@ impl GroupFile {
         }
         line
     }
+}
+
+/// Line numbers only grow, so a number tells what a person was shown also after the line left the history.
+fn number(id: &str) -> usize {
+    id.strip_prefix("g-")
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
+/// READ: a group as one person has read it. Where they stopped is their cursor, kept with their other ones
+/// (`read.rs`).
+pub(super) struct Shown {
+    file: GroupFile,
+    person: String,
+    /// Lines said before the groups were counted here are read.
+    since_ms: u64,
+}
+
+impl Shown {
+    /// What others said after the line numbered `seen`. One's own lines, a refusal (a line with no words) and
+    /// the lines of an excluded agent never count.
+    pub(super) fn unread(&self, state: &InboxState, seen: usize) -> usize {
+        let counts = |line: &&Line| {
+            let author = &line.author;
+            number(&line.id) > seen
+                && line.at >= self.since_ms
+                && line.status != Status::Failed
+                && match author.kind.as_str() {
+                    "agent" => !state.is_excluded(&author.id),
+                    _ => author.id != self.person,
+                }
+        };
+        self.file.lines.iter().filter(counts).count()
+    }
+}
+
+/// The number of the line `through` of a group the person may open, and the group as they have read it.
+pub(super) async fn shown(
+    state: &InboxState,
+    who: &Principal,
+    dept: &str,
+    through: &str,
+    since_ms: u64,
+) -> Result<(usize, Shown), Failure> {
+    group(state, dept, who).await?;
+    let file = load(state, dept).await?;
+    if !file.lines.iter().any(|l| l.id == through) {
+        return Err(failure(
+            StatusCode::BAD_REQUEST,
+            "bad_through",
+            "No such line was shown in this conversation",
+        ));
+    }
+    let person = who.id.clone();
+    Ok((
+        number(through),
+        Shown {
+            file,
+            person,
+            since_ms,
+        },
+    ))
+}
+
+/// Every group the person may open that has something unread, by its conversation key. `seen` gives the number
+/// their cursor stands at.
+pub(super) async fn unread(
+    state: &InboxState,
+    who: &Principal,
+    since_ms: u64,
+    seen: impl Fn(&str) -> usize,
+) -> Result<Vec<(String, usize)>, Failure> {
+    let mut out = Vec::new();
+    for dept in roster::visible(state, who).await? {
+        let key = format!("{SCOPE_PREFIX}{}", dept.id);
+        let shown = Shown {
+            file: load(state, &dept.id).await?,
+            person: who.id.clone(),
+            since_ms,
+        };
+        let count = shown.unread(state, seen(&key));
+        if count > 0 {
+            out.push((key, count));
+        }
+    }
+    Ok(out)
 }
 
 /// Under the slice's own folder (`inbox/`), beside the mailboxes (`inbox/<agent>.json`), never in their way.

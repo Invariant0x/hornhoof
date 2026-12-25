@@ -19,6 +19,8 @@ describe("READ: one summary for every screen", () => {
     expect(io.post).toHaveBeenCalledWith(directConversation("kai"), "A1");
     expect(directConversation("kai")).toBe("direct:kai");
     expect(io.get).toHaveBeenCalledTimes(2);
+    await source.read("group:crew", "g-2");
+    expect(io.post).toHaveBeenLastCalledWith("group:crew", "g-2");
     source.stop();
   });
 
@@ -90,4 +92,9 @@ describe("READ: the open dialog takes the newest line", () => {
 it("the number of the tab is the sum of the marks of the listed agents, not of one who is gone", () => {
   const summary = { unreadBy: { mira: 1, kai: 2, gone: 3 } };
   expect(unreadOf(summary, ["mira", "kai", "nora"])).toBe(3);
+});
+
+it("a group is added to the tab's number when it has a row, as an agent is", () => {
+  const summary = { unreadBy: { mira: 1, gone: 3, "group:crew": 4, "group:later": 2 } };
+  expect(unreadOf(summary, ["mira", "group:crew"])).toBe(5);
 });

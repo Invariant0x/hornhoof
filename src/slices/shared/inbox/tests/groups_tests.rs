@@ -1334,3 +1334,80 @@ async fn a_letter_with_a_voice_message_waits_until_it_was_heard() {
     let letters = given["batch"]["letters"].as_array().map(Vec::len);
     assert_eq!(letters, Some(2), "{given}");
 }
+
+async fn unread(h: &Harness, person: &str) -> Value {
+    // The history is read first: that settles what the agents have answered.
+    let history = "/groups/dept-1/messages";
+    h.call(Method::GET, history, who("anna", false), None).await;
+    let (status, out) = h
+        .call(Method::GET, "/summary", who(person, false), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    out["unreadBy"]["group:dept-1"].clone()
+}
+
+async fn read_through(h: &Harness, person: &str, through: &str) -> (StatusCode, Value) {
+    let body = json!({ "conversation": "group:dept-1", "through": through });
+    h.call(
+        Method::POST,
+        "/read-through",
+        who(person, false),
+        Some(body),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_group_counts_what_others_said_and_each_person_reads_for_themselves() {
+    let h = Harness::new("unread");
+    h.say("anna", "Hello @Mira", "c-1").await;
+    h.answer("mira", "Aye").await;
+    // Anna's own line is not news to her.
+    assert_eq!(unread(&h, "anna").await, json!(1));
+    assert_eq!(unread(&h, "boris").await, json!(2));
+    // Vera is not in this group.
+    assert_eq!(unread(&h, "vera").await, Value::Null);
+    let (status, _) = read_through(&h, "vera", "g-0000000002").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, out) = read_through(&h, "boris", "g-0000000002").await;
+    assert_eq!((status, &out["unread"]), (StatusCode::OK, &json!(0)));
+    assert_eq!(unread(&h, "boris").await, Value::Null);
+    assert_eq!(unread(&h, "anna").await, json!(1));
+    // Never backwards.
+    read_through(&h, "boris", "g-0000000001").await;
+    assert_eq!(unread(&h, "boris").await, Value::Null);
+    let (status, out) = read_through(&h, "boris", "g-0000000099").await;
+    assert_eq!(
+        (status, &out["code"]),
+        (StatusCode::BAD_REQUEST, &json!("bad_through"))
+    );
+}
+
+#[tokio::test]
+async fn an_excluded_agents_lines_are_not_counted() {
+    let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = gone.clone();
+    let h = Harness::custom("unread-excluded", |state| {
+        state.with_excluded(Arc::new(move |id| {
+            id == "mira" && flag.load(Ordering::SeqCst)
+        }))
+    });
+    h.say("anna", "Hello @Mira", "c-1").await;
+    h.answer("mira", "Aye").await;
+    assert_eq!(unread(&h, "boris").await, json!(2));
+    gone.store(true, Ordering::SeqCst);
+    assert_eq!(unread(&h, "boris").await, json!(1));
+}
+
+#[tokio::test]
+async fn what_was_said_before_groups_were_counted_is_read() {
+    let h = Harness::new("unread-old");
+    let since = json!({ "sinceMs": 2_000_000 });
+    h.state
+        .store
+        .write_json("inbox/read-epoch-groups.json", &since)
+        .unwrap();
+    h.say("anna", "Hello @Mira", "c-1").await;
+    h.answer("mira", "Aye").await;
+    assert_eq!(unread(&h, "boris").await, Value::Null);
+}

@@ -56,10 +56,10 @@ test("showing one dialog never marks a neighbour", () => {
   ]);
 });
 
-test("only a direct dialog is reported through onReadConversation(agentId, …); a group is not, yet", () => {
+test("a group is reported under its own key, up to the last line of another", () => {
   const { marks, report } = rig();
-  marks.shown("group:ops", lines("9"));
-  expect(report).not.toHaveBeenCalled();
+  marks.shown("group:ops", [...lines("g-1", "g-2"), mine("g-3")]);
+  expect(report.mock.calls).toEqual([["group:ops", "g-2"]]);
 });
 
 test("only a dialog really on screen counts: the page visible and the end of the feed in view", () => {

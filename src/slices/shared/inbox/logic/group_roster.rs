@@ -207,17 +207,33 @@ fn summary(d: &Department, crew: &Value) -> Value {
     group
 }
 
+/// The groups this person may open.
+async fn of(state: &InboxState, who: &Principal, crew: &Value) -> Result<Vec<Department>, Failure> {
+    Ok(std::iter::once(lounge(crew))
+        .chain(rooms(state).await?)
+        .chain(departments(state, who).await?)
+        .filter(|d| belongs(d, who))
+        .collect())
+}
+
+pub(super) async fn visible(
+    state: &InboxState,
+    who: &Principal,
+) -> Result<Vec<Department>, Failure> {
+    let crew = current(state, who).await?;
+    of(state, who, &crew).await
+}
+
 pub(super) async fn list(
     State(state): State<InboxState>,
     Extension(access): Extension<Access>,
 ) -> Result<Json<Value>, Failure> {
     let user = person(&access)?;
     let crew = current(&state, &user).await?;
-    let groups: Vec<Value> = std::iter::once(lounge(&crew))
-        .chain(rooms(&state).await?)
-        .chain(departments(&state, &user).await?)
-        .filter(|d| belongs(d, &user))
-        .map(|d| summary(&d, &crew))
+    let groups: Vec<Value> = of(&state, &user, &crew)
+        .await?
+        .iter()
+        .map(|d| summary(d, &crew))
         .collect();
     Ok(Json(json!({ "groups": groups })))
 }

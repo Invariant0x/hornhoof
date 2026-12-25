@@ -1,14 +1,16 @@
 //! READ (F08/F54): what a person has read of their own conversations, kept on the server.
 //!
 //! - A cursor per person and conversation (`inbox/readers/<person>.json`): the id of the last answer of
-//!   the agent the person was shown in the open dialogue. Only `POST /read-through` moves it, and only
-//!   forward; the card, the history, the agent's queue (`human_read`) and other chats never do.
+//!   the agent (in a group, of the last line) the person was shown in the open conversation. Only
+//!   `POST /read-through` moves it, and only forward; the card, the history, the agent's queue (`human_read`)
+//!   and other chats never do.
 //! - `GET /summary`: everything unread of the person in one answer, counted by agent, and the latest answer to show: the
 //!   newest by time that the person has not written after, with the text of its history line.
 //! - Order is the order of the dialogue: an answer stands after the letters it answers.
 //! - An old mailbox has no cursors. What the person answered before this code first ran (the epoch,
 //!   `inbox/read-epoch.json`) counts as read; a question they never answered stays unread.
-//! - Groups are not here yet: they come with the groups of the departments.
+//! - Groups are counted by the same cursors (`groups::unread`). What was said in them before they were first
+//!   counted here (`inbox/read-epoch-groups.json`) is read.
 use super::*;
 use app_core::access::Principal;
 use app_platform::documents::{CrewSnapshot, agent_owner};
@@ -16,6 +18,7 @@ use axum::extract::rejection::JsonRejection;
 
 const INDEX: &str = "inbox/index.json";
 const EPOCH: &str = "inbox/read-epoch.json";
+const GROUP_EPOCH: &str = "inbox/read-epoch-groups.json";
 
 pub(super) fn routes() -> Router<InboxState> {
     Router::new()
@@ -266,6 +269,16 @@ async fn read_through(
     let person = reader(&state, access)?.ok_or_else(not_member)?;
     let Json(body) =
         body.map_err(|_| refusal(StatusCode::BAD_REQUEST, "bad_request", "Invalid request."))?;
+    if let Some(group) = body.conversation.strip_prefix(groups::SCOPE_PREFIX) {
+        let since = epoch(&state, GROUP_EPOCH, state.now()).await?;
+        let (number, shown) = groups::shown(&state, &person, group, &body.through, since).await?;
+        let cursor = keep(&state, &person, &body, number, |c| Some(c.position)).await?;
+        return Ok(Json(json!({
+            "conversation": body.conversation,
+            "through": cursor.through,
+            "unread": shown.unread(&state, cursor.position),
+        })));
+    }
     let agent = body
         .conversation
         .strip_prefix("direct:")
@@ -274,7 +287,7 @@ async fn read_through(
     if !may_reach(&state, &person, agent) {
         return Err(not_member());
     }
-    let epoch_ms = epoch(&state).await?;
+    let epoch_ms = epoch(&state, EPOCH, now_ms()).await?;
     let doc = state.load_doc(agent).await?;
     let mailbox = doc.load_mailbox()?;
     let dialogue = Dialogue::of(&doc, &mailbox, &person.id, epoch_ms);
@@ -293,34 +306,42 @@ async fn read_through(
             )
         })?;
 
-    let key = readers_path(&person.id);
-    let _guard = state.locks.lock(&format!("reader:{key}")).await?;
-    let mut readers: Readers = read_json(&state, &key).await?.unwrap_or_default();
-    let cursor = readers
-        .conversations
-        .entry(body.conversation.clone())
-        .or_insert_with(|| Cursor {
-            through: shown.id.clone(),
-            position: shown.position,
-            at_ms: now_ms(),
-        });
-    if dialogue
-        .seen(Some(cursor), &mailbox)
-        .is_none_or(|seen| shown.position > seen)
-    {
-        *cursor = Cursor {
-            through: shown.id.clone(),
-            position: shown.position,
-            at_ms: now_ms(),
-        };
-    }
-    let cursor = cursor.clone();
-    write_json(&state, &key, &readers).await?;
+    let stands = |cursor: &Cursor| dialogue.seen(Some(cursor), &mailbox);
+    let cursor = keep(&state, &person, &body, shown.position, stands).await?;
     Ok(Json(json!({
         "conversation": body.conversation,
         "through": cursor.through,
         "unread": dialogue.unread_count(dialogue.seen(Some(&cursor), &mailbox)),
     })))
+}
+
+/// Moves the person's cursor of a conversation to the line they were shown, never backwards. `stands` tells
+/// where the kept cursor is now.
+async fn keep(
+    state: &InboxState,
+    person: &Principal,
+    body: &ReadThroughBody,
+    position: usize,
+    stands: impl Fn(&Cursor) -> Option<usize>,
+) -> Result<Cursor, Failure> {
+    let key = readers_path(&person.id);
+    let _guard = state.locks.lock(&format!("reader:{key}")).await?;
+    let mut readers: Readers = read_json(state, &key).await?.unwrap_or_default();
+    let new = || Cursor {
+        through: body.through.clone(),
+        position,
+        at_ms: now_ms(),
+    };
+    let cursor = readers
+        .conversations
+        .entry(body.conversation.clone())
+        .or_insert_with(new);
+    if stands(cursor).is_none_or(|seen| position > seen) {
+        *cursor = new();
+    }
+    let cursor = cursor.clone();
+    write_json(state, &key, &readers).await?;
+    Ok(cursor)
 }
 
 /// The plan of this talk up to the answer `through` is started, so it is closed for the person.
@@ -379,7 +400,7 @@ async fn summary(
     let Some(person) = reader(&state, access)? else {
         return Ok(Json(json!({ "unreadBy": {} })));
     };
-    let epoch_ms = epoch(&state).await?;
+    let epoch_ms = epoch(&state, EPOCH, now_ms()).await?;
     let readers: Readers = read_json(&state, &readers_path(&person.id))
         .await?
         .unwrap_or_default();
@@ -447,6 +468,13 @@ async fn summary(
                 });
             }
         }
+    }
+    let since = epoch(&state, GROUP_EPOCH, state.now()).await?;
+    let seen = |key: &str| readers.conversations.get(key).map_or(0, |c| c.position);
+    // Without the rosters the groups have no marks for now; the agents keep theirs.
+    let in_groups = groups::unread(&state, &person, since, seen).await;
+    for (key, count) in in_groups.unwrap_or_default() {
+        unread_by.insert(key, json!(count));
     }
     let mut out = json!({ "unreadBy": unread_by, "writing": writing });
     if !why.is_empty() {
@@ -533,17 +561,17 @@ pub(super) async fn index(state: &InboxState, recipient: &str) -> Result<(), Fai
     Ok(())
 }
 
-/// The moment this code first ran here, kept once.
-async fn epoch(state: &InboxState) -> Result<u64, Failure> {
-    if let Some(epoch) = read_json::<Epoch>(state, EPOCH).await? {
+/// The moment a way of counting first ran here, kept once in `file`.
+async fn epoch(state: &InboxState, file: &str, now: u64) -> Result<u64, Failure> {
+    if let Some(epoch) = read_json::<Epoch>(state, file).await? {
         return Ok(epoch.since_ms);
     }
     let _guard = state.locks.lock("epoch:").await?;
-    if let Some(epoch) = read_json::<Epoch>(state, EPOCH).await? {
+    if let Some(epoch) = read_json::<Epoch>(state, file).await? {
         return Ok(epoch.since_ms);
     }
-    let since_ms = now_ms();
-    write_json(state, EPOCH, &Epoch { since_ms }).await?;
+    let since_ms = now;
+    write_json(state, file, &Epoch { since_ms }).await?;
     Ok(since_ms)
 }
 
