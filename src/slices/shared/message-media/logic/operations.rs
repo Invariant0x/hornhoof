@@ -60,6 +60,7 @@ pub(super) fn hearing(store: &SliceStore, input: &Value) -> Result<Value, Operat
     let ids = input["ids"]
         .as_array()
         .ok_or(OperationError::Invalid("ids"))?;
+    drop(super::api::speech::recall(store));
     for id in ids {
         let id = id
             .as_str()
