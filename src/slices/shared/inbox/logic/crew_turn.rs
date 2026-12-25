@@ -69,6 +69,20 @@ fn direct(scope: &str, source: &str, sender: &str, kind: DeliveryKind) -> bool {
         && scope.strip_prefix("direct:") == Some(sender)
 }
 
+/// The computers the ship has full access to, as their owner slice words it.
+fn computers() -> Option<String> {
+    let who = crew_principal("inbox", "Service");
+    let resources = super::super::super::resources;
+    let asked = app_platform::operations::call(
+        "shared/computer-access",
+        &who,
+        "told",
+        json!({}),
+        resources(),
+    );
+    asked.ok()?["text"].as_str().map(str::to_owned)
+}
+
 /// Where the departments that have a repository of their own work, and where every other one does; none while
 /// no department has one.
 fn repositories() -> Option<Value> {
@@ -228,6 +242,11 @@ pub(in super::super) async fn context(
     let phones = app_core::phone_words::HOW;
     let files = app_core::file_words::HOW;
     let mut context = standing::mark(&format!("{vault}\n{phones}\n{files}\n{orientation}"));
+    // F104: said only while some computer has access.
+    if let Some(computers) = computers() {
+        context.push('\n');
+        context.push_str(&standing::mark(&computers));
+    }
     let mut news = None;
     // The letter that sets a hire up asks for JSON alone.
     if officer && !batch.scope.starts_with("plan:hire:") {

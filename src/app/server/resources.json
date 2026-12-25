@@ -69,6 +69,9 @@
       }
     }
   },
+  "shared/computer-access": {
+    "dirs": { "own": { "root": "own-private", "sub": "", "write": true } }
+  },
   "shared/phones": {
     "dirs": { "adb": { "root": "own-private", "sub": "", "write": true } }
   },

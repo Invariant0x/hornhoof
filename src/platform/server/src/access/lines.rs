@@ -1,8 +1,9 @@
 //! What a slice needs to take requests from the running lines of agents: a token for each line with whose line it is,
 //! a listener on this computer only, and the token a request carries.
 use axum::{
-    Router,
-    http::{HeaderMap, header::AUTHORIZATION},
+    Json, Router,
+    http::{HeaderMap, StatusCode, header::AUTHORIZATION},
+    response::{IntoResponse, Response},
 };
 use rand_core::{OsRng, RngCore};
 use serde_json::{Value, json};
@@ -56,6 +57,12 @@ impl<H: Clone> Lines<H> {
         let holder = self.all().get(token).cloned()?;
         Some((holder, token.to_owned()))
     }
+}
+
+/// What a listener answers a request whose token is no line's.
+pub fn no_line() -> Response {
+    let body = json!({ "error": "The token of this line is not valid." });
+    (StatusCode::UNAUTHORIZED, Json(body)).into_response()
 }
 
 /// A token of 32 random bytes, in hex; `None` when the system gives no random bytes.

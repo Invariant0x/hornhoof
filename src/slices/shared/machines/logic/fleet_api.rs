@@ -189,6 +189,7 @@ pub(super) async fn list(
     Extension(access): Extension<Access>,
     delegated: Option<Extension<Delegated>>,
     crew: Option<Extension<CrewSource>>,
+    publication: Option<Extension<Publication>>,
 ) -> Result<Json<Value>> {
     let who = person(&access, &delegated)?;
     // Where an agent runs is in the crew alone; with no crew to read, the machines are listed with no agents.
@@ -223,7 +224,11 @@ pub(super) async fn list(
             })
             .collect::<Vec<_>>()
     })?;
-    let mut response = json!({"machines": machines, "you": {"id": who.id, "owner": who.owner}});
+    // The id of this server and the published address: a joined computer's installation and installer are named by them.
+    let mut response = json!({"machines": machines, "you": {"id": who.id, "owner": who.owner}, "server": dir.identity.id});
+    if let Some(site) = publication.and_then(|Extension(publication)| publication.origin()) {
+        response["installer"] = json!(site);
+    }
     if let Some(local) = local {
         response["local"] = local;
     }
@@ -248,6 +253,7 @@ pub(super) async fn revoke(
     let dir = dir.ok_or(Error::STORAGE)?;
     dir.update(|book| book.fleet.revoke(&body.machine))?;
     dir.report_finished();
+    dir.access_ended(&body.machine).await;
     // phones is told before the person is answered; the revocation stands whether phones takes it or not.
     dir.push_state().await;
     Ok(StatusCode::NO_CONTENT)

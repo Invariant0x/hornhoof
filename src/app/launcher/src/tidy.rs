@@ -4,7 +4,7 @@
 //! node's private folder, and its schedule entry last, so that a run cut off anywhere goes on at the next one. Each installation has its own entry and copy: up to several
 //! stand on one computer, and the going of one takes nothing another needs.
 use crate::docker::{self, Docker};
-use crate::{backup, host_os, lifecycle, schedule, storage_cmd};
+use crate::{access, backup, host_os, lifecycle, schedule, storage_cmd};
 use std::path::{Path, PathBuf};
 
 const EVERY_MINUTES: u32 = 5;
@@ -25,25 +25,16 @@ fn going(data: &Path) -> PathBuf {
 
 /// At a join. A computer that cannot be asked is told the line to run instead.
 pub fn arm(data: &Path) {
-    let name = if cfg!(windows) {
-        "hornhoof-launcher.exe"
-    } else {
-        "hornhoof-launcher"
-    };
-    let copy = folder(data).join(name);
-    let made = std::fs::create_dir_all(folder(data))
-        .and_then(|()| {
-            let _ = std::fs::remove_file(going(data));
-            let own = std::env::current_exe()?;
-            // Onto a new file: the old one may be running.
-            let _ = std::fs::remove_file(&copy);
-            std::fs::copy(own, &copy).map(drop)
-        })
-        .map_err(|e| e.to_string())
-        .and_then(|()| {
+    let _ = std::fs::remove_file(going(data));
+    let copy = schedule::own_copy(&folder(data));
+    let made = match &copy {
+        Ok(copy) => {
             let args = ["tidy", docker::instance()];
-            schedule::every(&label(), &copy, &args, EVERY_MINUTES, data)
-        });
+            schedule::every(&label(), copy, &args, EVERY_MINUTES, data)
+        }
+        Err(e) => Err(e.to_string()),
+    };
+    let copy = copy.unwrap_or_else(|_| folder(data));
     let by_hand = format!("{} tidy {}", copy.display(), docker::instance());
     match made {
         Err(why) => println!(
@@ -57,7 +48,7 @@ pub fn arm(data: &Path) {
 }
 
 /// The node's own word, and nothing else: no answer is no.
-fn node_says(d: &dyn Docker, word: &str) -> bool {
+pub fn node_says(d: &dyn Docker, word: &str) -> bool {
     d.run(&["exec", docker::instance(), APP, "machines", word])
         .is_ok_and(|out| out.status.success())
 }
@@ -113,6 +104,7 @@ pub fn run(
         let _ = std::fs::remove_dir(data.join("kits"));
     }
     after_remove();
+    access::forget(data);
     forget(data)?;
     // The folders before the entry: launchd ends the run that takes its own entry away.
     leave(&folder(data));

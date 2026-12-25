@@ -1,7 +1,7 @@
+import { Switch } from "#controls";
 import { expect, test } from "vitest";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SettingSwitch } from "../ui/web/SettingSwitch";
 import { CheckResult, UpdateLines, UpdateOffer, type Update } from "../ui/web/update";
 
 const base: Update = {
@@ -18,7 +18,7 @@ type Row = ReactElement<{ onClick: () => void }>;
 function find(node: ReactNode): Row | undefined {
   if (Array.isArray(node)) return node.map(find).find(Boolean);
   if (!isValidElement<{ children?: ReactNode; onClick: () => void }>(node)) return undefined;
-  return node.type === SettingSwitch ? node : find(node.props.children);
+  return node.type === Switch ? node : find(node.props.children);
 }
 
 test("automatic updates are a switch that says what was chosen", () => {

@@ -406,6 +406,7 @@ impl Directory {
             notes: input.get("notes").cloned(),
             phone: input.get("phone").cloned(),
             file: input.get("file").cloned(),
+            computer: input.get("computer").cloned(),
         };
         let remote = client.server_remote();
         match self.exchange(&client.server, &remote, command).await {

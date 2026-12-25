@@ -356,7 +356,39 @@ fn wanted(agent: &str) -> Command {
         notes: None,
         phone: None,
         file: None,
+        computer: None,
     }
+}
+
+#[tokio::test]
+async fn the_channel_of_full_access_is_carried_for_the_machine_that_signed_it() {
+    let work = work(lane_of(Ok(Some(lane())))).await;
+    let asked: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let kept = asked.clone();
+    work.server.set_carry(Arc::new(move |input| {
+        kept.lock().unwrap().push(input);
+        Some(json!({"boot": "s", "got": 1, "lines": []}))
+    }));
+    let channel = json!({"boot": "c", "got": 0, "lines": [], "machine": "someone-else"});
+    let (status, told) = ask(&work.server, &work.machine, Command::Access { channel }).await;
+    assert_eq!((status, told["got"].as_u64()), (200, Some(1)), "{told}");
+    {
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked[0]["machine"], work.machine.identity.id);
+        assert_eq!(asked[0]["boot"], "c");
+    }
+    // A poll says `access` only while the ship has something for that computer.
+    work.server.set_poll_hold(std::time::Duration::ZERO);
+    let poll = || Command::Poll {
+        phones: None,
+        holds: None,
+    };
+    let told = ask(&work.server, &work.machine, poll()).await.1;
+    assert!(told.get("access").is_none(), "{told}");
+    work.server
+        .set_carry(Arc::new(|_| Some(json!({"lines": [], "busy": true}))));
+    let told = ask(&work.server, &work.machine, poll()).await.1;
+    assert_eq!(told["access"], true, "{told}");
 }
 
 #[tokio::test]
@@ -402,6 +434,7 @@ async fn the_ships_vault_answers_a_machine_for_an_agent_the_crew_binds_to_it_wit
             notes: Some(json!("mine")),
             phone: None,
             file: None,
+            computer: None,
         };
         ask(&w.server, &w.machine, notes).await
     })

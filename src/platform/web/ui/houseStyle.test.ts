@@ -9,7 +9,7 @@ const BRAND = "a provider's own colour on its mark";
 const PICTURE = "a monogram as large as the picture it stands in for";
 const BANNER = "a banner heading that grows with the screen past the largest step";
 const CREW = "slices/shared/crew/ui/web/";
-const SWITCH = "slices/shared/settings/ui/web/settings.module.css: ";
+const SWITCH = "platform/web/ui/switch.module.css: ";
 const APPROVED = "the owner approved this switch as it is";
 const EXCEPTIONS: Readonly<Record<string, string>> = {
   [CREW + "connect.module.css: color: #f29b73"]: BRAND,

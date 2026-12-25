@@ -75,8 +75,7 @@
   --face: var(--ui-surface);
   color: var(--ui-accent);
 }
-.tabs button[aria-pressed="false"]:hover,
-.sheet .switch:hover {
+.tabs button[aria-pressed="false"]:hover {
   --face: var(--ui-surface);
   color: var(--ui-glint);
 }
@@ -92,44 +91,6 @@
 .info > div {
   justify-content: space-between;
   color: var(--ui-text);
-}
-
-.sheet .switch {
-  justify-content: flex-start;
-  color: var(--ui-text);
-  font-size: var(--ui-size-large);
-  padding-inline: var(--ui-space-10);
-  text-align: left;
-}
-
-.switch i {
-  width: 37px;
-  height: 20px;
-  flex: none;
-  margin-left: auto;
-  background: #122233;
-  border: var(--ui-border) solid #46667f;
-  padding: 3px;
-}
-
-.switch i::before {
-  content: "";
-  display: block;
-  width: 12px;
-  height: 12px;
-  background: #7894a8;
-}
-.switch[aria-checked="true"] i {
-  background: #173f57;
-  border-color: #70bdde;
-}
-.switch[aria-checked="true"] i::before {
-  transform: translateX(17px);
-  background: #a3eeff;
-}
-
-.switch svg {
-  color: var(--ui-accent);
 }
 
 .product {

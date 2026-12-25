@@ -166,6 +166,29 @@ impl Vault {
         String::from_utf8(seal::open(&self.key()?, aad.as_bytes(), &sealed)?).ok()
     }
 
+    /// The text with every secret replaced by the name of its entry; the longer first, so that one inside
+    /// another leaves nothing of it. A secret shorter than 6 characters is an ordinary word.
+    fn named(&self, text: &str) -> Option<String> {
+        let entries = self.book().ok()?.entries;
+        let mut secrets = Vec::new();
+        for entry in &entries {
+            // One that does not open cannot be taken by anyone either.
+            let Some(secret) = self.opened(entry) else {
+                continue;
+            };
+            if secret.trim().len() >= 6 {
+                secrets.push((secret.trim().to_owned(), &entry.name));
+            }
+        }
+        secrets.sort_by_key(|(secret, _)| std::cmp::Reverse(secret.len()));
+        let named = secrets
+            .iter()
+            .fold(text.to_owned(), |text, (secret, name)| {
+                text.replace(secret, &format!("[{name}]"))
+            });
+        Some(named)
+    }
+
     fn add(&self, written: Written) -> Result<Value, Failure> {
         let mut id = [0u8; 8];
         OsRng.try_fill_bytes(&mut id).map_err(|_| unavailable())?;
@@ -303,6 +326,11 @@ pub(super) fn asked(
     notes: Option<&Value>,
 ) -> Value {
     lines::asked(&vault(), agent, task, name, reason, notes)
+}
+
+/// A text as another slice may keep it, for `operations.rs`.
+pub(super) fn named(text: &str) -> Option<String> {
+    vault().named(text)
 }
 
 /// An entry's key taken for the owner, written in its log like every taking.

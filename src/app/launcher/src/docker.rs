@@ -145,7 +145,7 @@ impl RealDocker {
         }
         std::env::join_paths(dirs).unwrap_or_else(|_| OsString::from("/usr/bin:/bin"))
     }
-    fn command(&self, args: &[&str]) -> Command {
+    pub(crate) fn command(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new(&self.path);
         cmd.args(args)
             .env("PATH", self.search_path())

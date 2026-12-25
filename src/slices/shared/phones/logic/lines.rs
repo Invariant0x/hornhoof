@@ -7,7 +7,10 @@ use super::{
     listing,
     session::Bridge,
 };
-use app_platform::{access::lines as agent_lines, operations::OperationError};
+use app_platform::{
+    access::lines::{self as agent_lines, no_line},
+    operations::OperationError,
+};
 use axum::{
     Json, Router,
     body::Bytes,
@@ -244,13 +247,6 @@ fn respond(answer: Answer) -> Response {
 fn holder(bridge: &Bridge, headers: &HeaderMap) -> Option<(String, String)> {
     bridge.lines.0.open.holder(headers)
 }
-fn no_line() -> Response {
-    refusal(
-        StatusCode::UNAUTHORIZED,
-        "The token of this line is not valid.",
-    )
-}
-
 async fn asked(
     State(bridge): State<Bridge>,
     headers: HeaderMap,

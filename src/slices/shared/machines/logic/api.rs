@@ -1,5 +1,7 @@
 //! The computers of a project's fleet: a computer joins with a code, polls the server, and runs the work of the agents the crew
 //! puts on it, over a signed transport with its own wire version.
+#[path = "access.rs"]
+mod access;
 #[path = "acts.rs"]
 mod acts;
 #[path = "caps.rs"]
@@ -546,7 +548,19 @@ fn work_slice_relay() -> fleet::ModelRelay {
 fn vault_slice() -> fleet::ShipVault {
     fleet::ShipVault(std::sync::Arc::new(|input| {
         let who = app_platform::documents::crew_principal("machines", "Service");
-        // The files of the ship and its phones are asked by the same road.
+        // The files of the ship, its phones and its other computers are asked by the same road.
+        if let Some(computer) = input.get("computer") {
+            return app_platform::operations::call(
+                "shared/computer-access",
+                &who,
+                "agent",
+                json!({"agent": input["agent"], "line": computer["line"], "ask": computer["ask"]}),
+                super::resources(),
+            )
+            .unwrap_or_else(
+                |_| json!({"status": 503, "body": {"error": "The ship's computers do not answer"}}),
+            );
+        }
         if let Some(file) = input.get("file") {
             return app_platform::operations::call(
                 "shared/message-media",
@@ -755,11 +769,15 @@ impl Directory {
                 if !stop.is_empty() {
                     told["stop"] = json!(stop);
                 }
+                if self.access_waits(from).await {
+                    told["access"] = json!(true);
+                }
                 Ok((200, told))
             }
             Command::Leave => {
                 self.update(|book| book.fleet.leave(from))?;
                 self.report_finished();
+                self.access_ended(from).await;
                 // phones is told before the machine is answered.
                 self.push_state().await;
                 Ok((200, json!({"ok": true})))
@@ -812,6 +830,7 @@ impl Directory {
                 notes,
                 phone,
                 file,
+                computer,
             } => {
                 let crew = crew()?;
                 let server = &self.identity.id;
@@ -828,10 +847,23 @@ impl Directory {
                 if let Some(file) = file {
                     asked["file"] = file.clone();
                 }
+                if let Some(computer) = computer {
+                    asked["computer"] = computer.clone();
+                }
                 // The phones take their time: not on a thread of the server.
                 let ship = self.vault();
                 let answer = tokio::task::spawn_blocking(move || (ship.0)(asked)).await;
                 Ok((200, answer.map_err(|_| Error::STORAGE)?))
+            }
+            Command::Access { channel } => {
+                let mut asked = channel.clone();
+                // The computer is the one that signed, whatever it wrote.
+                let channel = asked.as_object_mut().ok_or(Error::INVALID)?;
+                channel.insert("machine".into(), json!(from));
+                // Only this server says that a computer was disconnected.
+                channel.remove("ended");
+                let answer = self.carry_here(asked).await;
+                Ok((200, answer.ok_or(Error::STORAGE)?))
             }
             Command::Answer {
                 r#box,

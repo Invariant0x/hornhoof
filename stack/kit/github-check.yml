@@ -16,7 +16,7 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 jobs:
   rust:
-    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-')"
+    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-') && !startsWith(github.ref, 'refs/heads/check/access')"
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
@@ -101,6 +101,32 @@ jobs:
             target
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
+  # F104: the helper of full access on GitHub's own Mac and Windows with a stand-in `docker`, and on Linux through
+  # a real container; only for check/access*.
+  access:
+    name: access-${{ matrix.os }}
+    if: startsWith(github.ref, 'refs/heads/check/access')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - shell: bash
+        run: |
+          rustup toolchain install 1.92 --profile minimal
+          rustup default 1.92
+          cargo build --locked -p hornhoof-launcher
+          node stack/kit/access/walk.mjs target/debug/hornhoof-launcher
+
   # F94: the trial of the real clients against the model the test holds itself; no sign-in of anybody. Only for
   # check/clients*, beside the usual checks: the pinned files, then the newest a publisher has.
   clients:
@@ -138,7 +164,7 @@ jobs:
         run: HORNHOOF_F94_NODE="$(command -v node)" cargo test --locked -p app-server f94_the_real -- --ignored --nocapture
 
   web:
-    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-')"
+    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-') && !startsWith(github.ref, 'refs/heads/check/access')"
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -163,7 +189,7 @@ jobs:
 
   # The reference builds: the project without the ship and other optional parts still builds and passes its tests.
   configs:
-    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-')"
+    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-') && !startsWith(github.ref, 'refs/heads/check/access')"
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
