@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeSet;
 
 fn board() -> Value {
     json!({
@@ -12,6 +13,24 @@ fn board() -> Value {
 
 fn dev() -> Value {
     json!({"id": "dev", "name": "Anna", "role": "Developer"})
+}
+
+fn crew() -> Value {
+    json!({"members": [
+        {"id": "dev", "name": "Anna", "kind": "agent", "subscriptionId": "s1"},
+        {"id": "u1", "name": "Boris", "kind": "human"},
+    ]})
+}
+
+#[test]
+fn a_task_goes_to_a_person_named_and_somebody_is_named_to_answer() {
+    super::super::super::ensure_catalog();
+    let reply = r#"{"action":"tasks","add":[{"goalId":"data","title":"Sign","ownerIds":["Boris"],"responsible":"boris"}]}"#;
+    let next = apply(reply, &board(), &crew(), &BTreeSet::new(), true, 7)
+        .0
+        .unwrap();
+    assert_eq!(next["items"][1]["ownerIds"], json!(["u1"]));
+    assert_eq!(next["items"][1]["responsibleId"], "u1");
 }
 
 #[test]
@@ -42,7 +61,9 @@ fn a_reply_adds_what_is_allowed_and_leaves_out_the_rest() {
         {"goalId":"data","title":"Stranger","ownerIds":["ghost"]},
         {"goalId":"data","title":"Check","acceptanceCriteria":"Totals match","ownerIds":["ghost","dev"]}],
         "cancel":["a"]}"#;
-    let next = apply(reply, &board(), &[&dev()], 7).0.unwrap();
+    let next = apply(reply, &board(), &crew(), &BTreeSet::new(), true, 7)
+        .0
+        .unwrap();
     assert_eq!(rows(&next, "items").count(), 2);
     assert_eq!(next["items"][0]["status"], "done");
     assert_eq!(next["items"][1]["title"], "Check");
@@ -57,7 +78,9 @@ fn a_reply_says_what_a_task_follows() {
     let reply = r#"{"action":"tasks","add":[{"goalId":"data","title":"Count","ownerIds":["dev"],"after":["a"]},
         {"goalId":"data","title":"Check","ownerIds":["dev"],"after":[1]}],
         "change":[{"id":"a","after":["x"]}]}"#;
-    let next = apply(reply, &board(), &[&dev()], 7).0.unwrap();
+    let next = apply(reply, &board(), &crew(), &BTreeSet::new(), true, 7)
+        .0
+        .unwrap();
     assert_eq!(next["items"][0]["after"], json!(["x"]));
     assert_eq!(next["items"][1]["after"], json!(["a"]));
     assert_eq!(next["items"][2]["after"], json!(["officer-7-0"]));
@@ -75,7 +98,9 @@ fn a_change_names_an_added_task_by_its_number() {
             r#"{{"action":"tasks","add":[{{"goalId":"data","title":"Count","ownerIds":["dev"]}}],
             "change":[{{"id":"a","status":"done","after":{after}}}]}}"#
         );
-        let next = apply(&reply, &board, &[&dev()], 7).0.unwrap();
+        let next = apply(&reply, &board, &crew(), &BTreeSet::new(), true, 7)
+            .0
+            .unwrap();
         assert_eq!(next["items"][0]["after"], json!(["officer-7-0"]), "{after}");
         assert_eq!(next["items"][0]["status"], "done", "{after}");
     }
@@ -90,7 +115,11 @@ fn a_reply_without_an_allowed_task_changes_nothing() {
         r#"{"action":"tasks","add":[]}"#,
         r#"{"action":"tasks","add":[{"goalId":"new","title":"Outside","ownerIds":["dev"]}]}"#,
     ] {
-        assert_eq!(apply(reply, &board(), &[&dev()], 1).0, None, "{reply}");
+        assert_eq!(
+            apply(reply, &board(), &crew(), &BTreeSet::new(), true, 1).0,
+            None,
+            "{reply}"
+        );
     }
 }
 
@@ -102,21 +131,31 @@ fn the_officer_changes_the_board_as_the_captain_does() {
     board["items"][0] = json!({"id": "a", "goalId": "data", "title": "Table", "detail": "",
         "ownerIds": ["dev"], "status": "active", "output": result});
     let accept = r#"{"action":"tasks","change":[{"id":"a","status":"done"}]}"#;
-    let next = apply(accept, &board, &[], 1).0.unwrap();
+    let next = apply(accept, &board, &crew(), &BTreeSet::new(), true, 1)
+        .0
+        .unwrap();
     assert_eq!(next["items"][0]["status"], "done");
     let back = r#"{"action":"tasks","change":[{"id":"a","remark":"Add totals"}],
         "goals":[{"id":"send","title":"Send it","reason":"They wait"}]}"#;
-    let next = apply(back, &board, &[], 1).0.unwrap();
+    let next = apply(back, &board, &crew(), &BTreeSet::new(), true, 1)
+        .0
+        .unwrap();
     assert_eq!(next["items"][0]["remark"], "Add totals");
     assert_eq!(next["items"][0]["returns"], 1);
     assert_eq!(next["subgoals"][1]["id"], "send");
     assert_eq!(
-        apply(back, &next, &[], 1).0,
+        apply(back, &next, &crew(), &BTreeSet::new(), true, 1).0,
         None,
         "read again, it changes nothing"
     );
     let forged =
         r#"{"action":"tasks","change":[{"id":"a","output":{"text":"Mine"}},{"id":"none"}]}"#;
-    assert_eq!(apply(forged, &board, &[], 1).0, None);
-    assert_eq!(apply(forged, &board, &[], 1).1, ["none: no such task"]);
+    assert_eq!(
+        apply(forged, &board, &crew(), &BTreeSet::new(), true, 1).0,
+        None
+    );
+    assert_eq!(
+        apply(forged, &board, &crew(), &BTreeSet::new(), true, 1).1,
+        ["none: no such task"]
+    );
 }

@@ -12,6 +12,7 @@ const team = (extra: Member[] = [agent("mira"), agent("builder", { profiles: ["s
   subscriptions: [{ id: "acc", name: "Main", provider: "Claude", profileId: "p", machineId: "m", ownerId: "captain", enabled: true }],
   machines: [{ id: "m", name: "keel", online: true, platform: "Linux" }],
 });
+const TRACKER = "ops-task-manager";
 const skills = (duties: readonly { skill: string }[]) => duties.map((duty) => duty.skill);
 const screen = (data: Directory, onChange?: (next: Directory) => void) =>
   renderToStaticMarkup(
@@ -21,14 +22,14 @@ const screen = (data: Directory, onChange?: (next: Directory) => void) =>
   );
 
 test("a crew without the profile wants only the duty employee", () => {
-  expect(skills(openDuties(team([agent("mira")])))).toEqual([WATCH_SKILL]);
-  expect(skills(openDuties(team()))).toEqual([WATCH_SKILL, ARCHITECT_SKILL]);
+  expect(skills(openDuties(team([agent("mira")])))).toEqual([WATCH_SKILL, TRACKER]);
+  expect(skills(openDuties(team()))).toEqual([WATCH_SKILL, ARCHITECT_SKILL, TRACKER]);
 });
 
 test("a refusal stops the recommendation and leaves the role to be hired", () => {
   const refused = declineDuties(team(), [WATCH_SKILL]);
-  expect(skills(openDuties(refused))).toEqual([ARCHITECT_SKILL]);
-  expect(skills(vacantDuties(refused))).toEqual([WATCH_SKILL, ARCHITECT_SKILL]);
+  expect(skills(openDuties(refused))).toEqual([ARCHITECT_SKILL, TRACKER]);
+  expect(skills(vacantDuties(refused))).toEqual([WATCH_SKILL, ARCHITECT_SKILL, TRACKER]);
 });
 
 test("the owner sees one recommendation, a reader and a refused crew see none of it", () => {
@@ -37,7 +38,7 @@ test("the owner sees one recommendation, a reader and a refused crew see none of
   expect(shown).toContain("Не нужно");
   expect(shown).not.toContain("Проверяющий архитектуры");
   expect(screen(team())).not.toContain("Не нужно");
-  expect(screen(declineDuties(team(), [WATCH_SKILL, ARCHITECT_SKILL]), () => {})).not.toContain("Не нужно");
+  expect(screen(declineDuties(team(), [WATCH_SKILL, ARCHITECT_SKILL, TRACKER]), () => {})).not.toContain("Не нужно");
 });
 
 test("the crew screen takes the connected repository from the host", () => {

@@ -202,6 +202,25 @@ pub fn first_officer(crew: &str) -> Option<String> {
     officer_of(records.values.get(crew)?).map(str::to_owned)
 }
 
+/// F102: who keeps the team's board: the agent aboard who holds the task manager's duty, else `officer`.
+pub fn keeper_of<'a>(
+    members: impl IntoIterator<Item = &'a Value>,
+    gone: impl Fn(&str) -> bool,
+    officer: Option<&'a str>,
+) -> Option<&'a str> {
+    let holds = |m: &&Value| {
+        m["excluded"].is_null()
+            && m["subscriptionId"].is_string()
+            && m["skills"]
+                .as_array()
+                .is_some_and(|s| s.iter().any(|s| s == "ops-task-manager"))
+    };
+    let mut holders = members.into_iter().filter(holds);
+    holders
+        .find_map(|m| m["id"].as_str().filter(|id| !gone(id)))
+        .or(officer)
+}
+
 /// A member's name as a crew record has it.
 pub fn member_name<'a>(crew: &'a Value, id: &str) -> Option<&'a str> {
     let members = crew["members"].as_array()?;

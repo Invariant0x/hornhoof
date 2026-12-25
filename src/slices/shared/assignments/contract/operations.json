@@ -32,24 +32,24 @@
       "remark": "optional with taskId: the owner's remark on the result"
     },
     "output": {
-      "letters": "[{ agent, id, text, send: free | now | never, turn?: work, taskId?, taken?, also? }] in board order; free is sent only to an agent with no waiting letter","held": "without taskId: [{ agent, id }] of the letters of tasks that are blocked, cancelled or closed before their turn, to be taken back"
+      "tell": "without taskId: [{ agent, person, id, text }] to each person about a task that is theirs to do now","left": "without taskId: [{ taskId, agent, id }] of the letters of agents taken off their task","letters": "[{ agent, id, text, send: free | now | never, turn?: work, taskId?, taken?, also? }] in board order; free is sent only to an agent with no waiting letter","held": "without taskId: [{ agent, id }] of the letters of tasks that are blocked, cancelled or closed before their turn, to be taken back"
     },
-    "rule": "read only; this slice decides what is due and to whom, the caller only carries it. also: the other assignees of a work letter; a letter found in one of their boxes is theirs. A task handed over from an excluded agent gives one letter to the one it went to"
+    "rule": "read only; this slice decides what is due and to whom, the caller only carries it. A task waits while one it follows (after) is neither done nor cancelled. also: the other assignees of a work letter; a letter found in one of their boxes is theirs. What happens to the board (a stopped task, somebody gone, the time the keeper set, new sub-goals for a task manager) gives one letter each to its keeper: the task manager, else the first officer"
   },
   "officer": {
     "callers": [
       "shared/inbox"
     ],
-    "caller": "the mailbox, for any answer of the first officer that changes the board",
+    "caller": "the mailbox, for any answer of the first officer or of the keeper of the board that changes it",
     "input": {
-      "agent": "the first officer",
+      "agent": "the first officer or the keeper",
       "answer": "the reply with {\"action\":\"tasks\", change, add, goals}"
     },
     "output": {
       "outcome": "written | unchanged | refused",
       "refused": "why the parts not taken were not, empty when all were"
     },
-    "rule": "the board changes as by the captain, never a result, a review or an acceptance; files named go to their tasks"
+    "rule": "the board changes as by the captain, never a result, a review or an acceptance; sub-goals only by the first officer; a task is dropped only with a reason; files named go to their tasks"
   },
   "turn": {
     "callers": [
@@ -63,7 +63,7 @@
       "taskId": "the task",
       "agent": "the agent of the letter",
       "id": "the letter's number as `due` gave it",
-      "end": "started | answered | gone",
+      "end": "started | answered | gone | late (of an agent taken off the task: kept for the keeper, never a result)",
       "why": "optional with gone: the code of why the turn did not start",
       "answer": "with answered: the reply",
       "handIn": "optional with answered: how the work was handed into the task's branch"
@@ -71,7 +71,7 @@
     "output": {
       "outcome": "written | unchanged | refused"
     },
-    "rule": "a report about a letter the task has moved on from changes nothing, so it may be repeated"
+    "rule": "a report about a letter the task has moved on from changes nothing, so it may be repeated. An answer with {\"action\":\"tasks\",\"add\":[…]} naming who can take a part adds those tasks, and the task waits for them instead of getting a result"
   },
   "plan": {
     "callers": ["shared/plan-start"],

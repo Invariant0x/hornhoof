@@ -1,6 +1,11 @@
 use super::*;
 use serde_json::json;
 
+/// The board's rule with no crew record to read: who answers is then the captain.
+fn save(actor: &Principal, old: &Value, value: Value) -> Result<Change, &'static str> {
+    save_with(actor, old, value, || Value::Null)
+}
+
 fn actor(id: &str, owner: bool) -> Principal {
     Principal {
         id: id.into(),

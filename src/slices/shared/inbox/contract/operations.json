@@ -7,6 +7,14 @@
     "output": "as answer",
     "rule": "puts one letter on the agent's current subscription; the same id again puts none. An agent who is not in the crew or is excluded is Invalid. A letter of world is a moment of one's own: it goes after every other letter, the commands of its answer work as in any turn and the plain words around them are shown nowhere, the letter is on no screen and in no messenger, and a lost turn of it is not sent again (gone)"
   },
+  "tell": {
+    "callers": ["shared/task-turns"],
+    "serviceActors": { "shared/task-turns": "task-turns" },
+    "caller": "task-turns, for a task a person is to do",
+    "input": { "agent": "the keeper of the board", "person": "whom", "id": "the caller's own id", "text": "the task's title and detail" },
+    "output": {},
+    "rule": "a message in the agent's chat with the person, unread and carried to the messengers; no model is called; the same id again puts none"
+  },
   "waiting": {
     "callers": ["shared/operations"],
     "caller": "shared/operations for the duty engineer",

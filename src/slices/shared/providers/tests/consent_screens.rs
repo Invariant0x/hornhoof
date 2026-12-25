@@ -244,7 +244,7 @@ fn a_ready_screen_of_a_real_cli_waits_for_nobody() {
 #[test]
 fn a_screen_that_ignored_a_paste_stays_marked_until_a_key_is_pressed() {
     let pane = std::path::PathBuf::from("/pane/menu");
-    ignored(&pane);
+    ignored(&pane, "> ", (80, 24));
     assert_eq!(still_other(&pane, "Select model"), Some("other"));
     assert_eq!(still_other(&pane, "Select\nmodel"), Some("other"));
     pressed(&pane);

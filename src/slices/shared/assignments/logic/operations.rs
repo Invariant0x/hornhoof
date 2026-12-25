@@ -77,13 +77,32 @@ fn due(input: &Value) -> Result<Value, OperationError> {
     if let Some(title) = records.values.get("shared/goals").map(|g| &g["title"]) {
         board["goal"] = title.clone();
     }
+    board["now"] = json!(app_core::clock::now_ms());
+    // Who headed what, for the letter about somebody gone; without the departments it says less.
+    let departments = app_platform::operations::call(
+        "shared/departments",
+        &tick(),
+        "roster",
+        json!({}),
+        super::resources(),
+    );
+    board["departments"] = departments.unwrap_or_default();
     let board = &board;
     if input["taskId"].is_null() {
         let letters = turns::due(board, crew, &excluded, officer.as_deref());
         let held = turns::held(board, crew, &excluded);
-        return Ok(
-            json!({ "letters": letters.into_iter().map(with_files).collect::<Vec<_>>(), "held": held }),
-        );
+        let left = turns::left(board, crew, &excluded);
+        let members = crew["members"].as_array().into_iter().flatten();
+        let gone = |id: &str| excluded.contains(id);
+        let tell = documents::keeper_of(members, gone, officer.as_deref())
+            .map(|keeper| turns::tells(board, crew, &excluded, keeper))
+            .unwrap_or_default();
+        return Ok(json!({
+            "letters": letters.into_iter().map(with_files).collect::<Vec<_>>(),
+            "held": held,
+            "left": left,
+            "tell": tell,
+        }));
     }
     let task = text(&input["taskId"], "taskId")?;
     let agent = text(&input["agentId"], "agentId")?;
@@ -130,6 +149,7 @@ fn told(input: &Value) -> Result<Value, OperationError> {
             text(&input["answer"], "answer")?,
             Some(&input["handIn"]).filter(|h| h.is_object()),
         ),
+        Some("late") => turns::End::Late(input["answer"].as_str()),
         // `turns_lost`: the mailbox has had its three tries. Any other `why`: the turn did not start.
         Some("gone") => match input["why"].as_str().filter(|why| *why != "turns_lost") {
             Some(why) => turns::End::NoCopy(turns::no_copy(why)),
@@ -140,6 +160,22 @@ fn told(input: &Value) -> Result<Value, OperationError> {
     let owner = tick();
     let now = app_core::clock::now_ms().max(1);
     let answered = matches!(end, turns::End::Answered(..));
+    let asked = match end {
+        turns::End::Answered(answer, _) => {
+            let records =
+                documents::read_records(&["shared/crew"]).ok_or(OperationError::Internal)?;
+            let crew = records
+                .values
+                .get("shared/crew")
+                .cloned()
+                .unwrap_or_default();
+            turns::asks(&crew, &app_core::exclusion::excluded(), answer, now)
+        }
+        _ => None,
+    };
+    let end = asked.as_ref().map_or(end, |(added, note)| {
+        turns::End::Asked(added, note.as_deref())
+    });
     // The answer and the files go onto the task's branch first. What passes by itself is asked again; a
     // result the repository will not take stops the task and is told.
     if answered && let Some(why) = keep_result(task, &input["answer"])? {
@@ -174,7 +210,7 @@ fn keep_result(task: &str, answer: &Value) -> Result<Option<String>, OperationEr
     }
 }
 
-/// The first officer's change from any answer of theirs, which the mailbox has cut out.
+/// A change of the board from an answer of its keeper or of the first officer, which the mailbox has cut out.
 fn officer_says(input: &Value) -> Result<Value, OperationError> {
     let agent = text(&input["agent"], "agent")?;
     let answer = text(&input["answer"], "answer")?;
@@ -184,16 +220,19 @@ fn officer_says(input: &Value) -> Result<Value, OperationError> {
         .get("shared/crew")
         .cloned()
         .unwrap_or_default();
-    let officer = first_officer(&crew).map(|(id, _)| id);
-    if officer.as_deref() != Some(agent) {
+    let excluded = app_core::exclusion::excluded();
+    let officer = documents::officer_of(&crew);
+    let members = crew["members"].as_array().into_iter().flatten();
+    let keeper = documents::keeper_of(members, |id| excluded.contains(id), officer);
+    let goals = officer == Some(agent);
+    if !goals && keeper != Some(agent) {
         return Err(OperationError::Forbidden);
     }
-    let team = turns::team(&crew, &app_core::exclusion::excluded());
     let now = app_core::clock::now_ms().max(1);
     // Why the parts not taken were not; read again if the write is tried again.
     let refused = std::cell::RefCell::new(Vec::new());
     let mut written = write(&tick(), |old| {
-        let (next, why) = officer_board::apply(answer, old, &team, now);
+        let (next, why) = officer_board::apply(answer, old, &crew, &excluded, goals, now);
         refused.replace(why);
         next
     });

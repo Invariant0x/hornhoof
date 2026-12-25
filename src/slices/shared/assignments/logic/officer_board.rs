@@ -4,9 +4,13 @@
 
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct Answer {
+    /// When the keeper wants the board back, in hours from now.
+    #[serde(default, rename = "lookInHours")]
+    look_in_hours: Option<f64>,
     #[serde(default)]
     add: Vec<Add>,
     #[serde(default)]
@@ -16,7 +20,7 @@ struct Answer {
 }
 
 /// What of a row a change sets: what the board's own forms edit, not results, reviews or acceptances.
-const FIELDS: [&str; 11] = [
+const FIELDS: [&str; 12] = [
     "title",
     "detail",
     "acceptanceCriteria",
@@ -28,11 +32,13 @@ const FIELDS: [&str; 11] = [
     "remark",
     "reason",
     "after",
+    "responsibleId",
 ];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Add {
+    #[serde(default)]
     goal_id: String,
     title: String,
     #[serde(default)]
@@ -41,6 +47,8 @@ struct Add {
     acceptance_criteria: String,
     #[serde(default)]
     owner_ids: Vec<String>,
+    #[serde(default)]
+    responsible: Option<String>,
     /// The tasks it follows: an id on the board, or the number of a task added by this answer, from 1.
     #[serde(default)]
     after: Value,
@@ -97,10 +105,19 @@ pub(super) fn letter(board: &Value, team: &[&Value]) -> Option<(String, String)>
     Some((json!(goals).to_string(), words))
 }
 
+/// Every change of the board an answer carries, as one.
 fn answered(reply: &str) -> Option<Answer> {
-    let json = reply.get(reply.find('{')?..=reply.rfind('}')?)?;
-    let value: Value = serde_json::from_str(json).ok()?;
-    (value["action"] == "tasks").then(|| serde_json::from_value(value).ok())?
+    let tasks = |v: &Value| v["action"] == "tasks";
+    let (_, blocks) = app_platform::blocks::cut(reply, tasks, &["\"tasks\""])?;
+    let mut all = Answer::default();
+    for block in blocks.into_iter().flatten() {
+        let one: Answer = serde_json::from_value(block).ok()?;
+        all.add.extend(one.add);
+        all.change.extend(one.change);
+        all.goals.extend(one.goals);
+        all.look_in_hours = one.look_in_hours.or(all.look_in_hours);
+    }
+    Some(all)
 }
 
 fn row_id(stamp: u64, number: usize) -> String {
@@ -136,11 +153,62 @@ fn numbered(after: &mut Value, stamp: u64, added: usize) {
     }
 }
 
+/// A task as an answer adds it, without its number; `None` when `ownerIds` names nobody who can take it.
+fn row_of(add: &Add, crew: &Value, excluded: &BTreeSet<String>) -> Option<Value> {
+    let named = |word: &String| super::turns::named(crew, excluded, word);
+    let owners: Vec<&str> = add.owner_ids.iter().filter_map(named).collect();
+    if owners.is_empty() {
+        return None;
+    }
+    let mut row = json!({
+        "title": add.title,
+        "detail": add.detail,
+        "ownerIds": owners,
+        "status": "pending",
+    });
+    if !add.goal_id.is_empty() {
+        row["goalId"] = json!(add.goal_id);
+    }
+    if let Some(word) = &add.responsible {
+        row["responsibleId"] = json!(named(word).unwrap_or(word));
+    }
+    if !add.acceptance_criteria.is_empty() {
+        row["acceptanceCriteria"] = json!(add.acceptance_criteria);
+    }
+    Some(row)
+}
+
+/// The tasks the answer on a task adds, and whether it named somebody who is not there. What they follow
+/// is kept as written.
+pub(super) fn asked(
+    crew: &Value,
+    excluded: &BTreeSet<String>,
+    reply: &str,
+    stamp: u64,
+) -> (Vec<Value>, bool) {
+    let adds = answered(reply).map(|a| a.add).unwrap_or_default();
+    let (mut rows, mut unknown) = (Vec::new(), false);
+    for mut add in adds.into_iter().filter(|add| !add.title.trim().is_empty()) {
+        let known = |word: &String| super::turns::named(crew, excluded, word).is_some();
+        unknown |= add.owner_ids.is_empty() || !add.owner_ids.iter().all(known);
+        if let Some(mut row) = row_of(&add, crew, excluded) {
+            numbered(&mut add.after, stamp, 0);
+            if add.after.as_array().is_some_and(|after| !after.is_empty()) {
+                row["after"] = add.after;
+            }
+            rows.push(row);
+        }
+    }
+    (rows, unknown)
+}
+
 /// The board as the reply asks, `None` when nothing of it changes it; and why the rest was not taken.
 pub(super) fn apply(
     reply: &str,
     board: &Value,
-    team: &[&Value],
+    crew: &Value,
+    excluded: &BTreeSet<String>,
+    with_goals: bool,
     stamp: u64,
 ) -> (Option<Value>, Vec<String>) {
     let Some(mut answer) = answered(reply) else {
@@ -153,6 +221,18 @@ pub(super) fn apply(
         if let Some(after) = row.get_mut("after") {
             numbered(after, stamp, added);
         }
+        // "responsible" is a person, by id or name.
+        if let Some(word) = row.get("responsible").and_then(Value::as_str) {
+            let id = super::turns::named(crew, excluded, word).unwrap_or(word);
+            row["responsibleId"] = json!(id);
+        }
+    }
+    if let Some(hours) = answer.look_in_hours.filter(|h| *h > 0.0) {
+        next["look"] = json!(stamp + (hours * 3_600_000.0) as u64);
+    }
+    if !with_goals && !answer.goals.is_empty() {
+        refused.push("goals are the first officer's".to_owned());
+        answer.goals.clear();
     }
     let goals = answer.goals.iter().map(|row| ("subgoals", row));
     let changes = answer.change.iter().map(|row| ("items", row));
@@ -162,24 +242,12 @@ pub(super) fn apply(
         }
     }
     for (number, mut add) in answer.add.into_iter().enumerate() {
-        let mut owners = add.owner_ids;
-        owners.retain(|id| team.iter().any(|m| m["id"] == *id));
-        if owners.is_empty() {
-            refused.push(format!("{}: ownerIds names nobody of the team", add.title));
-            continue;
-        }
         let title = add.title.clone();
-        let mut row = json!({
-            "id": row_id(stamp, number),
-            "goalId": add.goal_id,
-            "title": add.title,
-            "detail": add.detail,
-            "ownerIds": owners,
-            "status": "pending",
-        });
-        if !add.acceptance_criteria.is_empty() {
-            row["acceptanceCriteria"] = json!(add.acceptance_criteria);
-        }
+        let Some(mut row) = row_of(&add, crew, excluded) else {
+            refused.push(format!("{title}: ownerIds names nobody of the team"));
+            continue;
+        };
+        row["id"] = json!(row_id(stamp, number));
         numbered(&mut add.after, stamp, added);
         if add.after.as_array().is_some_and(|after| !after.is_empty()) {
             row["after"] = add.after;

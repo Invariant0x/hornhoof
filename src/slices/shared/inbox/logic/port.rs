@@ -63,13 +63,18 @@ pub(super) async fn run(
             let task = if task.is_null() {
                 None
             } else {
+                let responsible = &task["responsible"];
                 let id = task["id"].as_str().filter(|id| request(id));
                 let turn = task["turn"].as_str().filter(|t| *t == "work");
                 let (Some(id), Some(turn)) = (id, turn) else {
                     return Err(OperationError::Invalid("task"));
                 };
-                Some((id, turn))
+                Some(json!({ "id": id, "turn": turn, "responsible": responsible }))
             };
+            // A task changed while its letter waits: the letter says what the task says now.
+            if task.is_some() {
+                retext(state, agent, id, text).await?;
+            }
             send(state, sender, agent, id, text, task).await?;
             Ok(answers(state, sender, agent, &[id]).await?.remove(0))
         }
@@ -84,6 +89,19 @@ pub(super) async fn run(
                 })
                 .ok_or(OperationError::Invalid("requestIds"))?;
             Ok(json!({ "answers": answers(state, sender, agent, &ids).await? }))
+        }
+        "tell" => {
+            let agent = field("agent", valid_agent_id)?;
+            let person = field("person", valid_agent_id)?;
+            let id = input["id"]
+                .as_str()
+                .filter(|id| request(id))
+                .ok_or(OperationError::Invalid("id"))?;
+            let text = field("text", |t| {
+                !t.trim().is_empty() && !has_disallowed_control(t)
+            })?;
+            to_person(state, agent, person, id, text).await?;
+            Ok(json!({}))
         }
         "waiting" => waiting(state).await,
         "withdraw" => {
@@ -123,6 +141,68 @@ pub(super) async fn run(
     }
 }
 
+/// F102: what an agent writes to a person with `direct`: a message of its own in their chat, unread and carried
+/// to Telegram and Slack as any other. No model is called; the same id again puts none.
+pub(super) async fn to_person(
+    state: &InboxState,
+    agent: &str,
+    person: &str,
+    id: &str,
+    text: &str,
+) -> Result<(), OperationError> {
+    let (binding, _) = bound_now(state, agent)?;
+    let name = (state.seats)()
+        .and_then(|crew| {
+            let row = crew.members.into_iter().find(|m| m["id"] == person)?;
+            Some(row["name"].as_str()?.to_owned())
+        })
+        .ok_or(OperationError::Invalid("person"))?;
+    let _guard = state.locks.lock(agent).await.map_err(failed)?;
+    let mut doc = state.load_doc(agent).await.map_err(failed)?;
+    if doc.meta.values().any(|meta| meta.request_id == id) {
+        return Ok(());
+    }
+    let from = Party {
+        kind: "person".into(),
+        id: person.to_owned(),
+        name,
+        role: None,
+        department: None,
+    };
+    let like = serde_json::from_value(json!({
+        "requestId": id,
+        "senderId": person,
+        "source": "captain",
+        "scope": format!("direct:{person}"),
+        "binding": binding,
+        "deliveryState": DeliveryState::Completed,
+    }))
+    .map_err(|_| OperationError::Internal)?;
+    super::groups::turn::speak(&mut doc, id.to_owned(), from, like, text, state.now())
+        .ok_or(OperationError::Internal)?;
+    state.save_doc(agent, doc).await.map_err(failed)
+}
+
+async fn retext(
+    state: &InboxState,
+    agent: &str,
+    id: &str,
+    text: &str,
+) -> Result<(), OperationError> {
+    let _guard = state.locks.lock(agent).await.map_err(failed)?;
+    let mut doc = state.load_doc(agent).await.map_err(failed)?;
+    let mut mailbox = doc.load_mailbox().map_err(failed)?;
+    let taken = |letter: &str| {
+        doc.leases()
+            .any(|lease| lease.letter_ids.iter().any(|id| id == letter))
+    };
+    if !mailbox.retext(id, text, taken) {
+        return Ok(());
+    }
+    doc.sync_mailbox(&mailbox);
+    state.save_doc(agent, doc).await.map_err(failed)
+}
+
 fn failed(_: Failure) -> OperationError {
     OperationError::Internal
 }
@@ -157,7 +237,7 @@ pub(super) async fn send(
     agent: &str,
     id: &str,
     text: &str,
-    task: Option<(&str, &str)>,
+    task: Option<Value>,
 ) -> Result<(), OperationError> {
     let (binding, locale) = bound_now(state, agent)?;
     let name = name_of(sender, locale.as_deref());
@@ -174,15 +254,15 @@ pub(super) async fn send(
             department: None,
         },
         source: "system".into(),
-        scope: task.map_or_else(
-            || format!("system:{sender}"),
-            |(task, _)| format!("task:{task}"),
-        ),
+        scope: task
+            .as_ref()
+            .and_then(|task| task["id"].as_str())
+            .map_or_else(|| format!("system:{sender}"), |task| format!("task:{task}")),
         binding,
         delivery_kind: DeliveryKind::Plain,
         has_override: false,
         instruction: None,
-        task: task.map(|(id, turn)| json!({ "id": id, "turn": turn })),
+        task,
         once: true,
         owners_word: false,
     };

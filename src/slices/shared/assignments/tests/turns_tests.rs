@@ -167,7 +167,7 @@ fn a_task_whose_turns_failed_waits_and_the_officer_is_told_once() {
     assert_eq!(letter.len(), 1);
     assert_eq!(
         (&letter[0]["agent"], &letter[0]["send"]),
-        (&json!("mira"), &json!("now"))
+        (&json!("mira"), &json!("free"))
     );
     assert_eq!(
         listed(&next),
@@ -290,34 +290,64 @@ fn an_answer_the_board_refuses_is_a_failed_turn_and_the_third_stops_with_the_rea
     assert!(
         letters
             .iter()
-            .any(|l| l["agent"] == "mira" && l["send"] == "now")
+            .any(|l| l["agent"] == "mira" && l["send"] == "free")
     );
 }
 
 #[test]
-fn a_handed_over_task_puts_one_letter_to_the_officer_through_the_mailbox() {
-    let mut handed = task("t-1", "qa", "handed-off");
-    handed["ownerIds"] = json!([]);
-    handed["handoff"] = json!({"from": "dev", "to": "mira", "at": 1, "letter": "handoff-dev-t-1"});
-    let mut old = handed.clone();
-    old["id"] = json!("t-old");
-    old["handoff"]["letter"] = json!("handoff:dev:t-old");
-    let mut done = handed.clone();
-    done["id"] = json!("t-done");
-    done["status"] = json!("done");
-    let letters = listed(&board(vec![handed.clone(), old, done]));
+fn somebody_gone_is_one_letter_to_the_keeper_with_the_open_tasks() {
+    let board = board(vec![
+        task("t-1", "left", "pending"),
+        task("t-2", "left", "pending"),
+        task("t-3", "left", "done"),
+    ]);
+    let letters = listed(&board);
     assert_eq!(letters.len(), 1, "{letters:?}");
     assert_eq!(letters[0]["agent"], "mira");
-    assert_eq!(letters[0]["send"], "now");
-    let id = letters[0]["id"].as_str().unwrap();
-    // What the mailbox takes: up to 80 letters, digits, - or _.
-    assert!(
-        id.len() <= 80
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+    let text = letters[0]["text"].as_str().unwrap();
+    assert!(text.contains("left is no longer aboard"), "{text}");
+    assert!(text.contains("t-2") && !text.contains("t-3"), "{text}");
+    // Somebody still to be hired is waited for; one who could not be is told of.
+    let mut hiring = crew();
+    let with = |unfit: bool, hiring: &mut Value| {
+        hiring["hiring"] = json!([{ "person": { "id": "left", "name": "Lee" }, "unfit": unfit }]);
+        due(&board, hiring, &BTreeSet::new(), Some("mira"))
+    };
+    assert!(with(false, &mut hiring).is_empty());
+    let text = with(true, &mut hiring)[0]["text"].to_string();
+    assert!(text.contains("Lee could not be hired"), "{text}");
+    assert_eq!(listed(&board), letters, "the same letter on every tick");
+}
+
+/// The task manager aboard keeps the board: results and what happens to it are theirs, not the officer's.
+#[test]
+fn a_task_manager_gets_the_results_the_goals_and_the_time_they_set() {
+    let mut crew = crew();
+    crew["members"].as_array_mut().unwrap().push(
+        json!({"id": "pm", "kind": "agent", "subscriptionId": "s3", "skills": ["ops-task-manager"]}),
     );
-    assert_eq!(first_id(&board(vec![handed])), id);
+    let mut ready = task("t-1", "dev", "active");
+    ready["output"] = json!({"agentId": "dev", "text": "Done", "at": 5});
+    let mut now = board(vec![ready]);
+    now["subgoals"] = json!([{"id": "g", "title": "Site"}]);
+    now["look"] = json!(100);
+    now["now"] = json!(99);
+    let kept = |board: &Value| -> Vec<String> {
+        due(board, &crew, &BTreeSet::new(), Some("mira"))
+            .iter()
+            .filter(|l| l["agent"] == "pm")
+            .map(|l| l["text"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let texts = kept(&now);
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert!(texts[0].starts_with("A result of your team"), "{texts:?}");
+    assert!(texts[1].contains("The sub-goals now"), "{texts:?}");
+    now["now"] = json!(100);
+    assert!(
+        kept(&now).iter().any(|t| t.contains("the time you set")),
+        "{texts:?}"
+    );
 }
 
 /// Every task works on a branch of the project's repository: its one letter asks for the answer and the commit.
@@ -420,7 +450,7 @@ fn the_officers_letter_keeps_its_number_until_the_reason_changes() {
 fn a_result_goes_to_the_first_officer_and_a_returned_one_back_to_its_executor() {
     let mut told = task("t-1", "dev", "active");
     told["output"] = json!({"agentId": "dev", "text": "Done", "at": 5});
-    let officer = |b: &Value| result_letters(b, &crew(), &BTreeSet::new(), "qa");
+    let officer = |b: &Value| result_letters(b, &crew(), &BTreeSet::new(), "qa", Some("qa"));
     let done = board(vec![told.clone()]);
     let letter = officer(&done).remove(0);
     assert_eq!(letter["agent"], "qa");
@@ -429,7 +459,10 @@ fn a_result_goes_to_the_first_officer_and_a_returned_one_back_to_its_executor() 
         "{letter}"
     );
     assert!(letter["taskId"].is_null(), "answered as the board's letter");
-    assert!(result_letters(&done, &crew(), &BTreeSet::new(), "dev").is_empty());
+    assert!(result_letters(&done, &crew(), &BTreeSet::new(), "dev", Some("dev")).is_empty());
+    // A task manager's own result is decided on by the first officer.
+    let theirs = result_letters(&done, &crew(), &BTreeSet::new(), "dev", Some("qa"));
+    assert_eq!(theirs[0]["agent"], "qa");
 
     told["remark"] = json!("Add totals");
     told["returns"] = json!(1);
@@ -447,4 +480,106 @@ fn a_result_goes_to_the_first_officer_and_a_returned_one_back_to_its_executor() 
         work["text"].as_str().unwrap().contains("Add totals"),
         "{work}"
     );
+}
+
+#[test]
+fn a_task_waits_for_the_ones_it_follows_until_they_are_done_or_dropped() {
+    let mut next = task("t2", "qa", "pending");
+    next["after"] = json!(["t1"]);
+    for (status, waits) in [
+        ("pending", true),
+        ("blocked", true),
+        ("done", false),
+        ("cancelled", false),
+    ] {
+        let board = board(vec![task("t1", "dev", status), next.clone()]);
+        let none = BTreeSet::new();
+        let sent = listed(&board).iter().any(|l| l["taskId"] == "t2");
+        assert_eq!(sent, !waits, "{status}");
+        let off = held(&board, &crew(), &none);
+        assert_eq!(off.iter().any(|l| l["agent"] == "qa"), waits, "{status}");
+        let button = wanted(&board, &crew(), &none, "t2", "qa", None);
+        assert_eq!(button.is_none(), waits, "{status}");
+    }
+}
+
+#[test]
+fn an_answer_that_asks_for_a_part_adds_it_and_the_task_waits_for_it() {
+    let mut crew = crew();
+    crew["members"][0] = json!({"id": "u1", "name": "Boris", "kind": "human"});
+    let start = board(vec![task("t-1", "dev", "pending")]);
+    let id = first_id(&start);
+    let answer = r#"I need the signature, Boris.
+{"action":"tasks","add":[{"title":"Sign","detail":"The paper","ownerIds":["boris"]}]}"#;
+    let (added, note) = asks(&crew, &BTreeSet::new(), answer, 5).unwrap();
+    assert_eq!(note, None);
+    assert_eq!(added[0]["ownerIds"], json!(["u1"]));
+
+    let next = turn(&start, "t-1", "dev", &id, End::Asked(&added, None), 5).unwrap();
+    assert_eq!(next["items"][0]["status"], "pending");
+    assert!(next["items"][0]["output"].is_null());
+    assert_eq!(next["items"][0]["after"], json!(["help-5-1"]));
+    let none = BTreeSet::new();
+    assert!(due(&next, &crew, &none, None).is_empty());
+
+    let mut closed = next.clone();
+    closed["items"][1]["status"] = json!("done");
+    closed["items"][1]["output"] = json!({"agentId": "u1", "text": "Signed", "at": 9});
+    let letter = &due(&closed, &crew, &none, None)[0];
+    assert_ne!(letter["id"].as_str(), Some(id.as_str()));
+    let text = letter["text"].as_str().unwrap();
+    assert!(
+        text.contains(r#""said":"Signed""#) && text.contains(r#""responsible":"#),
+        "{text}"
+    );
+}
+
+/// A name nobody goes by comes back to the agent with the names there are; a task that already has a
+/// result is run again when what it asked for is done.
+#[test]
+fn a_wrong_name_is_told_and_a_task_with_a_result_runs_again() {
+    let answer = r#"{"action":"tasks","add":[{"title":"Sign","ownerIds":["ghost"]}]}"#;
+    let (added, note) = asks(&crew(), &BTreeSet::new(), answer, 5).unwrap();
+    assert!(added.is_empty());
+    let start = board(vec![task("t-1", "dev", "pending")]);
+    let id = first_id(&start);
+    let end = End::Asked(&added, note.as_deref());
+    let next = turn(&start, "t-1", "dev", &id, end, 5).unwrap();
+    let again = &listed(&next)[0];
+    assert_ne!(again["id"], json!(id));
+    let text = again["text"].as_str().unwrap();
+    assert!(text.contains("the names are"), "{text}");
+
+    let mut done = board(vec![task("t-1", "dev", "active")]);
+    done["items"][0]["output"] = json!({"agentId": "dev", "text": "Draft", "at": 4});
+    done["items"][0]["remark"] = json!("Sign it");
+    let id = first_id(&done);
+    let next = turn(&done, "t-1", "dev", &id, End::Asked(&[], None), 5).unwrap();
+    assert_ne!(first_id(&next), id);
+    assert_eq!(listed(&next)[0]["send"], "free");
+}
+
+/// What somebody answers after being taken off a task reaches the keeper and never becomes its result.
+#[test]
+fn a_late_answer_goes_to_the_keeper_and_a_leavers_departments_are_named() {
+    let mut now = board(vec![task("t-1", "qa", "pending")]);
+    now["items"][0]["left"] = json!(["dev"]);
+    let id = left(&now, &crew(), &BTreeSet::new())[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let next = turn(&now, "t-1", "dev", &id, End::Late(Some("Half done")), 7).unwrap();
+    assert!(next["items"][0]["output"].is_null());
+    assert_eq!(next["items"][0]["left"], json!([]));
+    let told = listed(&next);
+    assert!(
+        told.iter()
+            .any(|l| l["text"].as_str().unwrap().contains("answered: Half done")),
+        "{told:?}"
+    );
+
+    let mut gone = board(vec![task("t-2", "left", "pending")]);
+    gone["departments"] = json!([{ "name": "Marketing", "leadId": "left" }]);
+    let text = listed(&gone)[0]["text"].as_str().unwrap().to_owned();
+    assert!(text.contains("They headed Marketing."), "{text}");
 }

@@ -204,7 +204,8 @@ pub(super) struct BoardPass<'a> {
 }
 
 pub(super) struct StampInput<'a> {
-    pub is_owner: bool,
+    /// The captain, or the one who answers for the task.
+    pub may_accept: bool,
     pub acting_id: &'a str,
     pub scope: &'a str,
     pub stamp: u64,
@@ -298,8 +299,8 @@ impl<'a> BoardPass<'a> {
             .req
             .ok_or("Check the format of the acceptance confirmation")?;
         let _ = (id, accepted_by, accepted_at, req_diff, req_goal);
-        if !input.is_owner {
-            return Err("Only the project owner can accept the result");
+        if !input.may_accept {
+            return Err("Only the captain or the one who answers for the task accepts the result");
         }
         if input.task_status != "done" {
             return Err("To be accepted, the task must have the status “Done”");

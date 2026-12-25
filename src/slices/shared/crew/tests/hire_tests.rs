@@ -27,7 +27,15 @@ fn the_newcomers_of_a_plan_wait_once_and_a_duty_is_not_doubled() {
         .flatten()
         .expect("staged");
     let ids: Vec<&Value> = list(&next, "hiring").iter().map(|q| &q["id"]).collect();
-    assert_eq!(ids, [&json!("x-r1"), &json!("x-r2"), &json!("x-watch")]);
+    assert_eq!(
+        ids,
+        [
+            &json!("x-r1"),
+            &json!("x-r2"),
+            &json!("x-watch"),
+            &json!("x-tracker")
+        ]
+    );
     assert_eq!(next["members"], crew()["members"]);
     assert_eq!(
         next["hiring"][1]["person"]["skills"],
@@ -39,7 +47,11 @@ fn the_newcomers_of_a_plan_wait_once_and_a_duty_is_not_doubled() {
     unconnected["subscriptions"] = json!([]);
     assert_eq!(joined(&unconnected, &input, "en"), Ok(None));
     let mut declined = crew();
-    declined["declinedDuties"] = json!(["ops-task-watch", "eng-architecture-check"]);
+    declined["declinedDuties"] = json!([
+        "ops-task-watch",
+        "eng-architecture-check",
+        "ops-task-manager"
+    ]);
     let none = json!({ "software": true, "seed": "x", "roles": [] });
     assert_eq!(joined(&declined, &none, "en"), Ok(None));
 }

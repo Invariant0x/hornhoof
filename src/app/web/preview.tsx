@@ -1606,6 +1606,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                 onReturn={canLink ? execution.run : undefined}
                 onMeeting={canLink ? (task) => openMeeting(task.ownerIds, { task }) : undefined}
                 owner={owner}
+                viewer={owner ? "captain" : server?.session.user?.id}
                 canAttach={canLink}
                 retryHandIn={canLink ? retryHandIn : undefined}
                 onSave={editItems}

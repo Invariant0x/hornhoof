@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
 import type { Subgoal, WorkItem } from "@contract";
 import { taskSubmitter, whenSaved } from "../ui/web/save";
+import { directoryIndex, responsible } from "../ui/web/model";
 import { awardTasks, readTasks, saveTasks } from "../ui/web/tasks";
 import { first } from "./support";
 
@@ -235,4 +236,16 @@ test("the form of a task whose save was refused or failed stays as it was and sa
   await expect(failed).rejects.toThrow("offline");
   expect(closed).not.toHaveBeenCalled();
   expect(form.detail).toBe("Typed by the captain");
+});
+
+test("finds who answers for a task: named, the doer, the doer's owner, the captain", () => {
+  const members = [
+    { id: "captain", name: "C", kind: "human" },
+    { id: "boris", name: "B", kind: "human" },
+    { id: "anna", name: "A", kind: "agent", subscriptionId: "s1" },
+  ];
+  const index = directoryIndex({ members, subscriptions: [{ id: "s1", ownerId: "boris" }], machines: [] } as never, []);
+  expect(responsible({ ownerIds: ["anna"] }, index)).toBe("boris");
+  expect(responsible({ ownerIds: ["anna"], responsibleId: "captain" }, index)).toBe("captain");
+  expect(responsible({ ownerIds: [], responsibleId: "gone" }, index)).toBe("captain");
 });
