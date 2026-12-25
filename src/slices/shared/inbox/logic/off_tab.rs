@@ -17,11 +17,25 @@ pub(super) type Stamp = (u64, u64, Binding);
 
 /// The key of one worker: an agent has one for the work of its tasks and one for everything else, and they
 /// run side by side.
-pub(super) fn seat(agent: &str, work: bool) -> String {
-    if work {
-        format!("{agent}\nwork")
-    } else {
-        agent.to_owned()
+/// The line of an agent a letter is taken on: what people write, what colleagues, the board and the ship
+/// write, or a task's work. Each takes one turn at a time beside the others, so a person waits for nobody but
+/// a person.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub(in super::super) enum Seat {
+    Talk,
+    Crew,
+    Work,
+}
+
+impl Seat {
+    pub(super) const ALL: [Seat; 3] = [Seat::Talk, Seat::Crew, Seat::Work];
+}
+
+pub(super) fn seat(agent: &str, of: Seat) -> String {
+    match of {
+        Seat::Talk => agent.to_owned(),
+        Seat::Crew => format!("{agent}\ncrew"),
+        Seat::Work => format!("{agent}\nwork"),
     }
 }
 
@@ -32,8 +46,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Default)]
 pub(super) struct OffTabRuntime {
     indexed: OnceCell<()>,
-    /// The workers that have something to do, `(work, agent)`.
-    ready: Mutex<HashSet<(bool, String)>>,
+    /// The workers that have something to do, `(line, agent)`.
+    ready: Mutex<HashSet<(Seat, String)>>,
     /// The agents whose box holds `answers_owed`: the first officer of now, or an earlier one.
     owing: Mutex<BTreeSet<String>>,
     active: Mutex<HashSet<String>>,
@@ -46,23 +60,24 @@ pub(super) struct OffTabRuntime {
 impl OffTabRuntime {
     /// Called under the recipient lock, after a durable write or once during recovery.
     /// A parked reply only needs acknowledgement. Other active leases must never replay.
-    pub(super) fn observe(&self, agent: &str, ready: [bool; 2], owes: bool) {
+    pub(super) fn observe(&self, agent: &str, ready: [bool; 3], owes: bool) {
         if owes {
             lock(&self.owing).insert(agent.to_owned());
         } else {
             lock(&self.owing).remove(agent);
         }
-        self.observe_seat(agent, false, ready[0]);
-        self.observe_seat(agent, true, ready[1]);
+        for (of, ready) in Seat::ALL.into_iter().zip(ready) {
+            self.observe_seat(agent, of, ready);
+        }
     }
 
-    pub(super) fn observe_seat(&self, agent: &str, work: bool, ready: bool) {
-        lock(&self.later).remove(&seat(agent, work));
+    pub(super) fn observe_seat(&self, agent: &str, of: Seat, ready: bool) {
+        lock(&self.later).remove(&seat(agent, of));
         let mut waiting = lock(&self.ready);
         if ready {
-            waiting.insert((work, agent.to_owned()));
+            waiting.insert((of, agent.to_owned()));
         } else {
-            waiting.remove(&(work, agent.to_owned()));
+            waiting.remove(&(of, agent.to_owned()));
         }
     }
 
@@ -79,8 +94,8 @@ impl OffTabRuntime {
 
     /// Seed once from disk. The crew covers older projects whose mailboxes predate the index.
     /// Later ticks consult only the ready set, even on a ship with many idle agents.
-    /// Every talk comes before any work.
-    pub(super) async fn waiting(&self, state: &InboxState) -> Vec<(bool, String)> {
+    /// Every talk comes before the crew's letters, and those before any work.
+    pub(super) async fn waiting(&self, state: &InboxState) -> Vec<(Seat, String)> {
         let _ = self
             .indexed
             .get_or_try_init(|| async {

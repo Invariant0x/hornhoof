@@ -21,11 +21,15 @@ impl NativeLane {
         {
             return None;
         }
-        let suffix = if reset > 0 {
+        let mut suffix = if reset > 0 {
             format!("-{reset}")
         } else {
             String::new()
         };
+        // Each line has a conversation of its own.
+        if self.crew {
+            suffix.push_str("-crew");
+        }
         Some(self.home_rel.join(format!(
             ".hornhoof-antigravity-{}{suffix}.conversation",
             self.agent

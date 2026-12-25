@@ -11,7 +11,8 @@
     "responseSchema",
     "requestId",
     "taskId",
-    "taskTurn"
+    "taskTurn",
+    "line"
   ],
   "requestIdMax": 80,
   "fleet": {

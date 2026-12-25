@@ -1718,7 +1718,11 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
         .as_str()
         .unwrap_or("standalone")
         .to_owned();
-    let Ok(turn) = state.hub.reserve(&target.id, &agent, task.is_some()) else {
+    // An API or local model has one session for an agent: there the crew's letters share the talk's turn.
+    let crew = request["line"] == "crew" && task.is_none() && !runtime::handles(&target.kind);
+    let line = task.as_ref().map(|ready| ready.task.as_str());
+    let line = line.or(crew.then_some(console::CREW));
+    let Ok(turn) = state.hub.reserve(&target.id, &agent, line) else {
         return busy();
     };
     drop(listed);
@@ -2029,6 +2033,10 @@ fn validate_chat(value: &Value) -> Result<Value, &'static str> {
             return Err("Invalid task");
         }
         input["taskTurn"] = json!(kind);
+    }
+    // A letter of colleagues, the board or the ship goes on the agent's second line.
+    if object.get("line").is_some_and(|line| line == "crew") {
+        input["line"] = json!("crew");
     }
     if let Some(model) = object.get("model") {
         let name = model.as_str().ok_or("Invalid model")?;

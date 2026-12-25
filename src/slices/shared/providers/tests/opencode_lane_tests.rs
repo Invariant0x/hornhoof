@@ -1330,7 +1330,7 @@ async fn task_turn(
     message: &str,
 ) -> Result<String, String> {
     let hub = super::super::super::console::Hub::default();
-    let turn = hub.reserve(&target.id, "mira", false).ok().unwrap();
+    let turn = hub.reserve(&target.id, "mira", None).ok().unwrap();
     let body = json!({
         "agentId": "mira",
         "message": message,

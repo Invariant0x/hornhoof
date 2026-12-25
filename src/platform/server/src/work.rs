@@ -144,29 +144,53 @@ pub struct Dispatch {
     in_flight: InFlight,
 }
 
-type InFlight = Arc<Mutex<HashSet<(String, bool)>>>;
+/// Which of an agent's lines a turn goes on: people's talk, what colleagues, the board and the ship write,
+/// or the work of a task. Each takes one turn at a time, and they run side by side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Line<'a> {
+    Talk,
+    Crew,
+    Task(&'a str),
+}
+
+impl<'a> Line<'a> {
+    pub fn task(self) -> Option<&'a str> {
+        match self {
+            Line::Task(task) => Some(task),
+            _ => None,
+        }
+    }
+}
+
+type Kind = std::mem::Discriminant<Line<'static>>;
+type InFlight = Arc<Mutex<HashSet<(String, Kind)>>>;
 
 struct InFlightGuard {
     in_flight: InFlight,
-    /// The agent, and whether the turn is a task's: one of each may run side by side.
-    turn: (String, bool),
+    /// The agent and the kind of the turn's line: one of each may run side by side.
+    turn: (String, Kind),
     /// How it ended; cancelled when nothing says.
     state: State,
 }
 
 impl InFlightGuard {
-    fn try_start(in_flight: &InFlight, subject: &str, task: bool) -> Option<Self> {
+    fn try_start(in_flight: &InFlight, subject: &str, line: Line<'_>) -> Option<Self> {
+        let kind = std::mem::discriminant(&match line {
+            Line::Talk => Line::Talk,
+            Line::Crew => Line::Crew,
+            Line::Task(_) => Line::Task(""),
+        });
         let mut active = in_flight
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !active.insert((subject.to_owned(), task)) {
+        if !active.insert((subject.to_owned(), kind)) {
             return None;
         }
         drop(active);
         activity::report(subject, State::Working);
         Some(Self {
             in_flight: in_flight.clone(),
-            turn: (subject.to_owned(), task),
+            turn: (subject.to_owned(), kind),
             state: State::Cancelled,
         })
     }
@@ -183,9 +207,9 @@ impl Drop for InFlightGuard {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         active.remove(&self.turn);
-        let (subject, task) = &self.turn;
-        // The agent is at work while either turn goes, whatever the other came to.
-        let state = match active.contains(&(subject.clone(), !task)) {
+        let (subject, _) = &self.turn;
+        // The agent is at work while any of its turns goes, whatever this one came to.
+        let state = match active.iter().any(|(other, _)| other == subject) {
             true => State::Working,
             false => self.state,
         };
@@ -301,7 +325,7 @@ impl Dispatch {
         history: &[ChatTurn],
         request_id: &str,
         context: &str,
-        task: Option<&str>,
+        line: Line<'_>,
     ) -> Result<TaskReply, DeliveryError> {
         let generation = pause::epoch();
         if pause::paused_since(generation) {
@@ -334,16 +358,14 @@ impl Dispatch {
             .scoped(|| synthesize_delivery(&bound, &input, &self.compilers))
             .map_err(DeliveryError::Status)?;
 
-        let body = build_chat_body(&bound, &message, &cleaned_text, &history_json, req_id, task)
+        let body = build_chat_body(&bound, &message, &cleaned_text, &history_json, req_id, line)
             .map_err(DeliveryError::Status)?;
         if pause::paused_since(generation) {
             return Err(DeliveryError::Status(StatusCode::SERVICE_UNAVAILABLE));
         }
 
-        let mut reply = self
-            .send_chat(&bound, body, generation, task.is_some())
-            .await?;
-        reply.hand_in = reply.hand_in.filter(|_| task.is_some());
+        let mut reply = self.send_chat(&bound, body, generation, line).await?;
+        reply.hand_in = reply.hand_in.filter(|_| line.task().is_some());
         Ok(reply)
     }
 
@@ -352,7 +374,7 @@ impl Dispatch {
         bound: &BoundAgent,
         body: String,
         generation: u64,
-        task: bool,
+        line: Line<'_>,
     ) -> Result<TaskReply, DeliveryError> {
         // The addresses the platform calls on behalf of agents are named by the slices that serve them.
         let named = |name| {
@@ -369,7 +391,7 @@ impl Dispatch {
         }
         let remote_machine = bound.machine_id.is_some();
 
-        let guard = InFlightGuard::try_start(&self.in_flight, &bound.worker.id, task)
+        let guard = InFlightGuard::try_start(&self.in_flight, &bound.worker.id, line)
             .ok_or(DeliveryError::Status(StatusCode::LOCKED))?;
         let outcome = self.send_internal(&uri, body, generation).await;
 
@@ -646,7 +668,7 @@ fn build_chat_body(
     display_message: &str,
     history: &[Value],
     request_id: &str,
-    task: Option<&str>,
+    line: Line<'_>,
 ) -> Result<String, StatusCode> {
     let mut payload = Map::new();
     payload.insert("expectedProfile".into(), json!(bound.profile_id));
@@ -655,9 +677,12 @@ fn build_chat_body(
     payload.insert("displayMessage".into(), json!(display_message));
     payload.insert("history".into(), Value::Array(history.to_vec()));
     payload.insert("requestId".into(), json!(request_id));
-    if let Some(id) = task {
+    if let Some(id) = line.task() {
         payload.insert("taskId".into(), json!(id));
         payload.insert("taskTurn".into(), json!("work"));
+    }
+    if line == Line::Crew {
+        payload.insert("line".into(), json!("crew"));
     }
     if let Some(model) = &bound.model {
         payload.insert("model".into(), json!(model));
@@ -1399,7 +1424,7 @@ mod tests {
         binding: &str,
         text: &str,
     ) -> Result<String, DeliveryError> {
-        d.deliver(agent, binding, text, &[], "r1", "", None)
+        d.deliver(agent, binding, text, &[], "r1", "", Line::Talk)
             .await
             .map(|reply| reply.text)
     }
@@ -1594,7 +1619,7 @@ mod tests {
                 &[],
                 "r1",
                 &context,
-                None,
+                Line::Talk,
             )
             .await
             .unwrap();
@@ -2176,17 +2201,33 @@ mod tests {
             },
         ];
         assert_eq!(
-            d.deliver("agent-local", &l.binding, "План", &hist, "req-1", "", None)
-                .await
-                .unwrap()
-                .text,
+            d.deliver(
+                "agent-local",
+                &l.binding,
+                "План",
+                &hist,
+                "req-1",
+                "",
+                Line::Talk
+            )
+            .await
+            .unwrap()
+            .text,
             "local-reply"
         );
         assert_eq!(
-            d.deliver("agent-remote", &r.binding, "Статус", &[], "req-2", "", None)
-                .await
-                .unwrap()
-                .text,
+            d.deliver(
+                "agent-remote",
+                &r.binding,
+                "Статус",
+                &[],
+                "req-2",
+                "",
+                Line::Talk
+            )
+            .await
+            .unwrap()
+            .text,
             "remote-reply"
         );
         let calls = captured.lock().unwrap();
@@ -2249,7 +2290,7 @@ mod tests {
                 &[],
                 "req-task",
                 "",
-                Some("t-1"),
+                Line::Task("t-1"),
             )
             .await
             .unwrap();
@@ -2260,7 +2301,15 @@ mod tests {
         );
         // A letter without a task keeps its body.
         let plain = d
-            .deliver("agent-local", &binding, "Hello", &[], "req-plain", "", None)
+            .deliver(
+                "agent-local",
+                &binding,
+                "Hello",
+                &[],
+                "req-plain",
+                "",
+                Line::Talk,
+            )
             .await;
         let plain = plain.unwrap();
         assert_eq!((plain.text.as_str(), plain.hand_in), ("done", None));
@@ -2285,7 +2334,7 @@ mod tests {
         let (d, captured) = capture_chat_router(tmp.store.clone(), true, Some(status.clone()));
         let agent = "agent-local";
         let binding = d.bound_agent(agent).unwrap().unwrap().binding;
-        let call = |id| d.deliver(agent, &binding, "Visible", &[], id, "Private", None);
+        let call = |id| d.deliver(agent, &binding, "Visible", &[], id, "Private", Line::Talk);
         assert_eq!(call("cut").await.unwrap_err(), DeliveryError::Interrupted);
         // An older computer says it in its own language: the code is what counts.
         status.lock().unwrap().1 = json!({"error":"Работа на паузе","code":pause::REFUSED_CODE});
@@ -2331,7 +2380,7 @@ mod tests {
             ("not-hex", "req-ok"),
         ] {
             assert_eq!(
-                d.deliver("agent-local", bind, "Hi", &[], req, "", None)
+                d.deliver("agent-local", bind, "Hi", &[], req, "", Line::Talk)
                     .await
                     .unwrap_err(),
                 DeliveryError::Status(StatusCode::BAD_REQUEST)
@@ -2340,7 +2389,7 @@ mod tests {
         pause::set(true);
         sync_pause_watch();
         assert_eq!(
-            d.deliver("agent-local", b, "Hi", &[], "req-ok", "", None)
+            d.deliver("agent-local", b, "Hi", &[], "req-ok", "", Line::Talk)
                 .await
                 .unwrap_err(),
             DeliveryError::Status(StatusCode::SERVICE_UNAVAILABLE)
@@ -2381,7 +2430,7 @@ mod tests {
                     &[],
                     "req-oa",
                     "",
-                    None,
+                    Line::Talk,
                 )
                 .await
                 .unwrap_err();
@@ -2407,7 +2456,7 @@ mod tests {
                 &[],
                 "req-l",
                 "",
-                None,
+                Line::Talk,
             )
             .await;
         assert_eq!(err.unwrap_err(), DeliveryError::Lost);
@@ -2421,7 +2470,7 @@ mod tests {
                 &[],
                 "req-r",
                 "",
-                None,
+                Line::Talk,
             )
             .await;
         assert_eq!(

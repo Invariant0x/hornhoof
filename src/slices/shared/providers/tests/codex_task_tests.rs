@@ -243,7 +243,7 @@ async fn turn_of(
     task: Option<TaskWork>,
 ) -> Result<String, String> {
     let hub = Hub::default();
-    let Ok(turn) = hub.reserve(&target.id, agent, false) else {
+    let Ok(turn) = hub.reserve(&target.id, agent, None) else {
         return Err("busy".into());
     };
     let said = Said {
@@ -677,7 +677,7 @@ async fn the_profiles_config_never_leads_a_task_line_past_the_gateway() {
 /// A task's work turn of `mira` on `main` as the chat makes it (`chat::reply`), with its task's copy.
 async fn chat_turn(mgr: &Manager, stage: &Stage, task: TaskWork) -> Result<String, String> {
     let hub = Hub::default();
-    let Ok(turn) = hub.reserve(&stage.task_target.id, "mira", false) else {
+    let Ok(turn) = hub.reserve(&stage.task_target.id, "mira", None) else {
         return Err("busy".into());
     };
     let body = json!({
@@ -893,7 +893,7 @@ async fn a_thread_whose_first_turn_failed_counts_as_briefed() {
     };
     let mgr = managed();
     let hub = Hub::default();
-    let Ok(held) = hub.reserve(&stage.target.id, "mira", false) else {
+    let Ok(held) = hub.reserve(&stage.target.id, "mira", None) else {
         panic!("the line is free");
     };
     let said = Said {
@@ -936,7 +936,7 @@ async fn f54_a_pause_ends_a_codex_turn_of_a_silent_model() {
     };
     let mgr = managed();
     let hub = Hub::default();
-    let Ok(held) = hub.reserve(&stage.target.id, "mira", false) else {
+    let Ok(held) = hub.reserve(&stage.target.id, "mira", None) else {
         panic!("the line is free");
     };
     let said = Said {
@@ -974,7 +974,7 @@ async fn a_dropped_codex_turn_has_killed_its_server_before_anything_else_runs() 
     };
     let mgr = managed();
     let hub = Hub::default();
-    let Ok(held) = hub.reserve(&stage.target.id, "mira", false) else {
+    let Ok(held) = hub.reserve(&stage.target.id, "mira", None) else {
         panic!("the line is free");
     };
     let said = Said {
@@ -1305,7 +1305,7 @@ async fn a_thread_is_started_with_the_constant_block_and_leaves_only_that_out_of
     let turn = |block: &'static str| {
         let (mgr, hub, stage) = (&mgr, &hub, &stage);
         async move {
-            let Ok(turn) = hub.reserve(&stage.target.id, "mira", false) else {
+            let Ok(turn) = hub.reserve(&stage.target.id, "mira", None) else {
                 panic!("the line is free");
             };
             let standing = ["rules".to_owned(), block.to_owned()];

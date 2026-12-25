@@ -270,6 +270,10 @@ pub(super) fn validate_for(path: &str, body: &Value, on_machine: bool) -> Result
             {
                 return Err(Error::INVALID);
             }
+            // The agent's second line, for what is not a person's letter.
+            if body.get("line").is_some_and(|line| line != "crew") {
+                return Err(Error::INVALID);
+            }
             // Real development is never lent: a turn on a task would run on the other computer without the
             // task's copy, an ordinary chat posing as development.
             if !on_machine && body.get("taskId").is_some() {
@@ -572,6 +576,7 @@ mod tests {
             "requestId": "mission_ca5cfae3b7db222f",
             "taskId": "t-17",
             "taskTurn": "work",
+            "line": "crew",
         })
     }
 

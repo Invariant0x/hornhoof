@@ -6,7 +6,7 @@
 use super::super::{Dir, Kind, Lent};
 use super::tags::Tags;
 use super::{
-    capacity, failure,
+    capacity, console, failure,
     profiles::Target,
     replay::Trace,
     runtime::{
@@ -508,7 +508,7 @@ pub(super) async fn trial(
         trial: Some(env),
         ..Lanes::default()
     };
-    let started = NativeLane::start(&target.id, "trial", target, spec, None, &lanes);
+    let started = NativeLane::start(&target.id, "trial", target, spec, (None, false), &lanes);
     let lane = tokio::time::timeout(patience, started).await.ok()?.ok()?;
     let reply = tokio::time::timeout(patience, lane.ask(text)).await;
     lane.stop().await;
@@ -609,6 +609,8 @@ pub(super) struct NativeLane {
     since: std::time::SystemTime,
     /// Turns true when the lane ends, so every viewer of it stops.
     life: tokio::sync::watch::Sender<bool>,
+    /// The crew's line of the agent.
+    crew: bool,
 }
 
 /// The constant part of a line's letters, in the line's own folder: a start of the line puts it into the
@@ -1154,7 +1156,7 @@ impl NativeLane {
         agent: &str,
         target: &Target,
         spec: Spec,
-        task: Option<TaskWork>,
+        (task, crew): (Option<TaskWork>, bool),
         lanes: &Lanes,
     ) -> Result<Arc<Self>, String> {
         if !spec.bin.is_absolute() || !spec.bin.is_file() {
@@ -1163,16 +1165,19 @@ impl NativeLane {
         // This user's own 0700 folder, never a link (the platform refuses any other).
         let root = lanes_root().map_err(|_| PREPARE.to_owned())?;
         // The lane's folder (its socket) and its empty work folder: private, made below the root step by step.
+        let name = task.as_ref().map(|t| t.task.as_str());
         let rel = lane_dir(
             profile,
             agent,
             spec.cli,
-            task.as_ref().map(|t| t.task.as_str()),
+            name.or(crew.then_some(console::CREW)),
         );
         private_in(&root, &rel)?;
         let sockets = root.sub(&rel).map_err(|_| PREPARE.to_owned())?;
-        private_in(&sockets, Path::new("work"))?;
-        let work_dir = sockets.sub("work").map_err(|_| PREPARE.to_owned())?;
+        // The talk and the crew's line work at one desk: the folder of the talk's.
+        let desk = lane_dir(profile, agent, spec.cli, name).join("work");
+        private_in(&root, &desk)?;
+        let work_dir = root.sub(&desk).map_err(|_| PREPARE.to_owned())?;
         let (home_dir, home_rel) = grant_of(&target.home).ok_or(PREPARE)?;
         private_in(&home_dir, &home_rel)?;
         let mut gateway = None;
@@ -1249,7 +1254,7 @@ impl NativeLane {
             target.id.clone(),
             agent.to_owned(),
             spec.cli,
-            task_id.map(str::to_owned),
+            task_id.or(crew.then_some(console::CREW)).map(str::to_owned),
         ));
         let mut lane = NativeLane {
             tag,
@@ -1259,6 +1264,7 @@ impl NativeLane {
             why: Mutex::new(None),
             left: Mutex::new(None),
             agent: agent.to_owned(),
+            crew,
             own,
             sockets,
             work: work_dir,
@@ -2477,7 +2483,7 @@ impl Lanes {
     ) -> Option<(Duration, Key, tokio::sync::OwnedMutexGuard<()>)> {
         map.iter()
             .filter(|(k, l)| {
-                (!task || k.3.is_some())
+                (!task || console::of_task(k.3.as_deref()).is_some())
                     && !l.busy()
                     && !terminal::watched(l.as_ref())
                     && !l.unfinished()
@@ -2617,11 +2623,25 @@ impl Lanes {
         spec: Spec,
         task: Option<TaskWork>,
     ) -> Result<(Arc<NativeLane>, bool), String> {
+        let name = task.as_ref().map(|t| t.task.clone());
+        self.ensure_at(target, agent, spec, task, name.as_deref())
+            .await
+    }
+
+    /// The lane of the line named `line`; a task's comes with its work.
+    pub(super) async fn ensure_at(
+        &self,
+        target: &Target,
+        agent: &str,
+        spec: Spec,
+        task: Option<TaskWork>,
+        line: Option<&str>,
+    ) -> Result<(Arc<NativeLane>, bool), String> {
         let key = (
             target.id.clone(),
             agent.to_owned(),
             spec.cli,
-            task.as_ref().map(|t| t.task.clone()),
+            line.map(str::to_owned),
         );
         let turn = self.turn_of(&key);
         let _turn = turn.lock().await;
@@ -2680,10 +2700,11 @@ impl Lanes {
             let lanes = self.clone();
             capacity::register(move || Some(Arc::new(lanes.clone())));
         });
-        let Some(place) = capacity::room(task.is_none()).await else {
+        let Some(place) = capacity::room(line.is_none()).await else {
             return Err(BUSY.into());
         };
-        match NativeLane::start(&target.id, agent, target, spec, task, self).await {
+        let crew = line == Some(console::CREW);
+        match NativeLane::start(&target.id, agent, target, spec, (task, crew), self).await {
             Ok(lane) => {
                 *lane.place.lock().unwrap_or_else(|e| e.into_inner()) = Some(place);
                 if let Ok(mut m) = self.ended.lock() {
@@ -2718,8 +2739,21 @@ impl Lanes {
 
     /// What a viewer is told about this work's lane.
     pub(super) async fn status(&self, profile: &str, agent: &str, cli: Cli) -> Status {
-        let key = (profile.to_owned(), agent.to_owned(), cli, None);
-        let found = self.map.lock().await.get(&key).cloned();
+        let (key, found) = {
+            let map = self.map.lock().await;
+            let talk = (profile.to_owned(), agent.to_owned(), cli, None);
+            let mut crew = talk.clone();
+            crew.3 = Some(console::CREW.to_owned());
+            // The talk's line, unless only the crew's is at work, or is all there is.
+            let busy = |key: &Key| map.get(key).map(|lane| lane.busy());
+            let key = if console::shows_crew(busy(&talk), busy(&crew)) {
+                crew
+            } else {
+                talk
+            };
+            let found = map.get(&key).cloned();
+            (key, found)
+        };
         if let Some(lane) = found {
             if lane.alive().await {
                 return Status::Live(lane);

@@ -346,6 +346,100 @@ async fn the_talk_goes_on_beside_a_running_work_turn() {
     assert_eq!(runner.count(), 2);
 }
 
+/// A colleague's letter is worked on a line of its own: the captain is answered meanwhile, each letter once,
+/// and the captain's turn is told what the other line is at.
+#[tokio::test]
+async fn a_person_is_answered_while_a_colleagues_letter_is_worked_on() {
+    let fx = fixture("port-people-first");
+    let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
+    let wait = gate.clone();
+    let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let heard = told.clone();
+    let runner = super::off_tab_tests::MockRunner::new(&[("mira", binding_a())], move |_, text| {
+        let wait = wait.clone();
+        heard.lock().unwrap().push(text.clone());
+        Box::pin(async move {
+            if text == "Check the branch" {
+                wait.acquire().await.unwrap().forget();
+            }
+            Ok("Done".to_owned())
+        })
+    });
+    let lev = json!({ "kind": "agent", "id": "lev", "name": "Lev" });
+    let letter =
+        json!({ "id": "c-1", "text": "Check the branch", "sender": lev, "binding": binding_a() });
+    let access = Some(super::tests::owner_access());
+    let (status, sent) = fx
+        .call(axum::http::Method::POST, "/mira/send", access, Some(letter))
+        .await;
+    assert_eq!(status, axum::http::StatusCode::CREATED, "{sent}");
+    let colleague = sent["letter"]["id"].as_str().unwrap().to_owned();
+    let crew = super::off_tab_worker::tick_once(&fx.state, runner.clone()).await;
+    while runner.count() == 0 {
+        tokio::task::yield_now().await;
+    }
+    let asked = fx
+        .send_plain("mira", "m-1", "What are you doing?", binding_a())
+        .await;
+    super::off_tab_tests::run_tick(&fx, runner.clone()).await;
+    let talk = fx.letter("mira", &asked).await;
+    assert_eq!(talk["deliveryState"], "completed", "{talk}");
+    let running = fx.letter("mira", &colleague).await;
+    assert_ne!(running["deliveryState"], "completed", "{running}");
+    let context = runner.contexts.lock().unwrap().last().unwrap().clone();
+    assert!(context.contains("Lev: Check the branch"), "{context}");
+    gate.add_permits(1);
+    for handle in crew {
+        handle.await.unwrap();
+    }
+    super::off_tab_tests::run_tick(&fx, runner.clone()).await;
+    let done = fx.letter("mira", &colleague).await;
+    assert_eq!(done["deliveryState"], "completed", "{done}");
+    assert_eq!(
+        *told.lock().unwrap(),
+        ["Check the branch", "What are you doing?"]
+    );
+    // The crew's line learns at its next turn what the captain asked for on the talk's.
+    let next =
+        json!({ "id": "c-2", "text": "And the next one", "sender": lev, "binding": binding_a() });
+    let access = Some(super::tests::owner_access());
+    fx.call(axum::http::Method::POST, "/mira/send", access, Some(next))
+        .await;
+    super::off_tab_tests::run_tick(&fx, runner.clone()).await;
+    let context = runner.contexts.lock().unwrap().last().unwrap().clone();
+    assert!(context.contains("What are you doing?"), "{context}");
+}
+
+/// An older version gave a person's and an agent's letter as one turn. Cut by the update, that turn is asked
+/// about whole, though its letters are of two lines now.
+#[tokio::test]
+async fn a_cut_turn_of_both_lines_is_asked_about_whole() {
+    let mut fx = fixture("port-old-batch");
+    fx.state.outcomes =
+        std::sync::Arc::new(|_, _| Some(json!({ "outcome": "answered", "reply": "Done" })));
+    fx.restart();
+    let mine = fx.send_plain("mira", "m-1", "One", binding_a()).await;
+    let lev = json!({ "kind": "agent", "id": "lev", "name": "Lev" });
+    let letter = json!({ "id": "c-1", "text": "Two", "sender": lev, "binding": binding_a() });
+    let access = Some(super::tests::owner_access());
+    let (_, sent) = fx
+        .call(axum::http::Method::POST, "/mira/send", access, Some(letter))
+        .await;
+    let theirs = sent["letter"]["id"].as_str().unwrap().to_owned();
+    let mut doc = fx.state.load_doc("mira").await.unwrap();
+    for meta in doc.meta.values_mut() {
+        meta.batch_id = Some("old".into());
+        meta.retry.check = true;
+    }
+    fx.state.save_doc("mira", doc).await.unwrap();
+    let runner = super::off_tab_tests::silent_runner(binding_a());
+    super::off_tab_tests::run_tick(&fx, runner).await;
+    for id in [mine, theirs] {
+        let done = fx.letter("mira", &id).await;
+        assert_eq!(done["deliveryState"], "completed", "{done}");
+    }
+}
+
 /// Each place holds one turn: a second talk letter waits, and a pause parks both answers.
 #[tokio::test]
 async fn each_place_holds_one_turn_and_a_pause_parks_both() {
