@@ -2632,7 +2632,7 @@ async fn settle_complete(
     }
     let mut text = said["text"].as_str().unwrap_or(text);
     let mut unread = said["refused"].as_str().filter(|_| !member);
-    // A yes counts for the plan that is shown; "we start" never stands in the chat with nothing to start.
+    // A yes counts for the plan the captain has seen, as this answer leaves it.
     let mut start = None;
     // What the officer is told when their yes started nothing.
     let mut idle = None;
@@ -2643,20 +2643,33 @@ async fn settle_complete(
             .filter_map(|id| doc.meta.get(id)?.received_ms)
             .max()
             .unwrap_or(u64::MAX);
-        match read::plan_open(state, &doc, &scope, said_at).await? {
-            // The server starts it, told like a hire until it is done: no page need be open.
-            Some(Some((id, plan))) => {
+        let changed = said["plan"].as_str();
+        match (
+            read::plan_open(state, &doc, &scope, said_at).await?,
+            changed,
+        ) {
+            // The server starts it, told like a hire until it is done: no page need be open. A plan this
+            // answer changes by the captain's yes is the one, kept with this answer's letter.
+            (Some(Some((shown, plan))), _) => {
+                let id = match changed {
+                    Some(_) => leased.iter().max().cloned().unwrap_or(shown),
+                    None => shown,
+                };
+                let plan = changed.map_or(plan, str::to_owned);
                 start = Some(json!({
                     "do": "approve", "requestId": format!("approve-{id}"), "id": id, "plan": plan,
                 }));
             }
             // A second yes: the officer's words stay, they are true.
-            Some(None) => {
+            (Some(None), None) => {
                 idle = Some("Your yes started nothing new: the plan shown last is started already. Do not show it again.".to_owned());
             }
-            None => {
+            (None, None) => {
                 text = said["unshown"].as_str().unwrap_or(text);
                 unread = Some("no plan is shown yet, show it");
+            }
+            (_, Some(_)) => {
+                idle = Some("Your yes started nothing: the captain had not seen the plan of that answer. It waits on its card for their yes; tell them so.".to_owned());
             }
         }
     }
