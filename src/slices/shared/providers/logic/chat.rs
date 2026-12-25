@@ -303,15 +303,25 @@ fn failed(
     failure::left(since.worked, since.until, reason, said)
 }
 
-/// F08: while the ship is almost full and can clear nothing more by itself, the letter says so, and the agent decides.
+/// F08: while there is no room and nothing more can be cleared, the letter says what is short, and the agent
+/// decides.
 fn with_room(message: &str) -> String {
-    let Some((given, used)) = app_platform::storage::full() else {
-        return message.to_owned();
+    use app_platform::storage::Full;
+    let short = match app_platform::storage::full() {
+        None => return message.to_owned(),
+        Some(Full::Share { used, quota }) => format!(
+            "The ship's disk is almost full: {} of {} MB",
+            used >> 20,
+            quota >> 20
+        ),
+        Some(Full::Computer { free }) => format!(
+            "The computer's disk is almost full: {} MB left on it",
+            free >> 20
+        ),
     };
-    let (used, given) = (used >> 20, given >> 20);
     format!(
-        "{message}\n\n[The ship's disk is almost full: {used} of {given} MB, and nothing more can be cleared by \
-         itself. If you have large files that nobody needs, remove them.]"
+        "{message}\n\n[{short}, and nothing more can be cleared by itself. If you have large files that nobody \
+         needs, remove them.]"
     )
 }
 

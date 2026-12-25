@@ -481,11 +481,17 @@ pub(in super::super) async fn start(t: &dyn PaneTarget, cols: u16, rows: u16) ->
         c.arg(format!("{}={tag}", app_platform::processes::MARK));
     }
     c.arg(program).args(args);
-    if ok(&mut c).await {
-        Ok(())
-    } else {
-        Err(StatusCode::BAD_GATEWAY)
+    if !ok(&mut c).await {
+        return Err(StatusCode::BAD_GATEWAY);
     }
+    // The pane's program only: tmux keeps the server's own number.
+    let pane = ["display-message", "-p", "-t", NAME, "#{pane_pid}"];
+    if let Ok(out) = run(t, &pane, None).await
+        && let Ok(pid) = String::from_utf8_lossy(&out).trim().parse()
+    {
+        app_platform::processes::expendable(pid);
+    }
+    Ok(())
 }
 
 /// The screen alone, for a console that has shown nothing yet.
