@@ -1342,6 +1342,70 @@ async fn a_failed_goal_is_told_as_marked_only_when_it_is() {
     }
 }
 
+/// A member's "done" to the first officer goes to the board like anybody's.
+#[tokio::test]
+async fn a_members_word_to_the_officer_reaches_the_board() {
+    let mut fx = TestFixture::new("member-board");
+    fx.set_crew(
+        vec![json!({ "id": "mira", "subscriptionId": "sub-1", "machineId": "local" })],
+        vec![json!({ "id": "sub-1", "profileId": "prof-1" })],
+    );
+    fx.state.hiring = Arc::new(|input| match input["do"].as_str() {
+        Some("said") => json!({ "text": "Marked", "tasks": "{}" }),
+        _ => json!({}),
+    });
+    let runner = MockRunner::new(&[("mira", binding_a())], |_, _| {
+        Box::pin(async { Ok("Marked".to_owned()) })
+    });
+    let body = json!({ "id": "r1", "text": "Done", "scope": "direct:mate", "binding": binding_a(),
+        "sender": { "kind": "person", "id": "mate", "name": "Mate" } });
+    let (status, sent) = fx
+        .call(Method::POST, "/mira/send", Some(owner_access()), Some(body))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{sent}");
+    // A test has no board to reach: that it was tried is what the officer then hears.
+    let mut heard = String::new();
+    for _ in 0..200 {
+        run_tick(&fx, runner.clone()).await;
+        let doc = fx.state.load_doc("mira").await.unwrap();
+        let letters = doc.load_mailbox().unwrap().chronological_letters();
+        heard = letters.iter().map(|l| l.text.clone()).collect();
+        if heard.contains("The board did not take") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(heard.contains("The board did not take"), "{heard}");
+}
+
+/// A letter of the machinery gets no line of empty words, but a plan shown in a moment of one's own is shown.
+#[tokio::test]
+async fn a_plan_alone_in_a_moment_of_ones_own_is_shown() {
+    let mut fx = TestFixture::new("moment-plan");
+    fx.set_crew(
+        vec![json!({ "id": "mira", "subscriptionId": "sub-1", "machineId": "local" })],
+        vec![json!({ "id": "sub-1", "profileId": "prof-1" })],
+    );
+    fx.state.hiring = Arc::new(|input| match input["do"].as_str() {
+        Some("said") => json!({ "text": "", "plan": "[]" }),
+        _ => json!({}),
+    });
+    let runner = MockRunner::new(&[("mira", binding_a())], |_, _| {
+        Box::pin(async { Ok("{\"action\":\"plan\"}".to_owned()) })
+    });
+    port::send(&fx.state, "world", "mira", "m1", "A moment", None)
+        .await
+        .unwrap();
+    run_tick(&fx, runner).await;
+    let doc = fx.state.load_doc("mira").await.unwrap();
+    let letters = doc.load_mailbox().unwrap().chronological_letters();
+    let answer = &doc.meta[&letters[0].id].response_text;
+    assert!(
+        answer.as_deref().is_some_and(|a| !a.is_empty()),
+        "{answer:?}"
+    );
+}
+
 /// A start that cannot pass goes to the officer in the captain's talk, once however often it is tried.
 #[tokio::test]
 async fn a_start_that_cannot_pass_is_told_to_the_officer_once() {

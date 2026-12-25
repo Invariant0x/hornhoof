@@ -1,5 +1,6 @@
 //! An agent passes files itself: what it hands in from a task stays with the task, a colleague gets it only when it
 //! is passed on. Driven as a joined computer's line, in pieces.
+use super::super::super::rooms_world::{Shared, World, install};
 use super::super::hand as handle_in;
 use super::of_machine;
 use app_platform::storage::{SliceStore, Store};
@@ -149,4 +150,24 @@ fn a_plan_takes_the_files_of_the_talk_that_stand_on_no_task() {
     );
     pin(&rig.store, &talk, &[task("b1")], 3).unwrap();
     assert_eq!(on("b1"), 0, "the earlier plan has it");
+}
+
+#[test]
+fn a_file_passed_into_a_department_is_for_those_in_it() {
+    let rig = rig("department");
+    let world = Shared::default();
+    *world.borrow_mut() = World {
+        roster: vec![("dept-1", vec!["mira", "zed"])],
+        ..World::default()
+    };
+    install(&world);
+    let id = put(&rig, "mira", None);
+    let input = json!({ "agent": "mira", "file": id, "thread": "group:dept-1" });
+    let handed = handle_in(&rig.store, &input).unwrap();
+    let copy = (
+        handed["id"].as_str().unwrap().to_owned(),
+        "group:dept-1".to_owned(),
+    );
+    assert_eq!(seen(&rig, "zed", None), [copy], "a colleague takes it");
+    assert_eq!(seen(&rig, "kai", None), [], "an outsider does not");
 }

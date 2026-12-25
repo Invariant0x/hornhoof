@@ -219,7 +219,7 @@ pub(super) fn apply(
         next["look"] = json!(stamp + (hours * 3_600_000.0) as u64);
     }
     if !with_goals && !answer.goals.is_empty() {
-        refused.push("goals are the first officer's".to_owned());
+        refused.push("goals change by the first officer, on the captain's word".to_owned());
         answer.goals.clear();
     }
     let goals = answer.goals.iter().map(|row| ("subgoals", row));
