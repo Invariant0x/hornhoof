@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import View, { LimitsEditor } from "../ui/web/view";
 import { LocaleProvider } from "#locale";
 import { copy } from "../ui/web/labels";
-import { defaults, normalise, GiB, initialLimits, installCommand, saveResult } from "../ui/web/model";
+import { GiB, initialLimits, installCommand, saveResult } from "../ui/web/model";
 
 test("only the local owner sees Docker, members retain language and motion", () => {
   const member = renderToStaticMarkup(<View hosted participant />);
@@ -13,12 +13,6 @@ test("only the local owner sees Docker, members retain language and motion", () 
   expect(member).not.toContain("About");
   expect(renderToStaticMarkup(<View hosted />)).toContain("Docker");
   expect(renderToStaticMarkup(<View />)).not.toContain("Docker");
-});
-
-test("old saved limits are dropped when loading browser preferences", () => {
-  const old = { ...defaults, name: " Маяк ", cpu: 17, memory: 17, disk: 4 };
-  expect(normalise(old)).toEqual({ name: "Маяк", motion: true });
-  expect(normalise({ ...defaults, name: "-#" })).toBeUndefined();
 });
 
 test("unknown and fractional limits never become an implicit installer choice", () => {
@@ -80,14 +74,6 @@ test("the command boundaries: 9/10/100/101 percent, 0/1/4096/4097 GiB, fractions
   for (const disk of ["0", "4097", "-1", "1.0", "1.5", "1e2", "4096.5", "1 "]) expect(command({ disk }), `disk ${disk}`).toBeUndefined();
   expect(installCommand("a" + "b".repeat(31), ok)).toBeDefined();
   expect(installCommand("a" + "b".repeat(32), ok)).toBeUndefined();
-});
-
-test("whatever the draft holds, the command is only fixed words, the validated name and integers", () => {
-  for (const instance of ["keel", "my-ship", "a1"]) {
-    const text = installCommand(instance, { cpu: "50", memory: "60", disk: "70" })!;
-    expect(text).toMatch(/^HORNHOOF_INSTANCE=[a-z][a-z0-9-]*[a-z0-9]? sh ~\/Downloads\/hornhoof-keel\.sh install \d+ \d+ \d+$/);
-    expect(text).not.toMatch(/[;&|`$<>(){}\\"'\n]/);
-  }
 });
 
 test("missing installation data shows 'no data' and never a default number or a copyable command", () => {

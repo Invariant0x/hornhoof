@@ -9,6 +9,7 @@ import { copy } from "../ui/web/labels";
 test("a member's save sends the saved name and the chosen motion; the owner's new name needs a valid one", () => {
   const unnamed = { name: "", motion: true };
   expect(normalise({ name: "", motion: false })).toBeUndefined();
+  expect(normalise({ name: "-#", motion: false })).toBeUndefined();
   expect(submission({ name: "", motion: false }, unnamed, true)).toEqual({ name: "", motion: false });
   // The name comes from what is saved, not from the draft.
   expect(submission({ name: "Другое", motion: true }, { name: "Маяк", motion: true }, true)).toEqual({

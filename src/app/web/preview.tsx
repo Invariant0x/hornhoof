@@ -1538,7 +1538,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                 onSave={(next) =>
                   saveSettings(next, {
                     serverOwned: !!server && owner,
-                    saveName: (name) => settings.name === name ? Promise.resolve(true) : saveGoal(purpose, name),
+                    serverName: () => server?.goal()?.name ?? settings.name,
+                    saveName: (name) => saveGoal(purpose, name),
                     stored: config,
                     store: (value) => save("settings", value),
                     apply: configure,

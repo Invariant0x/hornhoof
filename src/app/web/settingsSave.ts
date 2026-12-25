@@ -6,6 +6,7 @@ export async function saveSettings<S extends Shown>(
   next: S,
   {
     serverOwned,
+    serverName,
     saveName,
     stored,
     store,
@@ -13,6 +14,8 @@ export async function saveSettings<S extends Shown>(
   }: {
     /** A hosted project whose owner edits: the name is saved on the server. */
     serverOwned: boolean;
+    /** The name the server holds, read at each save: the sheet may send the next one before it is drawn again. */
+    serverName: () => string;
     saveName: (name: string) => Promise<boolean>;
     /** What this browser remembers now. */
     stored: () => S;
@@ -25,7 +28,7 @@ export async function saveSettings<S extends Shown>(
     apply(next);
     return kept;
   }
-  if (!(await saveName(next.name))) return false;
+  if (next.name !== serverName() && !(await saveName(next.name))) return false;
   apply(next);
   // Only the browser's own preference is written; the name this browser had stays as it was.
   store({ ...stored(), motion: next.motion });
