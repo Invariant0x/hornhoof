@@ -5,7 +5,7 @@ import { ArrowLeft, Boxes, Check, Focus, Move, LockKeyhole, Search, X } from "lu
 import type { Feature } from "@contract";
 import { canOrder, describe, lockReason, state, valid } from "./catalog";
 import styles from "./yard.module.css";
-export { cost, milestones } from "./catalog";
+export { cost } from "./catalog";
 type Room = { id: number; name: string };
 export type YardProps = Partial<Feature> & {
   rooms?: readonly Room[];
@@ -20,7 +20,6 @@ export type YardProps = Partial<Feature> & {
   paused?: boolean;
   job?: { id: number; progress: number; stage: string };
   credits?: number;
-  milestones?: number;
   rewardHint?: string;
   neighbours?: Readonly<Record<number, readonly number[]>>;
 };
@@ -64,7 +63,6 @@ export default function View({
   job,
   paused = false,
   credits = 0,
-  milestones = 0,
   rewardHint,
   neighbours = {},
 }: YardProps) {
@@ -73,9 +71,8 @@ export default function View({
   const [showDetail, expand] = useState(false);
   const [pick, choose] = useState<number>();
   const safeCredits = Number.isFinite(credits) ? Math.max(0, Math.floor(credits)) : 0;
-  const safeMilestones = Number.isFinite(milestones) ? Math.max(0, Math.floor(milestones)) : 0;
   const validRooms = rooms.filter((room) => valid(room.id));
-  const orderable = validRooms.filter((room) => canOrder(room.id, built, available, credits, milestones));
+  const orderable = validRooms.filter((room) => canOrder(room.id, built, available, credits));
   const orderableIds = new Set(orderable.map((room) => room.id));
   const builtRooms = validRooms.filter((room) => built.includes(room.id));
   const source = filter === "all" ? validRooms : filter === "open" ? orderable : builtRooms;
@@ -88,8 +85,8 @@ export default function View({
   const room =
     list.find((r) => r.id === (selected ?? pick)) ?? list.find((r) => orderableIds.has(r.id)) ?? list[0];
   const entry = room ? describe(room.id, built) : null;
-  const status = room ? state(room.id, built, available, credits, paused, milestones) : null;
-  const detailReason = room ? lockReason(room.id, built, available, credits, milestones) : null;
+  const status = room ? state(room.id, built, available, credits, paused) : null;
+  const detailReason = room ? lockReason(room.id, built, available, credits) : null;
   const roomOwned = room ? built.includes(room.id) : false;
   const missing = status === tr("Нет стыка");
   const inspect = status === tr("На борту") && !!onInspect;
@@ -168,7 +165,7 @@ export default function View({
           {list.map((r) => {
             const d = describe(r.id, built),
               owned = built.includes(r.id),
-              reason = lockReason(r.id, built, available, credits, milestones);
+              reason = lockReason(r.id, built, available, credits);
             return (
               <CutFrame
                 as="button"
@@ -252,14 +249,6 @@ export default function View({
             )}
             {!roomOwned && (
               <div className={styles.requirements}>
-                {entry.milestones > 0 && (
-                  <div className={styles.reqRow} data-met={safeMilestones >= entry.milestones}>
-                    <span>{tr("Цели")}</span>
-                    <b>
-                      {safeMilestones} / {entry.milestones}
-                    </b>
-                  </div>
-                )}
                 <div className={styles.reqRow} data-met={safeCredits >= entry.price}>
                   <span>{tr("Материалы")}</span>
                   <b>

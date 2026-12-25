@@ -1,4 +1,4 @@
-import { advance, buildTime, maxMilestones, preview, restoredElapsed, spent, type Joint, type Ship } from "./order";
+import { advance, buildTime, preview, restoredElapsed, spent, type Joint, type Ship } from "./order";
 
 /** What the shipyard asks of the hull plan to check a stored order; the host passes the flight slice's functions. */
 export type HullPorts<Plan extends { ids: readonly number[] }> = {
@@ -39,18 +39,10 @@ export function keptLocally(review: boolean, next: Ship): boolean {
   return !review || !!next.job || !!next.joints?.length;
 }
 
-/** Credits and milestones available to build with: the project's, a sample's, or what this browser has earned. */
-export function budget(
-  project: { credits: number; milestones: number } | undefined,
-  review: boolean,
-  ship: Ship,
-  earned: number,
-): { balance: number; milestones: number } {
-  if (project) return { balance: project.credits, milestones: project.milestones };
-  return {
-    balance: review ? ship.credits : Math.max(0, earned - spent(ship)),
-    milestones: review ? maxMilestones : 0,
-  };
+/** Materials available to build with: the project's, a sample's, or what this browser has earned. */
+export function budget(project: { credits: number } | undefined, review: boolean, ship: Ship, earned: number): number {
+  if (project) return project.credits;
+  return review ? ship.credits : Math.max(0, earned - spent(ship));
 }
 
 /** Whether a stored ship is a ready-made sample rather than one built here: more rooms than the joints that attach them. */

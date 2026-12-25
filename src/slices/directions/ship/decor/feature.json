@@ -5,6 +5,7 @@
   "acceptance": [
     "The owner opens placement in the shipyard, picks an item in an already built compartment, moves it on the floor or into another compartment and turns it a quarter turn.",
     "An item can be stored and brought back without buying again. Reset restores the original placement. Cancel keeps the previous plan.",
-    "Items cannot be placed behind a wall, over equipment or in a passage. After saving the crew uses the new places; after reload the placement persists."
+    "Items cannot be placed behind a wall, over equipment or in a passage. After saving the crew uses the new places; after reload the placement persists.",
+    "A crew member reads a compartment's pieces and free floor and moves a piece that the captain did not place; a refusal says what is in the way."
   ]
 }

@@ -16,6 +16,9 @@ const GATE_MESS_HALL: u16 = 140;
 const ROOM_GALLEY: u8 = 11;
 const ROOM_MESS_HALL: u8 = 12;
 
+#[path = "floor.rs"]
+pub(super) mod floor;
+
 const ERR_OWNER: &str = "Only the project owner can change the arrangement.";
 const ERR_FORMAT: &str = "The arrangement is written wrongly.";
 const ERR_ROOM: &str = "The compartment is unknown or not built.";
@@ -26,7 +29,7 @@ const ERR_DOOR: &str = "The item blocks the way at a door.";
 const ERR_CREW_CAPTAIN: &str = "The crew cannot change furniture the captain placed.";
 const ERR_CREW_BY: &str = "A crew record must be signed by the one who did it.";
 const ERR_CREW_HIDE: &str = "The crew cannot remove furniture from a compartment.";
-const ERR_COLLISION: &str = "The items overlap each other.";
+pub(super) const ERR_COLLISION: &str = "The items overlap each other.";
 
 #[derive(Deserialize)]
 struct FurnitureCatalog {
@@ -36,6 +39,7 @@ struct FurnitureCatalog {
 #[derive(Deserialize)]
 struct Furnishing {
     code: u16,
+    key: String,
     room: u8,
     gate: u16,
     pivot: [f64; 2],

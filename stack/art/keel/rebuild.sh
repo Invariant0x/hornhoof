@@ -20,7 +20,7 @@ mkdir -p "$out"
 "$blender" -b --factory-startup --python-exit-code 1 -P "$generator/patina.py"
 "$blender" -b --factory-startup --python-exit-code 1 -P "$generator/plating.py"
 "$blender" -b --factory-startup --python-exit-code 1 --python-expr "import sys;sys.path.insert(0,sys.argv[-1])" -P "$generator/finishes.py" -- "$generator"
-node "$PWD/stack/art/keel/bake-floor.mjs" "$PWD/src/slices/directions/ship/flight/ui/web/bridge/plan.json" "$out/core/keel.glb" "$out/wing/keel.glb"
+node "$PWD/stack/art/keel/bake-floor.mjs" "$PWD/src/slices/directions/ship/flight/contract/plan.json" "$out/core/keel.glb" "$out/wing/keel.glb"
 for name in core wing; do
   npx --yes --package=gltfpack@0.25.0 gltfpack -i "$out/$name/keel.glb" -o "$out/$name/packed.glb" \
     -cc -kn -kv -km -vp 16 -vt 16 -vn 10 -vc 8

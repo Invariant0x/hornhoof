@@ -11,7 +11,7 @@ import sys
 import numpy as np
 
 root = Path(__file__).resolve().parents[3]
-plan = json.loads((root / "src/slices/directions/ship/flight/ui/web/bridge/plan.json").read_text())
+plan = json.loads((root / "src/slices/directions/ship/flight/contract/plan.json").read_text())
 
 
 def primitives(path):

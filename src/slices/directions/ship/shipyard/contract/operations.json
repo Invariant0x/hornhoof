@@ -1,0 +1,20 @@
+{
+  "offers": {
+    "callers": ["directions/ship/routines"],
+    "caller": "crew principal (crew:<member id>) or the owner",
+    "input": {},
+    "output": {
+      "materials": "in stock",
+      "building": "null, or { compartment, seconds } of the running order",
+      "offers": "[{ compartment, price, joints: [{ joint, beside }] }]: only what can be ordered now; empty while something is being built"
+    },
+    "rule": "read only; `joint` names the free door of the compartment `beside`"
+  },
+  "build": {
+    "callers": ["directions/ship/routines"],
+    "caller": "crew principal (crew:<member id>) or the owner",
+    "input": { "compartment": "its number", "joint": "optional: one of the offered; else the first" },
+    "output": { "outcome": "written | refused", "compartment": "when written", "seconds": "when written: active time until it is aboard", "message": "when refused: one sentence" },
+    "rule": "the same record, price and single charge as the captain's order; the server installs it by its own clock"
+  }
+}

@@ -92,7 +92,6 @@ impl<'de> Deserialize<'de> for StoredSchema {
 pub(super) struct StoredReceipt {
     pub(super) revisions: BTreeMap<String, u64>,
     pub(super) credits: u32,
-    pub(super) milestones: usize,
     /// What a record now holds, only where that differs from what the writer sent. Part of the answer, never of the
     /// journal: it is filled from the stored documents after the receipt is recorded.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

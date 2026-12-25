@@ -1425,7 +1425,6 @@ async fn journal_omits_secrets_and_is_bounded_with_monotonic_seq() {
         receipt: StoredReceipt {
             revisions: BTreeMap::new(),
             credits: 0,
-            milestones: 0,
             values: BTreeMap::new(),
         },
     }];
@@ -1440,7 +1439,6 @@ async fn journal_omits_secrets_and_is_bounded_with_monotonic_seq() {
         StoredReceipt {
             revisions: BTreeMap::new(),
             credits: 0,
-            milestones: 0,
             values: BTreeMap::new(),
         },
     );

@@ -43,9 +43,9 @@ test("a sample is kept in the browser only while it builds or has joints", () =>
 });
 
 test("a project's budget is its own; a sample is rich; a browser earns what it has not spent", () => {
-  expect(budget({ credits: 3, milestones: 2 }, false, preview([1]), 100)).toEqual({ balance: 3, milestones: 2 });
-  expect(budget(undefined, true, { ...preview([1]), credits: 9 }, 0).balance).toBe(9);
-  expect(budget(undefined, false, preview([1]), 0)).toEqual({ balance: 0, milestones: 0 });
+  expect(budget({ credits: 3 }, false, preview([1]), 100)).toBe(3);
+  expect(budget(undefined, true, { ...preview([1]), credits: 9 }, 0)).toBe(9);
+  expect(budget(undefined, false, preview([1]), 0)).toBe(0);
 });
 
 test("a ship with more rooms than joints plus one is a sample", async () => {

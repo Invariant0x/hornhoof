@@ -1,6 +1,6 @@
 import { tr } from "./labels";
 import type { FurnitureMove } from "@contract";
-import source from "./plan.json";
+import source from "../../../contract/plan.json";
 
 // Metres in Blender's XY plane. The renderer owns the conversion to scene coordinates.
 export type Point = [x: number, y: number];
@@ -61,6 +61,9 @@ export const sockets: readonly Link[] = source.links.map(({ start, end, ...link 
   start: socket(start),
   end: socket(end),
 }));
+/** The doors of the rooms whose own walls set them: the pilot's cabin and the three built into it. */
+export const ownPorts: Readonly<Record<string, readonly { direction: number; point: number[]; peer?: number }[]>> =
+  source.ports;
 const known = new Set(rooms.map(({ id }) => id));
 
 // The three embedded gallery doors have zero span. Ordinary sockets always face

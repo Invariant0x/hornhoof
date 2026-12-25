@@ -1,4 +1,4 @@
-import { moreObjectives, needMaterials, tr } from "./labels";
+import { needMaterials, tr } from "./labels";
 import rules from "../../contract/rules.json";
 import {
   Armchair,
@@ -79,20 +79,14 @@ export const valid = (id: number) =>
   Number.isInteger(id) &&
   id > 0 &&
   id <= rules.prices.length &&
-  id <= rules.milestones.length &&
   Object.hasOwn(catalog, id);
 export function cost(id: number): number {
   if (!valid(id)) throw new RangeError(tr("Неизвестный отсек"));
   return rules.prices[id - 1]!;
 }
-export function milestones(id: number): number {
-  if (!valid(id)) throw new RangeError(tr("Неизвестный отсек"));
-  return rules.milestones[id - 1]!;
-}
 
 export function describe(id: number, built: readonly number[]) {
   const price = valid(id) ? cost(id) : 0;
-  const required = valid(id) ? milestones(id) : 0;
   const [name, department, icon, description] = catalog[id] ?? [
     tr("Модуль"),
     tr("Верфь"),
@@ -115,11 +109,11 @@ export function describe(id: number, built: readonly number[]) {
     else if (!built.includes(10))
       text = tr("Стол переедет из пилотной. В жилом блоке останутся только койки.");
   }
-  return { name: tr(name), department: tr(department), price, milestones: required, icon, text };
+  return { name: tr(name), department: tr(department), price, icon, text };
 }
 
 export type LockReason = Readonly<{
-  kind: "port" | "milestones" | "credits";
+  kind: "port" | "credits";
   text: string;
 }>;
 
@@ -128,10 +122,8 @@ export function canOrder(
   built: readonly number[],
   available: readonly number[],
   credits: number,
-  completedMilestones = 0,
 ): boolean {
   if (!valid(id) || id === 1 || built.includes(id) || !available.includes(id)) return false;
-  if (!Number.isFinite(completedMilestones) || completedMilestones < milestones(id)) return false;
   if (!Number.isFinite(credits) || credits < cost(id)) return false;
   return true;
 }
@@ -141,16 +133,10 @@ export function lockReason(
   built: readonly number[],
   available: readonly number[],
   credits: number,
-  completedMilestones = 0,
 ): LockReason | null {
   if (built.includes(id)) return null;
   if (!valid(id) || id === 1 || !available.includes(id)) {
     return { kind: "port", text: tr("Нет стыка") };
-  }
-  const required = milestones(id);
-  const earned = Number.isFinite(completedMilestones) ? Math.max(0, Math.floor(completedMilestones)) : 0;
-  if (!Number.isFinite(completedMilestones) || completedMilestones < required) {
-    return { kind: "milestones", text: moreObjectives(Math.max(1, required - earned)) };
   }
   const price = cost(id);
   const balance = Number.isFinite(credits) ? Math.max(0, Math.floor(credits)) : 0;
@@ -166,11 +152,9 @@ export function state(
   available: readonly number[],
   credits: number,
   paused: boolean,
-  completedMilestones = 0,
 ) {
   if (built.includes(id)) return tr("На борту");
   if (!valid(id) || !available.includes(id)) return tr("Нет стыка");
-  if (!Number.isFinite(completedMilestones) || completedMilestones < milestones(id)) return tr("Нужны цели");
   if (!Number.isFinite(credits) || credits < cost(id)) return tr("Мало материалов");
   if (paused) return tr("Пауза");
   return tr("Построить");

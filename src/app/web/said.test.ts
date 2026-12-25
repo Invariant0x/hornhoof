@@ -21,6 +21,7 @@ const unseen: readonly [RegExp, string][] = [
   [/^platform\/core\/src\/(\w+_words|ship_crew)\.rs|^slices\/shared\/inbox\/logic\/(crew_turn|memory)\.rs|^slices\/shared\/crew\/logic\/hire\.rs/, "what an agent is told"],
   [/^slices\/shared\/inbox\/logic\/(api|port|off_tab_worker)\.rs: (This letter|A restart|Your yes|The board did|A block of|About your|The start)/, "what an agent is told"],
   [/^slices\/shared\/(assignments\/logic\/(officer_board\.rs|turns\.rs: (Another|Do the|Result so|No result|The task "))|operations\/logic\/api\.rs: \{\} is stopped|task-copies\/logic\/api\.rs: Task)/, "what an agent is told"],
+  [/^slices\/directions\/ship\/(shipyard|decor)\/logic\/operations\.rs/, "what an agent is told"],
   [/\/logic\/lines\.rs|^slices\/shared\/machines\/logic\/\w+\.rs: The ship/, "an agent's own command line"],
   [/^platform\/(resources\/|server\/src\/(open_rule|resources\/|system\.rs|storage\/|storage\.rs: (?!The application keeps)|resources\.rs|words\.rs: \{\}: на|work\/module_runner\/mod\.rs|machine_door|owner_link|sessions\/remembered|work\/module_runner\/web_client))|^server\/|^slices\/shared\/control\/logic\/api\.rs: Company clock/, "the build, the log and the terminal"],
   [/^platform\/server\/src\/documents\/journal\.rs: .*dempotency/, "a client's own programming error"],

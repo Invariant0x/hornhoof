@@ -16,7 +16,7 @@ size = int(args[1]) if len(args) > 1 else 4096
 samples = int(args[2]) if len(args) > 2 else 10
 extension = "--extension" in args
 flight = here.parents[2] / "src/slices/directions/ship/flight/ui/web"
-plan = json.loads((flight / "bridge/plan.json").read_text())
+plan = json.loads((flight.parents[1] / "contract/plan.json").read_text())
 
 
 def recipe(filename):
