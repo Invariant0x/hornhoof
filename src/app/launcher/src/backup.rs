@@ -151,7 +151,10 @@ fn check_real_dir_opt(path: &Path) -> crate::Result<bool> {
     }
 }
 
-fn existing_backup_root_in(base: &Path, instance: &str) -> crate::Result<Option<PathBuf>> {
+pub(crate) fn existing_backup_root_in(
+    base: &Path,
+    instance: &str,
+) -> crate::Result<Option<PathBuf>> {
     if !check_real_dir_opt(base)? {
         return Ok(None);
     }

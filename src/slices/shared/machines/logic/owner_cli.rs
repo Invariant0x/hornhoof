@@ -1,10 +1,12 @@
-//! F69 door side, step 1: `app-server machines <door|join>`, the command of the owner of this installation that the host (the launcher, by
+//! F69 door side, step 1: `app-server machines <door|gone|join|joined>`, the command of the owner of this installation that the host (the launcher, by
 //! `docker exec`) runs in a process of its own beside the server. It reads and writes only this slice's private folder; it opens no port.
 //!
 //! - `door` tells the host where to publish the door of the machines: `{"door":{"addr":"<host address>","port":<port>}}` as the owner chose
 //!   it (the book), or `{"door":null}` while the door is off. Nothing else of the choice (the network, the key) is told.
 //! - `gone` is done (0) only on a computer the ship put out that has nothing of the ship left: the launcher
 //!   clears the installation then.
+//! - `joined` is done (0) only on a computer that is in a ship's fleet and has no captain of its own: the launcher
+//!   gives such an installation its clearing back after an install by hand.
 //! - `join` takes one JSON object on stdin, `{"origin","server","code","fingerprint"?}`, checks it as the join line's grammar, and keeps it in
 //!   a file of the private folder (mode 0600) that the installation reads once, at its start, to join (step 2). The code is a secret: it is
 //!   in that file and in nothing else, never in an answer, a line of stderr or the journal. The command then waits for what the running
@@ -24,7 +26,7 @@ use std::{
 
 pub const COMMAND: OwnerCommand = OwnerCommand {
     name: "machines",
-    subcommands: &["door", "gone", "join"],
+    subcommands: &["door", "gone", "join", "joined"],
     run,
 };
 /// What the command has done.
@@ -58,7 +60,7 @@ fn run(
         Some(dir) => match run_on(&dir, sub, rest, stdin, stdout, &mut std::io::stderr()) {
             DONE if sub == "join" => outcome(&dir, FIRST_TRY, &mut std::io::stderr()),
             // An installation that has got a captain since is nobody's to clear.
-            DONE if sub == "gone" && !matches!(owner(), Ok(None)) => REFUSED,
+            DONE if matches!(sub, "gone" | "joined") && !matches!(owner(), Ok(None)) => REFUSED,
             code => code,
         },
         None => {
@@ -100,9 +102,11 @@ pub fn run_on(
     match sub {
         "door" => door(dir, stdout, stderr),
         "gone" => gone(dir),
+        "joined" if matches!(dir.client(), Ok(Some(_))) => DONE,
+        "joined" => REFUSED,
         "join" => join(dir, stdin, stdout, stderr),
         _ => {
-            let _ = writeln!(stderr, "usage: app-server machines <door|gone|join>");
+            let _ = writeln!(stderr, "usage: app-server machines <door|gone|join|joined>");
             USAGE
         }
     }

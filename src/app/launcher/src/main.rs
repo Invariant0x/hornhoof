@@ -69,7 +69,7 @@ fn limits_from_args(d: &dyn Docker, rest: &[&str], default_disk_gib: u32) -> Res
 fn lock() -> Result<std::fs::File> {
     let dir = host_os::app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
-    let path = dir.join(format!("launcher-{}.lock", docker::instance()));
+    let path = host_os::lock_file(&dir, docker::instance());
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -126,10 +126,10 @@ fn deploy(d: &dyn Docker, root: &Path, limits: &Limits) -> Result<()> {
     let _lock = lock()?;
     // A clearing that had begun takes nothing of an installation made by hand: it is taken off first.
     let data = host_os::app_data_dir()?;
-    let cleared_itself = tidy::disarm(&data);
+    let had = tidy::disarm(&data);
     let installed = lifecycle::install(d, root, limits);
-    if cleared_itself {
-        tidy::rearm(d, &data);
+    if tidy::wanted(d, had) {
+        tidy::arm(&data);
     }
     installed?;
     keep_one_kit(root);

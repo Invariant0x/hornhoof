@@ -147,6 +147,11 @@ pub fn app_data_dir() -> crate::Result<PathBuf> {
     app_data_dir_for(HostOs::current(), |k| std::env::var_os(k))
 }
 
+/// One launcher at a time works on an installation: the file it locks.
+pub fn lock_file(data: &Path, instance: &str) -> PathBuf {
+    data.join(format!("launcher-{instance}.lock"))
+}
+
 /// Validate that the active Docker context / host uses a strictly local transport:
 /// - macOS / Linux: `unix://<non-empty path>`
 /// - Windows: local named pipe `npipe:////./pipe/<non-empty name>` (Docker Desktop)
