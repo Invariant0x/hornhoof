@@ -56,6 +56,17 @@ describe("read-only bridge team map", () => {
     expect(tree.byDepartment[2]?.children[0]?.person?.name).toBe("3D");
   });
 
+  it("marks a reviewer only on the member who holds that duty", () => {
+    const teamDirectory = { ...directory, members: [owner, { ...agent("Lead"), skills: ["eng-architecture-check"] }, agent("Artist")] };
+    expect(teamGraph(teamDirectory, contacts).people.get("Artist")?.reviewer).toBeFalsy();
+    const own = { ...agent("Artist"), customSkills: [{ id: "Eng-Architecture-Check", label: "Own", instruction: "" }] };
+    expect(teamGraph({ ...directory, members: [owner, own] }, contacts).people.get("Artist")?.reviewer).toBe(true);
+    const html = renderToStaticMarkup(<LocaleProvider initial="en">
+      {createElement(TeamMap, { teamDirectory, contacts, motion: false, close: vi.fn() })}
+    </LocaleProvider>);
+    expect(html.match(/Architecture reviewer/g)).toHaveLength(1);
+  });
+
   it("exposes no instructions, account identifiers, edit forms or crew actions in any language", () => {
     const teamDirectory = { ...directory, members: directory.members.map((p) => ({ ...p, prompt: "private text" })) };
     for (const initial of ["ru", "en", "pt-BR"] as const) {

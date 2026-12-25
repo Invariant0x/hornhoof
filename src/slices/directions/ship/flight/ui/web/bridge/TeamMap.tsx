@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Building2, ChevronDown, ChevronRight, Network, Search } from "lucide-react";
+import { Building2, ChevronDown, ChevronRight, Network } from "lucide-react";
 import { resolvePortrait } from "./Dialog";
-import { Window } from "#controls";
+import { Back, CutFrame, Portrait, SearchField, Tabs, Window } from "#controls";
+import { useCopy } from "#locale";
+import { ARCHITECT_SKILL, DUTIES } from "../../../../../../shared/crew/ui/web";
 import { tr } from "./labels";
 import { mapText as t } from "./teamMapLabels";
 import { matchingBranches, teamGraph, type Branch, type Person, type Team, type TeamSource } from "./teamGraph";
@@ -23,17 +25,15 @@ type TreeOptions = {
   searching: boolean;
 };
 
-function Portrait({ person }: { person: Person }) {
+function Face({ person }: { person: Person }) {
   const face = person.contact && resolvePortrait(person.contact);
-  if (face?.kind === "image") return <img className={s.portrait} src={face.src} alt="" />;
-  if (face?.kind === "sprite") {
-    return <span className={s.portrait} aria-hidden style={{
-      backgroundImage: "url(" + face.image + ")", backgroundPosition: face.position, backgroundSize: face.size,
-    }} />;
-  }
-  const initials = person.name.trim().split(/\s+/u).slice(0, 2).map((word) => Array.from(word)[0]).join("");
-  return <span className={s.portrait} aria-hidden>{initials.toUpperCase()}</span>;
+  return <Portrait className={s.portrait} name={person.name}
+    image={face?.kind === "image" ? face.src : face?.kind === "sprite" ? face.image : undefined}
+    position={face?.kind === "sprite" ? face.position : undefined}
+    sheet={face?.kind === "sprite" && face.size ? "500%" : "300%"} />;
 }
+
+const reviewerTitle = DUTIES.find((duty) => duty.skill === ARCHITECT_SKILL)!.title;
 
 function unitName(branch: Branch, team: Team) {
   const lead = branch.department?.leadId;
@@ -45,12 +45,14 @@ function PersonLabel({ person }: { person: Person }) {
   const { contact, name, role, service, model } = person;
   const setting = model && model !== "auto" ? model : service;
   const status = contact?.task;
+  const duty = useCopy(reviewerTitle);
   return (
     <>
-      <Portrait person={person} />
+      <Face person={person} />
       <span className={s.copy}>
         <strong title={name}>{name}</strong>
         <small title={role}>{role}</small>
+        {person.reviewer && !Object.values(reviewerTitle).includes(role) && <small className={s.reviewer}>{duty}</small>}
       </span>
       {contact && (
         <span className={s.work} data-active={!!status} data-away={!contact.online}>
@@ -70,7 +72,7 @@ function BranchView({ item, options }: { item: Branch; options: TreeOptions }) {
   const chosen = options.selected === key;
   return (
     <li className={s.branch} data-edge={item.link} data-selected={chosen}>
-      <div className={s.node} data-kind={person?.kind ?? "department"}>
+      <CutFrame as="div" className={s.node} data-kind={person?.kind ?? "department"}>
         <button className={s.card} type="button" aria-pressed={chosen} onClick={() => options.select(key)}>
           {person ? <PersonLabel person={person} /> : (
             <span className={s.copy}>
@@ -91,7 +93,7 @@ function BranchView({ item, options }: { item: Branch; options: TreeOptions }) {
             {expanded ? <ChevronDown /> : <ChevronRight />}
           </button>
         )}
-      </div>
+      </CutFrame>
       {children.length > 0 && expanded && (
         <ul className={s.children}>
           {children.map((child) => <BranchView item={child} options={options} key={child.key} />)}
@@ -173,15 +175,12 @@ export function TeamMap({ teamDirectory, teamDepartments, contacts, close, motio
     <Window title={tr("Карта команды")} onClose={close}>
       <div className={s.map} data-motion={motion}>
         <header className={s.bar}>
-          <div className={s.switcher} role="group" aria-label={tr("Карта команды")}>
+          <Tabs className={s.switcher} aria-label={tr("Карта команды")}>
             <button type="button" aria-pressed={!units} onClick={() => showUnits(false)}><Network aria-hidden />{t("Связи")}</button>
             <button type="button" aria-pressed={units} onClick={() => showUnits(true)}><Building2 aria-hidden />{t("Отделы")}</button>
-          </div>
-          {canSearch && <label className={s.search}>
-            <Search aria-hidden />
-            <input type="search" value={search} onChange={(e) => find(e.target.value)} placeholder={t("Найти в команде")} aria-label={t("Найти в команде")} />
-          </label>}
-          <button type="button" className={s.close} ref={exit} onClick={close}><ArrowLeft aria-hidden />{tr("Мостик")}</button>
+          </Tabs>
+          {canSearch && <SearchField className={s.search} value={search} onChange={find} label={t("Найти в команде")} />}
+          <Back className={s.close} ref={exit} label={tr("Мостик")} onClick={close} />
         </header>
         <div ref={viewport} className={s.viewport}>
           {branches.length ? (

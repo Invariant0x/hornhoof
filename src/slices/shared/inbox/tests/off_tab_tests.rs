@@ -1240,6 +1240,33 @@ async fn a_yes_to_the_shown_plan_is_started_until_it_is_done_and_only_once() {
     );
 }
 
+/// The officer's word of a failed goal is written by the server with the answer, once.
+#[tokio::test]
+async fn a_failed_goal_is_written_with_the_answer_that_declares_it() {
+    let mut fx = TestFixture::new("goal-failed");
+    let written: Arc<AtomicUsize> = Arc::default();
+    let sink = written.clone();
+    fx.state.hiring = Arc::new(move |input| match input["do"].as_str() {
+        Some("said") => json!({ "text": "Understood", "failed": input["text"] == "over" }),
+        Some("fail") => {
+            sink.fetch_add(1, Ordering::SeqCst);
+            json!({})
+        }
+        _ => json!({}),
+    });
+    let turns = AtomicUsize::new(0);
+    let runner = MockRunner::new(&[("mira", binding_a())], move |_, _| {
+        let reply = ["talk", "over"][turns.fetch_add(1, Ordering::SeqCst).min(1)];
+        Box::pin(async move { Ok(reply.to_owned()) })
+    });
+    for (id, times) in [("r1", 0), ("r2", 1)] {
+        fx.send_plain("mira", id, "Word", binding_a()).await;
+        run_tick(&fx, runner.clone()).await;
+        assert_eq!(written.load(Ordering::SeqCst), times);
+        fx.advance(1_000);
+    }
+}
+
 /// A start that cannot pass goes to the officer in the captain's talk, once however often it is tried.
 #[tokio::test]
 async fn a_start_that_cannot_pass_is_told_to_the_officer_once() {

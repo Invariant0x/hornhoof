@@ -2587,6 +2587,8 @@ fn crew_hire_step(input: &Value) -> Value {
     let (input, from) = (input.clone(), super::resources());
     let done = if input["do"] == "approve" {
         app_platform::operations::call("shared/plan-start", &who, "approve", input, from)
+    } else if input["do"] == "fail" {
+        app_platform::operations::call("shared/goals", &who, "failed", json!({}), from)
     } else {
         app_platform::operations::call("shared/crew", &who, "hire_step", input, from)
     };
@@ -2753,6 +2755,13 @@ async fn settle_complete(
             text = said[word].as_str().unwrap_or_default();
         }
         refused = why;
+    }
+    // The captain's word that the goal failed for good: `said` carries it for their own word alone.
+    if said["failed"] == true {
+        let done = hire_step(state, json!({ "do": "fail" })).await;
+        if let Some(why) = done["message"].as_str() {
+            idle = Some(format!("About your word that the goal failed: it was not recorded. {why}"));
+        }
     }
     let post = groups::turn::split(&doc, leased, text)?;
     let text = post.as_ref().map_or(text, |p| p.reply.trim());

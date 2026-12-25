@@ -41,12 +41,11 @@ export type ProjectTeam = Directory & { repositoryConnected?: boolean };
 export const softwareTeam = (team: ProjectTeam) =>
   !!team.repositoryConnected || aboard(team).some((member) => member.profiles?.includes(SOFTWARE_AREA));
 
+export const holdsSkill = (member: Member, skill: string) =>
+  [...(member.skills ?? []), ...(member.customSkills ?? []).map((c) => c.id)].some((s) => fold(s) === skill);
+
 export const dutyHeld = (team: Directory, skill: string) =>
-  aboard(team).some(
-    (member) =>
-      member.kind === "agent" &&
-      [...(member.skills ?? []), ...(member.customSkills ?? []).map((c) => c.id)].some((s) => fold(s) === skill),
-  );
+  aboard(team).some((member) => member.kind === "agent" && holdsSkill(member, skill));
 
 /** The duties this project has a place for and nobody holds: what the captain can hire. */
 export const vacantDuties = (team: ProjectTeam, software = softwareTeam(team)): Duty[] =>

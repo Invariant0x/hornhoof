@@ -314,6 +314,52 @@ async fn scenario() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(record("shared/assignments"), restored);
 
+    // A goal failed for good wrecks the ship: nobody is aboard, and the agent's work goes on untouched.
+    documents::commit_as("shared/assignments", &owner(), |old| {
+        let mut board = old.clone();
+        board["items"].as_array_mut()?.push(json!({
+            "id": "t-6", "title": "Chart the wreck", "detail": "", "ownerIds": [agent_id], "status": "active"
+        }));
+        Some(board)
+    })
+    .unwrap();
+    let (crew, board) = (record("shared/crew"), record("shared/assignments"));
+    documents::commit_as("shared/goals", &owner(), |_| {
+        Some(json!({
+            "name": "Hornhoof", "title": "Sell", "onboarded": true, "confirmed": true,
+            "board": { "v": 2, "label": "", "glyph": "overview", "blocks": [] }
+        }))
+    })
+    .unwrap();
+    let failed = operations::call(
+        "shared/goals",
+        &owner(),
+        "failed",
+        json!({}),
+        super::resource_grants::grant("shared/inbox"),
+    )
+    .unwrap();
+    assert_eq!(failed, json!({}));
+    let (_, ark) = call(&app, "GET", "/api/directions/ship/ark", None).await;
+    assert_eq!(ark["wreck"]["goal"], "Sell", "{ark}");
+    assert!(app_core::ship_crew::lost_ids().contains(&agent_id));
+    assert_eq!(record("shared/crew"), crew);
+    assert_eq!(record("shared/assignments"), board);
+    let due = operations::call(
+        "shared/assignments",
+        &documents::crew_principal("task-turns", "task-turns"),
+        "due",
+        json!({}),
+        super::resource_grants::grant("shared/task-turns"),
+    )
+    .unwrap();
+    assert!(
+        due["letters"]
+            .as_array()
+            .is_some_and(|l| l.iter().any(|letter| letter["taskId"] == "t-6")),
+        "{due}"
+    );
+
     // The first colonist is lost: the agent leaves, the people it managed lose the manager.
     documents::commit_as("shared/crew", &owner(), |old| {
         let mut crew = old.clone();

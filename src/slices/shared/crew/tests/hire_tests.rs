@@ -547,3 +547,16 @@ fn the_word_of_a_member_hires_on_their_own_subscription_or_not_at_all() {
     let next = order(&crew, ORDER, "hire-r1", None).expect("staged");
     assert_eq!(next["hiring"][0]["person"]["subscriptionId"], "main");
 }
+
+#[test]
+fn only_the_captains_own_word_declares_the_goal_failed() {
+    let answer = r#"Понял. {"action":"goal_failed"}"#;
+    let owner = said(answer, true, "ru");
+    assert_eq!(owner["text"], "Понял.");
+    assert_eq!(owner["failed"], true);
+    let other = said(answer, false, "ru");
+    assert_eq!(other["text"], "Понял.");
+    assert!(other.get("failed").is_none());
+    let bare = said(r#"{"action":"goal_failed"}"#, true, "ru");
+    assert_eq!(bare["text"], "Цель отмечена как проваленная.");
+}

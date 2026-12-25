@@ -64,7 +64,11 @@ export type JourneyLogEntry = {
   meta?: Record<string, unknown>;
 };
 
+/** The end of the voyage: the goal that failed for good, and where the flight stopped. */
+export type Wreck = { goal: string; atMs: number; activeMs: number; distanceKm: number };
+
 export type ArkState = {
+  wreck?: Wreck | null;
   revision: number;
   archiveSeed?: number;
   phase: VoyagePhase;

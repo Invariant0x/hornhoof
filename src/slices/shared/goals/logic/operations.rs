@@ -1,4 +1,5 @@
-//! What the start of an approved plan writes of the goal (`contract/operations.json`).
+//! What the start of an approved plan and the captain's word of a failure write of the goal
+//! (`contract/operations.json`).
 
 use app_core::access::Principal;
 use app_platform::{documents, operations::OperationError};
@@ -11,6 +12,15 @@ pub(super) fn handle(_: &Principal, op: &str, input: Value) -> Result<Value, Ope
         "approved" => {
             let written = documents::commit_as(KEY, &writer(), |old| confirmed(old, &input));
             Ok(match written {
+                Ok(_) => json!({}),
+                Err((status, why)) => {
+                    json!({ "outcome": "refused", "status": status.as_u16(), "message": why })
+                }
+            })
+        }
+        "failed" => {
+            let now = app_core::clock::now_ms();
+            Ok(match documents::commit_as(KEY, &writer(), |old| failed(old, now)) {
                 Ok(_) => json!({}),
                 Err((status, why)) => {
                     json!({ "outcome": "refused", "status": status.as_u16(), "message": why })
@@ -44,14 +54,29 @@ fn confirmed(old: &Value, input: &Value) -> Option<Value> {
     {
         return None;
     }
-    Some(json!({
+    let mut goal = json!({
         "title": title,
         "result": result,
         "board": { "v": 2, "label": "", "glyph": "overview", "blocks": [] },
         "name": old["name"].as_str().unwrap_or("Hornhoof"),
         "onboarded": true,
         "confirmed": true,
-    }))
+    });
+    if let Some(failure) = old.get("failed") {
+        goal["failed"] = failure.clone();
+    }
+    Some(goal)
+}
+
+/// The goal marked as failed for good; None when there is no goal or it is marked already.
+fn failed(old: &Value, now: u64) -> Option<Value> {
+    let title = old["title"].as_str().filter(|title| !title.is_empty())?;
+    if old["confirmed"] == false || old["failed"]["title"] == title {
+        return None;
+    }
+    let mut goal = old.clone();
+    goal["failed"] = json!({ "title": title, "at": now });
+    Some(goal)
 }
 
 #[cfg(test)]
@@ -64,5 +89,22 @@ mod tests {
         let goal = confirmed(&Value::Null, &input).unwrap();
         assert!(super::super::document::save(&writer(), &Value::Null, goal.clone()).is_ok());
         assert_eq!(confirmed(&goal, &input), None);
+    }
+
+    #[test]
+    fn a_goal_fails_once_and_no_page_save_adds_or_takes_the_failure() {
+        let input = json!({ "title": "Shop", "result": "It sells" });
+        let goal = confirmed(&Value::Null, &input).unwrap();
+        let lost = failed(&goal, 7).unwrap();
+        assert_eq!(lost["failed"], json!({ "title": "Shop", "at": 7 }));
+        assert_eq!(failed(&lost, 8), None);
+        assert_eq!(failed(&Value::Null, 7), None);
+        let page = Principal { id: "captain".into(), ..writer() };
+        let kept = super::super::document::save(&page, &lost, goal.clone()).unwrap();
+        assert_eq!(kept.value["failed"], lost["failed"]);
+        let forged = super::super::document::save(&page, &goal, lost.clone()).unwrap();
+        assert!(forged.value.get("failed").is_none());
+        let next = confirmed(&lost, &json!({ "title": "Next", "result": "r" })).unwrap();
+        assert_eq!(next["failed"], lost["failed"]);
     }
 }

@@ -99,6 +99,7 @@ const en = {
   logTemplates: {
     voyageStarted: "Ark departed: {awake} active, {sleeping} sleeping ({total} total living).",
     awakened: "{name} ({pod}) awakened by {actor}. Counts: {awake} active, {sleeping} sleeping ({total} living).",
+    voyageEnded: "The ship was wrecked: the goal “{goal}” failed.",
     personLost: "{name} lost from active duty ({awake} active, {sleeping} sleeping remaining).",
     personExiled: "{name} departed through the airlock ({awake} active, {sleeping} sleeping remaining).",
     legacyWaypoint: "Historical record: passed {place} at {km} km.",
@@ -209,6 +210,7 @@ export const arkCopy: Copy<typeof en> = {
     logTemplates: {
       voyageStarted: "Ковчег вышел в полёт: {awake} активных, {sleeping} в крио (всего живых: {total}).",
       awakened: "{name} ({pod}) пробуждён(а) капитаном {actor}. На борту: {awake} активных, {sleeping} спят (живых: {total}).",
+      voyageEnded: "Корабль разбился: цель «{goal}» провалена.",
       personLost: "{name} выбыл(а) из активного состава (осталось: {awake} активных, {sleeping} спящих).",
       personExiled: "{name} покинул(а) борт через шлюз (осталось: {awake} активных, {sleeping} спящих).",
       legacyWaypoint: "Архивная запись: пройден {place} на отметке {km} км.",
@@ -316,6 +318,7 @@ export const arkCopy: Copy<typeof en> = {
     logTemplates: {
       voyageStarted: "A arca partiu: {awake} ativos, {sleeping} em criogenia ({total} vivos).",
       awakened: "{name} ({pod}) desperto(a) por {actor}. Contagem: {awake} ativos, {sleeping} em criogenia ({total} vivos).",
+      voyageEnded: "A nave foi destruída: o objetivo “{goal}” fracassou.",
       personLost: "{name} perdido(a) do serviço ativo ({awake} ativos, {sleeping} em criogenia restantes).",
       personExiled: "{name} partiu pela eclusa ({awake} ativos, {sleeping} em criogenia restantes).",
       legacyWaypoint: "Registro histórico: passou por {place} aos {km} km.",
@@ -380,6 +383,8 @@ export function formatJourneyEntry(entry: JourneyLogEntry, copy: ArkCopy, langua
         sleeping: num("sleeping"),
         total: num("totalLiving"),
       });
+    case "voyage-ended":
+      return fillTemplate(copy.logTemplates.voyageEnded, { goal: str("goal") });
     case "person-lost":
       return fillTemplate(copy.logTemplates.personLost, {
         name: str("name"),
