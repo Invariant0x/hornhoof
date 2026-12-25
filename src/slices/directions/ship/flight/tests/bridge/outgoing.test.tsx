@@ -6,7 +6,8 @@ import { expect, test, vi } from "vitest";
 import { dispatchChatReply } from "../../ui/web/bridge/Bridge";
 import { Dialog, sendText } from "../../ui/web/bridge/Dialog";
 import { tr } from "../../ui/web/bridge/labels";
-import { outgoing, refusal, upgraded } from "../../ui/web/bridge/outgoing";
+import { refusalWords } from "../../../../../shared/team-log/ui/web";
+import { outgoing, upgraded } from "../../ui/web/bridge/outgoing";
 import type { Transcript } from "../../ui/web/bridge/communications";
 
 function log() {
@@ -29,14 +30,6 @@ test("a receipt told before the reply is on the line when it is put; one told la
   out.told("read");
   expect(l.lines().map((x) => x.receipt)).toEqual([undefined, "read", undefined]);
   expect(l.lines()).toHaveLength(3);
-});
-
-test("every refusal has words of its own, never the ones that came with the error", () => {
-  const refused = (code?: string) => refusal(Object.assign(new Error("server words"), { code }));
-  const known = ["media_too_large", "quota_exceeded", "noSubscription", "noAccess", "paused", "unavailable"].map(refused);
-  expect(new Set([...known, refused("busy")]).size).toBe(7);
-  for (const words of [...known, refused("busy"), refused()]) expect(words).toMatch(/\S/);
-  expect(refused()).not.toContain("server words");
 });
 
 test("the bridge marks your lines and says Offline as the Communications centre does", () => {
@@ -94,5 +87,5 @@ test("a letter that was not saved leaves the log and goes back to the field", as
   const restore = vi.fn();
   await sendText("hello", () => Promise.reject(new Error("offline")), { ...l.port, restore });
   expect(l.lines().map((x) => x.body)).toEqual(["earlier"]);
-  expect(restore).toHaveBeenCalledWith("hello", refusal(new Error("offline")));
+  expect(restore).toHaveBeenCalledWith("hello", refusalWords(undefined));
 });

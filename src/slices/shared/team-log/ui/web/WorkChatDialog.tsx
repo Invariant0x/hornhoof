@@ -3,8 +3,9 @@ import { mayMark, type ReadMarks } from "./readMarks";
 import { answered, type DeliveryNotes } from "./deliveryNotes";
 import { MessagesSquare, SendHorizontal, SquareTerminal, UserMinus } from "lucide-react";
 import { Button, CutFrame, DayLabel, MemberSettingsIcon, MessageFoot, ReceiptMark, Typing, Portrait, Loading, Markdown, dayStarts } from "#controls";
-import { useCopy } from "#locale";
-import { LETTER_CODES, split, type MediaPorts } from "./attachments";
+import { useCopy, useLocale } from "#locale";
+import { split, type MediaPorts } from "./attachments";
+import { refusalWords } from "./refusal";
 import { author, keyOf, type ChatStore, type Contact, type Group, type Line, type ThreadKey } from "./workChatState";
 import { BackButton, Face } from "./WorkChatList";
 import { Files, Tray, pasteLink } from "./WorkChatMedia";
@@ -13,7 +14,6 @@ import { micInstead } from "./voicePress";
 import { Entry } from "./Entry";
 import { useAtEnd } from "./atEnd";
 import { workChatCopy } from "./workChatCopy";
-import { mediaCopy } from "./mediaCopy";
 import conversation from "./assets/conversation.svg?inline";
 import s from "./workChat.module.css";
 
@@ -302,29 +302,17 @@ function LineFace({ line, whose, contacts, outsider }: { line: Line; whose: Whos
   return <Face contact={contact ?? { name, role: "", online: false, subscription: "" }} />;
 }
 
-/** Of a failed send only a refusal of the file itself, or a missing subscription, has words: any other gives back what
-    was written, in silence. */
-function fileRefusal(code: string | undefined, m: { sendRefused: (c: string) => string; refused: (c: string) => string }) {
-  if (!code) return undefined;
-  if (LETTER_CODES.has(code)) return m.sendRefused(code);
-  return FILE_CODES.has(code) ? m.refused(code) : undefined;
-}
-
-const FILE_CODES: ReadonlySet<string> = new Set(["media_too_large", "quota_exceeded"]);
-
 type ComposerProps = { input: RefObject<HTMLTextAreaElement | null>; id: string; store: ChatStore; paused: boolean; actions?: ReactNode; hidden: boolean };
 
 function Composer({ input, id, store, paused, actions, hidden }: ComposerProps) {
   const t = useCopy(workChatCopy);
-  const m = useCopy(mediaCopy);
   const thread = store.thread(id);
   // Which thread's recorder holds something: the recorder belongs to its thread and goes with it.
   const [held, setHeld] = useState(false);
   const can = store.canAttach(id);
   const mic = micInstead({ held, draft: thread.draft, files: thread.files.length, can: can && !thread.sending });
-  // A send that did not go is never silent.
-  const why = thread.code === "noSubscription" || thread.code === "noAccess" || thread.code === "unavailable" ? t[thread.code] : undefined;
-  const refused = thread.error !== "send" ? undefined : (why ?? fileRefusal(thread.code, m) ?? t.notSent);
+  const { language } = useLocale();
+  const refused = thread.error === "send" ? refusalWords(thread.code, language) : undefined;
   const send = () => void store.send(id);
   return (
     <footer className={s.composer}>

@@ -104,10 +104,10 @@ test("a used link opens the project of someone signed in, and a taken address do
   vi.useFakeTimers();
   vi.stubGlobal("window", globalThis);
   vi.stubGlobal("history", { state: null, replaceState() {} });
-  const conflict = (error: string) => () => Response.json({ error }, { status: 409 });
+  const conflict = (error: string, code?: string) => () => Response.json({ error, code }, { status: 409 });
 
   const signedIn = await opened(
-    conflict("Sign out of the current profile first."),
+    conflict("Sign out of the current profile first.", "signed_in"),
     () => Response.json({ user, members: [user] }),
     down,
   );
