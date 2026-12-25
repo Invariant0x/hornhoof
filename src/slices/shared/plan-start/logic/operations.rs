@@ -55,15 +55,16 @@ fn approve(
     let planned = planned(&plan, crew, officer, &seed(id));
     let tasks: Vec<&Value> = planned.tasks.iter().map(|t| &t["id"]).collect();
     let mut steps = vec![
+        // First: with nobody to hire on the start is refused before anything is written for the newcomers.
+        (
+            CREW,
+            json!({ "roles": planned.roles, "software": planned.software, "seed": seed(id) }),
+        ),
         // Before the tasks: the first letter of a task names its files.
         (MEDIA, json!({ "agent": officer, "tasks": tasks })),
         (
             BOARD,
             json!({ "subgoals": planned.subgoals, "tasks": planned.tasks }),
-        ),
-        (
-            CREW,
-            json!({ "roles": planned.roles, "software": planned.software, "seed": seed(id) }),
         ),
     ];
     if !planned.departments.is_empty() {
@@ -221,9 +222,7 @@ fn planned(plan: &Value, crew: &Value, officer: &str, seed: &str) -> Planned {
     let departments = rows(plan, "departments")
         .map(|department| {
             let mut draft = json!({ "name": department["name"], "purpose": clipped(&department["purpose"], 400) });
-            let lead = department["lead"]
-                .as_u64()
-                .or_else(|| department["lead"].as_str()?.trim().parse().ok())
+            let lead = number(&department["lead"])
                 .and_then(|n| tasks.get(usize::try_from(n).ok()?.checked_sub(1)?))
                 .map(|task| &task["ownerIds"][0]);
             if let Some(lead) = lead.filter(|id| **id != CAPTAIN) {

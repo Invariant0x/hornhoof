@@ -2,7 +2,7 @@
 //! thread of each agent in a person's own direct channel. What appears later is added by the reading loop.
 
 use super::engine::{Engine, INBOX, Refusal};
-use super::model::Link;
+use super::model::{self, Link};
 use super::outflow::escaped;
 use super::web::{WebApi, WebError};
 use super::{Answer, storage};
@@ -43,12 +43,28 @@ fn channel_name(name: &str, conversation: &str) -> String {
     }
 }
 
+/// Whose state this is: the workspace and since when. A new token for the same workspace keeps both and the
+/// state with them; another workspace or a disconnect does not.
+type Connection = Option<(String, u64)>;
+
+fn connection(s: &model::State) -> Connection {
+    let app = s.app.as_ref()?;
+    Some((app.team_id.clone(), app.connected_at))
+}
+
+/// A move to Slack takes long. Nothing more of it is begun while the company is paused or once the state is
+/// not the one it was `started` on, and what Slack answers then is not kept.
+fn goes_on(engine: &Engine, started: &Connection) -> bool {
+    !(engine.paused)() && engine.read(connection).is_ok_and(|now| now == *started)
+}
+
 /// The private channel of one group, our own and kept by its id: the one already made, else a new one. Only a
 /// channel that is gone is replaced; one that Slack refused something in stays ours.
 /// A channel of somebody else is never taken over by its name. The second answer is whether it was made now.
 async fn channel(
     engine: &Engine,
     api: &dyn WebApi,
+    started: &Connection,
     conversation: &str,
     name: &str,
 ) -> Result<(String, bool), WebError> {
@@ -101,8 +117,11 @@ async fn channel(
         .as_str()
         .ok_or_else(WebError::unreachable)?
         .to_owned();
-    engine
+    let kept = engine
         .change(|s| {
+            if connection(s) != *started {
+                return false;
+            }
             s.channels
                 .retain(|_, c| c.conversation.as_deref() != Some(conversation));
             let c = s.channels.entry(id.clone()).or_default();
@@ -110,8 +129,13 @@ async fn channel(
             c.conversation = Some(conversation.to_owned());
             // A channel just made gets the last lines of its group, once.
             c.feed_started = true;
+            true
         })
         .map_err(|_| WebError::unreachable())?;
+    // Made in a workspace that was left: nobody is invited to it.
+    if !kept {
+        return Err(WebError::unreachable());
+    }
     Ok((id, true))
 }
 
@@ -259,6 +283,7 @@ pub(super) async fn admit_all(engine: &Engine) {
 async fn threads(
     engine: &Engine,
     api: &dyn WebApi,
+    started: &Connection,
     member: &str,
     link: &Link,
 ) -> Result<(), WebError> {
@@ -277,6 +302,9 @@ async fn threads(
         if has {
             continue;
         }
+        if !goes_on(engine, started) {
+            return Ok(());
+        }
         let posted = api
             .call(
                 "chat.postMessage",
@@ -293,10 +321,11 @@ async fn threads(
         };
         engine
             .change(|s| {
+                let same = connection(s) == *started;
                 if let Some(l) = s
                     .links
                     .get_mut(member)
-                    .filter(|l| l.slack_id == link.slack_id)
+                    .filter(|l| same && l.slack_id == link.slack_id)
                 {
                     l.threads.insert(agent.clone(), ts.clone());
                 }
@@ -324,6 +353,8 @@ fn reason(error: &WebError) -> String {
 /// stops at once; what was refused is kept by name and tried again the next time. Gives back how many
 /// channels were made.
 async fn bring(engine: &Engine, api: &dyn WebApi) -> usize {
+    // Taken before the wait below: `api` belongs to it.
+    let started = engine.read(connection).ok().flatten();
     let _setup = engine.setup.lock().await;
     let mut made = 0usize;
     // A refused invitation stays on the list until its channel is admitted again, however far a round gets.
@@ -332,9 +363,18 @@ async fn bring(engine: &Engine, api: &dyn WebApi) -> usize {
         |r| r.iter().filter(|r| r.channel.is_some()).cloned().collect(),
     );
     let mut refused = Vec::new();
-    let _ = attempt(engine, api, &mut made, &mut refused, &mut invitations).await;
+    let _ = attempt(
+        engine,
+        api,
+        &started,
+        &mut made,
+        &mut refused,
+        &mut invitations,
+    )
+    .await;
     refused.extend(invitations);
-    if let Ok(mut kept) = engine.refused.lock() {
+    let same = engine.read(connection).is_ok_and(|now| now == started);
+    if let Some(mut kept) = engine.refused.lock().ok().filter(|_| same) {
         *kept = refused;
     }
     made
@@ -343,6 +383,7 @@ async fn bring(engine: &Engine, api: &dyn WebApi) -> usize {
 async fn attempt(
     engine: &Engine,
     api: &dyn WebApi,
+    started: &Connection,
     made: &mut usize,
     refused: &mut Vec<Refusal>,
     invitations: &mut Vec<Refusal>,
@@ -387,8 +428,11 @@ async fn attempt(
             .is_some_and(|c| groups.contains_key(c))
     });
     for (conversation, name) in groups {
+        if !goes_on(engine, started) {
+            return Err(());
+        }
         let group = async {
-            let (id, new) = channel(engine, api, &conversation, &name).await?;
+            let (id, new) = channel(engine, api, started, &conversation, &name).await?;
             *made += usize::from(new);
             // A blocked channel is tried again: admitted, it is read once more.
             let blocked = channels.get(&id).is_some_and(|c| c.blocked.is_some());
@@ -424,7 +468,7 @@ async fn attempt(
         }
     }
     for (member, link) in &links {
-        let result = threads(engine, api, member, link).await;
+        let result = threads(engine, api, started, member, link).await;
         hold(refused, &link.name, result)?;
     }
     Ok(())

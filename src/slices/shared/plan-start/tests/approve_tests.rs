@@ -76,7 +76,7 @@ fn a_repeat_after_the_hire_names_the_same_people() {
 /// the goal is confirmed only when all the rest is written.
 #[test]
 fn a_start_cut_short_anywhere_is_finished_by_the_repeat() {
-    let steps = [MEDIA, BOARD, CREW, DEPARTMENTS, GOALS];
+    let steps = [CREW, MEDIA, BOARD, DEPARTMENTS, GOALS];
     for stop in 0..steps.len() {
         let mut written: BTreeMap<String, Value> = BTreeMap::new();
         let mut asked = 0;
@@ -91,9 +91,17 @@ fn a_start_cut_short_anywhere_is_finished_by_the_repeat() {
         assert!(cut.is_err());
         assert!(!written.contains_key(GOALS));
         let before = written.clone();
-        approve(&crew(), &Value::Null, &input(), |slice, value| {
+        // The newcomers ordered before the cut wait in the queue: the repeat names them, not new ones.
+        let mut now = crew();
+        if let Some(ordered) = before.get(CREW) {
+            let waiting = |role: &Value| json!({ "id": role["id"], "person": role });
+            now["hiring"] = rows(ordered, "roles").map(waiting).collect();
+        }
+        approve(&now, &Value::Null, &input(), |slice, value| {
             let name = slice.to_owned();
-            assert!(before.get(&name).is_none_or(|old| *old == value), "{name}");
+            // Crew alone is asked with less: nobody is left to order.
+            let same = before.get(&name).is_none_or(|old| *old == value);
+            assert!(same || slice == CREW, "{name}");
             written.insert(name, value);
             Ok(json!({}))
         })
@@ -116,8 +124,25 @@ fn a_step_that_cannot_pass_is_told_and_a_passing_one_is_not() {
             })
         });
         assert_eq!(done.ok(), told.then(|| json!({ "refused": "too many" })));
-        assert_eq!(asked, [MEDIA, BOARD]);
+        assert_eq!(asked, [CREW, MEDIA, BOARD]);
     }
+}
+
+/// Nobody to hire on: nothing is written, so no task waits on a newcomer who was never ordered and none
+/// the captain deleted comes back with the next try.
+#[test]
+fn a_refused_hire_writes_nothing() {
+    let mut asked = Vec::new();
+    let done = approve(&crew(), &Value::Null, &input(), |slice, _| {
+        asked.push(slice.to_owned());
+        Ok(if slice == CREW {
+            json!({ "outcome": "refused", "status": 400, "message": "no subscription" })
+        } else {
+            json!({})
+        })
+    });
+    assert_eq!(done, Ok(json!({ "refused": "no subscription" })));
+    assert_eq!(asked, [CREW]);
 }
 
 #[test]
@@ -129,5 +154,5 @@ fn a_launched_goal_is_only_added_to() {
         Ok(json!({}))
     })
     .unwrap();
-    assert_eq!(asked, [MEDIA, BOARD, CREW, DEPARTMENTS]);
+    assert_eq!(asked, [CREW, MEDIA, BOARD, DEPARTMENTS]);
 }
