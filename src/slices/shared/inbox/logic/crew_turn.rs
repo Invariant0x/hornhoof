@@ -366,7 +366,7 @@ fn say(doc: &mut MailboxFile, origin: &str, said: &str, now: u64) -> Option<Stri
         .send_about(&request, "A colleague answered", person, None)
         .ok()?;
     let ids = [letter.id.clone()];
-    mailbox.mark_checked(false, &ids, true).ok()?;
+    mailbox.mark_checked(&ids).ok()?;
     doc.sync_mailbox(&mailbox);
     let meta = super::super::LetterMeta {
         request_id: request,
@@ -375,7 +375,6 @@ fn say(doc: &mut MailboxFile, origin: &str, said: &str, now: u64) -> Option<Stri
         delivery_kind: DeliveryKind::Opening,
         has_override: true,
         public: Some(true),
-        human_read: false,
         response_text: Some(said.to_owned()),
         plan: None,
         plan_started: false,

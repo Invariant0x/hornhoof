@@ -2,7 +2,7 @@
 //!
 //! - A cursor per person and conversation (`inbox/readers/<person>.json`): the id of the last answer of
 //!   the agent (in a group, of the last line) the person was shown in the open conversation. Only
-//!   `POST /read-through` moves it, and only forward; the card, the history, the agent's queue (`human_read`)
+//!   `POST /read-through` moves it, and only forward; the card, the history, the agent's queue
 //!   and other chats never do.
 //! - `GET /summary`: everything unread of the person in one answer, counted by agent, and the latest answer to show: the
 //!   newest by time that the person has not written after, with the text of its history line.
