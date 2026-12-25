@@ -10,6 +10,7 @@ use super::lane::hand_in;
 use super::tags::Tags;
 use super::{
     attachments::Image,
+    console,
     console::Turn,
     lane::COPY_MOVED,
     profiles::Target,
@@ -1488,6 +1489,8 @@ struct LineOf<'a> {
 
 struct Lane {
     agent: String,
+    /// The talk's line: its start is a start for a person.
+    talk: bool,
     /// The mark of what the line's servers start; empty for a line of no manager.
     tag: String,
     /// F91: the task's copy, lent; the line's server is entered into it (`Lent::enter`).
@@ -1511,6 +1514,7 @@ impl Lane {
         let (life, _) = watch::channel(false);
         Self {
             agent,
+            talk: false,
             tag: String::new(),
             copy,
             gate,
@@ -1595,7 +1599,7 @@ impl Lane {
             return Err(StatusCode::CONFLICT);
         }
         super::room_to_launch().await?;
-        let Some(place) = super::capacity::room(self.copy.is_none()).await else {
+        let Some(place) = super::capacity::room(self.talk).await else {
             return Err(super::capacity::FULL);
         };
         let prefs = self.prefs();
@@ -1743,9 +1747,9 @@ pub(super) fn takes_copy(kind: &str) -> bool {
 /// it outlives a revoke; the others end as before, in the background when there is a runtime.
 fn end_lines(removed: Vec<(Key, Arc<Lane>)>) {
     let mut later = Vec::new();
-    for ((_, _, task), lane) in removed {
+    for ((_, _, line), lane) in removed {
         lane.life.send_replace(true);
-        if task.is_some() {
+        if console::of_task(line.as_deref()).is_some() {
             lane.stop_sync();
         } else {
             later.push(lane);
@@ -1821,7 +1825,9 @@ impl Lane {
 
 /// [`super::capacity::idlest`] of the lines in `map`; with `task`, of those that hold a task's copy.
 fn idlest_of(map: &HashMap<Key, Arc<Lane>>, task: bool) -> (bool, Option<(Duration, Key)>) {
-    let asked = map.iter().filter(|(key, _)| !task || key.2.is_some());
+    let asked = map
+        .iter()
+        .filter(|(key, _)| !task || console::of_task(key.2.as_deref()).is_some());
     super::capacity::idlest(asked.map(|(key, lane)| (lane.open_idle(), key.clone())))
 }
 
@@ -2046,11 +2052,11 @@ impl Manager {
         &self,
         profile_id: &str,
         agent: &str,
-        (task, gate): (Option<(&str, TaskLine)>, Option<Gate>),
+        (name, task, gate): (Option<&str>, Option<TaskLine>, Option<Gate>),
         mut prefs: Prefs,
     ) -> Result<Selected, StatusCode> {
         let mut map = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
-        let key = key(profile_id, agent, task.as_ref().map(|(name, _)| *name));
+        let key = key(profile_id, agent, name);
         if let Some(existing) = map.get(&key) {
             let alive = !*existing.life.borrow()
                 && existing
@@ -2059,7 +2065,7 @@ impl Manager {
                     .map(|l| l.server.as_ref().is_none_or(|s| !s.exited()))
                     .unwrap_or(true);
             let same_copy = match (&existing.copy, &task) {
-                (Some(held), Some((_, now))) => held.dir.identity() == now.dir.identity(),
+                (Some(held), Some(now)) => held.dir.identity() == now.dir.identity(),
                 (held, now) => held.is_none() && now.is_none(),
             };
             if alive && same_copy {
@@ -2074,9 +2080,9 @@ impl Manager {
             prefs.model = prefs.model.or(held.model);
             prefs.effort = prefs.effort.or(held.effort);
         }
-        let copy = task.map(|(_, line)| line);
-        let mut fresh = Lane::with_copy(agent.to_owned(), prefs, copy, gate);
+        let mut fresh = Lane::with_copy(agent.to_owned(), prefs, task, gate);
         fresh.tag = self.tags.line(key.clone());
+        fresh.talk = name.is_none();
         let fresh = Arc::new(fresh);
         let old = map.insert(key, fresh.clone());
         Ok((fresh, old))
@@ -2123,7 +2129,7 @@ impl Manager {
             .gate(target, agent, "")
             .await
             .map_err(|_| StatusCode::BAD_GATEWAY)?;
-        let (lane, old) = self.select_or_insert_in(&target.id, agent, (None, gate), prefs)?;
+        let (lane, old) = self.select_or_insert_in(&target.id, agent, (None, None, gate), prefs)?;
         if let Some(old_lane) = old {
             old_lane.stop().await;
         }
@@ -2166,7 +2172,7 @@ impl Manager {
             .select_or_insert_in(
                 &target.id,
                 &turn.agent,
-                (name.as_deref().zip(line), gate),
+                (turn.line(name.as_deref()), line, gate),
                 initial_prefs,
             )
             .map_err(|_| MSG_UNAVAILABLE.to_string())?;
@@ -2240,7 +2246,15 @@ impl Manager {
     /// lane really runs with. Looking never starts, restarts or changes anything. Only the line without a
     /// task: a task's line is shown only with its task named (K4).
     pub(super) fn pane(&self, profile: &str, agent: &str) -> Option<super::mirror::Pane> {
-        self.pane_in(profile, agent, None)
+        // The talk's line, unless only the crew's is at work, or is all there is.
+        let busy = |line| {
+            let lane = self.lane_of(profile, agent, line)?;
+            lane.running()?;
+            Some(lane.is_busy())
+        };
+        let crew = Some(console::CREW);
+        let shown = crew.filter(|_| console::shows_crew(busy(None), busy(crew)));
+        self.pane_in(profile, agent, shown)
     }
 
     /// Like [`Manager::pane`], for the line of `task`.
@@ -2438,7 +2452,7 @@ mod tests {
         let manager = &app.codex;
         assert!(!manager.starting("p1", "mira"));
         let (lane, _) = manager
-            .select_or_insert_in("p1", "mira", (None, None), Prefs::default())
+            .select_or_insert_in("p1", "mira", (None, None, None), Prefs::default())
             .unwrap();
         // A lane with no Codex and nobody starting one is not starting.
         assert!(!manager.starting("p1", "mira"));
@@ -2462,10 +2476,10 @@ mod tests {
         let app: Shared = Arc::new(Bridge::default());
         let manager = &app.codex;
         manager
-            .select_or_insert_in("p1", "zed-excluded", (None, None), Prefs::default())
+            .select_or_insert_in("p1", "zed-excluded", (None, None, None), Prefs::default())
             .unwrap();
         manager
-            .select_or_insert_in("p1", "zed-kept", (None, None), Prefs::default())
+            .select_or_insert_in("p1", "zed-kept", (None, None, None), Prefs::default())
             .unwrap();
         assert_eq!(manager.lane_count(), 2);
         app_core::exclusion::publish_excluded(["zed-excluded".to_owned()].into());
@@ -2503,7 +2517,7 @@ mod tests {
             ("p3", "outsider"),
         ] {
             manager
-                .select_or_insert_in(profile, agent, (None, None), Prefs::default())
+                .select_or_insert_in(profile, agent, (None, None, None), Prefs::default())
                 .unwrap();
         }
         assert_eq!(manager.lane_count(), 5);

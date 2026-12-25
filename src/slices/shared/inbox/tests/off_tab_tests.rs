@@ -8,7 +8,9 @@ use super::tests::{Harness, TempDir, binding_a, make_access, owner_access};
 use super::*;
 use app_core::access::Principal;
 use app_platform::documents::CrewSnapshot;
-use app_platform::work::{AgentBinding, ChatRole, ChatTurn, DeliveryError, Dispatch, TaskReply};
+use app_platform::work::{
+    AgentBinding, ChatRole, ChatTurn, DeliveryError, Dispatch, Line, TaskReply,
+};
 use axum::http::Method;
 use std::future::Future;
 use std::pin::Pin;
@@ -205,7 +207,7 @@ impl OffTabRunner for MockRunner {
         h: &'a [ChatTurn],
         r: &'a str,
         context: &'a str,
-        task: Option<&'a str>,
+        line: Line<'a>,
     ) -> Pin<Box<dyn Future<Output = Result<TaskReply, DeliveryError>> + Send + 'a>> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.contexts.lock().unwrap().push(context.into());
@@ -215,7 +217,7 @@ impl OffTabRunner for MockRunner {
             .push((r.into(), h.to_vec(), t.into()));
         let (id, t) = (id.to_owned(), t.to_owned());
         // A turn on a task hands in what names it.
-        let hand_in = task.map(|task| json!({ "task": task }));
+        let hand_in = line.task().map(|task| json!({ "task": task }));
         Box::pin(async move {
             let text = (self.handler)(id, t).await?;
             Ok(TaskReply { text, hand_in })

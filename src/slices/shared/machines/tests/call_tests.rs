@@ -907,6 +907,42 @@ async fn a_turn_of_the_first_officer_reaches_the_computer_at_its_level() {
     assert_eq!(level, "xhigh");
 }
 
+/// The crew's line is named only to a computer that knows the word: an earlier one gets the turn as an
+/// ordinary one.
+#[tokio::test]
+async fn the_crews_line_is_named_to_a_computer_of_this_version_only() {
+    let _pause_guard = app_platform::work::pause_test_guard().await;
+    let w = work(lane_of(Ok(Some(lane())))).await;
+    let told = async || {
+        let call = FleetCall {
+            lane: Some(lane_of(Ok(Some(lane())))),
+            files: None,
+            user: access(true, false).user,
+            judge: None,
+            officer: None,
+        };
+        let body = json!({"expectedProfile":"main","agentId":"a1","message":"hello","line":"crew"});
+        let crew = crew_source(&[("a1", Some(w.id.as_str()))]);
+        let (server, id) = (w.server.clone(), w.id.clone());
+        let sent = proxy(server, id, "chat".into(), Some(body), Some(crew), call);
+        let (answer, line) = tokio::join!(sent, async {
+            let order = next_order(&w.server, &w.machine).await;
+            let id = order["order"].as_str().unwrap().to_owned();
+            reply_to(&w.server, &w.machine, &id, "ok", ok_reply("done")).await;
+            order["request"]["line"].clone()
+        });
+        assert_eq!(answer.unwrap().0, StatusCode::OK);
+        line
+    };
+    assert_eq!(told().await, Value::Null);
+    let mut says = hello();
+    if let Command::Hello { version, .. } = &mut says {
+        *version = Some(env!("CARGO_PKG_VERSION").into());
+    }
+    assert_eq!(ask(&w.server, &w.machine, says).await.0, 200);
+    assert_eq!(told().await, "crew");
+}
+
 /// F98: a computer that has just gone still counts as online; it is asked for an answer before anything is taken.
 #[tokio::test]
 async fn a_move_to_a_computer_that_does_not_answer_is_refused_as_offline_before_anything_is_taken()

@@ -1323,6 +1323,12 @@ async fn through_the_fleet(dir: &Shared, call: FleetThrough<'_>) -> DataResult {
     let agent = agent.ok_or(Error::DENIED)?;
     let crew = crew.and_then(|source| source.read()).ok_or(Error::DENIED)?;
     let mut request = body.ok_or(Error::INVALID)?;
+    // A machine of another version refuses a field it does not know: there the crew's letter is an ordinary turn.
+    if !same_version(dir, id)?
+        && let Some(fields) = request.as_object_mut()
+    {
+        fields.remove("line");
+    }
     let node_profile = uses_node_profile(&crew, id, agent, &request, live)?;
     // The first officer's level is the ship's decision and goes along in the order.
     let leads = officer.as_deref() == Some(agent)

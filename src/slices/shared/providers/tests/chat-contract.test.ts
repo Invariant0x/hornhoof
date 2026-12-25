@@ -23,7 +23,9 @@ test("a chat body with every option carries exactly the fields of the shared con
     );
     const body = JSON.parse(String(send.mock.calls[0]![1].body));
     // The server still takes a reply grammar; no screen asks for one.
-    expect(Object.keys(body).sort()).toEqual(chatRequest.fields.filter((field) => field !== "responseSchema").sort());
+    // `line` is named by the server alone, for a letter that is not a person's.
+    const sent = chatRequest.fields.filter((field) => field !== "responseSchema" && field !== "line");
+    expect(Object.keys(body).sort()).toEqual(sent.sort());
   } finally {
     vi.unstubAllGlobals();
   }

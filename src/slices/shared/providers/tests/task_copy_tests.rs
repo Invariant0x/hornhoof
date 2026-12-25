@@ -246,7 +246,7 @@ async fn a_copy_moved_before_its_lane_starts_refuses_the_turn() {
 async fn a_work_turns_answer_carries_its_hand_in_and_no_other_turn_has_one() {
     let hub = super::super::console::Hub::default();
     let handed = json!({ "outcome": "refused", "reason": "busy" });
-    let turn = hub.reserve("p-hand-in", "mira", false).ok().unwrap();
+    let turn = hub.reserve("p-hand-in", "mira", None).ok().unwrap();
     let with =
         super::super::chat_answer(Ok("done".into()), &turn, "mira", true, Some(handed.clone()));
     assert_eq!(
@@ -254,7 +254,7 @@ async fn a_work_turns_answer_carries_its_hand_in_and_no_other_turn_has_one() {
         (StatusCode::OK, json!({ "reply": "done", "handIn": handed }))
     );
     drop(turn);
-    let turn = hub.reserve("p-hand-in", "lev", false).ok().unwrap();
+    let turn = hub.reserve("p-hand-in", "lev", None).ok().unwrap();
     let without = super::super::chat_answer(Ok("done".into()), &turn, "lev", true, None);
     assert_eq!(
         answer(without).await,

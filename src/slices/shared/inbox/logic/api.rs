@@ -41,6 +41,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use mailbox::{Letter, Mailbox, Party};
+use off_tab::Seat;
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -821,6 +822,11 @@ impl ActiveLease {
     fn over(&self, now: u64) -> bool {
         self.holder != off_tab::HOLDER && now >= self.expires_at_ms
     }
+
+    /// A turn that is being worked: not over, and its answer not written already (held back by a pause).
+    fn under_way(&self, now: u64) -> bool {
+        !self.over(now) && self.parked_response.is_none()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -871,7 +877,11 @@ struct MailboxFile {
     meta: BTreeMap<String, LetterMeta>,
     #[serde(default)]
     lease: Option<ActiveLease>,
-    /// The turn on a task's work. It holds only such letters, beside `lease`, which holds all others: the
+    /// The turn on what colleagues, the board and the ship wrote, beside `lease`, which holds what people
+    /// wrote: a person does not wait for the crew.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    crew: Option<ActiveLease>,
+    /// The turn on a task's work. It holds only such letters, beside the two others: the
     /// talk does not wait for the work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     work: Option<ActiveLease>,
@@ -892,6 +902,7 @@ impl Default for MailboxFile {
             entries: Value::Null,
             meta: BTreeMap::new(),
             lease: None,
+            crew: None,
             work: None,
             blocked: None,
             waiting_owner_action: None,
@@ -972,16 +983,20 @@ impl MailboxFile {
 
     /// The turns that run now.
     fn leases(&self) -> impl Iterator<Item = &ActiveLease> {
-        [&self.lease, &self.work].into_iter().flatten()
+        [&self.lease, &self.crew, &self.work].into_iter().flatten()
     }
 
-    /// Where the turn on a task's work (`work`), or any other, is held.
-    fn place(&mut self, work: bool) -> &mut Option<ActiveLease> {
-        if work {
-            &mut self.work
-        } else {
-            &mut self.lease
+    /// Where the turn of the line `of` is held.
+    fn place(&mut self, of: Seat) -> &mut Option<ActiveLease> {
+        match of {
+            Seat::Talk => &mut self.lease,
+            Seat::Crew => &mut self.crew,
+            Seat::Work => &mut self.work,
         }
+    }
+
+    fn places(&mut self) -> [&mut Option<ActiveLease>; 3] {
+        [&mut self.lease, &mut self.crew, &mut self.work]
     }
 
     /// The task the turn on a task's work is on now, unless that turn is `claim_id`'s own.
@@ -998,12 +1013,12 @@ impl MailboxFile {
     }
 
     fn held_mut(&mut self, claim_id: &str) -> Option<&mut ActiveLease> {
-        let mut leases = [&mut self.lease, &mut self.work].into_iter().flatten();
+        let mut leases = self.places().into_iter().flatten();
         leases.find(|lease| lease.claim_id == claim_id)
     }
 
     fn drop_lease(&mut self, claim_id: &str) {
-        for place in [&mut self.lease, &mut self.work] {
+        for place in self.places() {
             if place.as_ref().is_some_and(|l| l.claim_id == claim_id) {
                 *place = None;
             }
@@ -1091,13 +1106,14 @@ impl MailboxFile {
     fn held_by(&self, now: u64) -> Option<&str> {
         self.lease
             .as_ref()
-            .filter(|lease| !lease.over(now) && lease.parked_response.is_none())
+            .filter(|lease| lease.under_way(now))
             .map(|lease| lease.scope.as_str())
     }
 
-    /// Whether the agent is at a letter of this conversation now.
+    /// Whether the agent is at a letter of this conversation now, on either line.
     fn writing(&self, scope: &str, now: u64) -> bool {
-        self.held_by(now) == Some(scope)
+        let mut held = [&self.lease, &self.crew].into_iter().flatten();
+        held.any(|lease| lease.under_way(now) && lease.scope == scope)
     }
 
     fn effective_status(&self, now: u64) -> (&'static str, Option<PublicLease>) {
@@ -1164,9 +1180,9 @@ impl MailboxFile {
 
     fn transition_expired_lease(&mut self, now: u64, epoch: u64) -> bool {
         let mut any = false;
-        for work in [false, true] {
-            if self.place(work).as_ref().is_some_and(|l| l.over(now)) {
-                self.release(work, now, epoch);
+        for of in Seat::ALL {
+            if self.place(of).as_ref().is_some_and(|l| l.over(now)) {
+                self.release(of, now, epoch);
                 any = true;
             }
         }
@@ -1174,16 +1190,16 @@ impl MailboxFile {
     }
 
     /// The turn of the lease is lost: its letters wait to be asked about.
-    fn release(&mut self, work: bool, now: u64, epoch: u64) {
-        if let Some(lease) = self.place(work).take() {
+    fn release(&mut self, of: Seat, now: u64, epoch: u64) {
+        if let Some(lease) = self.place(of).take() {
             self.requeue(&lease, now, epoch, true);
             self.waiting_owner_action = None;
         }
     }
 
-    /// Anything not dealt with, for the talk's worker and for the work's: the time of the next try is judged
+    /// Anything not dealt with, for the worker of each line: the time of the next try is judged
     /// at the claim.
-    fn ready_for_worker(&self) -> [bool; 2] {
+    fn ready_for_worker(&self) -> [bool; 3] {
         let open: Vec<&String> = self
             .meta
             .iter()
@@ -1196,20 +1212,20 @@ impl MailboxFile {
             .map(|(id, _)| id)
             .collect();
         if open.is_empty() {
-            return [false; 2];
+            return [false; 3];
         }
-        let work: HashSet<String> = self
+        let lines: HashMap<String, Seat> = self
             .load_mailbox()
             .map(|mailbox| mailbox.chronological_letters())
             .unwrap_or_default()
-            .into_iter()
-            .filter(|letter| work_task(letter).is_some())
-            .map(|letter| letter.id)
+            .iter()
+            .map(|letter| (letter.id.clone(), line_of(letter)))
             .collect();
-        [
-            open.iter().any(|id| !work.contains(*id)),
-            open.iter().any(|id| work.contains(*id)),
-        ]
+        // A letter the box no longer holds is looked at on the talk's line.
+        Seat::ALL.map(|of| {
+            open.iter()
+                .any(|id| lines.get(*id).copied().unwrap_or(Seat::Talk) == of)
+        })
     }
 
     /// Whether a letter is of the conversation `only`; every letter is, without one.
@@ -1903,6 +1919,8 @@ pub(super) struct ClaimedBatch {
     pub(super) letters: Vec<EnrichedLetter>,
     /// A turn on a task, which the server delivers as such.
     pub(super) task: Option<String>,
+    /// The line the turn is held on.
+    pub(super) line: Seat,
 }
 
 async fn claim(
@@ -2060,13 +2078,14 @@ fn select_claim_batch(
     let mut rest = pending_letters.into_iter();
     let mut chosen: Vec<Letter> = rest.next().into_iter().collect();
     let head_sender = chosen[0].sender.clone();
+    let head_line = line_of(&chosen[0]);
     let mut total: usize = chosen.iter().map(size).sum();
     for letter in rest.filter(|_| head_is_plain) {
         let same = doc.meta.get(&letter.id).is_some_and(|m| {
             m.delivery_state == DeliveryState::Pending
                 && m.is_plain()
                 && !m.retry.begun()
-                && work_task(&letter).is_none()
+                && line_of(&letter) == head_line
                 && off_tab_worker::bindings_match(&m.binding, &head_binding)
                 && m.scope == head_scope
                 && whose(&letter.sender) == whose(&head_sender)
@@ -2085,11 +2104,22 @@ fn select_claim_batch(
     Ok(Some((chosen, head_scope)))
 }
 
+/// The line a letter is taken on.
+fn line_of(letter: &Letter) -> Seat {
+    if work_task(letter).is_some() {
+        Seat::Work
+    } else if letter.sender.kind == "person" {
+        Seat::Talk
+    } else {
+        Seat::Crew
+    }
+}
+
 enum ClaimMode {
     Client,
     PreferServer,
-    /// The server's worker of one place: of the work of tasks, or of everything else.
-    Worker(bool),
+    /// The server's worker of one line.
+    Worker(Seat),
 }
 
 async fn claim_inner(
@@ -2118,7 +2148,7 @@ async fn claim_inner(
     }
     let holder = sanitize_label(holder, MAX_HOLDER_LEN, "tab");
     let seat = match mode {
-        ClaimMode::Worker(work) => Some(work),
+        ClaimMode::Worker(of) => Some(of),
         _ => None,
     };
     let ttl_ms = ttl_ms.clamp(MIN_LEASE_TTL_MS, MAX_LEASE_TTL_MS);
@@ -2136,8 +2166,8 @@ async fn claim_inner(
     let pause_epoch = state.current_pause_epoch();
     let mut doc = state.load_doc(recipient).await?;
     let now = state.now();
-    for work in [false, true] {
-        let parked = doc.place(work).as_ref().and_then(|lease| {
+    for of in Seat::ALL {
+        let parked = doc.place(of).as_ref().and_then(|lease| {
             let answer = lease.parked_response.clone()?;
             Some((lease.claim_id.clone(), answer))
         });
@@ -2152,14 +2182,14 @@ async fn claim_inner(
     // A worker is the one task of its agent and place, so any lease of the server it finds there is such. A
     // lease from before this start is nobody's, a tab's too: its turn ran in the process that has ended.
     let mut freed = false;
-    for work in [false, true] {
-        let running = state.off_tab.is_running(&off_tab::seat(recipient, work));
-        let orphan = doc.place(work).as_ref().is_some_and(|l| {
+    for of in Seat::ALL {
+        let running = state.off_tab.is_running(&off_tab::seat(recipient, of));
+        let orphan = doc.place(of).as_ref().is_some_and(|l| {
             l.claimed_at_ms < state.started_ms
-                || l.holder == off_tab::HOLDER && (seat == Some(work) || !running)
+                || l.holder == off_tab::HOLDER && (seat == Some(of) || !running)
         });
         if orphan {
-            doc.release(work, now, pause_epoch);
+            doc.release(of, now, pause_epoch);
             freed = true;
         }
     }
@@ -2178,11 +2208,19 @@ async fn claim_inner(
             )
         })?;
         // A letter only a tab can deliver keeps its place and stands in nobody's way.
-        // Each place takes its own letters, and only when it is free.
-        let free = [doc.lease.is_none(), doc.work.is_none()];
+        // Each line takes its own letters, and only when it is free.
+        let mut free = Seat::ALL.map(|of| doc.place(of).is_none());
+        // Where there is one session for both lines, a person told "busy" goes before the crew's next letter.
+        free[Seat::Crew as usize] &= !mailbox.chronological_letters().iter().any(|l| {
+            line_of(l) == Seat::Talk
+                && doc.meta.get(&l.id).is_some_and(|m| {
+                    m.delivery_state == DeliveryState::Pending
+                        && m.error_code.as_deref() == Some("busy")
+                })
+        });
         pending_letters.retain(|l| {
-            let work = work_task(l).is_some();
-            free[usize::from(work)] && seat.is_none_or(|seat| seat == work)
+            let of = line_of(l);
+            free[of as usize] && seat.is_none_or(|seat| seat == of)
         });
         let unheard = hold_unheard(state, recipient, &doc, &mut pending_letters);
         if let Some(seat) = seat {
@@ -2196,7 +2234,7 @@ async fn claim_inner(
             if pending_letters.is_empty()
                 && !mailbox
                     .pull_where(|_| true)
-                    .is_ok_and(|all| all.iter().any(|l| work_task(l).is_some() == seat && own(l)))
+                    .is_ok_and(|all| all.iter().any(|l| line_of(l) == seat && own(l)))
             {
                 state.off_tab.observe_seat(recipient, seat, false);
             }
@@ -2224,20 +2262,13 @@ async fn claim_inner(
                     .wait_until(&key, at, state.stamp(recipient, &binding));
             }
         }
-        // A person does not wait behind the agents' talk: a conversation they wrote into goes first, its lines and
-        // everything else in the order they came.
-        let scope = |id: &str| doc.meta.get(id).map(|m| m.scope.as_str());
-        let spoken: HashSet<_> = pending_letters
-            .iter()
-            .filter(|l| l.sender.kind == "person")
-            .filter_map(|l| scope(&l.id))
-            .collect();
-        pending_letters.sort_by_key(|l| !scope(&l.id).is_some_and(|s| spoken.contains(s)));
+        // A tab that takes any line takes a person's letter first.
+        pending_letters.sort_by_key(line_of);
         // A tab with an ephemeral prompt still owns that turn. New clients leave durable
         // letters to the server and wait for the receipt, so closing the tab cannot cut the call.
         let Some(head) = pending_letters.first() else {
             // Nothing for a free place while the talk's is held: the caller comes back.
-            if let Some(lease) = &doc.lease {
+            if let Some(lease) = doc.lease.as_ref().or(doc.crew.as_ref()) {
                 return Err(fail_code(
                     StatusCode::CONFLICT,
                     "busy",
@@ -2263,7 +2294,9 @@ async fn claim_inner(
         }
         if meta.retry.check || meta.retry.lost {
             let batch = meta.batch_id.as_deref();
-            let ids: Vec<String> = batch_of(&doc, &pending_letters, &head.id, batch)
+            // From the whole box: an older version gave letters of both lines as one turn.
+            let all = mailbox.pull_where(|_| true).unwrap_or_default();
+            let ids: Vec<String> = batch_of(&doc, &all, &head.id, batch)
                 .map(|l| l.id.clone())
                 .collect();
             let lost = meta.retry.lost;
@@ -2382,6 +2415,7 @@ fn record_claim(
     let claim_id = new_claim_id()?;
     let expires_at_ms = now.saturating_add(ttl_ms);
     let task = chosen.first().and_then(work_task).map(str::to_owned);
+    let line = chosen.first().map_or(Seat::Talk, line_of);
     let letter_ids: Vec<String> = chosen.iter().map(|l| l.id.clone()).collect();
     for lid in &letter_ids {
         if let Some(m) = doc.meta.get_mut(lid) {
@@ -2402,7 +2436,7 @@ fn record_claim(
     let note = repeated
         .first()
         .map(|_| if cut { CUT_NOTE } else { REPEAT_NOTE });
-    *doc.place(task.is_some()) = Some(ActiveLease {
+    *doc.place(line) = Some(ActiveLease {
         claim_id: claim_id.clone(),
         holder,
         letter_ids,
@@ -2424,6 +2458,7 @@ fn record_claim(
         .collect();
     Ok(ClaimedBatch {
         task,
+        line,
         request_id,
         note,
         claim_id,

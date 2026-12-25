@@ -11,6 +11,21 @@ use std::{
 
 const MAX_COMPLETED: usize = 64;
 const LANES: usize = 128;
+/// The name of an agent's second line, for what colleagues, the board and the ship write: the first is left
+/// to people, who so wait for nobody but a person. A line is named by nothing (the talk), by this, or by
+/// its task, whose id holds no control character.
+pub(super) const CREW: &str = "\ncrew";
+
+/// The task of a line's name, when it is a task's line.
+pub(super) fn of_task(line: Option<&str>) -> Option<&str> {
+    line.filter(|line| *line != CREW)
+}
+
+/// Whether a terminal shows the crew's line rather than the talk's: only the crew's is at work, or it is
+/// all there is. Each is whether that line is at work, `None` without one.
+pub(super) fn shows_crew(talk: Option<bool>, crew: Option<bool>) -> bool {
+    crew.map(|busy| (busy, false)) > talk.map(|busy| (busy, true))
+}
 type Lane = Arc<Mutex<Session>>;
 type Failure = axum::http::StatusCode;
 
@@ -18,12 +33,19 @@ pub(super) fn agent_id(id: &str) -> bool {
     runtime::filters::agent_id(id)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Kind {
+    Talk,
+    Crew,
+    Task,
+}
+
 #[derive(Default)]
-pub(super) struct Hub(Mutex<HashMap<(String, String, bool), Lane>>);
+pub(super) struct Hub(Mutex<HashMap<(String, String, Kind), Lane>>);
 impl Hub {
-    fn lane(&self, profile: &str, agent: &str, task: bool) -> Result<Lane, Failure> {
+    fn lane(&self, profile: &str, agent: &str, kind: Kind) -> Result<Lane, Failure> {
         let mut map = self.0.lock().map_err(|_| Failure::BAD_GATEWAY)?;
-        let key = (profile.into(), agent.into(), task);
+        let key = (profile.into(), agent.into(), kind);
         if let Some(existing) = map.get(&key) {
             return Ok(existing.clone());
         }
@@ -73,9 +95,19 @@ impl Hub {
             map.retain(|(p, ..), _| p != id)
         }
     }
-    /// One turn at a time of the agent's talk, and beside it one of a task's (`task`): each has its own line.
-    pub(super) fn reserve(&self, profile: &str, agent: &str, task: bool) -> Result<Turn, Failure> {
-        let lane = self.lane(profile, agent, task)?;
+    /// One turn at a time of each kind of line, named as [`CREW`] says: the talk, the crew's, a task's.
+    pub(super) fn reserve(
+        &self,
+        profile: &str,
+        agent: &str,
+        line: Option<&str>,
+    ) -> Result<Turn, Failure> {
+        let kind = match line {
+            None => Kind::Talk,
+            Some(CREW) => Kind::Crew,
+            Some(_) => Kind::Task,
+        };
+        let lane = self.lane(profile, agent, kind)?;
         {
             let mut session = lane.lock().map_err(|_| Failure::BAD_GATEWAY)?;
             if session.busy {
@@ -87,6 +119,7 @@ impl Hub {
         Ok(Turn {
             lane,
             agent: agent.into(),
+            crew: kind == Kind::Crew,
         })
     }
 }
@@ -94,8 +127,13 @@ impl Hub {
 pub(super) struct Turn {
     lane: Lane,
     pub agent: String,
+    pub crew: bool,
 }
 impl Turn {
+    /// The name of the line this turn goes on; `task` is the task it works on.
+    pub(super) fn line<'a>(&self, task: Option<&'a str>) -> Option<&'a str> {
+        task.or(self.crew.then_some(CREW))
+    }
     /// The message this turn answers (its digest pairs it with the answer later).
     pub(super) fn begin(&self, text: &str) {
         if let Ok(mut s) = self.lane.lock() {

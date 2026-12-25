@@ -1,7 +1,8 @@
 //! F05. A small personal journal travels with the mailbox, not the model account.
 //! The journal is committed with the answer. Its contents never become a chat message.
 use super::{
-    ActiveLease, DeliveryKind, DeliveryState, Mailbox, MailboxFile, looks_like_model_json,
+    ActiveLease, DeliveryKind, DeliveryState, Mailbox, MailboxFile, line_of, looks_like_model_json,
+    off_tab::Seat,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -41,8 +42,9 @@ impl MailboxFile {
             return self;
         }
         // The turns that ran go back to the queue, to be asked how it ended.
-        self.release(false, since, 0);
-        self.release(true, since, 0);
+        for of in Seat::ALL {
+            self.release(of, since, 0);
+        }
         self.memory = Memory {
             since,
             ..Memory::default()
@@ -139,6 +141,41 @@ impl MailboxFile {
                 notes.remove(1);
             }
         }
+    }
+
+    /// What the crew's line is at now and what it finished last, a line each.
+    pub(super) fn crew_line(&self, now: u64) -> Value {
+        let Ok(mailbox) = self.load_mailbox() else {
+            return Value::Null;
+        };
+        let lease = self.crew.as_ref().filter(|lease| !lease.over(now));
+        let (mut at, mut done) = (Vec::new(), Vec::new());
+        for letter in mailbox.chronological_letters() {
+            if line_of(&letter) != Seat::Crew {
+                continue;
+            }
+            let asked = format!("{}: {}", letter.sender.name, excerpt(&letter.text, 120));
+            let meta = self.meta.get(&letter.id);
+            if lease.is_some_and(|lease| lease.letter_ids.contains(&letter.id)) {
+                at.push(asked);
+            } else if let Some(meta) = meta
+                && meta.delivery_state == DeliveryState::Completed
+            {
+                let answer = excerpt(meta.response_text.as_deref().unwrap_or_default(), 120);
+                done.push((meta.completed_at_ms, format!("{asked} -> {answer}")));
+            }
+        }
+        if at.is_empty() && done.is_empty() {
+            return Value::Null;
+        }
+        done.sort();
+        let done: Vec<_> = done
+            .into_iter()
+            .rev()
+            .take(3)
+            .map(|(_, line)| line)
+            .collect();
+        json!({ "now": at, "lastDone": done })
     }
 
     pub(super) fn recall(&self, scope: &str, query: &str) -> Vec<Value> {

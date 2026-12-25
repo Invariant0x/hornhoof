@@ -1,5 +1,6 @@
 //! A private chat turn can carry one explicitly authored public note. The inbox keeps the reply
 //! in the private thread and publishes only the note after the letter has been durably settled.
+use super::super::off_tab::Seat;
 use super::super::{ClaimedBatch, DeliveryKind, InboxState, MailboxFile, is_public_direct_source};
 use super::{CREW_ID, PostBody, group, post_as};
 use app_core::standing;
@@ -111,8 +112,7 @@ pub(in super::super) async fn context(
     let since = app_core::exclusion::memory_reset_at(agent);
     let mut notes = Vec::new();
     if private {
-        let doc = doc?;
-        notes = doc.recall(&batch.scope, &first.text);
+        notes = doc.as_ref()?.recall(&batch.scope, &first.text);
     }
     let mut groups = Vec::new();
     let active = batch.scope.strip_prefix("group:");
@@ -129,6 +129,25 @@ pub(in super::super) async fn context(
         }
     }
     let mut data = json!({"agent":agent,"project":project,"dialogue":notes,"groups":groups});
+    // What each of the two lines needs of the other: the person asks what the agent is doing, and the crew's
+    // line goes by what the captain has said.
+    if let Some(doc) = &doc {
+        match batch.line {
+            Seat::Talk => {
+                let other = doc.crew_line(state.now());
+                if !other.is_null() {
+                    data["otherWork"] = other;
+                }
+            }
+            Seat::Crew => {
+                let said = doc.recall("direct:captain", &first.text);
+                if !said.is_empty() {
+                    data["captain"] = Value::Array(said);
+                }
+            }
+            Seat::Work => {}
+        }
+    }
     if let Some(team) = team {
         data["team"] = team;
     }

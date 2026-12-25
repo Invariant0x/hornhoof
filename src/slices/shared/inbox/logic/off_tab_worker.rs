@@ -5,13 +5,13 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use app_platform::documents::CrewSnapshot;
-use app_platform::work::{AgentBinding, ChatTurn, DeliveryError, Dispatch, TaskReply};
+use app_platform::work::{AgentBinding, ChatTurn, DeliveryError, Dispatch, Line, TaskReply};
 use axum::{Json, http::StatusCode};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::groups::LOUNGE;
-use super::off_tab::{self, HOLDER, OffTabRuntime};
+use super::off_tab::{self, HOLDER, OffTabRuntime, Seat};
 use super::{
     Binding, ClaimMode, ClaimedBatch, DeliveryKind, InboxState, Letter, LetterMeta, claim_inner,
     complete_inner, fail_inner, give_up, keep_hand_in, public_history_for,
@@ -35,7 +35,7 @@ pub(in super::super) trait OffTabRunner: Send + Sync + 'static {
         history: &'a [ChatTurn],
         request_id: &'a str,
         context: &'a str,
-        task: Option<&'a str>,
+        line: Line<'a>,
     ) -> BoxFuture<'a, Result<TaskReply, DeliveryError>>;
 }
 
@@ -127,7 +127,7 @@ impl OffTabRunner for DispatchRunner {
         history: &'a [ChatTurn],
         request_id: &'a str,
         context: &'a str,
-        task: Option<&'a str>,
+        line: Line<'a>,
     ) -> BoxFuture<'a, Result<TaskReply, DeliveryError>> {
         Box::pin(async move {
             let bound = self
@@ -140,7 +140,7 @@ impl OffTabRunner for DispatchRunner {
             }
             let binding = &bound.binding;
             self.worker
-                .deliver(agent_id, binding, text, history, request_id, context, task)
+                .deliver(agent_id, binding, text, history, request_id, context, line)
                 .await
         })
     }
@@ -338,13 +338,13 @@ pub(in super::super) async fn tick_once(
         return Vec::new();
     }
     let mut handles = Vec::new();
-    for (work, agent_id) in state.off_tab.waiting(state).await {
+    for (of, agent_id) in state.off_tab.waiting(state).await {
         // Who asked one that left the crew hears of it.
         if state.is_excluded(&agent_id) {
             super::groups::turn::bounce(state, &agent_id).await;
             continue;
         }
-        let seat = off_tab::seat(&agent_id, work);
+        let seat = off_tab::seat(&agent_id, of);
         if state.off_tab.is_running(&seat) || state.off_tab.in_cooldown(&seat) {
             continue;
         }
@@ -355,7 +355,7 @@ pub(in super::super) async fn tick_once(
             state.clone(),
             Arc::clone(&runner),
             agent_id,
-            work,
+            of,
         )));
     }
     handles
@@ -365,9 +365,9 @@ async fn process_agent(
     state: InboxState,
     runner: Arc<dyn OffTabRunner>,
     agent_id: String,
-    work: bool,
+    of: Seat,
 ) {
-    let seat = off_tab::seat(&agent_id, work);
+    let seat = off_tab::seat(&agent_id, of);
     let _guard = RunGuard {
         runtime: Arc::clone(&state.off_tab),
         agent_id: seat.clone(),
@@ -396,7 +396,7 @@ async fn process_agent(
         current,
         HOLDER,
         DEFAULT_LEASE_TTL_MS,
-        ClaimMode::Worker(work),
+        ClaimMode::Worker(of),
     )
     .await
     else {
@@ -441,7 +441,11 @@ async fn process_agent(
             &history,
             &batch.request_id,
             &context,
-            batch.task.as_deref(),
+            match (batch.line, batch.task.as_deref()) {
+                (Seat::Work, Some(task)) => Line::Task(task),
+                (Seat::Crew, _) => Line::Crew,
+                _ => Line::Talk,
+            },
         )
         .await;
     if outcome.as_ref().is_ok_and(|reply| {
@@ -466,7 +470,7 @@ struct BatchCtx<'a> {
 
 impl BatchCtx<'_> {
     fn cool(&self) {
-        let seat = off_tab::seat(self.agent_id, self.batch.task.is_some());
+        let seat = off_tab::seat(self.agent_id, self.batch.line);
         self.state.off_tab.set_cooldown(&seat);
     }
 

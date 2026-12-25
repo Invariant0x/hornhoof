@@ -646,7 +646,7 @@ async fn open_lane(
             return Err(NO_CLI);
         }
         // A chat of this work holds its turn and starts the line itself.
-        let Ok(turn) = state.hub.reserve(&t.id, agent, false) else {
+        let Ok(turn) = state.hub.reserve(&t.id, agent, None) else {
             return Ok(());
         };
         let (_, fresh) = state

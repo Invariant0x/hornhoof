@@ -673,7 +673,7 @@ async fn a_limit_of_a_native_line_is_the_reason_of_its_502() {
     assert_eq!(lane.failure(), None, "the reason is told once");
 
     let hub = console::Hub::default();
-    let turn = hub.reserve(&rig.target.id, "limit-agent", false).unwrap();
+    let turn = hub.reserve(&rig.target.id, "limit-agent", None).unwrap();
     let reply = chat_answer(
         Err(failure::marked(why, said)),
         &turn,
@@ -714,7 +714,7 @@ async fn a_busy_line_is_answered_as_busy() {
     use super::super::{chat_answer, console};
     use axum::http::StatusCode;
     let hub = console::Hub::default();
-    let turn = hub.reserve("busy-profile", "busy-agent", false).unwrap();
+    let turn = hub.reserve("busy-profile", "busy-agent", None).unwrap();
     let reply = chat_answer(
         Err(super::BUSY.to_owned()),
         &turn,
@@ -1441,7 +1441,7 @@ async fn antigravity_lane_reads_its_journal_and_a_sign_in_screen_is_the_owners_l
         json!({"kind":"login","provider":"antigravity"})
     );
     let hub = console::Hub::default();
-    let turn = hub.reserve(&rig.target.id, "agy-login", false).unwrap();
+    let turn = hub.reserve(&rig.target.id, "agy-login", None).unwrap();
     let reply = chat_answer(
         Err(consent::refusal("login")),
         &turn,
@@ -5107,7 +5107,7 @@ async fn antigravity_trust_dialog_waits_for_the_owner_and_nothing_is_pasted_into
         json!({"kind":"trust","provider":"antigravity"})
     );
     let hub = console::Hub::default();
-    let turn = hub.reserve(&rig.target.id, "agy-trust", false).unwrap();
+    let turn = hub.reserve(&rig.target.id, "agy-trust", None).unwrap();
     let reply = chat_answer(
         Err(consent::refusal("trust")),
         &turn,
@@ -5256,7 +5256,7 @@ async fn claude_that_is_not_logged_in_waits_for_the_owner_and_nothing_is_pasted_
         json!({"kind":"login","provider":"claude"})
     );
     let hub = console::Hub::default();
-    let turn = hub.reserve(&rig.target.id, "claude-login", false).unwrap();
+    let turn = hub.reserve(&rig.target.id, "claude-login", None).unwrap();
     let reply = chat_answer(
         Err(consent::refusal("login")),
         &turn,
