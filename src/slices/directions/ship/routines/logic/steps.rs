@@ -10,7 +10,7 @@ use super::{
     find::{self, Goal},
     moments, places,
     places::Place,
-    state::{End, Step},
+    state::{DONE, End, Step},
 };
 
 /// Seconds for a hand or a change of pose.
@@ -110,38 +110,34 @@ impl Run<'_> {
     fn person(&mut self, until: f64) {
         let mut done = false;
         loop {
-            let mut result = Ok(());
             if let Some(step) = &self.me().step {
                 if step.until > until {
                     return;
                 }
                 let step = self.me().step.take().expect("a step");
                 self.now = step.until.min(self.st.t);
-                result = self.finish(step);
-                done = true;
-                self.st.revision += 1;
-            }
-            if result.is_ok() {
-                let p = self.me();
-                if p.hold || p.absent_since.is_some() {
-                    return;
+                if let Err(why) = self.finish(step) {
+                    self.me().refuse(why);
                 }
-                let Some(act) = p.steps.pop_front() else {
-                    break;
-                };
-                result = self.start(act);
                 done = true;
                 self.st.revision += 1;
             }
-            if let Err(why) = result {
-                let p = self.me();
-                p.told = why;
-                p.steps.clear();
+            let p = self.me();
+            if p.hold || p.absent_since.is_some() {
                 return;
             }
+            let Some(act) = p.steps.pop_front() else {
+                break;
+            };
+            // A step that cannot be done is told back, and the next one is tried all the same.
+            if let Err(why) = self.start(act) {
+                self.me().refuse(why);
+            }
+            done = true;
+            self.st.revision += 1;
         }
         if done && self.me().told.is_empty() {
-            self.me().told = "Done as you decided.".into();
+            self.me().told = DONE.into();
         }
     }
 
@@ -236,8 +232,8 @@ impl Run<'_> {
         if me.room == goal.room && places::apart(me.at, goal.at) <= REACH {
             return Ok(true);
         }
-        self.me().steps.push_front(act.clone());
         self.walk(goal, None)?;
+        self.me().steps.push_front(act.clone());
         Ok(false)
     }
 
@@ -331,7 +327,7 @@ impl Run<'_> {
             if matches!(used_kind, "seat" | "bed") {
                 self.me().place = None;
             }
-        } else if used_kind != need {
+        } else if used_kind != need && (need.as_str(), used_kind) != ("wall", "window") {
             let free = self
                 .cx
                 .places
@@ -343,8 +339,8 @@ impl Run<'_> {
                     way(a).total_cmp(&way(b))
                 })
                 .ok_or_else(|| format!("There is no free {need} to use."))?;
-            self.me().steps.push_front(act.clone());
             self.walk(find::to_place(free), None)?;
+            self.me().steps.push_front(act.clone());
             return Ok(());
         }
         if me.pose != pose {

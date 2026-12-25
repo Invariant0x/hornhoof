@@ -115,7 +115,23 @@ pub struct Person {
     pub progress: progression::PersonProgress,
 }
 
+/// What they are told when nothing was in the way.
+pub const DONE: &str = "Done as you decided.";
+
 impl Person {
+    /// One more thing that did not work out, for their next turn.
+    pub fn refuse(&mut self, why: String) {
+        if self.told == DONE {
+            self.told.clear();
+        }
+        if !self.told.contains(&why) {
+            if !self.told.is_empty() {
+                self.told.push(' ');
+            }
+            self.told.push_str(&why);
+        }
+    }
+
     /// Breaks off what is under way. A walk leaves them where they had got to: on the line within a
     /// compartment, else in the compartment they are nearer to by time.
     pub fn halt(&mut self, t: f64) {

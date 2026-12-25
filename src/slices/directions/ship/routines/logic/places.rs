@@ -30,6 +30,9 @@ pub struct Room {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Place {
+    /// Metres to the sides of the approach where others stand, for those spots that are free floor.
+    #[serde(default = "both_sides")]
+    pub aside: Vec<f64>,
     pub id: String,
     pub room: u8,
     pub kind: String,
@@ -53,6 +56,10 @@ pub struct Place {
     /// Compartment 1 is drawn one way while the ship is it alone and another once anything is built to it.
     #[serde(default)]
     pub alone: Option<bool>,
+}
+
+fn both_sides() -> Vec<f64> {
+    vec![0.55, -0.55, 1.1, -1.1]
 }
 
 impl Place {

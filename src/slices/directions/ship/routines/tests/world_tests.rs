@@ -82,7 +82,7 @@ fn decided_more(st: &mut State, cx: &Context, seconds: f64) {
 }
 
 #[test]
-fn only_physics_is_refused_in_one_sentence_and_the_rest_of_the_list_is_dropped() {
+fn only_physics_is_refused_and_each_step_in_one_sentence() {
     let (mut st, cx) = world(&["mira", "chen"], &[]);
     decided(&mut st, &cx, "mira", r#"{"steps":[{"go":"helm"}]}"#, 60.0);
     for (json, why) in [
@@ -240,6 +240,11 @@ fn clothes_are_changed_by_one_step() {
     let (mut st, cx) = world(&["mira"], &[]);
     decided(&mut st, &cx, "mira", r#"{"steps":[{"wear":"field"}]}"#, 5.0);
     assert_eq!(st.person("mira").unwrap().biography.wardrobe_style, "field");
+    assert!(
+        scene::scenes(&st, &cx)["mira"]
+            .now
+            .contains("You wear the field outfit.")
+    );
     decided(
         &mut st,
         &cx,
@@ -359,4 +364,56 @@ fn two_at_one_window_or_counter_stand_side_by_side() {
         assert_eq!(a.place, b.place, "{place}");
         assert!(places::apart(a.at, b.at) > 0.5, "{place}");
     }
+}
+
+#[test]
+fn one_can_lean_at_a_window() {
+    let (mut st, cx) = world(&["mira"], &[]);
+    let json = r#"{"steps":[{"go":"window"},{"pose":"lean"}]}"#;
+    decided(&mut st, &cx, "mira", json, 60.0);
+    let p = st.person("mira").unwrap();
+    assert_eq!(p.pose, "lean", "{}", p.told);
+    assert_eq!(
+        cx.place(p.place.as_deref().unwrap()).unwrap().kind,
+        "window"
+    );
+}
+
+#[test]
+fn at_a_window_one_is_told_what_is_outside() {
+    let (mut st, mut cx) = world(&["mira"], &[]);
+    let now = |st: &State, cx: &Context| scene::scenes(st, cx)["mira"].now.clone();
+    assert!(!now(&st, &cx).contains("Through the window"));
+    decided(&mut st, &cx, "mira", r#"{"steps":[{"go":"window"}]}"#, 60.0);
+    assert!(now(&st, &cx).contains("moored"));
+    cx.sailed_km = 5150;
+    assert!(now(&st, &cx).contains("open space; 5150 km sailed"));
+}
+
+#[test]
+fn who_stands_at_a_side_spot_stays_there() {
+    let (mut st, cx) = world(&["mira", "chen"], &[]);
+    let json = r#"{"steps":[{"go":"window"}]}"#;
+    decided(&mut st, &cx, "mira", json, 60.0);
+    decided(&mut st, &cx, "chen", json, 60.0);
+    let at = st.person("chen").unwrap().at;
+    decided(&mut st, &cx, "mira", r#"{"steps":[{"go":"mug"}]}"#, 60.0);
+    decided(&mut st, &cx, "chen", json, 60.0);
+    assert_eq!(st.person("chen").unwrap().at, at);
+}
+
+#[test]
+fn a_refused_step_does_not_keep_the_next_ones_from_being_done() {
+    let (mut st, cx) = world(&["mira", "chen"], &[]);
+    let json = r#"{"steps":[{"take":"mug"},{"take":"kettle"},{"give":"nobody"},{"go":"window"}]}"#;
+    decided(&mut st, &cx, "mira", json, 60.0);
+    let p = st.person("mira").unwrap();
+    assert_eq!(
+        p.told,
+        "Your hands are full: you hold a mug. nobody is not aboard."
+    );
+    assert_eq!(
+        cx.place(p.place.as_deref().unwrap()).unwrap().kind,
+        "window"
+    );
 }

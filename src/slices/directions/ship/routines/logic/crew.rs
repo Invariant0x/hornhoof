@@ -41,6 +41,8 @@ pub struct Context {
     pub alarm: Option<Alarm>,
     /// Words for the person: what could be built, what stands movable in a compartment.
     pub offers: String,
+    /// The way the ship has sailed; none while it is still moored at the station.
+    pub sailed_km: u64,
     pub furniture: BTreeMap<u8, String>,
     /// Public snapshot of the assignments board used for F09 XP progression.
     pub board: Option<progression::BoardSnapshot>,
@@ -58,6 +60,7 @@ impl Context {
             catalog,
             alarm: None,
             offers: String::new(),
+            sailed_km: 0,
             furniture: BTreeMap::new(),
             board: None,
             places: vec![],
@@ -253,11 +256,9 @@ fn resettle(st: &mut State, cx: &Context) {
             p.pose = "stand".into();
         }
         if let Some(place) = place {
-            // Moved furniture takes its people along; who already stands at it stays where they are.
+            // Moved furniture takes its people along.
             let at = if place.single() {
                 [place.at[0], place.at[1]]
-            } else if find::at_spot(place, st.people[i].room, st.people[i].at) {
-                st.people[i].at
             } else {
                 find::free_spot(st, &st.people[i].id, place)
             };
