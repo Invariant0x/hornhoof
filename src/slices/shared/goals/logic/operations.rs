@@ -12,13 +12,13 @@ pub(super) fn handle(_: &Principal, op: &str, input: Value) -> Result<Value, Ope
     match op {
         "approved" => Ok(write(|old| confirmed(old, &input))),
         "failed" => {
-            let (now, marked) = (app_core::clock::now_ms(), Cell::new(false));
+            let (now, nothing) = (app_core::clock::now_ms(), Cell::new(false));
             let done = write(|old| {
                 let next = failed(old, now);
-                marked.set(next.is_some() || old["failed"].is_object());
+                nothing.set(next.is_none() && !old["failed"].is_object());
                 next
             });
-            Ok(if done == json!({}) && !marked.get() {
+            Ok(if nothing.get() {
                 json!({ "outcome": "refused", "status": 409, "message": "There is no confirmed goal to mark" })
             } else {
                 done

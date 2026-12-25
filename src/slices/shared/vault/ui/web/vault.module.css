@@ -14,7 +14,7 @@
   text-align: left;
   overflow-wrap: anywhere;
 }
-.root :is(h3, p) {
+.root p {
   margin: 0;
 }
 .root > * {

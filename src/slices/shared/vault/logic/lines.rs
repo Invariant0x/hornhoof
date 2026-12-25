@@ -1,7 +1,7 @@
 //! How an agent takes from the vault. Each running line of an agent has a token of its own, told the
 //! address of a listener on this computer only; it dies with the line. Every taking is a line of the log.
 //! On a computer that joined a ship the listener asks the ship: the keys and the log are there.
-use super::{Entry, Failure, Vault, fail, line, missing, refused, unavailable};
+use super::{Failure, Vault, entries, fail, line, missing, refused, unavailable};
 use axum::{
     Json, Router,
     extract::State,
@@ -43,10 +43,6 @@ pub(super) fn open(vault: &Arc<Vault>, agent: &str, task: Option<&str>) -> Optio
     vault.lines.open(holder, || app(vault.clone()))
 }
 
-pub(super) fn close(vault: &Vault, token: &str) {
-    vault.lines.close(token);
-}
-
 fn app(vault: Arc<Vault>) -> Router {
     Router::new()
         .route("/", get(list))
@@ -68,11 +64,6 @@ async fn list(State(vault): State<Arc<Vault>>, headers: HeaderMap) -> Result<Jso
         return told(answer.await).map(Json);
     }
     entries(&vault).map(Json)
-}
-
-fn entries(vault: &Vault) -> Result<Value, Failure> {
-    let entries: Vec<Value> = vault.book()?.entries.iter().map(Entry::shown).collect();
-    Ok(json!({ "entries": entries }))
 }
 
 /// The ship's answer, its refusal in its words.

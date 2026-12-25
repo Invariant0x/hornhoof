@@ -28,7 +28,7 @@ const en = {
   taken: "taken",
 };
 
-export type Words = typeof en;
+type Words = typeof en;
 
 export const words: Copy<Words> = {
   en,
