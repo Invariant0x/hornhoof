@@ -841,102 +841,27 @@ async fn idempotent_send_fifo_aggregation_and_conversation_isolation() {
 }
 
 #[tokio::test]
-async fn human_read_and_agent_receipt_are_separate() {
+async fn an_agents_receipt_is_no_read_by_a_person() {
     let h = Harness::new("read-vs-receipt");
     let a = owner_access();
 
+    let body = json!({ "id": "m1", "text": "Check radar", "binding": binding_a() });
     let (_, sent) = h
-        .call(
-            Method::POST,
-            "/ops/send",
-            Some(a.clone()),
-            Some(json!({
-                "id": "m1",
-                "text": "Inspect hull",
-                "binding": binding_a(),
-            })),
-        )
+        .call(Method::POST, "/ops/send", Some(a.clone()), Some(body))
         .await;
-    let lid = sent["letter"]["id"].as_str().unwrap().to_owned();
-
-    let (rs, rval) = h
-        .call(
-            Method::POST,
-            "/ops/read",
-            Some(a.clone()),
-            Some(json!({ "ids": [&lid] })),
-        )
+    let claim = json!({ "binding": binding_a() });
+    let (_, claimed) = h
+        .call(Method::POST, "/ops/claim", Some(a.clone()), Some(claim))
         .await;
-    assert_eq!(rs, StatusCode::OK);
-    assert_eq!(rval["unreadCount"], 0);
-
-    let (cs, claimed) = h
-        .call(
-            Method::POST,
-            "/ops/claim",
-            Some(a.clone()),
-            Some(json!({ "binding": binding_a() })),
-        )
+    let done = json!({
+        "claimId": claimed["batch"]["claimId"],
+        "responseText": "Radar clear",
+        "binding": binding_a(),
+    });
+    let (status, _) = h
+        .call(Method::POST, "/ops/complete", Some(a.clone()), Some(done))
         .await;
-    assert_eq!(cs, StatusCode::OK);
-    assert_eq!(claimed["claimed"], true);
-    assert_eq!(claimed["batch"]["letters"][0]["id"], lid);
-    assert_eq!(claimed["batch"]["letters"][0]["unread"], false);
-    assert_eq!(claimed["batch"]["letters"][0]["agentReceipt"], false);
-
-    let claim_id = claimed["batch"]["claimId"].as_str().unwrap().to_owned();
-    assert_eq!(
-        h.call(
-            Method::POST,
-            "/ops/complete",
-            Some(a.clone()),
-            Some(json!({
-                "claimId": claim_id,
-                "responseText": "Hull intact",
-                "binding": binding_a(),
-            })),
-        )
-        .await
-        .0,
-        StatusCode::OK
-    );
-
-    let (_, sent2) = h
-        .call(
-            Method::POST,
-            "/ops/send",
-            Some(a.clone()),
-            Some(json!({
-                "id": "m2",
-                "text": "Check radar",
-                "binding": binding_a(),
-            })),
-        )
-        .await;
-    let lid2 = sent2["letter"]["id"].as_str().unwrap().to_owned();
-    let (_, c2) = h
-        .call(
-            Method::POST,
-            "/ops/claim",
-            Some(a.clone()),
-            Some(json!({ "binding": binding_a() })),
-        )
-        .await;
-    assert_eq!(
-        h.call(
-            Method::POST,
-            "/ops/complete",
-            Some(a.clone()),
-            Some(json!({
-                "claimId": c2["batch"]["claimId"].as_str().unwrap(),
-                "responseText": "Radar clear",
-                "binding": binding_a(),
-            })),
-        )
-        .await
-        .0,
-        StatusCode::OK
-    );
+    assert_eq!(status, StatusCode::OK);
 
     let (_, p) = h
         .call(Method::GET, "/ops/page?limit=10", Some(a.clone()), None)
@@ -944,7 +869,7 @@ async fn human_read_and_agent_receipt_are_separate() {
     assert_eq!(p["unreadCount"], 1);
     assert_eq!(p["pendingCount"], 0);
     let newest = &p["letters"][0];
-    assert_eq!(newest["id"], lid2);
+    assert_eq!(newest["id"], sent["letter"]["id"]);
     assert_eq!(newest["unread"], true);
     assert_eq!(newest["agentReceipt"], true);
 }

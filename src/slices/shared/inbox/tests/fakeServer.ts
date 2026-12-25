@@ -330,17 +330,6 @@ export function fakeInbox(worker?: (text: string) => string) {
       });
     }
 
-    if (action === "read") {
-      const targetIds = new Set<string>(body.ids ?? []);
-      for (const l of box.letters) {
-        if (body.all || targetIds.has(l.id)) {
-          l.unread = false;
-        }
-      }
-      const unreadCount = box.letters.filter((l) => l.unread).length;
-      return jsonRes(200, { unreadCount });
-    }
-
     if (action === "page") {
       const limit = Number(url.searchParams.get("limit") ?? "20");
       const scopeFilter = url.searchParams.get("scope");

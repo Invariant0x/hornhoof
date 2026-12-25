@@ -321,7 +321,6 @@ fn router_with_state(state: InboxState) -> Router {
         .route("/{recipient}/claim", post(claim))
         .route("/{recipient}/complete", post(complete))
         .route("/{recipient}/fail", post(fail_claim))
-        .route("/{recipient}/read", post(mark_read))
         .route_layer(middleware::from_fn(owner_guard))
         // A person writes to their own agents, reads what became of the letter and their own letters of the
         // box: the handlers check it.
@@ -428,17 +427,7 @@ fn has_disallowed_control(text: &str) -> bool {
 }
 
 fn sanitize_label(input: &str, max_len: usize, fallback: &str) -> String {
-    let cleaned: String = input
-        .trim()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(max_len)
-        .collect();
-    if cleaned.is_empty() {
-        fallback.to_owned()
-    } else {
-        cleaned
-    }
+    sanitize_opt(Some(input.to_owned()), max_len).unwrap_or_else(|| fallback.to_owned())
 }
 
 pub(super) fn sanitize_opt(input: Option<String>, max_len: usize) -> Option<String> {
@@ -542,38 +531,24 @@ fn infer_delivery_kind(explicit: Option<DeliveryKind>, source: &str, scope: &str
     }
     let src = source.trim().to_ascii_lowercase();
     let scp = scope.trim().to_ascii_lowercase();
-    if matches!(src.as_str(), "plan" | "prepare" | "preparation")
-        || matches!(scp.as_str(), "plan" | "prepare" | "preparation")
-        || scp.starts_with("plan:")
-        || scp.starts_with("prepare:")
-        || scp.starts_with("preparation:")
-    {
-        return DeliveryKind::Plan;
+    let head = scope_head(&scp);
+    let named = |names: &[&str]| names.contains(&src.as_str()) || names.contains(&head);
+    if named(&["plan", "prepare", "preparation"]) {
+        DeliveryKind::Plan
+    } else if named(&["schedule", "scheduler"]) {
+        DeliveryKind::Schedule
+    } else if named(&["action", "directive"]) {
+        DeliveryKind::Action
+    } else if named(&["command", "override", "internal", "system"]) {
+        DeliveryKind::Command
+    } else {
+        explicit.unwrap_or(DeliveryKind::Plain)
     }
-    if matches!(src.as_str(), "schedule" | "scheduler")
-        || matches!(scp.as_str(), "schedule" | "scheduler")
-        || scp.starts_with("schedule:")
-        || scp.starts_with("scheduler:")
-    {
-        return DeliveryKind::Schedule;
-    }
-    if matches!(src.as_str(), "action" | "directive")
-        || matches!(scp.as_str(), "action" | "directive")
-        || scp.starts_with("action:")
-        || scp.starts_with("directive:")
-    {
-        return DeliveryKind::Action;
-    }
-    if matches!(src.as_str(), "command" | "override" | "internal" | "system")
-        || matches!(scp.as_str(), "command" | "override" | "internal" | "system")
-        || scp.starts_with("command:")
-        || scp.starts_with("override:")
-        || scp.starts_with("internal:")
-        || scp.starts_with("system:")
-    {
-        return DeliveryKind::Command;
-    }
-    explicit.unwrap_or(DeliveryKind::Plain)
+}
+
+/// What a scope is of: the whole of it, or what stands before its first `:`.
+fn scope_head(scope: &str) -> &str {
+    scope.split_once(':').map_or(scope, |(head, _)| head)
 }
 
 fn is_public_direct_source(source: &str) -> bool {
@@ -587,41 +562,23 @@ fn is_public_direct_source(source: &str) -> bool {
 
 fn is_public_direct_scope(scope: &str) -> bool {
     let s = scope.trim().to_ascii_lowercase();
-    if s.is_empty() {
-        return false;
-    }
-    !matches!(
-        s.as_str(),
-        "plan"
-            | "prepare"
-            | "preparation"
-            | "schedule"
-            | "scheduler"
-            | "action"
-            | "command"
-            | "directive"
-            | "meeting"
-            | "task"
-            | "internal"
-            | "system"
-            | "override"
-    ) && ![
-        "plan:",
-        "prepare:",
-        "preparation:",
-        "schedule:",
-        "scheduler:",
-        "action:",
-        "command:",
-        "directive:",
-        "meeting:",
-        "task:",
-        "internal:",
-        "system:",
-        "override:",
-    ]
-    .iter()
-    .any(|prefix| s.starts_with(prefix))
+    !s.is_empty()
+        && !matches!(
+            scope_head(&s),
+            "plan"
+                | "prepare"
+                | "preparation"
+                | "schedule"
+                | "scheduler"
+                | "action"
+                | "command"
+                | "directive"
+                | "meeting"
+                | "task"
+                | "internal"
+                | "system"
+                | "override"
+        )
 }
 
 /// The JSON object or list a whole text is, bare or fenced.
@@ -818,16 +775,14 @@ impl LetterMeta {
         }
     }
 
-    fn is_public_dialogue(&self, letter: &Letter, owner_id: &str) -> bool {
+    /// An opening or dialogue turn of an older mailbox; whose letter it is the caller has checked.
+    fn is_public_dialogue(&self, letter: &Letter) -> bool {
         matches!(
             self.effective_kind(),
             DeliveryKind::Dialogue | DeliveryKind::Opening
         ) && self.has_override
             && self.source == "captain"
-            && letter.sender.kind == "person"
             && valid_agent_id(&letter.sender.id)
-            && self.sender_id == letter.sender.id
-            && letter.sender.id == owner_id
             && self.scope == format!("direct:{}", letter.sender.id)
     }
 }
@@ -1293,11 +1248,11 @@ impl MailboxFile {
             }
             let is_plain = meta.is_plain();
             let allowed = if let Some(public) = meta.public {
-                public && letter.sender.id == owner_id
+                public
             } else if is_plain {
                 is_public_direct_source(&meta.source) && is_public_direct_scope(&meta.scope)
             } else {
-                meta.is_public_dialogue(&letter, owner_id)
+                meta.is_public_dialogue(&letter)
             };
             if !allowed {
                 continue;
@@ -1548,15 +1503,6 @@ struct FailBody {
 
 fn default_true() -> bool {
     true
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ReadBody {
-    #[serde(default)]
-    all: bool,
-    #[serde(default)]
-    ids: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -1954,21 +1900,14 @@ async fn claim(
     Path(recipient): Path<String>,
     Json(body): Json<ClaimBody>,
 ) -> Result<Json<Value>, Failure> {
-    let holder = sanitize_label(
-        body.holder.as_deref().unwrap_or("tab"),
-        MAX_HOLDER_LEN,
-        "tab",
-    );
-    let ttl_ms = body
-        .ttl_ms
-        .unwrap_or(DEFAULT_LEASE_TTL_MS)
-        .clamp(MIN_LEASE_TTL_MS, MAX_LEASE_TTL_MS);
+    let holder = body.holder.as_deref().unwrap_or("tab");
+    let ttl_ms = body.ttl_ms.unwrap_or(DEFAULT_LEASE_TTL_MS);
     let mode = if body.prefer_server {
         ClaimMode::PreferServer
     } else {
         ClaimMode::Client
     };
-    match claim_inner(&state, &recipient, body.binding, &holder, ttl_ms, mode).await? {
+    match claim_inner(&state, &recipient, body.binding, holder, ttl_ms, mode).await? {
         None => Ok(Json(json!({
             "claimed": false,
             "status": "open",
@@ -2052,12 +1991,29 @@ fn hold_unheard(
     true
 }
 
+/// The head's batch as it was first given: the head, and the letters that went with it.
+fn batch_of<'a>(
+    doc: &MailboxFile,
+    letters: &'a [Letter],
+    head_id: &str,
+    batch: Option<&str>,
+) -> impl Iterator<Item = &'a Letter> {
+    letters.iter().filter(move |l| {
+        l.id == head_id
+            || batch.is_some()
+                && doc
+                    .meta
+                    .get(&l.id)
+                    .is_some_and(|m| m.batch_id.as_deref() == batch)
+    })
+}
+
 fn select_claim_batch(
     doc: &MailboxFile,
     pending_letters: Vec<Letter>,
     binding: &Binding,
     whose: &dyn Fn(&mailbox::Party) -> Option<String>,
-) -> Result<Option<(Vec<Letter>, Binding, String)>, Failure> {
+) -> Result<Option<(Vec<Letter>, String)>, Failure> {
     let Some(head) = pending_letters.first() else {
         return Ok(None);
     };
@@ -2084,19 +2040,9 @@ fn select_claim_batch(
         && work_task(head).is_none()
         && head.sender.id != "task-turns";
     // A turn that may have begun is given again as it was: the same letters, no others.
-    if let Some(batch) = head_meta
-        .filter(|m| m.retry.begun())
-        .map(|m| m.batch_id.clone())
-    {
-        let head_id = head.id.clone();
-        let chosen = pending_letters
-            .into_iter()
-            .filter(|l| {
-                l.id == head_id
-                    || batch.is_some() && doc.meta.get(&l.id).is_some_and(|m| m.batch_id == batch)
-            })
-            .collect();
-        return Ok(Some((chosen, binding.clone(), head_scope)));
+    if let Some(meta) = head_meta.filter(|m| m.retry.begun()) {
+        let chosen = batch_of(doc, &pending_letters, &head.id, meta.batch_id.as_deref());
+        return Ok(Some((chosen.cloned().collect(), head_scope)));
     }
     // A plain letter takes every other waiting one of its conversation with it, whoever wrote it but for the
     // first officer, whose answer is one person's word; any other letter goes alone.
@@ -2126,7 +2072,7 @@ fn select_claim_batch(
         }
         chosen.push(letter);
     }
-    Ok(Some((chosen, binding.clone(), head_scope)))
+    Ok(Some((chosen, head_scope)))
 }
 
 enum ClaimMode {
@@ -2165,7 +2111,6 @@ async fn claim_inner(
         ClaimMode::Worker(work) => Some(work),
         _ => None,
     };
-    let worker = seat.is_some();
     let ttl_ms = ttl_ms.clamp(MIN_LEASE_TTL_MS, MAX_LEASE_TTL_MS);
 
     state.refuse_excluded(recipient)?;
@@ -2251,7 +2196,10 @@ async fn claim_inner(
             pending_letters.retain(|l| !doc.of_the_world(&l.id));
         }
         // Nothing is due: the worker does not read the box again before the next try.
-        if worker && !unheard && pending_letters.is_empty() {
+        if let Some(seat) = seat
+            && !unheard
+            && pending_letters.is_empty()
+        {
             let next = doc
                 .meta
                 .values()
@@ -2260,7 +2208,7 @@ async fn claim_inner(
                 .filter(|at| *at > now)
                 .min();
             if let Some(at) = next {
-                let key = off_tab::seat(recipient, seat == Some(true));
+                let key = off_tab::seat(recipient, seat);
                 state
                     .off_tab
                     .wait_until(&key, at, state.stamp(recipient, &binding));
@@ -2295,16 +2243,8 @@ async fn claim_inner(
             }
         }
         if meta.retry.check || meta.retry.lost {
-            let ids: Vec<String> = pending_letters
-                .iter()
-                .filter(|l| {
-                    l.id == head.id
-                        || meta.batch_id.is_some()
-                            && doc
-                                .meta
-                                .get(&l.id)
-                                .is_some_and(|m| m.batch_id == meta.batch_id)
-                })
+            let batch = meta.batch_id.as_deref();
+            let ids: Vec<String> = batch_of(&doc, &pending_letters, &head.id, batch)
                 .map(|l| l.id.clone())
                 .collect();
             let lost = meta.retry.lost;
@@ -2330,12 +2270,8 @@ async fn claim_inner(
                 turn if lost || spent || (moment && !matches!(turn, recover::Turn::NotSent)) => {
                     let scope = meta.scope.clone();
                     let mut mailbox = mailbox;
-                    close(&mut doc, &mut mailbox, &ids, now)?;
-                    for id in ids.iter().filter(|_| spent) {
-                        if let Some(m) = doc.meta.get_mut(id) {
-                            m.error_code = Some("turns_lost".into());
-                        }
-                    }
+                    let why = spent.then_some("turns_lost");
+                    close(&mut doc, &mut mailbox, &ids, now, why)?;
                     state.save_doc(recipient, doc).await?;
                     groups::settled(state, &scope);
                     groups::turn::bounce_later(state, recipient);
@@ -2384,7 +2320,7 @@ async fn claim_inner(
                 }
             }
         }
-        let Some((chosen, head_binding, head_scope)) =
+        let Some((chosen, head_scope)) =
             select_claim_batch(&doc, pending_letters, &given, &|from| {
                 asker(crew.as_ref(), from).filter(|_| officer)
             })?
@@ -2394,7 +2330,7 @@ async fn claim_inner(
         let batch = record_claim(
             &mut doc,
             chosen,
-            head_binding,
+            given,
             head_scope,
             holder,
             now,
@@ -2938,46 +2874,28 @@ pub(super) async fn fail_inner(
     doc.drop_lease(claim_id);
     let epoch = state.current_pause_epoch();
     doc.requeue(&lease, now, epoch, ambiguous);
-    // The answer is gone over there, and nothing kept here tells of it: the same request id would only be
-    // refused again.
-    if reason_code.as_deref() == Some("outcome_unknown") {
-        for id in &lease.letter_ids {
-            if let Some(m) = doc.meta.get_mut(id) {
+    for id in &lease.letter_ids {
+        let Some(m) = doc.meta.get_mut(id) else {
+            continue;
+        };
+        match reason_code.as_deref() {
+            // The answer is gone over there, and nothing kept here tells of it: the same request id would
+            // only be refused again.
+            Some("outcome_unknown") => {
                 m.retry.cut = true;
                 m.retry.again = m.retry.again.saturating_add(1);
             }
+            // F96: a letter that met the closed door of a server leaving for a new version has not failed:
+            // the next start takes it at once, before the ones that came after it. Nor has one whose computer
+            // is away: it keeps no time of its own, so it leaves together with those written after it.
+            Some("restarting" | "away") => m.retry.at_ms = None,
+            // A busy line frees by itself, soon.
+            Some("busy") => m.retry.at_ms = Some(now.saturating_add(CHECK_MS)),
+            Some("instructions_lost") => m.retry.lost = true,
+            _ => {}
         }
-    }
-    // F96: a letter that met the closed door of a server leaving for a new version has not failed: the next
-    // start takes it at once, before the ones that came after it. Nor has one whose computer is away: it keeps
-    // no time of its own, so it leaves together with those written after it.
-    if matches!(reason_code.as_deref(), Some("restarting" | "away")) {
-        for id in &lease.letter_ids {
-            if let Some(m) = doc.meta.get_mut(id) {
-                m.retry.at_ms = None;
-            }
-        }
-    }
-    // A busy line frees by itself, soon.
-    if reason_code.as_deref() == Some("busy") {
-        for id in &lease.letter_ids {
-            if let Some(m) = doc.meta.get_mut(id) {
-                m.retry.at_ms = Some(now.saturating_add(CHECK_MS));
-            }
-        }
-    }
-    if reason_code.as_deref() == Some("instructions_lost") {
-        for id in &lease.letter_ids {
-            if let Some(m) = doc.meta.get_mut(id) {
-                m.retry.lost = true;
-            }
-        }
-    }
-    // Why it waits, told beside the waiting letter until it is taken again.
-    for id in &lease.letter_ids {
-        if let Some(m) = doc.meta.get_mut(id) {
-            m.error_code.clone_from(&reason_code);
-        }
+        // Why it waits, told beside the waiting letter until it is taken again.
+        m.error_code.clone_from(&reason_code);
     }
     doc.waiting_owner_action = reason_code.filter(|c| c.starts_with("owner_action_"));
     let payload = json!({ "status": "open", "letterIds": lease.letter_ids, "reason": reason });
@@ -2998,23 +2916,19 @@ pub(super) async fn give_up(
     let lease = require_lease(&doc, claim_id)?;
     doc.drop_lease(claim_id);
     let mut mailbox = doc.load_mailbox()?;
-    close(&mut doc, &mut mailbox, &lease.letter_ids, now)?;
-    for id in &lease.letter_ids {
-        if let Some(m) = doc.meta.get_mut(id) {
-            m.error_code = Some(why.to_owned());
-        }
-    }
+    close(&mut doc, &mut mailbox, &lease.letter_ids, now, Some(why))?;
     state.save_doc(recipient, doc).await?;
     groups::settled(state, &lease.scope);
     Ok(())
 }
 
-/// A command without its instruction can never be given: it leaves the queue unanswered.
+/// Letters that will not be given again leave the queue unanswered, with why where there is a code for it.
 fn close(
     doc: &mut MailboxFile,
     mailbox: &mut Mailbox,
     ids: &[String],
     now: u64,
+    why: Option<&str>,
 ) -> Result<(), Failure> {
     let changed = mailbox.abandon(ids).map_err(|_| {
         fail(
@@ -3030,66 +2944,12 @@ fn close(
             m.delivery_state = DeliveryState::Abandoned;
             m.instruction = None;
             m.abandoned_at_ms = Some(now);
+            if let Some(why) = why {
+                m.error_code = Some(why.to_owned());
+            }
         }
     }
     Ok(())
-}
-
-async fn mark_read(
-    State(state): State<InboxState>,
-    Path(recipient): Path<String>,
-    Json(body): Json<ReadBody>,
-) -> Result<Json<Value>, Failure> {
-    if !valid_agent_id(&recipient) {
-        return Err(fail(StatusCode::BAD_REQUEST, "Invalid recipient"));
-    }
-    let _guard = state.locks.lock(&recipient).await?;
-    let mut doc = state.load_doc(&recipient).await?;
-    let mut mailbox = doc.load_mailbox()?;
-
-    match mailbox.mark_checked(body.all, &body.ids, false) {
-        Ok((_, mailbox_changed)) => {
-            if mailbox_changed {
-                doc.sync_mailbox(&mailbox);
-            }
-            let mut meta_changed = false;
-            if body.all {
-                for m in doc.meta.values_mut() {
-                    if !m.human_read {
-                        m.human_read = true;
-                        meta_changed = true;
-                    }
-                }
-            } else {
-                for id in &body.ids {
-                    if let Some(m) = doc.meta.get_mut(id)
-                        && !m.human_read
-                    {
-                        m.human_read = true;
-                        meta_changed = true;
-                    }
-                }
-            }
-            let (unread_count, _, _) = doc.counts_at(0, state.now(), None);
-            if mailbox_changed || meta_changed {
-                state.save_doc(&recipient, doc).await?;
-            }
-            Ok(Json(json!({ "unreadCount": unread_count })))
-        }
-        Err(400) => Err(fail(
-            StatusCode::BAD_REQUEST,
-            "Give either all or a list of letters",
-        )),
-        Err(404) => Err(fail(StatusCode::NOT_FOUND, "Letter not found")),
-        Err(507) => Err(fail(
-            StatusCode::INSUFFICIENT_STORAGE,
-            "Not enough storage space",
-        )),
-        Err(_) => Err(fail(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Could not mark as read",
-        )),
-    }
 }
 
 fn load_page_selection(

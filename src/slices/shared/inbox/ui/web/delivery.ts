@@ -160,10 +160,6 @@ export type InboxController = {
     recipientId: string,
     options?: { before?: string; limit?: number; scope?: string; queue?: boolean },
   ): Promise<InboxPage>;
-  markRead(
-    recipientId: string,
-    options: { all?: boolean; ids?: string[] },
-  ): Promise<{ unreadCount: number }>;
   subscribe(listener: (recipientId: string) => void): () => void;
   /**
    * The agent's line is `live` again (the host's `Terminal.onState("live")`). Letters held back
@@ -759,27 +755,6 @@ export function createInbox(options: InboxOptions): InboxController {
 
   const page = (recipientId: string, opts?: Parameters<typeof boxPage>[2]) => boxPage(endpoint, recipientId, opts);
 
-  async function markRead(
-    recipientId: string,
-    opts: { all?: boolean; ids?: string[] },
-  ): Promise<{ unreadCount: number }> {
-    if (!isValidAgentId(recipientId)) {
-      throw new Error(told("Invalid recipient id"));
-    }
-    const res = await api<{ unreadCount: number }>(
-      recipientPath(recipientId, "/read"),
-      {
-        method: "POST",
-        body: JSON.stringify({
-          all: Boolean(opts.all),
-          ids: opts.ids ?? [],
-        }),
-      },
-    );
-    notify(recipientId);
-    return res;
-  }
-
   async function syncWaitersFromServer(
     recipientId: string,
     onlyLetterIds?: ReadonlySet<string>,
@@ -1315,7 +1290,6 @@ export function createInbox(options: InboxOptions): InboxController {
   return {
     deliver,
     page,
-    markRead,
     subscribe,
     lineLive,
     dispose,
