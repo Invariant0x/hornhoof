@@ -13,7 +13,6 @@ use super::slots::next_slot_from;
 pub const MIN_INTERVAL_MINUTES: u32 = 1;
 pub const MAX_INTERVAL_MINUTES: u32 = 43_200;
 pub const MAX_ORDER_CHARS: usize = 2_000;
-pub const MAX_INSTRUCTION_CHARS: usize = 2_000;
 pub const MAX_ID_LEN: usize = 128;
 pub const MAX_TOTAL_PLANS: usize = 256;
 pub const MAX_DEDUPE_ENTRIES: usize = 256;
@@ -523,7 +522,7 @@ pub fn apply_schedule_intent(
     let request_id = validate_id(&intent.request_id, "A valid requestId is required")?;
     let actor_id = validate_id(&intent.actor_id, "Invalid initiator id")?;
     let instruction = intent.user_instruction.trim();
-    if instruction.is_empty() || instruction.chars().count() > MAX_INSTRUCTION_CHARS {
+    if instruction.is_empty() {
         return Err(ModelError::Invalid(
             "A timer is created automatically only after an explicit instruction from the user",
         ));

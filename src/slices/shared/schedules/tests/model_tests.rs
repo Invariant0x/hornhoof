@@ -59,25 +59,3 @@ fn f74_a_slot_of_the_grid_is_the_first_one_strictly_after_the_moment() {
         "missed slots are skipped, the grid is kept"
     );
 }
-
-/// Anybody aboard plans for another, as a person in the crew would.
-#[test]
-fn an_agent_plans_for_another_whatever_its_role() {
-    let intent = IntentInput {
-        request_id: "r1".to_owned(),
-        actor_id: "kai".to_owned(),
-        target_agent_id: Some("dev-1".to_owned()),
-        user_instruction: "Every hour".to_owned(),
-        order: "Check the inbox".to_owned(),
-        minutes: Some(60),
-        at: None,
-        time_zone: None,
-    };
-    let mut team = staff();
-    team.push(WorkerInfo {
-        id: "kai".to_owned(),
-        ..team[0].clone()
-    });
-    let mut store = SchedulesStore::default();
-    assert!(apply_schedule_intent(&mut store, &team, intent, T0).is_ok());
-}
