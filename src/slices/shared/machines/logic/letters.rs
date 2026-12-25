@@ -19,8 +19,6 @@ pub(super) struct Underway {
     /// Whom the end is owed to: set when a lane is given, taken back when nothing can be said of the end.
     owed: Option<Principal>,
     reply: Option<String>,
-    /// The machine answered the order: it had it, with a reply or without one.
-    answered: bool,
 }
 impl Underway {
     /// A lane was given to this person for the letter: the work slice holds its mark until it is told.
@@ -32,10 +30,7 @@ impl Underway {
         match ended {
             // The machine never had the order: there is no reply and there will be none.
             Some(fleet::Ended::Queued) => {}
-            Some(fleet::Ended::Answered(data)) => {
-                self.answered = true;
-                self.reply = reply_of(&data);
-            }
+            Some(fleet::Ended::Answered(data)) => self.reply = reply_of(&data),
             // The machine had it and gave no answer, or what became of it cannot be known: the mark stays.
             Some(fleet::Ended::Given | fleet::Ended::Gone) | None => self.owed = None,
         }
@@ -55,10 +50,6 @@ impl Drop for Underway {
             let mut input = json!({"agent": self.agent, "request": self.letter});
             if let Some(reply) = &self.reply {
                 input["reply"] = json!(reply);
-            }
-            // Still owed and not answered: the machine never got the order, whether it was not queued or was taken out of the queue.
-            if !self.answered {
-                input["unsent"] = json!(true);
             }
             let kept = (self.dir.done().0)(user, input);
             // Without the operation, or with any other answer, the reply is not kept; the person gets it all the same. The line says
@@ -110,7 +101,6 @@ impl Directory {
             },
             owed: None,
             reply: None,
-            answered: false,
         })))
     }
 }

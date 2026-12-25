@@ -206,31 +206,7 @@ pub(super) fn limits_of(list: &Value, model: &str) -> Limits {
     Limits { context, output }
 }
 
-/// Counts one request against the profile's limit; `Err`: the limit is reached.
-pub(in super::super) type Charge = Arc<dyn Fn() -> Result<(), ()> + Send + Sync>;
-
-pub(in super::super) fn charge_of(profile: &str) -> Charge {
-    let profile = profile.to_owned();
-    Arc::new(move || super::super::profiles::charge(&profile).map_err(|_| ()))
-}
-
-/// Every request that goes to the provider counts, in both gateways: a turn's first one is the turn's own
-/// charge, taken before it began; each further one, a client's retry included, is charged here.
-pub(super) async fn within_limit(charge: &Charge, first: &AtomicBool) -> bool {
-    if first.swap(false, SeqCst) {
-        return true;
-    }
-    let charge = charge.clone();
-    tokio::task::spawn_blocking(move || charge())
-        .await
-        .is_ok_and(|r| r.is_ok())
-}
-
-/// What the client and the person read when the limit stops a turn.
-pub(super) const LIMIT_WORDS: &str = "The profile's weekly request limit is used up";
-
 struct Turn {
-    first: AtomicBool,
     cancel: watch::Receiver<bool>,
     status: AtomicU16,
     asked: AtomicU32,
@@ -247,21 +223,19 @@ struct Inner {
     token: Secret,
     /// F07/F66 O5: set by `stop` (and on drop): its token is refused from then on, whatever still reaches it.
     revoked: AtomicBool,
-    /// F65 G1: a lane's gateway asks on every request whether its endpoint is still the one it started over;
-    /// not (or not known): revoked.
+    /// F65 G1: asked on every request, a lane's whether its endpoint is still the one it started over, a room's
+    /// whether its profile is still there; not (or not known): revoked.
     current: Option<Current>,
     slot: Mutex<Option<Arc<Turn>>>,
     /// The profile folder the tokens of its answers are counted to.
     spent: std::sync::OnceLock<std::path::PathBuf>,
-    charge: std::sync::OnceLock<Charge>,
 }
 
 impl Turn {
-    /// What a person types in the terminal goes out with no turn of ours begun: every request of it is charged.
+    /// What a person types in the terminal goes out with no turn of ours begun.
     fn typed() -> Self {
         let (own, cancel) = watch::channel(false);
         Self {
-            first: AtomicBool::new(false),
             cancel,
             status: AtomicU16::new(0),
             asked: AtomicU32::new(0),
@@ -345,7 +319,6 @@ impl Gateway {
             current,
             slot: Mutex::new(None),
             spent: Default::default(),
-            charge: Default::default(),
         });
         let (down, rx) = watch::channel(false);
         let shared = inner.clone();
@@ -369,10 +342,9 @@ impl Gateway {
         Ok(Self { inner, down })
     }
 
-    /// Its answers' tokens go to the profile folder `home`, its requests to `charge`.
-    pub(super) fn count_for(&self, home: &std::path::Path, charge: Charge) {
+    /// Its answers' tokens go to the profile folder `home`.
+    pub(super) fn count_for(&self, home: &std::path::Path) {
         let _ = self.inner.spent.set(home.to_owned());
-        let _ = self.inner.charge.set(charge);
     }
 
     pub(super) fn model_for(&self, agent: &str) -> ClientModel {
@@ -427,7 +399,6 @@ impl Gateway {
     /// aborts them. The turn's status is the first failure, else the last success.
     pub(super) fn begin(&self, cancel: watch::Receiver<bool>, schema: Option<Arc<Value>>) {
         let turn = Turn {
-            first: AtomicBool::new(true),
             cancel,
             status: AtomicU16::new(0),
             asked: AtomicU32::new(0),
@@ -706,14 +677,6 @@ async fn serve(g: Arc<Inner>, mut s: TcpStream) {
         _ if renamed => Value::Object(fields).to_string().into_bytes(),
         _ => r.body,
     };
-    if let Some(charge) = g.charge.get()
-        && !within_limit(charge, &turn.first).await
-    {
-        turn.record(429);
-        // Not 429: OpenCode would wait and ask again.
-        let error = json!({"type": "error", "error": {"type": "insufficient_quota", "message": LIMIT_WORDS}});
-        return reply(&mut s, 402, &error.to_string()).await;
-    }
     let mut cancel = turn.cancel.clone();
     let url = format!("{}/{}", g.model.base_url, completion_path(g.model.protocol));
     match &g.upstream {

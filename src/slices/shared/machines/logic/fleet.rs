@@ -120,7 +120,7 @@ pub struct Lane {
 /// The runtime of the work slice cannot be asked yet (the operation is not connected): the proxy says so, it does not guess.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NoRuntime;
-/// Why no lane was given: the work slice cannot be asked or answered what is not an answer (`Runtime`), the profile's limit is spent (`Limit`),
+/// Why no lane was given: the work slice cannot be asked or answered what is not an answer (`Runtime`), the profile cannot take the turn now (`Limit`),
 /// the letter carries a file, which a machine is not sent (`Attachments`), its number was given to another letter (`Mismatch`), what became of
 /// an earlier try of it is not known (`Unknown`), or that it began cannot be written down (`Unavailable`). The texts are the work slice's words
 /// for the person.

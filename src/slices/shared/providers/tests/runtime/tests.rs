@@ -561,6 +561,20 @@ fn target_for(private: &Path, kind: &str, id: &str) -> Target {
     }
 }
 
+/// The rows the profiles file has for these: a room's gateway sends nothing for a profile that is not in it. Only
+/// for a test in a process of its own.
+fn listed(profiles: &[(&str, &str)]) {
+    let rows: Vec<_> = profiles
+        .iter()
+        .map(|(kind, id)| {
+            json!({"id": id, "name": id, "kind": kind, "calls": 0, "limit": 0, "week": 0, "confirmed": true})
+        })
+        .collect();
+    let file = json!({"active": "main", "profiles": rows}).to_string();
+    let data = resources().dir("data").unwrap();
+    data.write("profiles.json", file.as_bytes(), 0o600).unwrap();
+}
+
 #[test]
 fn f45_01_endpoint_policy_normalization_and_ssrf_blocks() {
     let cases = [
@@ -1174,6 +1188,7 @@ async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and
 
     let rt = Runtime::with_test_roots(&base, Some(mock));
     let target = target_for(&private, "local_model", "p012");
+    listed(&[("local_model", "p012"), ("api", "p013")]);
     let cfg = json!({
         "protocol": "openai",
         "model": "fixture-model",
@@ -1976,6 +1991,7 @@ esac
         )
     };
     let target = target_for(&private, "local_model", "p014");
+    listed(&[("local_model", "p014")]);
     let cfg = json!({
         "protocol": "openai",
         "model": "qwen-local",
@@ -2452,6 +2468,7 @@ esac
     });
     let rt = Arc::new(Runtime::with_test_roots(&base, Some(mock)));
     let target = target_for(&private, "local_model", "p021");
+    listed(&[("local_model", "p021"), ("api", "p022")]);
     // Not connected: nothing to start.
     assert_eq!(
         rt.open_lane(&target, "mira", None).await,
@@ -2989,6 +3006,7 @@ async fn oc1b_a_session_whose_opencode_exited_calls_nothing() {
     let private = base.path().join("private");
     let rt = Runtime::with_test_roots(&base, Some(mock_ok("Ответ")));
     let target = target_for(&private, "local_model", "p0c2");
+    listed(&[("local_model", "p0c2")]);
     let cfg = json!({
         "protocol": "openai",
         "model": "oc1b-model",
@@ -3066,6 +3084,7 @@ async fn a_dropped_turn_has_killed_its_server_before_anything_else_runs() {
     let private = base.path().join("private");
     let rt = Runtime::with_test_roots(&base, Some(mock_ok("Ответ")));
     let target = target_for(&private, "local_model", "p0c3");
+    listed(&[("local_model", "p0c3")]);
     let cfg = json!({
         "protocol": "openai",
         "model": "drop-model",
@@ -3231,6 +3250,7 @@ async fn f54_a_pause_breaks_off_the_turn_of_a_silent_model() {
         })
     });
     let rt = Arc::new(Runtime::with_test_roots(&base, Some(mock)));
+    listed(&[("custom_api", "p013"), ("local_model", "p014")]);
 
     for (kind, id, url) in [
         ("custom_api", "p013", "https://openrouter.ai/api/v1"),
@@ -3285,7 +3305,7 @@ async fn f54_a_pause_breaks_off_the_turn_of_a_silent_model() {
             let (turns, of) = (rt.clone(), target.clone());
             let relayed = tokio::spawn(async move {
                 let request = json!({"messages":[{"role":"user","content":"think long"}]});
-                turns.relay(&of, "mira", &request, || true).await
+                turns.relay(&of, "mira", &request).await
             });
             timeout(Duration::from_secs(30), asked.notified())
                 .await
@@ -3358,6 +3378,7 @@ async fn an_ordinary_opencode_turn_takes_from_the_vault_and_its_token_ends_with_
     let private = base.path().join("private");
     let rt = Runtime::with_test_roots(&base, Some(mock_ok("OK")));
     let target = target_for(&private, "local_model", "p0c3");
+    listed(&[("local_model", "p0c3")]);
     let cfg = json!({
         "protocol": "openai",
         "model": "vault-model",
@@ -3384,42 +3405,49 @@ async fn an_ordinary_opencode_turn_takes_from_the_vault_and_its_token_ends_with_
     fs::write(root.join("passed"), []).unwrap();
 }
 
-/// Every request to the provider counts: a turn's first one is already charged, each further one is
-/// charged when it is sent, and past the limit it is refused.
+/// A fleet machine's session has no profile on this computer, so its rooms' gateways check none.
 #[tokio::test]
-async fn every_request_after_a_turns_first_is_charged_and_stops_at_the_limit() {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-    let left = Arc::new(AtomicUsize::new(1));
-    let budget = left.clone();
-    let charge: gateway::Charge = Arc::new(move || {
-        budget
-            .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1))
-            .map(|_| ())
-            .map_err(|_| ())
-    });
-    let first = AtomicBool::new(true);
-    assert!(gateway::within_limit(&charge, &first).await);
-    assert_eq!(left.load(SeqCst), 1, "the turn's own charge covers it");
-    assert!(gateway::within_limit(&charge, &first).await);
-    assert_eq!(left.load(SeqCst), 0);
-    assert!(!gateway::within_limit(&charge, &first).await);
+async fn a_fleet_sessions_rooms_check_no_profile_here() {
+    let base = resources().temp("fleet-current").unwrap();
+    let over = Runtime::over(&base).unwrap();
+    assert!(over.current_of("p0123456789abcdef0123").is_none());
 }
 
-/// A fleet machine's session has no profile on this computer, so nothing here counts it: every request of its
-/// turn passes. The same id on the computer's own runtime is refused after the turn's first request.
+/// A room's gateway sends nothing for a profile that is not there (F101 empties the folders under its rooms).
 #[tokio::test]
-async fn a_fleet_sessions_requests_after_the_first_pass() {
-    use std::sync::atomic::AtomicBool;
-    let base = resources().temp("fleet-charge").unwrap();
-    for (runtime, more) in [
-        (Runtime::over(&base).unwrap(), true),
-        (Runtime::default(), false),
-    ] {
-        let charge = runtime.charge_of("p0123456789abcdef0123");
-        let first = AtomicBool::new(true);
-        assert!(gateway::within_limit(&charge, &first).await);
-        assert_eq!(gateway::within_limit(&charge, &first).await, more);
-    }
+async fn a_rooms_request_for_a_gone_profile_does_not_go_up() {
+    let sent = Arc::new(AtomicUsize::new(0));
+    let counted = sent.clone();
+    let mock: gateway::MockHandler = Arc::new(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { None })
+    });
+    let mut ep = Endpoint {
+        model: String::new(),
+        protocol: Protocol::OpenAi,
+        base_url: String::new(),
+        key: Secret::new(TEST_KEY.into()),
+        revision: String::new(),
+        served: String::new(),
+    };
+    endpoint::normalize(Kind::Glm, &mut ep).unwrap();
+    let current = Runtime::default().current_of("p0123456789abcdef0123");
+    let gw = Gateway::start_checked(Upstream::Mock(mock), ep.clone(), "site", current)
+        .await
+        .unwrap();
+    let model = gw.model_for("mira");
+    let res = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .post(format!("{}/messages", model.url))
+        .header("x-api-key", gw.token())
+        .body(json!({ "model": ep.model }).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+    assert_eq!(sent.load(Ordering::SeqCst), 0);
 }
 
 /// A pause stops what was typed in the terminal too, not only the first such request.

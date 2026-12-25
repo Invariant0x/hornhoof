@@ -1244,18 +1244,6 @@ async fn asked(ship: super::super::Shared, id: &str, message: &str) -> (u16, Val
     (status, serde_json::from_slice(&bytes).unwrap())
 }
 
-/// The calls charged to the subscription.
-async fn charged(ship: &super::super::Shared) -> u64 {
-    super::super::profiles::list(&ship.runtime).await.unwrap()["profiles"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["id"] == "main")
-        .unwrap()["calls"]
-        .as_u64()
-        .unwrap()
-}
-
 async fn silent(stage: &Stage) {
     let began = Instant::now();
     while !stage.log.join("turn.silent").exists() {
@@ -1271,14 +1259,12 @@ async fn a_codex_task_letter_is_paid_once_also_after_a_restart() {
     let Some(stage) = stage().await else { return };
     let (_, head) = handed();
     let first = ship();
-    let before = charged(&first).await;
     let (status, answer) = asked(first.clone(), "r1", "Work").await;
     assert_eq!(status, 200, "{answer}");
     assert_eq!(
         answer["handIn"],
         json!({ "outcome": "taken", "commit": head })
     );
-    assert_eq!(charged(&first).await, before + 1);
     let started = starts(&stage);
 
     let (status, again) = asked(ship(), "r1", "Work").await;
@@ -1298,7 +1284,6 @@ async fn a_codex_task_letter_is_paid_once_also_after_a_restart() {
         "{unknown}"
     );
     assert_eq!(starts(&stage), started, "a second Codex was started");
-    assert_eq!(charged(&first).await, before + 2);
     assert_eq!(TAKEN.load(Ordering::SeqCst), 1, "handed in again");
     // The broken-off turn of the old server is ended, so that nothing of it outlives the test.
     app_core::pause::set(true);

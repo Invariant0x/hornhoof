@@ -1,12 +1,11 @@
 //! The Responses gateway of a Codex task line (agents/codex-responses-contract-v2.md, §10 first). Codex
 //! reaches its model only here: one route, `POST <path>/v1/responses`, streamed back as SSE. The line has a
 //! token of its own; the endpoint is the one the owner consented to, read anew on every request (G1), and
-//! its key never leaves this module. The model is the sealed one; every request of a turn but its first is
-//! charged before it is sent. HTTP/1.1 is read by hand, one request per connection, and the head is checked
+//! its key never leaves this module. The model is the sealed one. HTTP/1.1 is read by hand, one request per connection, and the head is checked
 //! before a byte of the body is read.
 use super::endpoint::{Endpoint, bounded_fields};
 use super::filters::{FRAME, Secret, ct_eq};
-use super::gateway::{Charge, Current, LIMIT_WORDS, within_limit};
+use super::gateway::Current;
 use app_core::pause;
 use app_platform::storage::SliceStore;
 use rand_core::{OsRng, RngCore};
@@ -326,7 +325,6 @@ pub(in super::super) enum Upstream {
 /// taken, and the signal that ends whatever of it is still streaming.
 struct Turn {
     mark: u64,
-    first: AtomicBool,
     cancel: watch::Sender<bool>,
 }
 
@@ -344,7 +342,6 @@ struct Inner {
     token: Secret,
     revoked: AtomicBool,
     current: Current,
-    charge: Charge,
     salt: hmac::Key,
     line: Line,
     slot: Mutex<Option<Arc<Turn>>>,
@@ -382,13 +379,12 @@ impl Responses {
     }
 
     /// Listens on `127.0.0.1` for this line. `endpoint` is the consented one with its key; `current` says
-    /// whether it still is (G1); `charge` charges the profile; `salt` keys the prompt cache (E1).
+    /// whether it still is (G1); `salt` keys the prompt cache (E1).
     pub(in super::super) async fn start(
         upstream: Upstream,
         endpoint: Endpoint,
         line: Line,
         current: Current,
-        charge: Charge,
         salt: &[u8],
     ) -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -412,7 +408,6 @@ impl Responses {
             token,
             revoked: AtomicBool::new(false),
             current,
-            charge,
             salt: hmac::Key::new(hmac::HMAC_SHA256, salt),
             line,
             slot: Mutex::new(None),
@@ -465,11 +460,7 @@ impl Responses {
             }
         }
         let (cancel, _) = watch::channel(false);
-        let turn = Arc::new(Turn {
-            mark,
-            first: AtomicBool::new(true),
-            cancel,
-        });
+        let turn = Arc::new(Turn { mark, cancel });
         let old = self
             .inner
             .slot
@@ -677,13 +668,12 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(g: Arc<Inner>, mut s: S) {
         g.end_turn();
         return refuse(&mut s, &Refusal::new(403, "endpoint_changed")).await;
     }
-    // What a person types in the terminal goes out with no turn of ours begun: every request of it is charged.
+    // What a person types in the terminal goes out with no turn of ours begun.
     let turn = {
         let mut slot = g.slot.lock().unwrap_or_else(|e| e.into_inner());
         slot.get_or_insert_with(|| {
             Arc::new(Turn {
                 mark: 0,
-                first: AtomicBool::new(false),
                 cancel: watch::channel(false).0,
             })
         })
@@ -727,14 +717,6 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(g: Arc<Inner>, mut s: S) {
         Ok(up) => up,
         Err(r) => return refuse(&mut s, &r).await,
     };
-    // V1, E3: only a body that passed is charged.
-    if !within_limit(&g.charge, &turn.first).await {
-        let refusal = Refusal {
-            message: Some(LIMIT_WORDS),
-            ..Refusal::new(429, "limit")
-        };
-        return refuse(&mut s, &refusal).await;
-    }
     relay(&g, &turn, &mut s, up).await;
 }
 

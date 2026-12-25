@@ -9,14 +9,15 @@ use std::{future::Future, time::Duration};
 const PROBED: &str = "pf6";
 const GONE: &str = "pe7";
 const NEW: &str = "pe8";
+const MARKED: &str = "pd9";
 
 /// The confirmed profile, one that others will delete, and the one to be probed; "main" is not in the file.
 fn write_race_profiles(root: &Path) {
     let meta = json!({"active": SIGNED, "profiles": [
-        row(SIGNED, Some(true)), row(GONE, Some(true)), row(PROBED, None)]});
+        row(SIGNED, Some(true)), row(GONE, Some(true)), row(PROBED, None), row(MARKED, Some(false))]});
     private(&root.join("provider"));
     fs::write(root.join("provider/profiles.json"), meta.to_string()).unwrap();
-    for id in [SIGNED, GONE, PROBED] {
+    for id in [SIGNED, GONE, PROBED, MARKED] {
         private(&root.join("provider/profiles").join(id));
     }
 }
@@ -34,7 +35,7 @@ fn row_of(meta: &Value, id: &str) -> Option<Value> {
         .cloned()
 }
 
-/// While `probing` waits for the client, others write the file: a charge of another profile, the removal of one
+/// While `probing` waits for the client, others write the file: a mark on another profile, the removal of one
 /// and the adding of one (written straight to the file, as the other writers leave it); after it, all three are
 /// there, and the probed profile has its answer.
 async fn others_write_during(root: &Path, probing: impl Future<Output = ()> + Send + 'static) {
@@ -53,7 +54,7 @@ async fn others_write_during(root: &Path, probing: impl Future<Output = ()> + Se
         "the probe never reached the client"
     );
     assert!(!probe.is_finished());
-    profiles::charge(SIGNED).unwrap();
+    profiles::mark_confirmed(MARKED).unwrap();
     let mut meta = file(root);
     meta["profiles"]
         .as_array_mut()
@@ -69,9 +70,9 @@ async fn others_write_during(root: &Path, probing: impl Future<Output = ()> + Se
 
     let after = file(root);
     assert_eq!(
-        row_of(&after, SIGNED).unwrap()["calls"],
-        1,
-        "a charge was lost: {after}"
+        row_of(&after, MARKED).unwrap()["confirmed"],
+        true,
+        "a mark was lost: {after}"
     );
     assert!(
         row_of(&after, GONE).is_none(),

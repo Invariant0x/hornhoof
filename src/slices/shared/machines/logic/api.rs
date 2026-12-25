@@ -343,7 +343,7 @@ fn lane_input(agent: &str, message: Option<&str>, letter: Option<&fleet::LetterI
     input
 }
 /// The lane in the answer of `fleet_lane`, by its contract: `{lane: {kind, protocol, model}}`, `{lane: null}` for a profile that cannot work on a
-/// machine, `{refused: {code: "limit"}}` when the profile's limit is spent, or `{refused: {code: "attachments_unsupported", error}}` for a letter
+/// machine, `{refused: {code: "limit"}}` when the profile cannot take the turn now (the project's threshold), or `{refused: {code: "attachments_unsupported", error}}` for a letter
 /// with a file, `error` being the words for the person. Kind, protocol and model are taken as they are told; anything else is `Runtime`.
 /// For a numbered letter also `{reply}`, the reply it already has, alone, and the refusals of `refusal_of`.
 /// Beside the lane there may be the letter to send in the place of one with files (see `letter_of_answer`).
@@ -1268,11 +1268,11 @@ fn same_version(dir: &Shared, id: &str) -> Result<bool> {
 /// A call for an agent through a machine of the fleet: only when the crew binds that agent to that very machine (one place for a chat
 /// and for a session). Catalogue, rates and models always come from the requested node.
 /// A chat goes in the work slice's lane for the agent (409 `sign-in-profile` when its profile needs a sign-in, 429 `limit` when the
-/// profile's limit is spent, 503 `runtime-not-ready` when the slice does not answer, 409 `attachments_unsupported` in the slice's words for a
+/// profile is held at the threshold, 503 `runtime-not-ready` when the slice does not answer, 409 `attachments_unsupported` in the slice's words for a
 /// letter with a file; 409 `review-not-on-machine` for a review turn, before the lane is asked), as an order in the queue of the machine; the
 /// reply of the machine is the answer. It waits for it as long as the directory says, and not on any lock; the machine ended meanwhile is 403
 /// `revoked`; nothing is left of a call that ended.
-/// A numbered letter (`requestId`) is not charged twice: a second one while it is under way is 409 `busy`, one that has its reply gets it with no
+/// A numbered letter (`requestId`) is not run twice: a second one while it is under way is 409 `busy`, one that has its reply gets it with no
 /// order, 409 `request_mismatch` or `outcome_unknown` and 503 `unavailable` are the work slice's refusals, and the slice is told how the letter
 /// ended (see `letters`).
 async fn through_the_fleet(dir: &Shared, call: FleetThrough<'_>) -> DataResult {

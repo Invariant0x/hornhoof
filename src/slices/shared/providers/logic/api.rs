@@ -1048,7 +1048,6 @@ fn validate_profile(value: &Value) -> Result<(), &'static str> {
         ],
         "select" | "delete" | "sign-out" => &["action", "id"],
         "rename" => &["action", "id", "name"],
-        "limit" => &["action", "id", "limit"],
         _ => return Err("Unknown action"),
     };
     if object.keys().any(|k| !allowed.contains(&k.as_str())) {
@@ -1066,18 +1065,8 @@ fn validate_profile(value: &Value) -> Result<(), &'static str> {
     if action == "add" || action == "rename" {
         profiles::name_of(value)?;
     }
-    match action {
-        "add" => setup::validate(value)?,
-        "limit" => {
-            let limit = object
-                .get("limit")
-                .and_then(Value::as_u64)
-                .ok_or("The limit field must be a non-negative whole number")?;
-            if limit > 1_000_000 {
-                return Err("The limit is too large");
-            }
-        }
-        _ => {}
+    if action == "add" {
+        setup::validate(value)?;
     }
     Ok(())
 }
@@ -1207,7 +1196,7 @@ async fn chat_allowed(
             }
         }
     }
-    charged(state, target).await
+    admit(state, target).await
 }
 
 /// What any CLI is launched under: room on the disk itself. The quota is not asked here.
@@ -1251,21 +1240,13 @@ fn waiting_response(until: i64, said: &str) -> Response {
     (StatusCode::TOO_MANY_REQUESTS, Json(body)).into_response()
 }
 
-/// The turn counted against the profile's limit; past it or at the project's threshold, 429.
-async fn charged(state: &Shared, target: &profiles::Target) -> Result<(), Response> {
+/// The turn begins on the profile: at the project's threshold, 429; a profile that cannot be marked, 502.
+async fn admit(state: &Shared, target: &profiles::Target) -> Result<(), Response> {
     if at_threshold(state, target).await {
         return Err(threshold_response());
     }
-    counted(target)
-}
-
-/// The turn counted against the profile's limit of turns; past it, 429.
-fn counted(target: &profiles::Target) -> Result<(), Response> {
-    if profiles::charge(&target.id).is_err() {
-        return Err(fail(
-            StatusCode::TOO_MANY_REQUESTS,
-            "The request limit is used up",
-        ));
+    if profiles::mark_confirmed(&target.id).is_err() {
+        return Err(upstream("The profile is unavailable".into()));
     }
     Ok(())
 }
@@ -1543,7 +1524,6 @@ pub(super) fn fleet_done(
     agent: &str,
     (id, task): (&str, Option<&str>),
     reply: Option<&str>,
-    unsent: bool,
 ) -> Value {
     let crew = (mirror::Crew::default().0)().unwrap_or(Value::Null);
     let replays = replay::Replays::default();
@@ -1552,7 +1532,7 @@ pub(super) fn fleet_done(
         id,
         task,
     };
-    fleet::done(&crew, agent, &asked, reply, unsent)
+    fleet::done(&crew, agent, &asked, reply)
 }
 
 /// F69: one model request of a fleet machine's line, answered whole. The operation is synchronous: the request
@@ -1604,7 +1584,7 @@ pub(super) fn turn_outcome(
 
 /// F69 P3: a turn of an agent's line on a fleet machine, over the machine's own relay (`runtime`): the request
 /// is the chat's (message, history, language) and the point is the one it names. Nothing of this installation's
-/// profile state, crew, charges, hub marks or replays is looked at or held for it. Only the installation acting
+/// profile state, crew, hub marks or replays is looked at or held for it. Only the installation acting
 /// for the machine asks it (403 otherwise); a point that is not the machine's loopback is 400, before anything is
 /// started.
 async fn fleet_chat(state: &Shared, delegated: bool, request: Value) -> Response {
@@ -1690,7 +1670,7 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
         Ok(guard) => guard,
         Err(response) => return response,
     };
-    // A restored profile nobody has probed is probed now, by the list's own check (no turn, no charge).
+    // A restored profile nobody has probed is probed now, by the list's own check (no turn).
     if let Err(code) = profiles::settle(&expected, &state.runtime).await {
         return client_api::not_fetched(code);
     }
@@ -1710,7 +1690,7 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
         return task_refused("copy_unsupported");
     }
     // F65 H3: what a task's OpenCode lane can be refused for without starting it is refused here, before
-    // the turn is held, charged or its copy opened, so a turn that cannot run costs nothing: a lane that
+    // the turn is held or its copy opened, so a turn that cannot run costs nothing: a lane that
     // could have no gateway. chat::reply refuses it too, for a race.
     if task.is_some() {
         let agent = request["agentId"].as_str().unwrap_or("standalone");
@@ -1729,7 +1709,7 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
         return busy();
     };
     drop(listed);
-    // The turn waits for a client that is being fetched; a turn that cannot get it is not charged.
+    // The turn waits for a client that is being fetched; a turn that cannot get it is not begun.
     if let Err(code) = client_api::ready(clients::Client::of_profile(&target.kind)).await {
         return client_api::not_fetched(code);
     }

@@ -12,15 +12,18 @@ use std::{
 };
 
 const MAX_PROFILES: usize = 10;
-const MAX_LIMIT: u64 = 10_000;
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Profile {
     id: String,
     name: String,
     kind: String,
+    // Unused and written as zeros: 2.0.24 requires these fields to open the file after a rollback.
+    #[serde(skip_deserializing)]
     calls: u64,
+    #[serde(skip_deserializing)]
     limit: u64,
+    #[serde(skip_deserializing)]
     week: u64,
     // Existing installations lack this field. Probe those homes once
     // through their own CLI without inspecting the credential files.
@@ -32,13 +35,6 @@ struct Profile {
 struct Meta {
     active: String,
     profiles: Vec<Profile>,
-}
-
-fn now_week() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() / 604_800)
-        .unwrap_or(0)
 }
 
 const STORAGE: &str = "Storage path unavailable";
@@ -115,7 +111,6 @@ fn writing() -> MutexGuard<'static, ()> {
 }
 
 fn load() -> Result<Meta, String> {
-    let w = now_week();
     let mut m: Meta = match data()?.read(META) {
         Ok(b) => serde_json::from_slice(&b).map_err(|_| "The profiles file is damaged")?,
         Err(e) if e.kind() == ErrorKind::NotFound => Meta {
@@ -134,7 +129,7 @@ fn load() -> Result<Meta, String> {
                 kind: "plan".into(),
                 calls: 0,
                 limit: 0,
-                week: w,
+                week: 0,
                 confirmed: None,
             },
         );
@@ -142,10 +137,6 @@ fn load() -> Result<Meta, String> {
     for p in &mut m.profiles {
         if p.id == "main" {
             p.kind = "plan".into();
-        }
-        if p.week != w {
-            p.week = w;
-            p.calls = 0;
         }
     }
     if !m.profiles.iter().any(|p| p.id == m.active) {
@@ -192,11 +183,7 @@ fn view_with(m: &Meta, pending: Option<&Profile>, awaited: impl Fn(&Profile) -> 
         .unwrap_or("");
     let rows: Vec<_> = listed
         .chain(pending)
-        .map(|p| {
-            json!({
-                "id":p.id,"kind":p.kind,"name":p.name,"calls":p.calls,"limit":p.limit,"week":p.week
-            })
-        })
+        .map(|p| json!({"id":p.id,"kind":p.kind,"name":p.name}))
         .collect();
     json!({ "active": active, "profiles": rows })
 }
@@ -293,6 +280,11 @@ pub(super) fn target(id: Option<&str>) -> Result<Target, String> {
         .find(|p| p.id == selected)
         .ok_or("Profile not found")?;
     target_for(profile)
+}
+
+/// Whether the profile is in the file now; it only reads.
+pub(super) fn exists(id: &str) -> bool {
+    load().is_ok_and(|m| m.profiles.iter().any(|p| p.id == id))
 }
 
 /// The kinds of the profiles whose sign-in is confirmed.
@@ -590,7 +582,7 @@ pub(super) async fn change(
                 kind: kind.into(),
                 calls: 0,
                 limit: 0,
-                week: now_week(),
+                week: 0,
                 confirmed: Some(false),
             };
             let staged = Draft {
@@ -613,14 +605,6 @@ pub(super) async fn change(
             let n = name_of(body)?;
             find(&mut m, body)?.name = n;
         }
-        "limit" => {
-            let l = body
-                .get("limit")
-                .and_then(Value::as_u64)
-                .filter(|l| *l <= MAX_LIMIT)
-                .ok_or_else(|| "Limit: a whole number from 0 to 10000".to_string())?;
-            find(&mut m, body)?.limit = l;
-        }
         "delete" => {
             let id = removed.expect("the removed profile of a delete");
             m.profiles.retain(|p| p.id != id || id == "main");
@@ -637,7 +621,10 @@ pub(super) async fn change(
     Ok(view(&m, None))
 }
 
-pub(super) fn charge(id: &str) -> Result<(), String> {
+/// Marks the profile confirmed as a turn or a model request goes on it: the caller verified the client's status,
+/// and a restored legacy assignment is probed (`settle`) at its first turn, with no picker opened before it.
+/// A profile that is gone is refused.
+pub(super) fn mark_confirmed(id: &str) -> Result<(), String> {
     let _held = writing();
     let mut m = load()?;
     let p = m
@@ -645,35 +632,11 @@ pub(super) fn charge(id: &str) -> Result<(), String> {
         .iter_mut()
         .find(|p| p.id == id)
         .ok_or("Profile not found")?;
-    if p.limit > 0 && p.calls >= p.limit {
-        return Err(format!(
-            "The weekly limit of the profile \"{}\" is used up ({}/{})",
-            p.name, p.calls, p.limit
-        ));
+    if p.confirmed == Some(true) {
+        return Ok(());
     }
-    p.calls += 1;
-    // The caller verified CLI status before charging. A restored legacy
-    // assignment is probed (`settle`) at its first turn, with no picker opened before it.
     p.confirmed = Some(true);
     save(&m)
-}
-
-/// Gives back a call [`charge`] counted for a turn marked at `at` (ms), only while the count is still of that week.
-/// A write that fails leaves it counted.
-pub(super) fn uncharge(id: &str, at: u64) {
-    let _held = writing();
-    let Ok(mut m) = load() else {
-        return;
-    };
-    let week = at / 1000 / 604_800;
-    let counted = m
-        .profiles
-        .iter_mut()
-        .find(|p| p.id == id && p.week == week && p.calls > 0);
-    if let Some(p) = counted {
-        p.calls -= 1;
-        let _ = save(&m);
-    }
 }
 
 #[path = "transfer.rs"]

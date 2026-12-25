@@ -22,9 +22,6 @@ export type Profile = {
   id: string;
   name: string;
   kind: Kind;
-  calls: number;
-  limit: number;
-  week: number;
 };
 export type Catalog = {
   active: string;
@@ -226,8 +223,8 @@ export async function chatTurnAt(
     if (bytes > maxPayload) break;
     payload.history.unshift(line);
   }
-  // The server checks expectedProfile under the same lock it uses to charge a
-  // call. Do not select another profile or retry a possibly billable request.
+  // The server checks expectedProfile under the same lock it uses to mark a
+  // turn. Do not select another profile or retry a possibly billable request.
   const data = await request<{ reply?: unknown; handIn?: unknown }>(base + "/chat", payload, signal).catch(async (error) => {
     // Refused before anything was sent, in words of the screen. The chat is never sent again.
     if (error instanceof ApiError && error.status === 409 && error.reason === PROFILE_NOT_SUPPORTED) {

@@ -1,4 +1,4 @@
-// ---- F69: a repeat of a numbered letter to an agent of a machine of the fleet is not charged twice ----
+// ---- F69: a repeat of a numbered letter to an agent of a machine of the fleet is not run twice ----
 
 const BUSY_TEXT: &str = "An operation is already running, try again later";
 
@@ -17,10 +17,6 @@ fn number(id: &str) -> Option<fleet::LetterId> {
 /// What `fleet_done` is told of a letter with this number and no reply.
 fn no_reply(agent: &str, id: &str) -> Value {
     json!({"agent": agent, "request": {"id": id}})
-}
-/// The same for a letter whose order the machine never got: the turn it took may be given back.
-fn unsent(agent: &str, id: &str) -> Value {
-    json!({"agent": agent, "request": {"id": id}, "unsent": true})
 }
 /// Who the work slice was asked about a lane, with the number of the letter.
 type LaneAsked = (String, Option<fleet::LetterId>);
@@ -194,7 +190,7 @@ async fn the_same_number_of_another_agent_is_not_in_the_way() {
     assert_eq!(status, StatusCode::OK);
     let told = slice.inputs();
     assert_eq!(told.len(), 2);
-    assert_eq!(told[0], unsent("a2", "l-1"));
+    assert_eq!(told[0], no_reply("a2", "l-1"));
     assert_eq!(told[1]["agent"], "a1");
 }
 
@@ -241,17 +237,11 @@ async fn a_machine_that_refused_or_answered_what_is_no_reply_is_told_without_one
     assert_eq!(got.as_u16(), 413);
     expected.push(no_reply("a1", "l-own"));
     assert_eq!(slice.inputs(), expected);
-    assert!(
-        slice
-            .inputs()
-            .iter()
-            .all(|input| input.get("unsent").is_none())
-    );
     assert_eq!(numbers_held(&w.server), 0);
 }
 
 #[tokio::test]
-async fn an_order_that_was_not_queued_after_the_lane_is_told_unsent() {
+async fn an_order_that_was_not_queued_after_the_lane_is_told_without_a_reply() {
     let _pause_guard = app_platform::work::pause_test_guard().await;
     let (w, slice) = numbering().await;
     let mut letter = numbered("l-1");
@@ -260,12 +250,12 @@ async fn an_order_that_was_not_queued_after_the_lane_is_told_unsent() {
     letter["displayMessage"] = json!("😀".repeat(app_platform::TEXT_BYTES));
     let got = as_the_proxy(&w, slice.lanes(), "a1", letter).await;
     assert_eq!(got.err(), Some(Error::TOO_LARGE));
-    assert_eq!(slice.inputs(), [unsent("a1", "l-1")]);
+    assert_eq!(slice.inputs(), [no_reply("a1", "l-1")]);
     assert_eq!((held(&w.server), numbers_held(&w.server)), ((0, 0, 0), 0));
 }
 
 #[tokio::test]
-async fn a_call_that_ends_with_its_order_still_queued_is_told_unsent() {
+async fn a_call_that_ends_with_its_order_still_queued_is_told_without_a_reply() {
     let _pause_guard = app_platform::work::pause_test_guard().await;
     let (w, slice) = numbering().await;
     // The caller goes away.
@@ -273,18 +263,21 @@ async fn a_call_that_ends_with_its_order_still_queued_is_told_unsent() {
     assert!(tokio::time::timeout(A_WHILE, &mut call).await.is_err());
     assert_eq!(held(&w.server), (1, 0, 1));
     drop(call);
-    assert_eq!(*slice.told.lock().unwrap(), [(unsent("a1", "l-1"), 0, 1)]);
+    assert_eq!(*slice.told.lock().unwrap(), [(no_reply("a1", "l-1"), 0, 1)]);
     // The time runs out.
     w.server
         .set_call_wait(std::time::Duration::from_millis(300));
     let (status, _) = chat_with(&w, numbered("l-2")).await;
     assert_eq!(status, StatusCode::GATEWAY_TIMEOUT);
-    assert_eq!(slice.inputs(), [unsent("a1", "l-1"), unsent("a1", "l-2")]);
+    assert_eq!(
+        slice.inputs(),
+        [no_reply("a1", "l-1"), no_reply("a1", "l-2")]
+    );
     assert_eq!((held(&w.server), numbers_held(&w.server)), ((0, 0, 0), 0));
 }
 
 #[tokio::test]
-async fn an_order_put_back_for_a_phone_order_is_told_unsent_and_the_one_that_went_is_not_told() {
+async fn an_order_put_back_for_a_phone_order_is_told_of_and_the_one_that_went_is_not() {
     let _pause_guard = app_platform::work::pause_test_guard().await;
     let (w, slice) = numbering().await;
     // An id this long only makes the order of the phone large: a small order goes in one answer with it, a large one does not.
@@ -303,9 +296,9 @@ async fn an_order_put_back_for_a_phone_order_is_told_unsent_and_the_one_that_wen
     assert_eq!(came[1]["op"], "phone");
     assert_eq!(held(&w.server), (1, 2, 2));
     drop(put_back);
-    assert_eq!(slice.inputs(), [unsent("a1", "l-2")]);
+    assert_eq!(slice.inputs(), [no_reply("a1", "l-2")]);
     drop(gone);
-    assert_eq!(slice.inputs(), [unsent("a1", "l-2")]);
+    assert_eq!(slice.inputs(), [no_reply("a1", "l-2")]);
     // What is left is the phone order.
     assert_eq!((held(&w.server), numbers_held(&w.server)), ((0, 1, 0), 0));
 }

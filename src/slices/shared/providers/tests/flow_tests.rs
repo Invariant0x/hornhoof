@@ -124,17 +124,6 @@ async fn linked(state: &Shared, kind: &str) -> String {
     id
 }
 
-/// The calls charged to the profile `id`.
-async fn charged_to(app: &Shared, id: &str) -> Value {
-    profiles::list(&app.runtime).await.unwrap()["profiles"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["id"] == json!(id))
-        .unwrap()["calls"]
-        .clone()
-}
-
 /// Runs the calling test again in a process of its own with the runtime's stand-ins (the stub OpenCode
 /// launcher and the stub tmux) and every other CLI unusable: `None` in the parent, once the child passed
 /// and said so (`passed` in its folder); in the child, the child's folder.
@@ -347,15 +336,6 @@ async fn isolated_clients_and_attached_sessions() {
     let public = profiles::list(&app.runtime).await.unwrap();
     assert_eq!(public["profiles"].as_array().unwrap().len(), 6);
     assert!(!public.to_string().contains("example.test"));
-    assert_eq!(
-        public["profiles"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|p| p["id"] == last)
-            .unwrap()["calls"],
-        2
-    );
     // Deleting a confirmed runtime profile erases it without touching siblings. Main is signed out: its place
     // stays, the files of its sign-in go and what it spent is kept.
     let main = profiles::target(Some("main")).unwrap().home;
@@ -472,18 +452,7 @@ async fn isolated_clients_and_attached_sessions() {
     )
     .await;
     assert_eq!(answered.status(), StatusCode::OK);
-    // A chat asked during a company pause is answered with 503 `paused`; the model is not called and the
-    // profile's counter does not move. (This process is the isolated one: the pause is only ours.)
-    let calls_of = |list: &Value| {
-        list["profiles"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|p| p["id"] == extra)
-            .unwrap()["calls"]
-            .clone()
-    };
-    let calls_before = calls_of(&profiles::list(&app.runtime).await.unwrap());
+    // A chat asked during a company pause is answered with 503 `paused`; the model is not called. (This process is the isolated one: the pause is only ours.)
     let body_before = last_body.lock().unwrap().clone();
     pause::set(true);
     let asked = json!({"expectedProfile":extra,"agentId":"mira","message":"Second question","requestId":"paused-1"});
@@ -501,10 +470,6 @@ async fn isolated_clients_and_attached_sessions() {
         *last_body.lock().unwrap(),
         body_before,
         "the model was called during the pause"
-    );
-    assert_eq!(
-        calls_of(&profiles::list(&app.runtime).await.unwrap()),
-        calls_before
     );
     let remote = || Some(axum::Extension(app_core::access::Delegated));
     let picked = decoded(
@@ -602,7 +567,7 @@ async fn isolated_clients_and_attached_sessions() {
         assert!(!body.contains("ALBATROSS-42"));
         assert!(body.contains("Back on extra"));
     }
-    // F54: one-shot structured responseSchema only on local_model OpenAI; invalid rejected before charge.
+    // F54: one-shot structured responseSchema only on local_model OpenAI; invalid rejected.
     let local_oai = add(
         &app,
         json!({"action":"add","name":"LocalOai","kind":"local_model","protocol":"openai","baseUrl":"http://localhost:11434/v1","model":"qwen"}),
@@ -633,20 +598,6 @@ async fn isolated_clients_and_attached_sessions() {
     )
     .await;
     assert_eq!(bad_res.status(), StatusCode::BAD_REQUEST);
-    let calls_of = |list: &Value, id: &str| {
-        list["profiles"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|p| p["id"] == id)
-            .unwrap()["calls"]
-            .as_u64()
-            .unwrap()
-    };
-    assert_eq!(
-        calls_of(&profiles::list(&app.runtime).await.unwrap(), &local_oai),
-        0
-    );
     // Valid schema on local_model/OpenAI injects response_format once; next plain turn has none.
     let structured_req = json!({"expectedProfile":local_oai,"agentId":"hugo","message":"Plan","responseSchema":schema});
     decoded(chat_reply(State(app.clone()), Body::from(structured_req.to_string())).await).await;
@@ -756,11 +707,10 @@ async fn a_call_the_pause_cut_in_flight_is_marked_started_with_its_own_text() {
 }
 
 /// F65, the rest of H3 (Liza): a task's work turn on an OpenCode runtime's profile whose lane can have no
-/// gateway is refused (409 `opencode_task_unavailable`) before it is held, charged or its copy opened: a
-/// failure must not cost what is paid for. The profile's calls stay as they were and the upstream is not
-/// reached. A refusal found only when the lane starts (a race) is the second layer, in `chat::reply`.
+/// gateway is refused (409 `opencode_task_unavailable`) before it is held or its copy opened: a
+/// failure must not cost what is paid for. The upstream is not reached. A refusal found only when the lane starts (a race) is the second layer, in `chat::reply`.
 #[tokio::test]
-async fn a_task_turn_whose_lane_has_no_gateway_is_refused_before_it_is_charged() {
+async fn a_task_turn_whose_lane_has_no_gateway_is_refused_before_the_model() {
     let Some(root) = own_process("HORNHOOF_MOCK_NO_GATEWAY_UNCHARGED") else {
         return;
     };
@@ -827,7 +777,7 @@ async fn a_task_turn_whose_lane_has_no_gateway_is_refused_before_it_is_charged()
         json!({"action":"add","kind":"api","key":"test","name":"Fixture"}),
     )
     .await;
-    let (charged_before, calls_before) = (charged_to(&app, &id).await, model_calls.load(SeqCst));
+    let calls_before = model_calls.load(SeqCst);
     let work = json!({
         "expectedProfile": id, "agentId": "mira", "message": "First question",
         "taskId": "t-repo", "taskTurn": "work",
@@ -837,11 +787,6 @@ async fn a_task_turn_whose_lane_has_no_gateway_is_refused_before_it_is_charged()
     let bytes = to_bytes(res.into_body(), MAX_BODY).await.unwrap();
     let body: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(body["reason"], "opencode_task_unavailable", "{body}");
-    assert_eq!(
-        charged_to(&app, &id).await,
-        charged_before,
-        "a refused turn was charged"
-    );
     assert_eq!(
         model_calls.load(SeqCst),
         calls_before,
@@ -919,8 +864,8 @@ async fn to_gateway(base: &str, key: &str, body: &Value) -> (u16, Option<String>
 
 /// Codex seam (Liza 1–3, option a): the real access of a `codex_api` task's line. Its gateway relays to the
 /// profile's sealed endpoint with the profile's key (the line has its own), keys the prompt cache by the
-/// server's salt over the line (another task, another key; never Codex's own), charges the profile for
-/// every request of a turn but its first, and tells the model a turn ran. It holds only while the endpoint
+/// server's salt over the line (another task, another key; never Codex's own), asks the profile before
+/// every request, and tells the model a turn ran. It holds only while the endpoint
 /// is the one it started on (G1: `endpoint_changed`), and it ends with the agent's assignment
 /// (`forget_agent_outside`: `lane_revoked`), with nothing reaching the provider after either. A profile of
 /// another kind has none.
@@ -983,18 +928,12 @@ async fn a_codex_api_tasks_gateway_is_its_profiles_and_ends_with_its_access() {
         "include": ["reasoning.encrypted_content"],
         "prompt_cache_key": "codex-thread-1",
     });
-    let calls = charged_to(&app, &id).await.as_u64().unwrap();
     let mark = line.begin_turn();
     for _ in 0..2 {
         assert_eq!(to_gateway(&base, &key, &asked).await, (200, None));
     }
     assert_eq!(line.ran_model(mark).as_deref(), Some("gpt-5-2026-01-01"));
     line.end_turn();
-    assert_eq!(
-        charged_to(&app, &id).await,
-        json!(calls + 1),
-        "a turn is charged for every request but its first"
-    );
     let cache_key = {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 2);
@@ -1061,6 +1000,22 @@ async fn a_codex_api_tasks_gateway_is_its_profiles_and_ends_with_its_access() {
     lev.begin_turn();
     assert_eq!(
         to_gateway(&lev_base, &lev_key, &asked).await,
+        (403, Some("endpoint_changed".into()))
+    );
+    // The profile is deleted: its endpoint is forgotten, and a line still open sends nothing.
+    let zed = app
+        .runtime
+        .codex_access(&target, "zed", "t1")
+        .await
+        .expect("zed's line");
+    let (zed_base, zed_key) = zed.gateway();
+    app.runtime
+        .call(&target, "setup", "forget", json!({}))
+        .await
+        .expect("the profile's endpoint forgotten");
+    zed.begin_turn();
+    assert_eq!(
+        to_gateway(&zed_base, &zed_key, &asked).await,
         (403, Some("endpoint_changed".into()))
     );
     assert_eq!(
@@ -1130,7 +1085,6 @@ async fn f54_a_turn_outlives_its_request_and_is_paid_once() {
         json!({"action":"add","kind":"api","key":"test","name":"Fixture"}),
     )
     .await;
-    let before = charged_to(&app, &id).await.as_u64().unwrap();
     let send = |app: Shared| {
         let letter = json!({
             "expectedProfile": id, "agentId": "rev", "message": "Think long",
@@ -1161,7 +1115,6 @@ async fn f54_a_turn_outlives_its_request_and_is_paid_once() {
     .expect("the turn did not end");
     assert_eq!(done["reply"], "Thought long", "{done}");
     assert_eq!(model_calls.load(SeqCst), 1);
-    assert_eq!(charged_to(&app, &id).await.as_u64().unwrap(), before + 1);
 
     // The turn a machine runs for its server is its order's: broken off with the request, it is not running any more.
     let order = |app: Shared| {

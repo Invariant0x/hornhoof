@@ -1,5 +1,5 @@
 //! F45 step 10 (K4, F69 §4): an agent the crew binds to another machine does not run here. The local turn asks
-//! the platform's rule (`run_allowed`) before the profile is looked at, the lane started or a call charged; the
+//! the platform's rule (`run_allowed`) before the profile is looked at, the lane started or a model called; the
 //! move to that machine is F69's. An agent the crew does not bind is refused too when a machine is named for it:
 //! there is no machine to fall back to. With none named, an agent the crew does not know, or no agent, as before.
 use super::*;
@@ -68,7 +68,7 @@ async fn an_agent_bound_to_another_machine_is_refused_here_and_costs_nothing() {
         }
     };
 
-    // An agent bound to another machine: refused, visibly, with F07's reason; no model, no call charged.
+    // An agent bound to another machine: refused, visibly, with F07's reason; no model is called.
     let (status, body) = say(Some("far")).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["reason"], "other_machine", "{body}");
@@ -77,14 +77,12 @@ async fn an_agent_bound_to_another_machine_is_refused_here_and_costs_nothing() {
         "{body}"
     );
     assert_eq!(model_calls.load(SeqCst), 0, "the model was called");
-    assert_eq!(charged_to(&app, &id).await, json!(0));
 
     // With no role the crew binds the agent to nothing, and the far machine is still the one named for it.
     let (status, body) = say(Some("blank")).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["reason"], "other_machine", "{body}");
     assert_eq!(model_calls.load(SeqCst), 0, "the model was called");
-    assert_eq!(charged_to(&app, &id).await, json!(0));
 
     // An agent bound to this machine, one the crew does not know, and a turn with no agent: as before.
     for agent in [Some("near"), Some("stranger"), None] {

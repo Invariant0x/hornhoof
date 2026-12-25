@@ -134,14 +134,7 @@ pub fn profiles(catalog: &Value) -> Value {
         .flatten()
         // Only the kinds another computer can use: a profile of any other kind (codex_api) is neither offered nor listed.
         .filter(|p| p["kind"].as_str().is_some_and(delegation::provider))
-        .map(|p| {
-            fields(
-                p,
-                &[
-                    "id", "name", "kind", "calls", "limit", "week", "account", "mail", "plan",
-                ],
-            )
-        })
+        .map(|p| fields(p, &["id", "name", "kind", "account", "mail", "plan"]))
         .collect();
     let active = catalog["active"]
         .as_str()
@@ -310,6 +303,7 @@ impl Directory {
             let keys: Option<&[&str]> = match body["action"].as_str() {
                 Some("take" | "drop" | "spent") => Some(&["action", "id"]),
                 Some("add-spent") => Some(&["action", "id", "spent"]),
+                // `limit` is what a 2.0.24 sends with a moved sign-in; nothing reads it.
                 Some("put") => {
                     Some(&["action", "id", "kind", "name", "limit", "files", "settings"])
                 }

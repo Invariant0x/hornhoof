@@ -544,14 +544,10 @@ async fn a_delegated_machine_cannot_rename_or_limit_a_profile() {
     assert_eq!(status, StatusCode::OK);
     let id = added["active"].as_str().unwrap().to_owned();
     let before = fs::read(root.join("provider/profiles.json")).ok();
-    for body in [
-        json!({"action":"rename","id":id,"name":"Other"}),
-        json!({"action":"limit","id":id,"limit":5}),
-    ] {
-        let (status, reply, text) = send(body.clone(), true).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{body}: {text}");
-        assert!(reply["error"].is_string());
-    }
+    let body = json!({"action":"rename","id":id,"name":"Other"});
+    let (status, reply, text) = send(body.clone(), true).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}: {text}");
+    assert!(reply["error"].is_string());
     assert_eq!(
         fs::read(root.join("provider/profiles.json")).ok(),
         before,

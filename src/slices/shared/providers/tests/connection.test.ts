@@ -71,7 +71,7 @@ test("consult only sends the explicit profile and bounded history, without switc
 test("linking verifies the active profile", () => {
   const catalog: Catalog = {
     active: "main",
-    profiles: [{ id: "main", name: "Основной", kind: "plan", calls: 0, limit: 0, week: 0 }],
+    profiles: [{ id: "main", name: "Основной", kind: "plan" }],
   };
   expect(selectedProfile(catalog, "plan", "main")).toEqual(catalog.profiles[0]);
   expect(() => selectedProfile(catalog, "api")).toThrow();
@@ -100,8 +100,8 @@ describe("Claude subscription boundary", () => {
     const catalog: Catalog = {
       active: "p2",
       profiles: [
-        { id: "p1", name: "Main", kind: "plan", calls: 1, limit: 4, week: 1 },
-        { id: "p2", name: "Other", kind: "claude", calls: 2, limit: 5, week: 1 },
+        { id: "p1", name: "Main", kind: "plan" },
+        { id: "p2", name: "Other", kind: "claude" },
       ],
     };
     expect(selectedProfile(catalog, "claude", "p2").id).toBe("p2");

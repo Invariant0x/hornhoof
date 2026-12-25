@@ -65,7 +65,7 @@ const RACE: &str = "HORNHOOF_PROFILES_RACE_ROOT";
 fn race_child() -> Option<PathBuf> {
     if let Some(root) = env::var_os(RACE) {
         let mut one = profile("pa1", "plan");
-        (one.week, one.confirmed) = (now_week(), Some(true));
+        one.confirmed = Some(true);
         save(&Meta {
             active: "pa1".into(),
             profiles: vec![one],
@@ -106,33 +106,52 @@ fn row_pa1() -> Profile {
 }
 
 #[test]
-fn charges_of_one_profile_from_four_threads_are_all_counted() {
+fn profiles_marked_from_four_threads_are_all_kept() {
     if race_child().is_none() {
         return;
     }
-    let threads: Vec<_> = (0..4)
-        .map(|_| {
-            std::thread::spawn(|| {
-                for _ in 0..100 {
-                    charge("pa1").unwrap();
-                }
-            })
+    const IDS: [&str; 4] = ["pa2", "pa3", "pa4", "pa5"];
+    for round in 0..50 {
+        save(&Meta {
+            active: "main".into(),
+            profiles: IDS.map(|id| profile(id, "plan")).to_vec(),
         })
-        .collect();
-    for thread in threads {
-        thread.join().unwrap();
+        .unwrap();
+        let threads = IDS.map(|id| std::thread::spawn(move || mark_confirmed(id).unwrap()));
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        let after = load().unwrap().profiles;
+        for id in IDS {
+            let row = after.iter().find(|p| p.id == id).unwrap();
+            assert_eq!(
+                row.confirmed,
+                Some(true),
+                "a mark was lost in round {round}"
+            );
+        }
     }
-    assert_eq!(row_pa1().calls, 400, "a charge was lost");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_change_of_the_file_and_charges_at_the_same_time_lose_neither() {
+async fn a_change_of_the_file_and_marks_at_the_same_time_lose_neither() {
     if race_child().is_none() {
         return;
     }
-    let charging = tokio::task::spawn_blocking(|| {
-        for _ in 0..200 {
-            charge("pa1").unwrap();
+    let ids: Vec<_> = (0..100).map(|n| format!("pb{n}")).collect();
+    let mut m = load().unwrap();
+    for id in &ids {
+        m.profiles.push(Profile {
+            confirmed: Some(false),
+            ..profile(id, "plan")
+        });
+    }
+    m.profiles[0].confirmed = Some(true);
+    save(&m).unwrap();
+    let marked = ids.clone();
+    let marking = tokio::task::spawn_blocking(move || {
+        for id in &marked {
+            mark_confirmed(id).unwrap();
         }
     });
     let mut draft = None;
@@ -142,29 +161,50 @@ async fn a_change_of_the_file_and_charges_at_the_same_time_lose_neither() {
             .await
             .unwrap();
     }
-    charging.await.unwrap();
-    let after = row_pa1();
-    assert_eq!(after.calls, 200, "a charge was lost");
-    assert_eq!(after.name, "Name 49", "a change was lost");
+    marking.await.unwrap();
+    assert_eq!(row_pa1().name, "Name 49", "a change was lost");
+    let after = load().unwrap().profiles;
+    assert!(
+        after.iter().all(|p| p.confirmed == Some(true)),
+        "a mark was lost"
+    );
+    assert!(
+        mark_confirmed("pa9").is_err(),
+        "a profile that is not there"
+    );
 }
 
-/// F69: a counted call is given back only in the week of its mark, and never below none.
-#[test]
-fn a_call_is_given_back_in_the_week_it_was_marked_in_only() {
+/// A file written when turns were counted against a weekly limit opens and its spent limit holds no turn back. A
+/// turn on a confirmed profile writes nothing; the next change writes zeros in the fields a 2.0.24 requires.
+#[tokio::test]
+async fn an_old_count_and_limit_hold_nothing_back_and_are_written_as_zeros() {
     if race_child().is_none() {
         return;
     }
-    let now = SystemTime::now()
+    let week = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
-        .as_millis() as u64;
-    charge("pa1").unwrap();
-    uncharge("pa1", now - 7 * 24 * 60 * 60 * 1000);
-    assert_eq!(row_pa1().calls, 1, "a mark of last week");
-    uncharge("pa1", now);
-    assert_eq!(row_pa1().calls, 0);
-    uncharge("pa1", now);
-    assert_eq!(row_pa1().calls, 0);
+        .as_secs()
+        / 604_800;
+    let spent = |id: &str| {
+        json!({"id": id, "name": id, "kind": "plan", "calls": 7, "limit": 7, "week": week,
+            "confirmed": true})
+    };
+    let old = json!({"active": "pa1", "profiles": [spent("main"), spent("pa1")]}).to_string();
+    data().unwrap().write(META, old.as_bytes(), 0o600).unwrap();
+    mark_confirmed("pa1").unwrap();
+    assert_eq!(data().unwrap().read(META).unwrap(), old.as_bytes());
+    let body = json!({"action": "rename", "id": "pa1", "name": "Renamed"});
+    change(&body, &mut None, &Runtime::default(), false)
+        .await
+        .unwrap();
+    let written: Value = serde_json::from_slice(&data().unwrap().read(META).unwrap()).unwrap();
+    for row in written["profiles"].as_array().unwrap() {
+        assert_eq!(
+            [&row["calls"], &row["limit"], &row["week"]],
+            [&json!(0), &json!(0), &json!(0)]
+        );
+    }
 }
 
 // F98: a sign-in that renews itself on use is written where it goes and nothing is run with it: a client started here
@@ -203,7 +243,8 @@ async fn a_moved_codex_sign_in_is_written_without_running_the_client() {
     };
     let runtime = Runtime::default();
     let token = "{\"tokens\":{\"refresh\":\"one\"}}";
-    let order = json!({"action":"put","id":"pab2","kind":"plan","name":"Codex","limit":0,
+    // A 2.0.24 sends `limit` with the sign-in it moves.
+    let order = json!({"action":"put","id":"pab2","kind":"plan","name":"Codex","limit":7,
         "files":{"auth.json":token}});
     transfer::put(&order, &runtime).await.unwrap();
     let home = target_for(&profile("pab2", "plan")).unwrap().home;

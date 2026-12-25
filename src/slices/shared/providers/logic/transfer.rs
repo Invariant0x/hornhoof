@@ -5,8 +5,7 @@
 use super::super::runtime::endpoint::own_computer;
 use super::super::setup;
 use super::{
-    Profile, Runtime, Target, granted, load, now_week, room, runtime, safe_id, save, target_for,
-    writing,
+    Profile, Runtime, Target, granted, load, room, runtime, safe_id, save, target_for, writing,
 };
 use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
@@ -76,7 +75,7 @@ pub(in super::super) async fn take(id: &str, runtime: &Runtime) -> Result<Value,
         .find(|p| p.id == id && p.confirmed == Some(true))
         .ok_or("Profile not found")?;
     let t = target_for(profile)?;
-    let mut out = json!({"kind": profile.kind, "name": profile.name, "limit": profile.limit});
+    let mut out = json!({"kind": profile.kind, "name": profile.name});
     if runtime::keeps(&t.kind) {
         let settings = runtime
             .call(&t, "setup", "export", json!({}))
@@ -151,8 +150,8 @@ pub(in super::super) async fn put(body: &Value, runtime: &Runtime) -> Result<(),
         name,
         kind,
         calls: 0,
-        limit: body["limit"].as_u64().unwrap_or(0),
-        week: now_week(),
+        limit: 0,
+        week: 0,
         confirmed: Some(true),
     };
     let t = target_for(&profile)?;

@@ -80,9 +80,9 @@
       "lane": "null when the agent's profile cannot work on a fleet machine (it signs in, so its files stay on this server; the agent has no subscription or is excluded; the profile is not connected); otherwise { kind, protocol, model }: the profile's kind (api, glm, custom_api, local_model), the protocol of its sealed point (openai | anthropic) and the model it runs with",
       "message": "with lane, only for a letter that names files: the whole letter to give instead of the one asked with: its text, then each file it names with the command that takes it (HORNHOOF_FILES)",
       "reply": "instead of lane, with request: the reply already paid for this letter (by an earlier call or by a chat of this server)",
-      "refused": "instead of lane, {code: limit}: the profile's limit is spent; {code: attachments_unsupported, error}: the agent may not have a file of the letter; with request also {code: request_mismatch, error}: the id was given to another task, {code: outcome_unknown, error}: the letter was given and no reply was kept, so it may have been paid for, and {code: unavailable}: the mark could not be written. error is the words for the owner. In each case nothing was given and nothing is counted"
+      "refused": "instead of lane, {code: limit}: the profile is held at the project's threshold; {code: unavailable}: the mark or the profiles file could not be written; {code: attachments_unsupported, error}: the agent may not have a file of the letter; with request also {code: request_mismatch, error}: the id was given to another task and {code: outcome_unknown, error}: the letter was given and no reply was kept, so it may have been paid for. error is the words for the owner. In each case nothing was given"
     },
-    "rule": "the profile is the crew's of this server (the agent's subscription), never the caller's; only a profile whose model is reached through a sealed point of the runtime has a lane (the rule is the slice's own, `reaches`); the answer holds no address, no key and no revision; one call = one turn charged against the profile's limit, only when a lane is given; a letter's files are read as the agent (message-media export), only when there is a line, before anything is marked or charged; machines calls it once before each Call; lane null charges nothing; with request the letter is marked started before the charge and only when a lane is given, the mark is kept a day beside the replies, and what is kept answers before anything of a lane"
+    "rule": "the profile is the crew's of this server (the agent's subscription), never the caller's; only a profile whose model is reached through a sealed point of the runtime has a lane (the rule is the slice's own, `reaches`); the answer holds no address, no key and no revision; a lane given marks the profile confirmed; a letter's files are read as the agent (message-media export), only when there is a line, before anything is marked; machines calls it once before each Call; with request the letter is marked started only when a lane is given, the mark is kept a day beside the replies, and what is kept answers before anything of a lane"
   },
   "fleet_done": {
     "callers": [
@@ -92,13 +92,12 @@
     "input": {
       "agent": "the crew member (an agent) whose turn it was",
       "request": "{id, task?}, as given to fleet_lane",
-      "reply": "optional: the reply of the turn; without it the turn gave none",
-      "unsent": "optional: true when the machine never got the order of this turn and never will; never beside reply, any other value is invalid input"
+      "reply": "optional: the reply of the turn; without it the turn gave none"
     },
     "output": {
       "kept": "true when a reply of this letter is kept now; false when no reply was given, the reply is past the bounds of a reply or could not be written, the id belongs to another task, or the agent has no profile"
     },
-    "rule": "the profile is the crew's of this server; a reply takes the place of the mark; a reply past the bounds or not written leaves the mark; a call without a reply takes the mark off and never a kept reply; with unsent, the call that takes the mark off also gives the counted turn back to the profile, in the week of the mark only, and a turn that cannot be given back stays counted; safe to call again and for an id never marked; the reply is not logged"
+    "rule": "the profile is the crew's of this server; a reply takes the place of the mark; a reply past the bounds or not written leaves the mark; a call without a reply takes the mark off and never a kept reply; safe to call again and for an id never marked; the reply is not logged"
   },
   "relay_model": {
     "callers": [

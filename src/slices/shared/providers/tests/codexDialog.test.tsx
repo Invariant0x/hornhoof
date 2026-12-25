@@ -28,9 +28,9 @@ const form = (provider: ProviderName, catalog: Catalog, locale: "en" | "ru" | "p
 const mixed: Catalog = {
   active: "a1",
   profiles: [
-    { id: "c1", name: "Key One", kind: "codex_api", calls: 0, limit: 0, week: 0 },
-    { id: "p1", name: "Sub Two", kind: "plan", calls: 0, limit: 0, week: 0 },
-    { id: "a1", name: "Old Three", kind: "api", calls: 0, limit: 0, week: 0 },
+    { id: "c1", name: "Key One", kind: "codex_api" },
+    { id: "p1", name: "Sub Two", kind: "plan" },
+    { id: "a1", name: "Old Three", kind: "api" },
   ],
 };
 

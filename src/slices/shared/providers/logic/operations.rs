@@ -95,14 +95,8 @@ pub(super) fn handle(_: &Principal, op: &str, input: Value) -> Result<Value, Ope
                 None => None,
                 Some(reply) => Some(reply.as_str().ok_or(OperationError::Invalid("reply"))?),
             };
-            // `true` only, and never beside a reply: the machine never got the order of this turn.
-            let unsent = match input.get("unsent") {
-                None => false,
-                Some(Value::Bool(true)) if reply.is_none() => true,
-                Some(_) => return Err(OperationError::Invalid("unsent")),
-            };
             let agent = agent_of(&input)?;
-            Ok(super::api::fleet_done(&agent, request, reply, unsent))
+            Ok(super::api::fleet_done(&agent, request, reply))
         }
         "relay_model" => {
             let request = input
