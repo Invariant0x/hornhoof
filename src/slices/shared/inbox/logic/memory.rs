@@ -284,6 +284,29 @@ pub(super) fn project(agent: &str, goal: &Value, tasks: &Value, now: Option<&str
     json!({"project":pick(&goal["name"],120),"goal":pick(&goal["title"],400),"assignments":work})
 }
 
+/// The open tasks of people, with the id a change of the board names: whoever hears "done" closes one.
+pub(super) fn of_people(people: &[String], tasks: &Value) -> Vec<Value> {
+    let open = |t: &&Value| {
+        !matches!(t["status"].as_str(), Some("done" | "cancelled"))
+            && t["ownerIds"]
+                .as_array()
+                .is_some_and(|ids| ids.iter().any(|id| people.iter().any(|p| id == p.as_str())))
+    };
+    tasks["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(open)
+        .take(10)
+        .map(|t| {
+            json!({
+                "id": t["id"], "owners": t["ownerIds"],
+                "title": excerpt(t["title"].as_str().unwrap_or_default(), 140),
+            })
+        })
+        .collect()
+}
+
 /// What the first officer knows at any question: each open task of the team, who does it and why it stands.
 pub(super) fn team(crew: &Value, tasks: &Value, waits: &HashMap<String, String>) -> Value {
     let name = |id: &Value| {

@@ -159,3 +159,34 @@ fn the_officer_changes_the_board_as_the_captain_does() {
         ["none: no such task"]
     );
 }
+
+#[test]
+fn an_agent_not_the_officer_puts_tasks_and_closes_a_persons_on_their_word() {
+    super::super::super::ensure_catalog();
+    let add = r#"{"action":"tasks","add":[
+        {"goalId":"data","title":"Publish","ownerIds":["Boris"]},
+        {"goalId":"data","title":"Draft","ownerIds":["Anna"]}]}"#;
+    let next = apply(add, &board(), &crew(), &BTreeSet::new(), false, 1)
+        .0
+        .unwrap();
+    let added = next["items"].as_array().unwrap();
+    let person = added.iter().find(|t| t["title"] == "Publish").unwrap();
+    assert_eq!(person["ownerIds"], json!(["u1"]));
+    assert!(added.iter().any(|t| t["title"] == "Draft"));
+    let done = json!({"action":"tasks","change":[{"id":person["id"],"status":"done"}]});
+    let (closed, why) = apply(
+        &done.to_string(),
+        &next,
+        &crew(),
+        &BTreeSet::new(),
+        false,
+        2,
+    );
+    assert_eq!(why, Vec::<String>::new());
+    let closed = closed.unwrap();
+    let rows = closed["items"].as_array().unwrap();
+    assert!(
+        rows.iter()
+            .any(|t| t["id"] == person["id"] && t["status"] == "done")
+    );
+}
