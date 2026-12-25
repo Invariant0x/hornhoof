@@ -5,5 +5,12 @@
     "input": { "title": "the goal", "result": "what it gives" },
     "output": { "outcome": "refused when it cannot be written, then status and message" },
     "rule": "the goal is confirmed with this title and result, the ship keeps its name; a repeat writes nothing"
+  },
+  "failed": {
+    "callers": ["shared/inbox"],
+    "caller": "the mailbox, when the first officer's answer to the captain's own word declares the goal failed",
+    "input": {},
+    "output": { "outcome": "refused when it cannot be written, then status and message" },
+    "rule": "the confirmed goal is marked `failed` with its title and the time; with no goal, or marked already, nothing is written"
   }
 }

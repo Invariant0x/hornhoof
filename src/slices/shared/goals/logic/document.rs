@@ -139,6 +139,16 @@ pub(super) fn save(user: &Principal, old: &Value, value: Value) -> Result<Change
     if value.to_string().len() > 16_000 || !board(&value["board"], has_goal) {
         return Err("Check the summary settings");
     }
+    // The failure is the mark of operation `failed` alone: a page's save neither adds it nor loses it.
+    let mut value = value;
+    if user.id != "goals"
+        && let Some(record) = value.as_object_mut()
+    {
+        record.remove("failed");
+        if let Some(failure) = old.get("failed") {
+            record.insert("failed".into(), failure.clone());
+        }
+    }
     Ok(Change::set(value))
 }
 

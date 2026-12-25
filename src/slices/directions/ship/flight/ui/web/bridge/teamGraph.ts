@@ -1,4 +1,5 @@
 import type { Directory, Member } from "@contract";
+import { ARCHITECT_SKILL, holdsSkill } from "../../../../../../shared/crew/ui/web";
 import type { Contact } from "./communications";
 
 export type Department = { id: string; name: string; leadId?: string };
@@ -11,6 +12,8 @@ export type Person = Pick<Member, "kind" | "name" | "id" | "role" | "model" | "m
   service?: string;
   department?: string;
   contact?: Contact;
+  /** Holds the standing duty that checks the others' work. */
+  reviewer?: boolean;
 };
 export type Branch = {
   key: string;
@@ -99,6 +102,7 @@ export function teamGraph(
     people.set(id, {
       id, name, role, kind, model, managerId, ownerId, service: plan?.name, department: unit?.id,
       contact: kind === "agent" ? contacts[id] : undefined,
+      reviewer: holdsSkill(member, ARCHITECT_SKILL),
     });
   }
   return { people, departments: units, roots: reportingLines(people), byDepartment: departmentLines(people, units) };

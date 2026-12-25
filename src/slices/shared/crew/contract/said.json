@@ -64,6 +64,7 @@
   "Only an agent has a profile": { "ru": "Профиль бывает только у агента", "pt-BR": "Só um agente tem perfil" },
   "The agent's profiles must be a list from the catalog": { "ru": "Профили агента — список из каталога", "pt-BR": "Os perfis do agente devem ser uma lista do catálogo" },
   "The skill set version before the migration is invalid": { "ru": "Неверная версия набора навыков до миграции", "pt-BR": "Versão do conjunto de habilidades anterior à migração inválida" },
+  "The goal is marked as failed.": { "ru": "Цель отмечена как проваленная.", "pt-BR": "O objetivo foi marcado como fracassado." },
   "Here we go.": { "ru": "Стартуем.", "pt-BR": "Vamos começar." },
   "Waiting for the captain's yes.": { "ru": "Жду «да» капитана.", "pt-BR": "Aguardo o sim do capitão." },
   "Let me show you the plan.": { "ru": "Сейчас покажу план.", "pt-BR": "Já mostro o plano." },

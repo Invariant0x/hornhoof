@@ -2984,3 +2984,18 @@
     top: calc(var(--top) + 58px);
   }
 }
+
+/* A wrecked ship makes no trip: one line stands where it was seen. */
+.page[data-wreck] .scenery { visibility: hidden; }
+.wreck {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  margin: 0;
+  padding: var(--ui-space-24);
+  text-align: center;
+  color: var(--ui-text);
+  font: var(--ui-medium) var(--ui-size-title)/var(--ui-leading-title) var(--ui-display);
+}
+.page[data-map] .wreck { display: none; }

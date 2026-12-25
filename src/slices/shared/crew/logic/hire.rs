@@ -282,6 +282,7 @@ fn acts(v: &Value) -> bool {
     v["branches"].is_array()
         || v["action"] == "hire"
         || v["action"] == "tasks"
+        || v["action"] == "goal_failed"
         || v.get("approve").is_some()
 }
 
@@ -364,7 +365,7 @@ fn said(answer: &str, owners: bool, locale: &str) -> Value {
     let Some((words, blocks)) = cut(answer) else {
         return json!({});
     };
-    let (mut board, mut plan, mut yes) = (None, None, false);
+    let (mut board, mut plan, mut yes, mut lost) = (None, None, false, false);
     let (mut hires, mut refused) = (Vec::new(), Vec::new());
     for block in &blocks {
         match block {
@@ -375,6 +376,7 @@ fn said(answer: &str, owners: bool, locale: &str) -> Value {
                 refused.push(why.to_owned());
             }
             Ok(block) if block["action"] == "hire" => hires.push(hire_words(block, locale)),
+            Ok(block) if block["action"] == "goal_failed" => lost = true,
             Ok(block) if block["approve"] == true => yes = true,
             Ok(block) if block.get("approve").is_some() => {
                 refused.push("a yes is exactly {\"approve\":true}".to_owned());
@@ -411,6 +413,8 @@ fn said(answer: &str, owners: bool, locale: &str) -> Value {
         hires.join("\n")
     } else if yes && plan.is_none() {
         word(start, locale, &[])
+    } else if lost && owners {
+        word("The goal is marked as failed.", locale, &[])
     } else if board.is_some() {
         // The board's own word tells it, once it is known whether it was written.
         String::new()
@@ -434,6 +438,10 @@ fn said(answer: &str, owners: bool, locale: &str) -> Value {
     if yes {
         out["go"] = json!(go);
         out["unshown"] = json!(first);
+    }
+    // Only the captain's own word ends a voyage.
+    if lost && owners {
+        out["failed"] = json!(true);
     }
     if let Some(plan) = plan {
         out["plan"] = json!(plan.to_string());

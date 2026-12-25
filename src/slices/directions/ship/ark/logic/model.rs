@@ -97,6 +97,16 @@ fn default_slice() -> String {
     "ark".to_string()
 }
 
+/// The end of the voyage: the goal that failed for good, and where the flight stopped.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Wreck {
+    pub goal: String,
+    pub at_ms: u64,
+    pub active_ms: u64,
+    pub distance_km: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ArkStore {
@@ -114,6 +124,8 @@ pub struct ArkStore {
     pub processed_awaken_requests: VecDeque<String>,
     #[serde(default)]
     pub journey_log: Vec<JourneyLogEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wreck: Option<Wreck>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -245,6 +257,7 @@ impl ArkStore {
             colonists,
             processed_awaken_requests: VecDeque::new(),
             journey_log: Vec::new(),
+            wreck: None,
         };
         push_log(
             &mut store,
@@ -386,6 +399,25 @@ pub fn remember_awaken_request(doc: &mut ArkStore, request_id: String) {
 /// When `state/control.json` exists, distance is strictly `elapsed_s * 103 km/s` with no cap
 /// and no addition to any legacy `distance_covered_km`.
 /// When `state/control.json` is absent, falls back to the persisted fields without ticking.
+/// Where the flight stopped, kept for good and written into the journey.
+pub fn record_wreck(doc: &mut ArkStore, goal: &str, at_ms: u64, active_ms: u64, distance_km: u64) {
+    doc.distance_covered_km = distance_km;
+    push_log(
+        doc,
+        "ark",
+        "voyage-ended",
+        at_ms,
+        format!("The ship was wrecked: the goal «{goal}» failed"),
+        json!({ "goal": goal }),
+    );
+    doc.wreck = Some(Wreck {
+        goal: goal.to_owned(),
+        at_ms,
+        active_ms,
+        distance_km,
+    });
+}
+
 pub fn compute_flight_metrics(doc: &ArkStore, company_elapsed_ms: Option<u64>) -> (u64, u64) {
     if let Some(elapsed_ms) = company_elapsed_ms {
         let distance_km = (elapsed_ms / 1_000).saturating_mul(SHIP_SPEED_KM_PER_SEC);
@@ -444,6 +476,7 @@ pub fn state_payload(
         },
         "colonists": doc.colonists,
         "journeyLog": doc.journey_log,
+        "wreck": doc.wreck,
     })
 }
 

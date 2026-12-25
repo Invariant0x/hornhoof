@@ -19,6 +19,7 @@ import { Mark, Clock, CompactFrame } from "./Console";
 import { useConversation } from "./useConversation";
 import { availablePreview, unreadCount, type InboxSummary } from "./radioPreview";
 import { TeamMap } from "./TeamMap";
+import { useWreck } from "../../../../ark/ui/web";
 import type { TeamSource } from "./teamGraph";
 import { BridgeControls } from "./BridgeControls";
 import { Dialog, type Mode } from "./Dialog";
@@ -562,15 +563,21 @@ export default function Bridge({
   const obscuredByForeground = Boolean(
     activePage || meetingIds?.length || yard.open || yard.selection || yard.inspection,
   );
+  const wreck = useWreck(!!account);
   const showConnectCta = !hasOfficer && canConnectSubscription && !obscuredByForeground;
   const showOfflineEmptyCrew =
     !hasOfficer && !canConnectSubscription && !account && mode !== "hidden" && !obscuredByForeground;
 
   return (
-    <main className={styles.page} aria-label="Hornhoof" data-status={status} data-section={activePage} data-map={mapVisible || undefined}>
+    <main className={styles.page} aria-label="Hornhoof" data-status={status} data-section={activePage} data-map={mapVisible || undefined} data-wreck={wreck ? true : undefined}>
       <Dock yard={yard} paused={paused} />
       <div ref={canvas} className={styles.scenery} />
       <div className={styles.vignette} />
+      {wreck && (
+        <p className={styles.wreck} role="status">
+          {tr("Корабль разбился: цель «{goal}» провалена.").replace("{goal}", () => wreck.goal)}
+        </p>
+      )}
       {status !== "ready" && (
         <div className={styles.loading} role="status">
           {status === "loading" ? (
@@ -786,7 +793,7 @@ export default function Bridge({
         <img className={styles.lower} alt="" src={frame} />
         <CompactFrame />
         <div className={styles.radio}>{radio(paused)}</div>
-        <Clock state={state} paused={paused} useElapsedSeconds={useElapsedSeconds} canPause={canPause} toggle={setPaused && (() => setPaused(!paused))} />
+        <Clock key={wreck ? "wreck" : "flight"} state={state} paused={paused} useElapsedSeconds={wreck ? () => wreck.activeMs / 1000 : useElapsedSeconds} canPause={canPause} toggle={setPaused && (() => setPaused(!paused))} />
         <div className={styles.summary}>{summary(paused)}</div>
         <BridgeControls
           mapOpen={mapVisible}
