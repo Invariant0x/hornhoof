@@ -37,7 +37,6 @@ const PAUSE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Pure per-slice instruction compiler registered via the optional
 /// `instructions.rs` feature build convention.
-#[allow(dead_code)] // A single-feature build may omit slices with instructions.rs.
 pub type InstructionCompiler = fn(&Value, &str) -> Result<String, &'static str>;
 
 static INSTALL_LOCK: Mutex<()> = Mutex::new(());
@@ -129,18 +128,6 @@ pub enum DeliveryError {
     Lost,
 }
 
-impl DeliveryError {
-    pub fn status(&self) -> StatusCode {
-        match self {
-            Self::Status(status) => *status,
-            Self::OwnerAction(_) | Self::Refused(_) | Self::Busy | Self::Lost => {
-                StatusCode::CONFLICT
-            }
-            Self::Interrupted | Self::Away => StatusCode::SERVICE_UNAVAILABLE,
-        }
-    }
-}
-
 /// What a turn on a task answered: its text and, of a work turn, what became of the hand-in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TaskReply {
@@ -153,8 +140,7 @@ pub struct Dispatch {
     router: Router,
     store: Store,
     publication: Publication,
-    compile_instructions: Option<InstructionCompiler>,
-    extra_compilers: Vec<InstructionCompiler>,
+    compilers: Vec<InstructionCompiler>,
     in_flight: InFlight,
 }
 
@@ -226,22 +212,12 @@ struct BoundAgent {
     language: Option<String>,
 }
 
-/// The addresses the platform calls on behalf of agents are named by the slices that serve them.
-fn agent_chat_route() -> String {
-    crate::catalog::get()
-        .any_named_route("agent-chat")
-        .unwrap_or_default()
-}
-
-fn agent_chat_route_remote() -> String {
-    crate::catalog::get()
-        .any_named_route("agent-chat-remote")
-        .unwrap_or_default()
-}
-
 impl Dispatch {
-    fn extra_instruction_compilers() -> Vec<InstructionCompiler> {
-        crate::catalog::get().secondary_compilers()
+    /// The primary compiler first, then the others.
+    fn instruction_compilers() -> Vec<InstructionCompiler> {
+        let catalog = crate::catalog::get();
+        let primary = catalog.primary_compiler().into_iter();
+        primary.chain(catalog.secondary_compilers()).collect()
     }
 
     pub fn new(router: Router, publication: Publication) -> Self {
@@ -249,8 +225,7 @@ impl Dispatch {
             router,
             store: Store::configured(),
             publication,
-            compile_instructions: crate::catalog::get().primary_compiler(),
-            extra_compilers: Self::extra_instruction_compilers(),
+            compilers: Self::instruction_compilers(),
             in_flight: Arc::default(),
         }
     }
@@ -261,8 +236,7 @@ impl Dispatch {
             router,
             store,
             publication: Publication::default(),
-            compile_instructions: crate::catalog::get().primary_compiler(),
-            extra_compilers: Self::extra_instruction_compilers(),
+            compilers: Self::instruction_compilers(),
             in_flight: Arc::default(),
         }
     }
@@ -279,15 +253,14 @@ impl Dispatch {
     }
 
     #[cfg(test)]
-    fn with_instruction_compiler(mut self, compiler: Option<InstructionCompiler>) -> Self {
-        self.compile_instructions = compiler;
+    fn with_instruction_compiler(mut self, compiler: InstructionCompiler) -> Self {
+        self.compilers = vec![compiler];
         self
     }
 
     /// Lists current AGENTS ONLY bound to real enabled profiles, including
     /// those on remote machines (profile binding preserved while offline).
     /// Returns an empty list on a fresh installation.
-    #[allow(dead_code)]
     pub fn staff(&self) -> Result<Vec<Worker>, StatusCode> {
         Ok(self
             .load_agents()?
@@ -298,7 +271,6 @@ impl Dispatch {
 
     /// Returns the active binding tuple and hex64 binding token for a bound agent,
     /// using the single `crew_snapshot` binding rule. Missing, unbound, or human ids yield `Ok(None)`.
-    #[allow(dead_code)]
     pub fn bound_agent(&self, agent: &str) -> Result<Option<AgentBinding>, StatusCode> {
         let Some(agent_id) = valid_id(agent) else {
             return Ok(None);
@@ -317,62 +289,11 @@ impl Dispatch {
 
     /// Delivers a conversation turn with explicit `request_id` and public `history`.
     /// Distinguishes `409 owner_action_required` from plain `409`.
-    #[allow(dead_code)]
+    ///
+    /// Private `context` belongs only to the model input: the displayed message and public history keep the
+    /// original text. A letter that is a turn on a `task` names it, and is answered with the hand-in beside the text.
+    #[allow(clippy::too_many_arguments)]
     pub async fn deliver(
-        &self,
-        agent: &str,
-        binding: &str,
-        text: &str,
-        history: &[ChatTurn],
-        request_id: &str,
-    ) -> Result<String, DeliveryError> {
-        self.deliver_with_context(agent, binding, text, history, request_id, "")
-            .await
-    }
-
-    /// Private instructions belong only to the model input. The displayed message and
-    /// public history keep the original text for both local and remote profiles.
-    pub async fn deliver_with_context(
-        &self,
-        agent: &str,
-        binding: &str,
-        text: &str,
-        history: &[ChatTurn],
-        request_id: &str,
-        context: &str,
-    ) -> Result<String, DeliveryError> {
-        self.deliver_turn(agent, binding, text, history, request_id, context, None)
-            .await
-            .map(|reply| reply.text)
-    }
-
-    /// A letter that is a turn on a task: it names the task and whose turn it is, and answers with the hand-in
-    /// beside the text.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn deliver_task(
-        &self,
-        agent: &str,
-        binding: &str,
-        text: &str,
-        history: &[ChatTurn],
-        request_id: &str,
-        context: &str,
-        task: &str,
-    ) -> Result<TaskReply, DeliveryError> {
-        self.deliver_turn(
-            agent,
-            binding,
-            text,
-            history,
-            request_id,
-            context,
-            Some(task),
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn deliver_turn(
         &self,
         agent: &str,
         binding: &str,
@@ -410,31 +331,20 @@ impl Dispatch {
         };
         let message = self
             .store
-            .scoped(|| {
-                synthesize_delivery(
-                    &bound,
-                    &input,
-                    self.compile_instructions,
-                    &self.extra_compilers,
-                )
-            })
+            .scoped(|| synthesize_delivery(&bound, &input, &self.compilers))
             .map_err(DeliveryError::Status)?;
 
-        let body = build_chat_body(
-            &bound,
-            &message,
-            &cleaned_text,
-            &history_json,
-            Some(req_id),
-            task,
-        )
-        .map_err(DeliveryError::Status)?;
+        let body = build_chat_body(&bound, &message, &cleaned_text, &history_json, req_id, task)
+            .map_err(DeliveryError::Status)?;
         if pause::paused_since(generation) {
             return Err(DeliveryError::Status(StatusCode::SERVICE_UNAVAILABLE));
         }
 
-        self.send_chat(&bound, body, generation, task.is_some())
-            .await
+        let mut reply = self
+            .send_chat(&bound, body, generation, task.is_some())
+            .await?;
+        reply.hand_in = reply.hand_in.filter(|_| task.is_some());
+        Ok(reply)
     }
 
     async fn send_chat(
@@ -444,9 +354,15 @@ impl Dispatch {
         generation: u64,
         task: bool,
     ) -> Result<TaskReply, DeliveryError> {
+        // The addresses the platform calls on behalf of agents are named by the slices that serve them.
+        let named = |name| {
+            crate::catalog::get()
+                .any_named_route(name)
+                .unwrap_or_default()
+        };
         let uri = match &bound.machine_id {
-            None => agent_chat_route(),
-            Some(machine_id) => agent_chat_route_remote().replace("{machine}", machine_id),
+            None => named("agent-chat"),
+            Some(machine_id) => named("agent-chat-remote").replace("{machine}", machine_id),
         };
         if uri.is_empty() {
             return Err(DeliveryError::Status(StatusCode::SERVICE_UNAVAILABLE));
@@ -496,9 +412,10 @@ impl Dispatch {
                     {
                         return Err(DeliveryError::Away);
                     }
-                    // Only an explicit refusal before model execution is safe to repeat: a pause.
+                    // Only an explicit refusal before model execution is safe to repeat: a pause that cut nothing.
                     if status == StatusCode::SERVICE_UNAVAILABLE
-                        && !coded(&bytes, pause::REFUSED_CODE)
+                        && !serde_json::from_slice::<Value>(&bytes)
+                            .is_ok_and(|v| v["code"] == pause::REFUSED_CODE && v["started"] != true)
                     {
                         return Err(DeliveryError::Interrupted);
                     }
@@ -696,38 +613,22 @@ pub fn tab_instructions(member: &Value) -> Vec<String> {
     crate::catalog::get().tab_instructions(member, "en")
 }
 
-fn compile_instructions_text(
+fn synthesize_delivery(
     agent: &BoundAgent,
-    compiler: Option<InstructionCompiler>,
-    extra_compilers: &[InstructionCompiler],
+    text: &str,
+    compilers: &[InstructionCompiler],
 ) -> Result<String, StatusCode> {
     // The reply locale is independent of the language of built-in instructions.
     let lang = "en";
     let mut parts = Vec::new();
-    if let Some(compile) = compiler {
-        let base = compile(&agent.member, lang).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
-        let base = base.trim();
-        if !base.is_empty() {
-            parts.push(base.to_owned());
-        }
-    }
-    for extra in extra_compilers {
-        let piece = extra(&agent.member, lang).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    for compile in compilers {
+        let piece = compile(&agent.member, lang).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
         let piece = piece.trim();
         if !piece.is_empty() {
             parts.push(piece.to_owned());
         }
     }
-    Ok(parts.join("\n\n"))
-}
-
-fn synthesize_delivery(
-    agent: &BoundAgent,
-    text: &str,
-    compiler: Option<InstructionCompiler>,
-    extra_compilers: &[InstructionCompiler],
-) -> Result<String, StatusCode> {
-    let compiled = compile_instructions_text(agent, compiler, extra_compilers)?;
+    let compiled = parts.join("\n\n");
     let message = if compiled.is_empty() {
         text.to_owned()
     } else {
@@ -744,7 +645,7 @@ fn build_chat_body(
     message: &str,
     display_message: &str,
     history: &[Value],
-    request_id: Option<&str>,
+    request_id: &str,
     task: Option<&str>,
 ) -> Result<String, StatusCode> {
     let mut payload = Map::new();
@@ -753,9 +654,7 @@ fn build_chat_body(
     payload.insert("message".into(), json!(message));
     payload.insert("displayMessage".into(), json!(display_message));
     payload.insert("history".into(), Value::Array(history.to_vec()));
-    if let Some(id) = request_id {
-        payload.insert("requestId".into(), json!(id));
-    }
+    payload.insert("requestId".into(), json!(request_id));
     if let Some(id) = task {
         payload.insert("taskId".into(), json!(id));
         payload.insert("taskTurn".into(), json!("work"));
@@ -1474,8 +1373,7 @@ mod tests {
             language: None,
         };
         let message =
-            synthesize_delivery(&agent, "Plot the course.", Some(base), &[skills, character])
-                .unwrap();
+            synthesize_delivery(&agent, "Plot the course.", &[base, skills, character]).unwrap();
         let at = |needle: &str| message.find(needle).unwrap();
         assert!(at("Base prompt") < at("Skill block"));
         assert!(at("Skill block") < at("Character aboard"));
@@ -1491,20 +1389,19 @@ mod tests {
     }
 
     fn dispatch_with_compiler(router: Router, store: Store) -> Dispatch {
-        let compiler: Option<InstructionCompiler> = Some(test_compiler);
-        Dispatch::for_test(router, store).with_instruction_compiler(compiler)
+        Dispatch::for_test(router, store).with_instruction_compiler(test_compiler)
     }
 
-    /// A turn with nothing but its text, told by its status.
+    /// A turn with nothing but its text.
     async fn say(
         d: &Dispatch,
         agent: &str,
         binding: &str,
         text: &str,
-    ) -> Result<String, StatusCode> {
-        d.deliver(agent, binding, text, &[], "r1")
+    ) -> Result<String, DeliveryError> {
+        d.deliver(agent, binding, text, &[], "r1", "", None)
             .await
-            .map_err(|err| err.status())
+            .map(|reply| reply.text)
     }
 
     fn agent_state(agent_id: &str) -> Option<State> {
@@ -1534,7 +1431,7 @@ mod tests {
             say(&ghost_dispatch, "agent-local", &"0".repeat(64), "status")
                 .await
                 .unwrap_err(),
-            StatusCode::NOT_FOUND
+            DeliveryError::Status(StatusCode::NOT_FOUND)
         );
         assert!(
             !ghost_dir.exists(),
@@ -1665,7 +1562,7 @@ mod tests {
             let err = say(&dispatch, &local.id, &local.binding, "Собери сводку дня")
                 .await
                 .unwrap_err();
-            assert_eq!(err, StatusCode::CONFLICT);
+            assert_eq!(err, DeliveryError::Status(StatusCode::CONFLICT));
         }
         assert_eq!(captured.lock().unwrap().len(), 2);
     }
@@ -1690,7 +1587,15 @@ mod tests {
         let context = "Экипаж и навыки. ".repeat(7_000);
         assert!(context.len() > 180_000);
         dispatch
-            .deliver_with_context(&worker.id, &worker.binding, "Письмо", &[], "r1", &context)
+            .deliver(
+                &worker.id,
+                &worker.binding,
+                "Письмо",
+                &[],
+                "r1",
+                &context,
+                None,
+            )
             .await
             .unwrap();
         let body = got.lock().unwrap().clone();
@@ -1745,13 +1650,13 @@ mod tests {
             Err("too long")
         }
         let failing = Dispatch::for_test(router.clone(), tmp.store.clone())
-            .with_instruction_compiler(Some(fail_compile));
+            .with_instruction_compiler(fail_compile);
         let worker = failing.staff().unwrap()[0].clone();
         assert_eq!(
             say(&failing, &worker.id, &worker.binding, "Check status")
                 .await
                 .unwrap_err(),
-            StatusCode::UNPROCESSABLE_ENTITY
+            DeliveryError::Status(StatusCode::UNPROCESSABLE_ENTITY)
         );
         assert_eq!(hits.load(Ordering::SeqCst), 0);
 
@@ -1760,12 +1665,12 @@ mod tests {
             Ok("x".repeat(crate::TEXT_BYTES + 1))
         }
         let oversized = Dispatch::for_test(router.clone(), tmp.store.clone())
-            .with_instruction_compiler(Some(huge_compile));
+            .with_instruction_compiler(huge_compile);
         assert_eq!(
             say(&oversized, &worker.id, &worker.binding, "Check status")
                 .await
                 .unwrap_err(),
-            StatusCode::PAYLOAD_TOO_LARGE
+            DeliveryError::Status(StatusCode::PAYLOAD_TOO_LARGE)
         );
         assert_eq!(hits.load(Ordering::SeqCst), 0);
 
@@ -1780,7 +1685,7 @@ mod tests {
             )
             .await
             .unwrap_err(),
-            StatusCode::BAD_REQUEST
+            DeliveryError::Status(StatusCode::BAD_REQUEST)
         );
         assert_eq!(hits.load(Ordering::SeqCst), 0);
 
@@ -1843,7 +1748,7 @@ mod tests {
             say(&dispatch, &local.id, &local.binding, "Plan")
                 .await
                 .unwrap_err(),
-            StatusCode::SERVICE_UNAVAILABLE
+            DeliveryError::Status(StatusCode::SERVICE_UNAVAILABLE)
         );
         assert_eq!(hits.load(Ordering::SeqCst), 0);
 
@@ -1867,11 +1772,11 @@ mod tests {
 
         assert_eq!(
             h_local.await.unwrap().unwrap_err(),
-            StatusCode::SERVICE_UNAVAILABLE
+            DeliveryError::Interrupted
         );
         assert_eq!(
             h_remote.await.unwrap().unwrap_err(),
-            StatusCode::SERVICE_UNAVAILABLE
+            DeliveryError::Interrupted
         );
         assert_eq!(agent_state(&local.id), Some(State::Cancelled));
         assert_eq!(agent_state(&remote.id), Some(State::Cancelled));
@@ -1949,23 +1854,23 @@ mod tests {
         assert_eq!(agent_state(&local.id), Some(State::Finished));
 
         // Provider fault mappings: 401 -> SignIn, 429 -> Limit, 409 busy -> Failure, remote 503 -> Offline.
-        for (m, expected_status, expected_state) in [
+        for (m, status, expected_state) in [
             ("signin", StatusCode::UNAUTHORIZED, State::SignIn),
             ("limit", StatusCode::TOO_MANY_REQUESTS, State::Limit),
             ("busy", StatusCode::CONFLICT, State::Failure),
         ] {
             *mode.lock().unwrap() = m;
-            let status = say(&dispatch, &local.id, &local.binding, "Check")
+            let err = say(&dispatch, &local.id, &local.binding, "Check")
                 .await
                 .unwrap_err();
-            assert_eq!(status, expected_status);
+            assert_eq!(err, DeliveryError::Status(status));
             assert_eq!(agent_state(&local.id), Some(expected_state));
         }
         assert_eq!(
             say(&dispatch, &remote.id, &remote.binding, "Check")
                 .await
                 .unwrap_err(),
-            StatusCode::SERVICE_UNAVAILABLE
+            DeliveryError::Interrupted
         );
         assert_eq!(agent_state(&remote.id), Some(State::Offline));
     }
@@ -2050,7 +1955,7 @@ mod tests {
         sync_pause_watch();
         assert_eq!(
             paused_task.await.unwrap().unwrap_err(),
-            StatusCode::SERVICE_UNAVAILABLE
+            DeliveryError::Interrupted
         );
         assert_eq!(agent_state(&w.id), Some(State::Cancelled));
 
@@ -2106,7 +2011,7 @@ mod tests {
             say(&dispatch, &local.id, &local.binding, "Duplicate")
                 .await
                 .unwrap_err(),
-            StatusCode::LOCKED
+            DeliveryError::Status(StatusCode::LOCKED)
         );
         assert_eq!(local_hits.load(Ordering::SeqCst), 1);
         assert_eq!(agent_state(&local.id), Some(State::Working));
@@ -2271,15 +2176,17 @@ mod tests {
             },
         ];
         assert_eq!(
-            d.deliver("agent-local", &l.binding, "План", &hist, "req-1")
+            d.deliver("agent-local", &l.binding, "План", &hist, "req-1", "", None)
                 .await
-                .unwrap(),
+                .unwrap()
+                .text,
             "local-reply"
         );
         assert_eq!(
-            d.deliver("agent-remote", &r.binding, "Статус", &[], "req-2")
+            d.deliver("agent-remote", &r.binding, "Статус", &[], "req-2", "", None)
                 .await
-                .unwrap(),
+                .unwrap()
+                .text,
             "remote-reply"
         );
         let calls = captured.lock().unwrap();
@@ -2335,14 +2242,14 @@ mod tests {
         let binding = d.bound_agent("agent-local").unwrap().unwrap().binding;
 
         let answer = d
-            .deliver_task(
+            .deliver(
                 "agent-local",
                 &binding,
                 "Build it",
                 &[],
                 "req-task",
                 "",
-                "t-1",
+                Some("t-1"),
             )
             .await
             .unwrap();
@@ -2353,9 +2260,10 @@ mod tests {
         );
         // A letter without a task keeps its body.
         let plain = d
-            .deliver("agent-local", &binding, "Hello", &[], "req-plain")
+            .deliver("agent-local", &binding, "Hello", &[], "req-plain", "", None)
             .await;
-        assert_eq!(plain.unwrap(), "done");
+        let plain = plain.unwrap();
+        assert_eq!((plain.text.as_str(), plain.hand_in), ("done", None));
 
         let bodies = seen.lock().unwrap();
         assert_eq!(
@@ -2372,12 +2280,12 @@ mod tests {
         tmp.write_crew(sample_crew(true));
         let status = Arc::new(Mutex::new((
             StatusCode::SERVICE_UNAVAILABLE,
-            json!({"error":pause::REFUSED_STARTED_MESSAGE}),
+            json!({"error":pause::REFUSED_STARTED_MESSAGE,"code":pause::REFUSED_CODE,"started":true}),
         )));
         let (d, captured) = capture_chat_router(tmp.store.clone(), true, Some(status.clone()));
         let agent = "agent-local";
         let binding = d.bound_agent(agent).unwrap().unwrap().binding;
-        let call = |id| d.deliver_with_context(agent, &binding, "Visible", &[], id, "Private");
+        let call = |id| d.deliver(agent, &binding, "Visible", &[], id, "Private", None);
         assert_eq!(call("cut").await.unwrap_err(), DeliveryError::Interrupted);
         // An older computer says it in its own language: the code is what counts.
         status.lock().unwrap().1 = json!({"error":"Работа на паузе","code":pause::REFUSED_CODE});
@@ -2423,7 +2331,7 @@ mod tests {
             ("not-hex", "req-ok"),
         ] {
             assert_eq!(
-                d.deliver("agent-local", bind, "Hi", &[], req)
+                d.deliver("agent-local", bind, "Hi", &[], req, "", None)
                     .await
                     .unwrap_err(),
                 DeliveryError::Status(StatusCode::BAD_REQUEST)
@@ -2432,7 +2340,7 @@ mod tests {
         pause::set(true);
         sync_pause_watch();
         assert_eq!(
-            d.deliver("agent-local", b, "Hi", &[], "req-ok")
+            d.deliver("agent-local", b, "Hi", &[], "req-ok", "", None)
                 .await
                 .unwrap_err(),
             DeliveryError::Status(StatusCode::SERVICE_UNAVAILABLE)
@@ -2466,7 +2374,15 @@ mod tests {
             };
             *ov.lock().unwrap() = (StatusCode::CONFLICT, body.clone());
             let err = d
-                .deliver("agent-owner-local", &local.binding, "Ping", &[], "req-oa")
+                .deliver(
+                    "agent-owner-local",
+                    &local.binding,
+                    "Ping",
+                    &[],
+                    "req-oa",
+                    "",
+                    None,
+                )
                 .await
                 .unwrap_err();
             let want_err = match expected {
@@ -2478,23 +2394,35 @@ mod tests {
             } else {
                 State::Failure
             };
-            assert_eq!(
-                (err.clone(), err.status()),
-                (want_err, StatusCode::CONFLICT),
-                "{body}"
-            );
+            assert_eq!(err, want_err, "{body}");
             assert_eq!(agent_state("agent-owner-local"), Some(want_state), "{body}");
         }
         let body = json!({ "error": "gone", "code": "outcome_unknown" });
         *ov.lock().unwrap() = (StatusCode::CONFLICT, body);
         let err = d
-            .deliver("agent-owner-local", &local.binding, "Ping", &[], "req-l")
+            .deliver(
+                "agent-owner-local",
+                &local.binding,
+                "Ping",
+                &[],
+                "req-l",
+                "",
+                None,
+            )
             .await;
         assert_eq!(err.unwrap_err(), DeliveryError::Lost);
         let body = json!({ "error": "no copy", "reason": "no_criteria" });
         *ov.lock().unwrap() = (StatusCode::CONFLICT, body);
         let err = d
-            .deliver("agent-owner-local", &local.binding, "Ping", &[], "req-r")
+            .deliver(
+                "agent-owner-local",
+                &local.binding,
+                "Ping",
+                &[],
+                "req-r",
+                "",
+                None,
+            )
             .await;
         assert_eq!(
             err.unwrap_err(),
