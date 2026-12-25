@@ -371,6 +371,11 @@ case "$1" in
       name="$5"
       f="$STATE/containers/$name.meta"
       if [ ! -f "$f" ]; then
+        for g in "$STATE/containers"/*.meta; do
+          if [ -f "$g" ] && [ "$(sed -n '7p' "$g")" = "$name" ]; then f="$g"; fi
+        done
+      fi
+      if [ ! -f "$f" ]; then
         echo "Error: No such container: $name" >&2
         exit 1
       fi
@@ -384,6 +389,9 @@ case "$1" in
       hport="$(sed -n '9p' "$f")"
       [ -n "$hip" ] || hip="127.0.0.1"
       case "$fmt" in
+        '{{range .Config.Env}}{{println .}}{{end}}')
+          cat "$STATE/env/$cid" 2>/dev/null || true
+          ;;
         *'app.hornhoof.version'*)
           cat "$STATE/versions/$img" 2>/dev/null || true
           ;;
@@ -554,6 +562,7 @@ case "$1" in
     cpu_share=""
     ram_share=""
     port_spec=""
+    mail=""
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --entrypoint) entrypoint="$2"; shift 2 ;;
@@ -565,6 +574,9 @@ case "$1" in
             APP_DATA_QUOTA_BYTES=*) quota="${2#APP_DATA_QUOTA_BYTES=}" ;;
             HORNHOOF_CPU_PERCENT=*) cpu_share="${2#HORNHOOF_CPU_PERCENT=}" ;;
             HORNHOOF_RAM_PERCENT=*) ram_share="${2#HORNHOOF_RAM_PERCENT=}" ;;
+            # A name with no value is resolved from the environment of the docker process.
+            HORNHOOF_MAIL_*) mail="$mail$2=$(printenv "$2")
+" ;;
           esac
           shift 2 ;;
         --pull|--network|--tmpfs|--cap-drop|--security-opt|--stop-timeout|--pids-limit|--log-opt|--label|--restart|--cpus|--memory|--memory-swap|--add-host)
@@ -603,6 +615,7 @@ case "$1" in
       hport="${rest%%:*}"
     fi
     cid="cid-${cname}-${hport:-dyn}-$$"
+    printf '%s' "$mail" > "$STATE/env/$cid"
     if [ -n "${STUB_RUN_ERROR:-}" ]; then
       printf 'hornhoof-trading\nfalse\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n\n' \
         "$img" "$cpu_share" "$ram_share" "$quota" "$cid" "$hip" "$hport" > "$STATE/containers/$cname.meta"
@@ -663,6 +676,7 @@ impl Harness {
         std::fs::create_dir_all(state.join("volumes")).unwrap();
         std::fs::create_dir_all(state.join("networks")).unwrap();
         std::fs::create_dir_all(state.join("images")).unwrap();
+        std::fs::create_dir_all(state.join("env")).unwrap();
 
         let launcher = bin_dir.join("hornhoof-launcher");
         std::fs::copy(env!("CARGO_BIN_EXE_hornhoof-launcher"), &launcher).unwrap();
@@ -1047,14 +1061,24 @@ fn i6_failed_update_rolls_back_both_container_and_volume_data() {
     );
 }
 
-/// The seeded container is one an earlier version made: its update is where it gets the name of this machine.
+/// The seeded container is one an earlier version made: its update is where it gets the name of this machine,
+/// and where the mail settings it was made with are carried over, the values never in an argument.
 #[test]
 fn an_update_names_this_machine_to_the_container_on_linux() {
     let h = Harness::new();
     let port = a_node_of_another_kit(&h, None);
     let env = [("STUB_HEALTH_PORT", port.as_str())];
+    let mail = "HORNHOOF_MAIL_KEY=made-up-key\nHORNHOOF_MAIL_FROM=ship@example.com\n";
+    std::fs::write(h.state.join("env/cid-hornhoof-keel-seed"), mail).unwrap();
     let out = h.run_with_env(&["resources", "50", "50", "40"], "keel", false, None, &env);
     assert!(out.status.success(), "{}", text(&out));
+    let meta = std::fs::read_to_string(h.state.join("containers/hornhoof-keel.meta")).unwrap();
+    let cid = meta.lines().nth(6).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(h.state.join("env").join(cid)).unwrap(),
+        mail
+    );
+    assert!(!h.calls().contains("made-up-key"), "{}", h.calls());
     assert_eq!(
         h.calls()
             .contains("--add-host host.docker.internal:host-gateway"),

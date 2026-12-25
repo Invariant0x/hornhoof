@@ -55,7 +55,8 @@ TEAM AND SERVICES
 Invite a teammate from the crew panel. A personal invitation lasts 24 hours.
 A local link works on this Mac. The owner can enable external access.
 Mail is optional. For a mail-enabled installation, provide HORNHOOF_MAIL_KEY
-and HORNHOOF_MAIL_FROM in the environment when installing or updating.
+and HORNHOOF_MAIL_FROM in the environment when installing. A later install or
+update keeps them unless the environment gives new ones.
 For Cloudflare Email Sending, also set HORNHOOF_MAIL_CLOUDFLARE_ACCOUNT
 to the account ID and use a sending token and the verified sender address.
 When the account setting is absent the sender uses Resend.
