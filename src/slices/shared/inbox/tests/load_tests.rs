@@ -122,7 +122,6 @@ enum Event {
     NotConfirmed(Vec<String>, &'static str),
     Interrupted(Vec<String>),
     Resumed(Vec<String>),
-    Read(String, bool),
     Problem(String),
 }
 
@@ -441,43 +440,6 @@ impl Agent {
         }
     }
 
-    /// A person reads one letter of the mailbox, whatever the agent has done with it.
-    async fn read(&mut self, app: &Router) {
-        if self.ids.is_empty() {
-            return;
-        }
-        let pick = self.rng.below(self.ids.len());
-        let Some((letter, request)) = self
-            .ids
-            .iter()
-            .nth(pick)
-            .map(|(l, r)| (l.clone(), r.clone()))
-        else {
-            return;
-        };
-        let (_, before) = call(
-            app,
-            Method::GET,
-            &format!("/{}/letter/{letter}", self.id),
-            None,
-        )
-        .await;
-        let (status, v) = call(
-            app,
-            Method::POST,
-            &self.uri("read"),
-            Some(json!({ "ids": [letter] })),
-        )
-        .await;
-        if status == StatusCode::OK {
-            self.log
-                .push(Event::Read(request, before["agentReceipt"] == json!(true)));
-        } else {
-            self.log
-                .push(Event::Problem(format!("{request}: read → {status} {v}")));
-        }
-    }
-
     async fn step(&mut self, app: &Router, round: Round) {
         self.idle = false;
         if round.sending {
@@ -493,9 +455,6 @@ impl Agent {
         }
         if self.holding.is_none() {
             self.take(app, round).await;
-        }
-        if self.rng.chance(15) {
-            self.read(app).await;
         }
     }
 }
@@ -571,8 +530,6 @@ struct Tally {
     resumed: usize,
     paused: usize,
     profile: usize,
-    read_before_confirm: usize,
-    confirmed_unread: usize,
     same_text: usize,
     commands: usize,
 }
@@ -588,7 +545,6 @@ fn check(
     let mut created: BTreeMap<&str, usize> = BTreeMap::new();
     let mut confirmed: BTreeMap<&str, usize> = BTreeMap::new();
     let mut abandoned: BTreeSet<&str> = BTreeSet::new();
-    let mut read: BTreeSet<&str> = BTreeSet::new();
     let mut claim_order: Vec<&str> = Vec::new();
     let mut done_order: Vec<&str> = Vec::new();
     let mut done_so_far: BTreeSet<&str> = BTreeSet::new();
@@ -638,12 +594,6 @@ fn check(
                 interrupted.extend(batch.iter().map(String::as_str));
             }
             Event::Resumed(batch) => tally.resumed += batch.len(),
-            Event::Read(r, confirmed_then) => {
-                read.insert(r);
-                if !confirmed_then {
-                    tally.read_before_confirm += 1;
-                }
-            }
             Event::Problem(p) => problems.push(format!("{}: {p}", agent.id)),
         }
     }
@@ -711,16 +661,6 @@ fn check(
                 "{r}: agent receipt {} with {state}",
                 letter["agentReceipt"]
             ));
-        }
-        if letter["unread"] != json!(!read.contains(r)) {
-            problems.push(format!(
-                "{r}: unread {} though read={}",
-                letter["unread"],
-                read.contains(r)
-            ));
-        }
-        if state == "completed" && !read.contains(r) {
-            tally.confirmed_unread += 1;
         }
     }
     let planned: Vec<&str> = agent.plan.iter().map(|p| p.request.as_str()).collect();
@@ -969,7 +909,7 @@ async fn every_letter_is_confirmed_once_under_load_retries_and_restarts() {
          total {}, confirmed once {}, cancelled {}, commands taken off after a restart {}\n\
          repeats turned away {}, restarts {restarts}, rounds {n}, letters cut by a restart {}, resumed {}\n\
          not confirmed: in the pause {}, after a profile change {}\n\
-         read before confirmation {}, confirmed and still unread {}, same text {}, commands {}\n\
+         same text {}, commands {}\n\
          problems {}, time {:.1} s\n",
         tally.total,
         tally.confirmed,
@@ -980,8 +920,6 @@ async fn every_letter_is_confirmed_once_under_load_retries_and_restarts() {
         tally.resumed,
         tally.paused,
         tally.profile,
-        tally.read_before_confirm,
-        tally.confirmed_unread,
         tally.same_text,
         tally.commands,
         problems.len(),

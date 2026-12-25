@@ -441,7 +441,6 @@ async fn a_person_aboard_decides_in_any_turn_and_in_a_moment_of_their_own() {
     assert_eq!(told["answers"][0]["state"], "completed", "{told}");
     let page = fx.page("mira", "").await;
     assert_eq!(page["letters"].as_array().map(Vec::len), Some(1), "{page}");
-    assert_eq!(page["unreadCount"], 1, "{page}");
     // The colleague is asked, apart from the answer.
     let mut chen = fx.page("chen", "").await;
     while chen["letters"].as_array().is_none_or(Vec::is_empty) {
@@ -513,9 +512,9 @@ async fn a_moment_waits_for_no_letter_the_server_cannot_give_and_is_in_no_count(
     let asked = json!({ "agent": "mira", "requestIds": ["m-1"] });
     let told = op(&fx, "world", "answer", asked).await.unwrap();
     assert_eq!(told["answers"][0]["state"], "completed", "{told}");
-    // Unread is the tab's letter alone.
+    // The tab's letter alone is counted.
     let (_, body) = fx
         .call(axum::http::Method::GET, "/mira/page", access(), None)
         .await;
-    assert_eq!(body["unreadCount"], 1, "{body}");
+    assert_eq!(body["total"], 1, "{body}");
 }

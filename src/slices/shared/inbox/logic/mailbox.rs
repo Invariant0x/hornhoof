@@ -32,7 +32,8 @@ pub struct Party {
     pub department: Option<Value>,
 }
 
-/// One message in a mailbox. `unread` is the human read bit only.
+/// One message in a mailbox. `unread` is cleared when the letter is marked. Older releases used it as the processing
+/// receipt, and a letter without delivery data still shows its state by it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Letter {
@@ -60,13 +61,11 @@ pub struct Letter {
 pub struct Page {
     pub letters: Vec<Letter>,
     pub total: usize,
-    pub unread_count: usize,
     pub more: bool,
     pub mode: Option<String>,
     pub inherited_mode: String,
     pub effective_mode: String,
     pub can_change_mode: bool,
-    pub can_mark_read: bool,
 }
 
 /// On-disk row. `state` is the agent receipt: "pending" until acked, then "done".
@@ -162,10 +161,6 @@ impl Mailbox {
         self.to_state()
     }
 
-    fn unread(&self) -> usize {
-        self.rows.iter().filter(|r| r.letter.unread).count()
-    }
-
     /// Adds a letter. Ok((letter, true)) when created, Ok((first letter, false)) on an
     /// idempotent repeat of the same sender+request id, Err(409) when the text differs.
     #[cfg(test)]
@@ -255,13 +250,11 @@ impl Mailbox {
         let mut p = Page {
             letters: Vec::new(),
             total: self.rows.len(),
-            unread_count: self.unread(),
             more: false,
             mode: None,
             inherited_mode: "inbox".into(),
             effective_mode: "inbox".into(),
             can_change_mode: false,
-            can_mark_read: true,
         };
         let mut found = before.is_empty();
         for x in self.rows.iter().rev() {
@@ -311,7 +304,7 @@ impl Mailbox {
 
     /// Marks listed pending letters as abandoned (not processed, no agent receipt).
     /// Abandoned letters remain in history with their idempotency keys, are never pulled again,
-    /// keep their human unread bit untouched, and never affect already done or other pending rows.
+    /// keep their unread bit untouched, and never affect already done or other pending rows.
     /// Unknown id: Err(404), nothing changes.
     pub fn abandon(&mut self, ids: &[String]) -> Result<bool, u16> {
         if ids.is_empty() || ids.len() > MAX_IDS {
@@ -342,15 +335,10 @@ impl Mailbox {
         self.rows.iter().position(|r| r.letter.id == id)
     }
 
-    /// Marks all letters or the listed ids as read by a human and returns `(unread_left, changed)`.
-    /// With `agent_receipt` it also acks the pending letters. Unknown id: Err(404), nothing changes.
-    pub fn mark_checked(
-        &mut self,
-        all: bool,
-        ids: &[String],
-        agent_receipt: bool,
-    ) -> Result<(usize, bool), u16> {
-        if all != ids.is_empty() || ids.len() > MAX_IDS {
+    /// Marks the listed letters as read and acks the pending ones; returns whether anything changed.
+    /// Unknown id: Err(404), nothing changes.
+    pub fn mark_checked(&mut self, ids: &[String]) -> Result<bool, u16> {
+        if ids.is_empty() || ids.len() > MAX_IDS {
             return Err(400);
         }
         let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
@@ -360,26 +348,18 @@ impl Mailbox {
         }
         let mut changed = false;
         for r in &mut self.rows {
-            if all || wanted.contains(r.letter.id.as_str()) {
+            if wanted.contains(r.letter.id.as_str()) {
                 if r.letter.unread {
                     r.letter.unread = false;
                     changed = true;
                 }
-                if agent_receipt && r.state == "pending" {
+                if r.state == "pending" {
                     r.state = "done".into();
                     changed = true;
                 }
             }
         }
-        Ok((self.unread(), changed))
-    }
-
-    /// Marks all letters or the listed ids as read by a human and returns the unread count left.
-    /// With `agent_receipt` it also acks the pending letters. Unknown id: Err(404), nothing changes.
-    #[cfg(test)]
-    pub fn mark(&mut self, all: bool, ids: &[String], agent_receipt: bool) -> Result<usize, u16> {
-        self.mark_checked(all, ids, agent_receipt)
-            .map(|(unread, _)| unread)
+        Ok(changed)
     }
 }
 
@@ -411,7 +391,7 @@ mod tests {
         let p = b.page("", 10).unwrap();
         assert_eq!(p.letters.len(), 1);
         assert_eq!(p.letters[0].id, l.id);
-        assert!((p.total, p.unread_count, p.more, p.can_mark_read) == (1, 1, false, true));
+        assert!((p.total, p.more) == (1, false));
         assert_eq!(p.effective_mode, "inbox");
     }
 
@@ -482,12 +462,7 @@ mod tests {
             vec![first.id.clone(), second.id.clone()]
         );
         assert_eq!(b.pull().unwrap().len(), 2);
-        assert_eq!(b.page("", 5).unwrap().unread_count, 2);
-        assert_eq!(
-            b.mark(false, std::slice::from_ref(&first.id), true)
-                .unwrap(),
-            1
-        );
+        b.mark_checked(std::slice::from_ref(&first.id)).unwrap();
         let got = b.pull().unwrap();
         assert!(got.len() == 1 && got[0].id == second.id);
         for i in 0..20 {
@@ -497,52 +472,30 @@ mod tests {
     }
 
     #[test]
-    fn human_read_and_agent_ack_are_separate() {
+    fn a_mark_acks_and_clears_the_unread_bit() {
         let mut b = Mailbox::default();
         let l = b.send("a", "one", owner()).unwrap().0;
-        assert_eq!(
-            b.mark(false, std::slice::from_ref(&l.id), false).unwrap(),
-            0
-        );
-        assert_eq!(b.pull().unwrap().len(), 1, "human read must not ack");
-        b.mark(false, std::slice::from_ref(&l.id), true).unwrap();
+        b.mark_checked(std::slice::from_ref(&l.id)).unwrap();
+        assert!(!b.page("", 5).unwrap().letters[0].unread);
         assert!(b.pull().unwrap().is_empty());
-        let mut c = Mailbox::default();
-        let m = c.send("a", "one", owner()).unwrap().0;
-        c.mark(false, std::slice::from_ref(&m.id), true).unwrap();
-        assert_eq!(c.page("", 5).unwrap().unread_count, 0);
     }
 
     #[test]
-    fn mark_by_ids_all_and_refusals() {
-        let mut b = Mailbox::default();
-        let a = b.send("a", "one", owner()).unwrap().0;
-        b.send("b", "two", owner()).unwrap();
-        b.send("c", "three", owner()).unwrap();
-        assert_eq!(
-            b.mark(false, std::slice::from_ref(&a.id), false).unwrap(),
-            2
-        );
-        assert_eq!(b.mark(true, &[], false).unwrap(), 0);
+    fn mark_refusals_change_nothing() {
         let mut c = Mailbox::default();
         let l = c.send("a", "one", owner()).unwrap().0;
-        assert_eq!(c.mark(false, &[], false).unwrap_err(), 400);
+        assert_eq!(c.mark_checked(&[]).unwrap_err(), 400);
         assert_eq!(
-            c.mark(true, std::slice::from_ref(&l.id), false)
+            c.mark_checked(&vec!["x".to_string(); MAX_IDS + 1])
                 .unwrap_err(),
             400
         );
         assert_eq!(
-            c.mark(false, &vec!["x".to_string(); MAX_IDS + 1], false)
-                .unwrap_err(),
-            400
-        );
-        assert_eq!(
-            c.mark(false, &[l.id.clone(), "missing".into()], true)
+            c.mark_checked(&[l.id.clone(), "missing".into()])
                 .unwrap_err(),
             404
         );
-        assert_eq!(c.page("", 5).unwrap().unread_count, 1);
+        assert!(c.page("", 5).unwrap().letters[0].unread);
         assert_eq!(c.pull().unwrap().len(), 1, "a refused mark changed state");
     }
 
@@ -551,13 +504,13 @@ mod tests {
         let mut b = Mailbox::default();
         let a = b.send("a", "one", owner()).unwrap().0;
         b.send("b", "two", owner()).unwrap();
-        b.mark(false, std::slice::from_ref(&a.id), true).unwrap();
+        b.mark_checked(std::slice::from_ref(&a.id)).unwrap();
         let st = b.into_state();
         let mut b = Mailbox::load(Some(&st)).unwrap();
         assert_eq!(b.page("", 10).unwrap().total, 2);
         let got = b.pull().unwrap();
         assert!(got.len() == 1 && got[0].text == "two");
-        b.mark(false, std::slice::from_ref(&a.id), true).unwrap();
+        b.mark_checked(std::slice::from_ref(&a.id)).unwrap();
         assert_eq!(
             b.pull().unwrap().len(),
             1,
@@ -587,14 +540,7 @@ mod tests {
         assert!(l["receivedAt"].as_str().unwrap().ends_with('Z'));
         let p =
             serde_json::to_value(Mailbox::load(Some(&st)).unwrap().page("", 1).unwrap()).unwrap();
-        for k in [
-            "unreadCount",
-            "inheritedMode",
-            "effectiveMode",
-            "canChangeMode",
-            "canMarkRead",
-            "mode",
-        ] {
+        for k in ["inheritedMode", "effectiveMode", "canChangeMode", "mode"] {
             assert!(p.get(k).is_some(), "{k}");
         }
     }
@@ -664,7 +610,7 @@ mod tests {
         // History and unread bit preserved; idempotency and 409 conflict intact
         let page = reloaded.page("", 10).unwrap();
         assert_eq!(page.total, 2);
-        assert_eq!(page.unread_count, 2);
+        assert!(page.letters.iter().all(|l| l.unread));
         let (dup, created) = reloaded.send("a", "Prepare plan", owner()).unwrap();
         assert!(!created && dup.id == a.id);
         assert_eq!(
@@ -672,10 +618,8 @@ mod tests {
             409
         );
 
-        // mark_checked with agent_receipt cannot retroactively mark an abandoned row as done
-        reloaded
-            .mark_checked(false, std::slice::from_ref(&a.id), true)
-            .unwrap();
+        // mark_checked cannot retroactively mark an abandoned row as done
+        reloaded.mark_checked(std::slice::from_ref(&a.id)).unwrap();
         assert!(reloaded.is_pending(&a.id));
     }
 }

@@ -1,6 +1,6 @@
 //! READ (F08/F54): a person's read-through cursor per conversation and one summary of what is unread.
-//! Only showing the open dialogue up to a given id writes anything off; the agent's queue (`human_read`,
-//! delivery) is a different thing and is not touched here.
+//! Only showing the open dialogue up to a given id writes anything off; the agent's queue (delivery) is a
+//! different thing and is not touched here.
 
 use super::super::tests::{Harness, TempDir, binding_a, make_access, owner_access};
 use super::super::*;
@@ -334,6 +334,10 @@ async fn an_old_mailbox_keeps_only_its_unanswered_question_unread() {
     let mut doc: Value = store.read_json("inbox/nav.json").unwrap().unwrap();
     let text = doc.to_string().replace(&doc_year(&doc), "2020-");
     doc = serde_json::from_str(&text).unwrap();
+    // An older release kept a read bit beside each letter's delivery.
+    for meta in doc["meta"].as_object_mut().unwrap().values_mut() {
+        meta["humanRead"] = json!(true);
+    }
     store.write_json("inbox/nav.json", &doc).unwrap();
     assert!(
         store
@@ -355,6 +359,10 @@ async fn an_old_mailbox_keeps_only_its_unanswered_question_unread() {
     // The answered one is read without any cursor; a mark on it does not hide the question.
     let (_, marked) = read_through(&h, owner_access(), "direct:nav", &answered).await;
     assert_eq!(marked["unread"], 1, "{marked}");
+    // Nothing answered is given to the agent again.
+    let claim = json!({ "binding": binding_a() });
+    let (_, again) = post(&h, owner_access(), "/nav/claim", claim).await;
+    assert_eq!(again["claimed"], false, "{again}");
 }
 
 /// `"2026-"`: the year prefix of the letters' `receivedAt` in this run.

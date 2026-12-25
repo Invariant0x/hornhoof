@@ -681,8 +681,6 @@ struct LetterMeta {
     /// letter is written; a letter from an older mailbox has none and falls back to the text heuristics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     public: Option<bool>,
-    #[serde(default)]
-    human_read: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     response_text: Option<String>,
     /// The plan the first officer put beside the words of this answer: the page draws it as a card.
@@ -1112,14 +1110,12 @@ impl MailboxFile {
             ));
         };
         let mut mailbox = self.load_mailbox()?;
-        let (_, changed) = mailbox
-            .mark_checked(false, &lease.letter_ids, true)
-            .map_err(|_| {
-                fail(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Could not confirm the letters as processed in storage",
-                )
-            })?;
+        let changed = mailbox.mark_checked(&lease.letter_ids).map_err(|_| {
+            fail(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not confirm the letters as processed in storage",
+            )
+        })?;
         if changed {
             self.sync_mailbox(&mailbox);
         }
@@ -1199,15 +1195,11 @@ impl MailboxFile {
         only.is_none_or(|scope| self.meta.get(letter_id).is_some_and(|m| m.scope == scope))
     }
 
-    fn counts_at(&self, total: usize, now: u64, only: Option<&str>) -> (usize, usize, usize) {
-        let mut unread = 0usize;
+    fn counts_at(&self, total: usize, now: u64, only: Option<&str>) -> (usize, usize) {
         let mut pending = 0usize;
         let mut abandoned = 0usize;
         let counted = |id: &str| self.within(id, only) && !self.of_the_world(id);
         for (lid, m) in self.meta.iter().filter(|(id, _)| counted(id)) {
-            if !m.human_read {
-                unread += 1;
-            }
             match self.shown_state(lid, m, now) {
                 DeliveryState::Pending | DeliveryState::Claimed => pending += 1,
                 DeliveryState::Abandoned => abandoned += 1,
@@ -1215,9 +1207,9 @@ impl MailboxFile {
             }
         }
         if only.is_none() && self.meta.is_empty() && total > 0 {
-            return (total, total, 0);
+            return (total, 0);
         }
-        (unread, pending, abandoned)
+        (pending, abandoned)
     }
 
     fn public_direct_conversation(
@@ -1362,7 +1354,6 @@ impl MailboxFile {
                 scope: meta.scope.clone(),
                 received_at: letter.received_at,
                 text: letter.text,
-                unread: !meta.human_read,
                 agent_receipt: delivery_state == DeliveryState::Completed,
                 delivery_state,
                 delivery_kind: meta.effective_kind(),
@@ -1393,7 +1384,6 @@ impl MailboxFile {
                 scope,
                 received_at: letter.received_at,
                 text: letter.text,
-                unread: letter.unread,
                 agent_receipt: !letter.unread,
                 delivery_state: if letter.unread {
                     DeliveryState::Pending
@@ -1428,7 +1418,6 @@ pub(super) struct EnrichedLetter {
     scope: String,
     received_at: String,
     pub(super) text: String,
-    unread: bool,
     agent_receipt: bool,
     delivery_state: DeliveryState,
     pub(super) delivery_kind: DeliveryKind,
@@ -1725,7 +1714,6 @@ fn pending_meta(letter: &Delivery, instruction: Option<Value>, public: bool) -> 
         instruction,
         owners_word: letter.owners_word,
         public: Some(public),
-        human_read: false,
         response_text: None,
         plan: None,
         plan_started: false,
@@ -3030,8 +3018,7 @@ async fn page(
         fail(st, msg)
     })?;
     let (status, active_lease) = doc.effective_status(now);
-    let (unread_count, pending_count, abandoned_count) =
-        doc.counts_at(mailbox_page.total, now, only);
+    let (pending_count, abandoned_count) = doc.counts_at(mailbox_page.total, now, only);
     let letters: Vec<EnrichedLetter> = mailbox_page
         .letters
         .into_iter()
@@ -3052,7 +3039,6 @@ async fn page(
         "status": status,
         "letters": letters,
         "total": mailbox_page.total,
-        "unreadCount": unread_count,
         "pendingCount": pending_count,
         "abandonedCount": abandoned_count,
         "more": mailbox_page.more,
@@ -3144,7 +3130,6 @@ async fn letter_status(
         "source": meta.source,
         "scope": meta.scope,
         "binding": meta.binding,
-        "unread": !meta.human_read,
         "agentReceipt": delivery_state == DeliveryState::Completed,
         "deliveryState": delivery_state,
         "deliveryKind": meta.effective_kind(),

@@ -841,40 +841,6 @@ async fn idempotent_send_fifo_aggregation_and_conversation_isolation() {
 }
 
 #[tokio::test]
-async fn an_agents_receipt_is_no_read_by_a_person() {
-    let h = Harness::new("read-vs-receipt");
-    let a = owner_access();
-
-    let body = json!({ "id": "m1", "text": "Check radar", "binding": binding_a() });
-    let (_, sent) = h
-        .call(Method::POST, "/ops/send", Some(a.clone()), Some(body))
-        .await;
-    let claim = json!({ "binding": binding_a() });
-    let (_, claimed) = h
-        .call(Method::POST, "/ops/claim", Some(a.clone()), Some(claim))
-        .await;
-    let done = json!({
-        "claimId": claimed["batch"]["claimId"],
-        "responseText": "Radar clear",
-        "binding": binding_a(),
-    });
-    let (status, _) = h
-        .call(Method::POST, "/ops/complete", Some(a.clone()), Some(done))
-        .await;
-    assert_eq!(status, StatusCode::OK);
-
-    let (_, p) = h
-        .call(Method::GET, "/ops/page?limit=10", Some(a.clone()), None)
-        .await;
-    assert_eq!(p["unreadCount"], 1);
-    assert_eq!(p["pendingCount"], 0);
-    let newest = &p["letters"][0];
-    assert_eq!(newest["id"], sent["letter"]["id"]);
-    assert_eq!(newest["unread"], true);
-    assert_eq!(newest["agentReceipt"], true);
-}
-
-#[tokio::test]
 async fn profile_or_machine_shift_refuses_claim_and_complete() {
     let h = Harness::new("binding");
     let a = owner_access();

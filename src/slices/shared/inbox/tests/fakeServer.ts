@@ -200,7 +200,6 @@ export function fakeInbox(worker?: (text: string) => string) {
         scope,
         receivedAt: new Date(1_700_000_000_000 + seq * 1000).toISOString(),
         text: body.text.trim(),
-        unread: true,
         agentReceipt: false,
         deliveryState: "pending",
         deliveryKind,
@@ -378,7 +377,6 @@ export function fakeInbox(worker?: (text: string) => string) {
         status,
         letters: reversed.slice(0, limit).map((l) => ({ ...l })),
         total: box.letters.length,
-        unreadCount: box.letters.filter((l) => l.unread).length,
         pendingCount: box.letters.filter(
           (l) => l.deliveryState === "pending" || l.deliveryState === "claimed",
         ).length,

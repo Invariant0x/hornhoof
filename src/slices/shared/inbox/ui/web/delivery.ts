@@ -73,7 +73,6 @@ export type InboxLetter = {
   scope: string;
   receivedAt: string;
   text: string;
-  unread: boolean;
   agentReceipt: boolean;
   deliveryState: DeliveryState;
   deliveryKind?: DeliveryKind;
@@ -112,7 +111,6 @@ export type InboxPage = {
   status: MailboxStatus;
   letters: InboxLetter[];
   total: number;
-  unreadCount: number;
   pendingCount: number;
   abandonedCount: number;
   more: boolean;
