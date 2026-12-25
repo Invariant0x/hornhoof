@@ -1,0 +1,17 @@
+{
+  "Could not read the project files": { "ru": "Не удалось прочитать файлы проекта", "pt-BR": "Não foi possível ler os arquivos do projeto" },
+  "Could not save the attachment": { "ru": "Не удалось сохранить вложение", "pt-BR": "Não foi possível salvar o anexo" },
+  "The conversation is not valid": { "ru": "Разговор указан неверно", "pt-BR": "A conversa indicada é inválida" },
+  "Only the captain has access to attachments": { "ru": "Вложения доступны только капитану", "pt-BR": "Só o capitão tem acesso aos anexos" },
+  "Attachment not found": { "ru": "Вложение не найдено", "pt-BR": "Anexo não encontrado" },
+  "Not enough space in the project for the attachment": { "ru": "Недостаточно места в проекте для вложения", "pt-BR": "Não há espaço suficiente no projeto para o anexo" },
+  "The attachment id is not valid": { "ru": "Неверный идентификатор вложения", "pt-BR": "O identificador do anexo é inválido" },
+  "Could not read the attachment": { "ru": "Не удалось прочитать вложение", "pt-BR": "Não foi possível ler o anexo" },
+  "The file is empty": { "ru": "Пустой файл", "pt-BR": "O arquivo está vazio" },
+  "The file was not received in full": { "ru": "Файл не получен целиком", "pt-BR": "O arquivo não foi recebido por completo" },
+  "The attachment is already sent and is part of the conversation": { "ru": "Вложение уже отправлено и стало частью переписки", "pt-BR": "O anexo já foi enviado e faz parte da conversa" },
+  "Could not delete the attachment": { "ru": "Не удалось удалить вложение", "pt-BR": "Não foi possível excluir o anexo" },
+  "Could not read the files": { "ru": "Не удалось прочитать файлы", "pt-BR": "Não foi possível ler os arquivos" },
+  "The attachment was not accepted": { "ru": "Вложение не принято", "pt-BR": "O anexo não foi aceito" },
+  "Invalid answer from the server": { "ru": "Некорректный ответ сервера", "pt-BR": "Resposta inválida do servidor" }
+}

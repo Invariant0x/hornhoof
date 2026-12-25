@@ -1,0 +1,13 @@
+{
+  "approve": {
+    "callers": ["shared/inbox"],
+    "serviceActors": { "shared/inbox": "inbox" },
+    "caller": "the mailbox of this server, with the captain's yes to the plan shown in their talk with the first officer; told again until it succeeds, a restart included",
+    "input": {
+      "plan": "the plan block as the officer's answer gave it",
+      "id": "the letter that showed the plan: every id written is made from it"
+    },
+    "output": { "refused": "why the start cannot pass as things stand, absent when it did: the caller tells the officer once and asks again" },
+    "rule": "the newcomers, the captain's files of the talk, the sub-goals and tasks, the departments, and the goal confirmed last: each step writes what is not there yet, so a repeat finishes a start left half made and doubles nothing; a goal confirmed already stays as it is and the plan adds to it, unless it is marked `failed`: then the plan states the goal anew. Who is aboard takes a task by their name or role; every other role is one newcomer"
+  }
+}

@@ -1,0 +1,234 @@
+#!/bin/sh
+# Hornhoof installer for macOS and Linux.
+# Usage: sh ~/Downloads/hornhoof.sh [install|list|start|open|login|stop|restart|resources|storage|backup|restore|remove|status|doctor|install-command|join]
+# A local file can also be piped to sh. Without a terminal, specify a
+# command, for example: curl -fsS file:///path/hornhoof.sh | sh -s status
+# No sudo is needed. Checksum is verified before unpacking.
+
+export HORNHOOF_INSTANCE="${HORNHOOF_INSTANCE-@INSTANCE@}"
+HH_VERSION=@VERSION@
+HH_SHA256='@SHA256@'
+HH_ARCHIVE='@ARCHIVE@'
+HH_DEFAULT_PLATFORM='@PLATFORM@'
+if [ "$HH_DEFAULT_PLATFORM" = '@'PLATFORM'@' ]; then HH_DEFAULT_PLATFORM='macos-arm64'; fi
+HH_PLATFORM="${HORNHOOF_KIT_PLATFORM-$HH_DEFAULT_PLATFORM}"
+HH_TOP="HornhoofTrading-${HH_VERSION}-${HH_PLATFORM}"
+HH_CMD='launch.bash'
+HH_QUIET=0
+if [ "${1-}" = login ] && [ "${HORNHOOF_NO_OPEN-}" = 1 ]; then HH_QUIET=1; fi
+
+say() {
+	[ "$HH_QUIET" = 0 ] || return 0
+	printf '%s\n' "Hornhoof: $*" >&2
+}
+die() { printf '%s\n' "Hornhoof error: $*" >&2; exit 1; }
+
+hh_payload() {
+	"$@" <<'HORNHOOF_PAYLOAD'
+@PAYLOAD@
+HORNHOOF_PAYLOAD
+}
+
+hh_detect_platform() {
+	os_raw=$(uname -s 2>/dev/null || echo unknown)
+	arch_raw=$(uname -m 2>/dev/null || echo unknown)
+	case "$os_raw" in
+	Darwin) hh_os=macos ;;
+	Linux) hh_os=linux ;;
+	*) die "Unsupported operating system: $os_raw. Use macOS, Linux, or hornhoof.ps1 on Windows." ;;
+	esac
+	case "$arch_raw" in
+	arm64|aarch64) hh_arch=arm64 ;;
+	x86_64|amd64) hh_arch=amd64 ;;
+	*) die "Unsupported CPU architecture: $arch_raw." ;;
+	esac
+	# A shell under Rosetta calls an Apple Silicon Mac x86_64.
+	[ "$hh_os-$(sysctl -n hw.optional.arm64 2>/dev/null || true)" != macos-1 ] || hh_arch=arm64
+	hh_host_platform="${hh_os}-${hh_arch}"
+}
+
+hh_sha256() {
+	if [ -x /usr/bin/shasum ]; then
+		/usr/bin/shasum -a 256 <"$1" | awk '{print $1}' | tr 'A-F' 'a-f'
+	elif command -v sha256sum >/dev/null 2>&1; then
+		sha256sum <"$1" | awk '{print $1}' | tr 'A-F' 'a-f'
+	elif command -v openssl >/dev/null 2>&1; then
+		openssl dgst -sha256 <"$1" | awk '{print $NF}' | tr 'A-F' 'a-f'
+	else
+		die "No SHA-256 tool found (shasum, sha256sum, or openssl)."
+	fi
+}
+
+hh_base64_decode() {
+	if [ "$hh_os" = macos ] && [ -x /usr/bin/base64 ]; then
+		/usr/bin/base64 -D 2>/dev/null || /usr/bin/base64 --decode
+	elif command -v base64 >/dev/null 2>&1; then
+		base64 -d 2>/dev/null || base64 -D
+	elif command -v openssl >/dev/null 2>&1; then
+		openssl base64 -d
+	else
+		die "No base64 decoder found."
+	fi
+}
+
+hh_unpack() {
+	zip_file="$1"
+	out_dir="$2"
+	if [ "$hh_os" = macos ] && [ -x /usr/bin/ditto ]; then
+		/usr/bin/ditto -x -k "$zip_file" "$out_dir"
+	elif command -v unzip >/dev/null 2>&1; then
+		mkdir -p "$out_dir" && unzip -q "$zip_file" -d "$out_dir"
+	elif command -v python3 >/dev/null 2>&1; then
+		python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$zip_file" "$out_dir"
+	else
+		die "No ZIP extractor found (ditto, unzip, or python3)."
+	fi
+}
+
+hh_get_archive() {
+	zip="$work/kit.zip"
+	if [ "$HH_ARCHIVE" = 'hornhoof.zip' ]; then
+		# A kit the ship does not have itself comes from the release; install.sh names it.
+		# Downloaded from the release page, it is given neither address: the ZIP stands beside it there.
+		url=${HORNHOOF_KIT_URL:-${HORNHOOF_KIT_ORIGIN:+$HORNHOOF_KIT_ORIGIN/kits/$HH_DEFAULT_PLATFORM/$HH_ARCHIVE}}
+		url=${url:-https://github.com/Invariant0x/hornhoof/releases/download/v$HH_VERSION/hornhoof-$HH_VERSION-$HH_DEFAULT_PLATFORM.zip}
+		case "$url" in
+		https://*) ;;
+		*) die "Use the terminal command from Hornhoof to download this kit." ;;
+		esac
+		say "[1/3] Downloading the Hornhoof kit..."
+		curl --proto '=https' --proto-redir '=https' -fSL --progress-bar "$url" -o "$zip" ||
+			die "Cannot download the kit. Try again."
+	else
+		say "Reading the bundled archive..."
+		hh_payload hh_base64_decode >"$zip" ||
+			die "Cannot decode the archive. Download the installer again."
+	fi
+	say "[2/3] Checking SHA-256..."
+	got=$(hh_sha256 "$zip")
+	[ "$got" = "$HH_SHA256" ] ||
+		die "SHA-256 mismatch. Expected $HH_SHA256, got ${got:-nothing}. Download the installer again."
+}
+
+hh_piped() {
+	[ -f "$0" ] && grep -q '^HORNHOOF_PAYLOAD$' "$0" 2>/dev/null && return 1
+	return 0
+}
+
+hh_has_tty() { [ -c /dev/tty ] && ( : </dev/tty ) 2>/dev/null; }
+
+hh_clean_stale_work() {
+	# A run killed without its EXIT trap (SIGKILL, power loss) leaves its .tmp. folder with a
+	# full archive copy. Remove only real folders of exactly that shape, untouched for over an hour;
+	# a live run writes into its folder within minutes. find without -L never follows symlinks.
+	[ -d "$root" ] || return 0
+	find "$root" -mindepth 1 -maxdepth 1 -type d -name '.tmp.??????' \
+		-mmin +60 -exec rm -rf -- {} + 2>/dev/null || true
+}
+
+hh_install() {
+	hh_root_parent="${root%/*}"
+	[ ! -L "$hh_root_parent" ] || die "Refusing to use symlinked data root: $hh_root_parent"
+	[ ! -L "$root" ] || die "Refusing to use symlinked kits root: $root"
+	hh_clean_stale_work
+	if [ -e "$dest/.complete" ] || [ -L "$dest/.complete" ]; then
+		[ ! -L "$dest" ] || die "Refusing to use symlinked kit directory: $dest"
+		[ ! -L "$dest/$HH_TOP" ] || die "Refusing to use symlinked kit directory: $dest/$HH_TOP"
+		[ ! -L "$dest/$HH_TOP/bin" ] || die "Refusing to use symlinked bin directory: $dest/$HH_TOP/bin"
+		[ ! -L "$dest/$HH_TOP/bin/hornhoof-launcher" ] || die "Refusing to use symlinked launcher: $dest/$HH_TOP/bin/hornhoof-launcher"
+		[ ! -L "$dest/$HH_TOP/$HH_CMD" ] || die "Refusing to use symlinked launch script: $dest/$HH_TOP/$HH_CMD"
+	fi
+	if [ ! -L "$dest" ] && [ ! -L "$dest/.complete" ] && [ -f "$dest/.complete" ] && [ -f "$dest/$HH_TOP/bin/hornhoof-launcher" ] && [ ! -L "$dest/$HH_TOP" ] && [ ! -L "$dest/$HH_TOP/bin" ] && [ ! -L "$dest/$HH_TOP/bin/hornhoof-launcher" ] && [ ! -L "$dest/$HH_TOP/$HH_CMD" ] && [ -f "$dest/$HH_TOP/$HH_CMD" ]; then
+		say "Version $HH_VERSION is already installed."
+		return 0
+	fi
+	[ ! -L "$hh_root_parent" ] || die "Refusing to use symlinked data root: $hh_root_parent"
+	[ ! -L "$root" ] || die "Refusing to use symlinked kits root: $root"
+	mkdir -p "$root" || die "Cannot create $root."
+	[ ! -L "$root" ] || die "Refusing to use symlinked kits root: $root"
+	work=$(mktemp -d "$root/.tmp.XXXXXX") || die "Cannot create a temporary folder in $root."
+	trap 'rm -rf "$work"' EXIT
+	trap 'exit 130' INT TERM HUP
+	hh_get_archive
+	say "[3/3] Checksum verified. Unpacking..."
+	hh_unpack "$zip" "$work/kit" || die "Cannot unpack the archive."
+	[ -f "$work/kit/$HH_TOP/$HH_CMD" ] && [ -f "$work/kit/$HH_TOP/bin/hornhoof-launcher" ] ||
+		die "The archive is missing required files in $HH_TOP."
+	chmod 755 "$work/kit/$HH_TOP/$HH_CMD" "$work/kit/$HH_TOP/bin/hornhoof-launcher" ||
+		die "Cannot mark launcher executable."
+	: >"$work/kit/.complete" || die "Cannot mark installation as complete."
+	if [ -e "$dest" ] || [ -L "$dest" ]; then
+		say "Replacing an incomplete copy."
+		mv "$dest" "$work/old" || die "Cannot move the incomplete copy at $dest."
+	fi
+	mv "$work/kit" "$dest" || die "Cannot move the kit to $dest."
+	[ -f "$dest/.complete" ] && [ -f "$dest/$HH_TOP/$HH_CMD" ] ||
+		die "Another installer interrupted this run. Try again."
+	rm -rf "$work"
+	trap - EXIT INT TERM HUP
+	say "Installation complete."
+}
+
+main() {
+	umask 077
+	if [ "$HORNHOOF_INSTANCE" = '@'INSTANCE'@' ]; then
+		die "Unbuilt installer template (@INSTANCE@ is not substituted)."
+	fi
+	if [ "$#" -gt 0 ]; then
+		case "$1" in
+		status|stop|install|list|start|open|login|restart|resources|storage|backup|restore|remove|doctor|install-command|join) ;;
+		*) die "Unknown command. Choose install, list, start, open, login, stop, restart, resources, storage, backup, restore, remove, status, doctor, install-command, or join." ;;
+		esac
+	fi
+	hh_detect_platform
+	[ "$hh_host_platform" = "$HH_PLATFORM" ] ||
+		die "This installer is built for $HH_PLATFORM, but this host is $hh_host_platform."
+	# The launcher refuses a relative HOME, so a kit installed relative to the current folder would never start.
+	case "${HOME-}" in
+	/*) ;;
+	*) die "Set HOME to an absolute path first." ;;
+	esac
+	[ -d "$HOME" ] || die "Set HOME to an existing folder."
+	HH_SHA256=$(printf '%s' "$HH_SHA256" | tr 'A-F' 'a-f')
+	case "$HH_SHA256" in
+	*[!0-9a-f]*|'') die "The installer checksum is missing or invalid." ;;
+	esac
+	[ "${#HH_SHA256}" -eq 64 ] || die "Invalid installer checksum length."
+	if [ "$hh_os" = macos ]; then
+		root="$HOME/Library/Application Support/Hornhoof Trading/kits"
+	else
+		case "${XDG_DATA_HOME-}" in
+		/*) root="$XDG_DATA_HOME/hornhoof-trading/kits" ;;
+		*) root="$HOME/.local/share/hornhoof-trading/kits" ;;
+		esac
+	fi
+	dest="$root/$HH_SHA256"
+	src=
+	if hh_piped; then
+		if hh_has_tty; then
+			src=/dev/tty
+		elif [ "$#" -gt 0 ]; then
+			src=/dev/null
+		else
+			say "Interactive setup needs a terminal."
+			say "Run sh ~/Downloads/hornhoof.sh or supply a command such as sh -s status."
+			exit 2
+		fi
+	fi
+	hh_install
+	if ! hh_piped; then
+		# What the launcher tells the person to run again.
+		hh_self="sh '$(cd "$(dirname "$0")" && pwd -P)/${0##*/}'"
+		[ "$HORNHOOF_INSTANCE" = '@INSTANCE@' ] || hh_self="HORNHOOF_INSTANCE=$HORNHOOF_INSTANCE $hh_self"
+		export HORNHOOF_INSTALLER="$hh_self"
+	fi
+	cmd="$dest/$HH_TOP/$HH_CMD"
+	command -v bash >/dev/null 2>&1 || die "bash is required to launch Hornhoof. Install bash and try again."
+	say "Starting Hornhoof $HH_VERSION${1:+ ($1)}..."
+	if [ -n "$src" ]; then
+		exec bash "$cmd" "$@" <"$src"
+	fi
+	exec bash "$cmd" "$@"
+}
+
+main "$@"; exit

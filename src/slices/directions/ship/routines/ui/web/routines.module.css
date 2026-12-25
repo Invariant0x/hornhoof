@@ -1,0 +1,298 @@
+.panel,
+.card,
+.character,
+.profile {
+  --edge: #29465c;
+  --ink: #deedf7;
+  --muted: #8cb1c8;
+  --ice: #a5e9ff;
+  --warn: #ffb0aa;
+}
+
+.panel,
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  color: var(--ink);
+  font:
+    450 14px/1.4 Onest,
+    sans-serif;
+  box-sizing: border-box;
+}
+
+.panel *,
+.card * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.panel header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--edge);
+}
+
+.panel h2,
+.panel h3,
+.panel h4,
+.card h3 {
+  margin: 0;
+  font:
+    600 15px/1.25 Tektur,
+    sans-serif;
+}
+
+.panel h2 {
+  margin-right: auto;
+  font-size: 17px;
+}
+
+.panel h4 {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.panel section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.muted {
+  margin: 0;
+  color: var(--muted);
+}
+
+.panel ul,
+.panel ol,
+.card .journal {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.people > li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--edge);
+}
+
+.people p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.head strong {
+  margin-right: auto;
+}
+
+.journal li {
+  overflow-wrap: anywhere;
+}
+
+.journal time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  margin-right: 6px;
+}
+
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.character {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.character dl,
+.doing {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.character dl > div,
+.doing > div {
+  display: grid;
+  grid-template-columns: minmax(90px, 130px) 1fr;
+  gap: 8px;
+}
+
+.character dt,
+.doing dt {
+  color: var(--muted);
+}
+
+.character dd,
+.doing dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.dots {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.dots i {
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--ice);
+  border-radius: 50%;
+}
+
+.dots i[data-on="true"] {
+  background: var(--ice);
+}
+
+@media (min-width: 640px) {
+  .needs {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 400px) {
+  .character dl > div,
+.doing > div {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}
+
+.alarm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--danger, #d9534f);
+  border-radius: 8px;
+  background: rgb(217 83 79 / 12%);
+}
+
+.agentBlock pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  color: var(--muted);
+}
+
+.profile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--edge);
+}
+
+.profileHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.profileHead h3 {
+  margin-right: auto;
+}
+
+.profile h4 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.profile dl {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.profile dl > div {
+  display: grid;
+  grid-template-columns: minmax(90px, 130px) 1fr;
+  gap: 8px;
+}
+
+.profile dt {
+  color: var(--muted);
+}
+
+.profile dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.progressBar {
+  height: 7px;
+  background: rgb(255 255 255 / 10%);
+}
+
+.progressBar b {
+  display: block;
+  height: 100%;
+  background: var(--ice);
+}
+
+.memoryList,
+.awardDetails ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.memoryList time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  margin-right: 6px;
+}
+
+.awardDetails summary {
+  cursor: pointer;
+  color: var(--ice);
+  font-size: 13px;
+}
+
+.awardDetails li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0;
+  border-bottom: 1px solid rgb(255 255 255 / 6%);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 400px) {
+  .profile dl > div {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}

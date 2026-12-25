@@ -1,0 +1,445 @@
+/* Communications, the work chat (F08), laid out like Team and Tasks: no box or backing of its own (the host gives
+   the full-height area on the app's background and grid), dialogs on the left, the conversation on the right, one
+   divider between them. Buttons and frames are Hornhoof's own (`#controls`); the chat scrolls inside its columns. */
+.frame {
+  --pad: 16px;
+  /* How far an agent stands to the right of its person: in the list and in a group's letters. */
+  --owned: 14px;
+  --line: var(--ui-line);
+  --ink: var(--ui-text);
+  --soft: var(--ui-muted);
+  --ice: var(--ui-accent);
+  --deep: var(--ui-elevated);
+  --panel: var(--ui-surface);
+  --good: var(--ui-success);
+  --warn: var(--ui-attention);
+  --bad: var(--ui-error);
+  container: workchat / inline-size;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  color: var(--ink);
+  font: var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font, Onest, sans-serif);
+  color-scheme: dark;
+}
+.frame * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.frame p,
+.frame strong {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.frame small {
+  font: var(--ui-regular) var(--ui-size-small)/var(--ui-leading-row) var(--ui-font, Onest, sans-serif);
+  color: var(--soft);
+}
+/* The chat's own plain buttons (a row, a link); Hornhoof's buttons from #controls carry `data-tone` and keep their look. */
+.frame button:where(:not([data-tone])) {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.frame button:where(:not([data-tone])):disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.frame button:where(:not([data-tone])):focus-visible,
+.frame input:focus-visible,
+.frame textarea:focus-visible {
+  outline: var(--ui-border-bold) solid var(--ice);
+  outline-offset: 1px;
+}
+.frame svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.chat {
+  display: grid;
+  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+  align-items: stretch;
+  height: 100%;
+  min-height: 0;
+}
+
+/* Left: search, agents, meeting and connect. The one divider of the chat is this column's right edge. */
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-12);
+  min-height: 0;
+  padding: 0 var(--pad) var(--pad) 0;
+  border-right: var(--ui-border) solid var(--line);
+}
+.people {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.person {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-6);
+  padding-right: var(--ui-space-8);
+  border-left: var(--ui-border-bold) solid transparent;
+}
+.person[data-current] {
+  border-left-color: var(--ice);
+  background: color-mix(in srgb, var(--ice) 10%, transparent);
+}
+.person:hover {
+  background: color-mix(in srgb, var(--ice) 6%, transparent);
+}
+.person[data-owned],
+.row[data-owned] {
+  margin-left: var(--owned);
+}
+.owner {
+  padding: var(--ui-space-10) var(--ui-space-8) var(--ui-space-2);
+  color: var(--soft);
+  font-size: var(--ui-size-small);
+}
+.pick {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--ui-space-10);
+  min-height: 56px;
+  padding: var(--ui-space-8);
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.who {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--ui-border);
+  overflow: hidden;
+}
+.who strong,
+.who small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.choice {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-10);
+  min-height: 44px;
+  padding: var(--ui-space-6) var(--ui-space-8);
+  cursor: pointer;
+}
+.choice:hover, .choice:has(:checked) { background: var(--panel); }
+.hint {
+  padding: var(--ui-space-8) var(--ui-space-12);
+  color: var(--soft);
+}
+.listFoot {
+  display: grid;
+  gap: var(--ui-space-8);
+  padding-top: var(--ui-space-12);
+  border-top: var(--ui-border) solid var(--line);
+}
+
+/* Right: the dialog or the host's meeting. */
+.right,
+.dialog,
+.meeting {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+.meeting {
+  overflow: auto;
+}
+.right {
+  padding-left: var(--pad);
+}
+/* The way back from a service's panel: plain, on top, before the panel. */
+.toChats {
+  align-self: flex-start;
+  margin-bottom: var(--ui-space-8);
+  /* The words stand on the line of the panel's heading, not a button's padding further in. */
+  margin-inline-start: calc(-1 * var(--ui-space-6));
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-12);
+  padding: 0 0 var(--ui-space-12);
+  border-bottom: var(--ui-border) solid var(--line);
+}
+.who .mentions {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-8);
+  overflow-x: auto;
+}
+.mentions button {
+  flex: none;
+  border: 0;
+  background: none;
+  padding: var(--ui-space-4) var(--ui-space-2);
+}
+.frame .mentions button {
+  color: var(--ice);
+}
+.mentions button:hover {
+  text-decoration: underline;
+}
+.head:focus-visible {
+  outline: var(--ui-border-bold) solid var(--ice);
+  outline-offset: 2px;
+}
+.state {
+  color: var(--soft);
+}
+.state[data-online] {
+  color: var(--good);
+}
+.tools {
+  display: flex;
+  gap: var(--ui-space-6);
+}
+.frame .icon {
+  width: 43px;
+  padding: 0;
+}
+/* An arrow with no word: the name beside the portrait gets the width. The target is a finger's size, and
+ * its empty sides reach into the page's edge and the gap, so the arrow stands by the portrait. */
+.frame .back {
+  display: none;
+  align-self: center;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  margin-inline: -11px -10px;
+  padding: 0;
+}
+.frame .back svg {
+  width: 22px;
+  height: 22px;
+}
+.feed {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--ui-space-8);
+  min-height: 0;
+  padding: var(--pad) 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.placeholder {
+  margin: auto;
+  padding: var(--ui-space-16);
+  color: var(--soft);
+  text-align: center;
+}
+.waiting {
+  align-self: flex-end;
+  max-width: 80%;
+  margin: 0;
+  color: var(--soft);
+  font-size: var(--ui-size-note);
+  text-align: right;
+}
+.welcome {
+  container-type: size;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  text-align: center;
+}
+.welcome img {
+  width: min(640px, 100%, 120cqh);
+  min-height: 0;
+  aspect-ratio: 600 / 288;
+  object-fit: contain;
+  pointer-events: none;
+}
+.welcome figcaption {
+  margin-top: min(4cqh, 22px);
+  font: var(--ui-medium) clamp(var(--ui-size-large), 3.5cqi, var(--ui-size-heading))/var(--ui-leading-title) var(--ui-display, Tektur, Onest, sans-serif);
+  letter-spacing: var(--ui-tracking);
+  text-wrap: balance;
+}
+.row .bubble {
+  --frame-cut: 8px;
+  --cut-tl: 0;
+  --edge: var(--line);
+  --face: var(--panel);
+  /* A wide table or code scrolls inside the bubble, not the page. */
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--ui-space-10) var(--ui-space-12);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.row .bubble[data-who="me"] {
+  --edge: color-mix(in srgb, var(--ice) 45%, var(--line));
+  --face: color-mix(in srgb, var(--ice) 16%, var(--deep));
+  --cut-br: 0;
+  --cut-bl: 1;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.dialog[data-dragging] {
+  outline: var(--ui-border-bold) dashed var(--ice);
+  outline-offset: -4px;
+  background: color-mix(in srgb, var(--ui-accent) 5%, transparent);
+}
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-8);
+  padding: var(--ui-space-12) 0 var(--pad);
+  border-top: var(--ui-border) solid var(--line);
+}
+.notice {
+  color: var(--warn);
+}
+.notice[role="alert"] {
+  color: var(--bad);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-8);
+}
+.entry {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--ui-space-8);
+  padding: var(--ui-space-6);
+  border: var(--ui-border) solid var(--ui-deep);
+  background: var(--ui-bg);
+}
+.entry:focus-within {
+  border-color: var(--ice);
+}
+.entry textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 42px;
+  max-height: 160px;
+  resize: none;
+  field-sizing: content;
+  padding: var(--ui-space-12) var(--ui-space-2);
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  outline: none;
+}
+.entry textarea:focus-visible {
+  outline: none;
+}
+.frame .send {
+  width: 43px;
+  padding: 0;
+}
+
+/* Narrow screens (and a phone turned upright): list, then dialog, Back returns to the list. */
+@container workchat (max-width: 640px) {
+  .chat {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .list {
+    padding-right: 0;
+    border-right: 0;
+  }
+  .right {
+    padding-left: 0;
+  }
+  .chat[data-pane="list"] .right {
+    display: none;
+  }
+  .chat[data-pane="dialog"] .list {
+    display: none;
+  }
+  .frame .back {
+    display: inline-flex;
+  }
+}
+
+/* Delivery 2: sections of departments and agents, authors in a group. */
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.section {
+  margin: var(--ui-space-10) 0 var(--ui-space-4);
+  color: var(--soft);
+  font: var(--ui-bold) var(--ui-size-small)/var(--ui-leading-title) var(--ui-display, Tektur, sans-serif);
+  letter-spacing: var(--ui-tracking-caps);
+  text-transform: uppercase;
+}
+.by,
+.via {
+  display: block;
+  margin-bottom: var(--ui-space-2);
+}
+.by {
+  color: var(--ice);
+}
+.frame .more {
+  display: block;
+  margin-top: var(--ui-space-6);
+  padding: 0;
+  border: 0;
+  background: none;
+  text-decoration: underline;
+}
+.bubble[data-outsider] .by {
+  color: var(--soft);
+  font-style: italic;
+}
+
+/* Messenger rows: everyone but you has a portrait beside the bubble. */
+.row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--ui-space-8);
+  max-width: min(84%, 700px);
+  align-self: flex-start;
+}
+.row[data-who="me"] {
+  align-self: flex-end;
+}
+/* Several write at once: no one's portrait, the bubble stays in the messages' column. */
+.row > .bubble:first-child:not([data-who="me"]) {
+  margin-left: 40px;
+}
+.row .face {
+  --portrait: 32px;
+  --initial: var(--ui-size-small);
+}
+@container workchat (max-width: 640px) {
+  .row {
+    max-width: 94%;
+  }
+}
