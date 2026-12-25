@@ -303,6 +303,18 @@ fn failed(
     failure::left(since.worked, since.until, reason, said)
 }
 
+/// F08: while the ship is almost full and can clear nothing more by itself, the letter says so, and the agent decides.
+fn with_room(message: &str) -> String {
+    let Some((given, used)) = app_platform::storage::full() else {
+        return message.to_owned();
+    };
+    let (used, given) = (used >> 20, given >> 20);
+    format!(
+        "{message}\n\n[The ship's disk is almost full: {used} of {given} MB, and nothing more can be cleared by \
+         itself. If you have large files that nobody needs, remove them.]"
+    )
+}
+
 /// `task`: the executor's turn on a task with a repository (F91): its lane works in the task's copy. The
 /// caller has already refused such a turn for a CLI that has no lane. The lane is that of
 /// [`lane::Cli::for_task`] (the hook-up: an OpenCode runtime's turn on a task goes to OpenCode in the copy,
@@ -350,7 +362,7 @@ pub(super) async fn reply(
         };
         let input = build_codex_turn(
             context,
-            &message,
+            &with_room(&message),
             files.display.as_deref(),
             body["language"].as_str().unwrap_or("en"),
         );
@@ -419,6 +431,7 @@ pub(super) async fn reply(
     } else {
         app_core::standing::sift(&message, |_| true)
     };
+    let message = with_room(&message);
     let holds_rules = system_place && knows(&standing[0]);
     let asked = |history: &[(Role, String)], message: &str| {
         let prompt = build_prompt(history, message, &language);

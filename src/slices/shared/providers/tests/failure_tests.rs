@@ -17,3 +17,14 @@ fn only_a_turn_with_nothing_done_is_given_again() {
     let held = super::super::consent::refusal("other");
     assert!(nothing_done(&held, true) && nothing_done(&held, false));
 }
+
+/// A login screen and a refused sign-in close the profile; nothing else does.
+#[test]
+fn a_lost_sign_in_is_told_by_the_screen_or_by_the_turn() {
+    let screen = super::super::consent::refusal("login");
+    assert!(signed_out(&screen));
+    assert!(signed_out(&marked(Some(Reason::SignIn), "said".into())));
+    assert!(!signed_out(&super::super::consent::refusal("trust")));
+    assert!(!signed_out(&marked(Some(Reason::Limit), "said".into())));
+    assert!(!signed_out("Provider error"));
+}

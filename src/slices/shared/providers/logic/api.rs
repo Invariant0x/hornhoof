@@ -330,6 +330,7 @@ async fn keep_lines(
     weak: std::sync::Weak<Bridge>,
     mut stopping: tokio::sync::watch::Receiver<bool>,
 ) {
+    let mut over = app_platform::storage::over_limit();
     // An exclusion made while the server was down or by another slice takes effect within a moment.
     loop {
         let Some(state) = weak.upgrade() else { return };
@@ -355,6 +356,10 @@ async fn keep_lines(
         }
         state.reap_lines().await;
         drop(state);
+        // Once after each check of the disk, not on every round.
+        if over.has_changed().unwrap_or(false) && over.borrow_and_update().bytes > 0 {
+            let _ = tokio::task::spawn_blocking(client_api::drop_former).await;
+        }
         tokio::select! {
             () = tokio::time::sleep(RECONCILE) => {}
             _ = stopping.wait_for(|stopping| *stopping) => break,
@@ -640,7 +645,10 @@ async fn operate(state: Shared, mut value: Value, mut task: Operation, named: bo
     if state.hub.busy(&target.id) {
         return busy();
     }
-    let connected = if staged {
+    // A profile written down as signed out may still hold the old credentials, which its client takes for a
+    // sign-in: the button signs in anew.
+    let closed = profiles::signed_out(&target.id) && !runtime::keeps(&target.kind);
+    let connected = if staged || closed {
         Ok(false)
     } else {
         session::signed_in(&target, &state.runtime).await
@@ -1160,25 +1168,15 @@ fn chat_target(expected: &str, request: &Value) -> Result<profiles::Target, Resp
     Ok(target)
 }
 
-/// Sign-in, room in the storage and the profile's request allowance, checked before the model is
-/// asked and paid for. `Err` is the answer that ends the request.
+/// Room in the storage and the profile's request allowance, checked before the model is asked and paid
+/// for. `Err` is the answer that ends the request. No sign-in is asked about: a client that has lost it says
+/// so itself, in its screen or in the turn's failure.
 async fn chat_allowed(
     state: &Shared,
     target: &profiles::Target,
     agent: &str,
     pause_gen: u64,
 ) -> Result<(), Response> {
-    match session::signed_in(target, &state.runtime).await {
-        Ok(true) => {}
-        Ok(false) => {
-            state.clear(&target.id);
-            if let Err(e) = profiles::set_connected(&target.id, false) {
-                return Err(upstream(e));
-            }
-            return Err(fail(StatusCode::UNAUTHORIZED, "Sign-in required"));
-        }
-        Err(_) => return Err(fail(StatusCode::BAD_GATEWAY, "Provider error")),
-    }
     if pause::paused_since(pause_gen) {
         activity::report(agent, ActivityState::Cancelled);
         return Err(paused_response());
@@ -1837,6 +1835,14 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
             activity::report(&agent, ActivityState::Cancelled);
         }
         return paused_started_response();
+    }
+    // A client that says its sign-in is gone closes its profile: the person is told and signs in again.
+    // A key the runtime keeps is no client's sign-in.
+    if result.as_ref().is_err_and(|e| failure::signed_out(e)) && !runtime::keeps(&target.kind) {
+        state.clear(&target.id);
+        if let Err(e) = profiles::set_connected(&target.id, false) {
+            eprintln!("providers: the profile was not closed: {e}");
+        }
     }
     chat_answer(result, &turn, &agent, managed, hand_in)
 }

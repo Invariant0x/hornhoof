@@ -1233,10 +1233,11 @@ async fn a_hanging_opening_of_one_agents_copy_holds_no_other_turn() {
     fs::write(_root.join("passed"), "").unwrap();
 }
 
-/// A check that was killed is no «not signed in»: the profile stays connected.
+/// No sign-in is asked about before a turn: a client whose check never answers holds none, and the profile
+/// stays connected.
 #[tokio::test]
-async fn a_killed_sign_in_check_leaves_the_profile_connected() {
-    const MARKER: &str = "HORNHOOF_KILLED_CHECK";
+async fn a_sign_in_check_that_never_answers_holds_no_turn() {
+    const MARKER: &str = "HORNHOOF_SILENT_CHECK";
     let Some(root) = env::var_os(MARKER).map(PathBuf::from) else {
         let dir = staging::Scratch::temporary().unwrap();
         let temp = &dir.0;
@@ -1250,7 +1251,14 @@ async fn a_killed_sign_in_check_leaves_the_profile_connected() {
             .env("TMPDIR", temp)
             .env("APP_DATA_DIR", temp.join("data"))
             .env("HORNHOOF_PRIVATE_DIR", temp.join("private"))
-            .env("HORNHOOF_CODEX_BIN", script(temp, "codex", "kill -9 $$"))
+            .env(
+                "HORNHOOF_CODEX_BIN",
+                script(
+                    temp,
+                    "codex",
+                    r#"case "$*" in *"login status"*) exec sleep 600;; *) kill -9 $$;; esac"#,
+                ),
+            )
             .output()
             .unwrap();
         assert!(
@@ -1261,10 +1269,14 @@ async fn a_killed_sign_in_check_leaves_the_profile_connected() {
         );
         return;
     };
+    super::super::ensure_catalog();
     profiles::set_connected("main", true).unwrap();
     let app: Shared = Arc::new(Bridge::default());
     let asked = json!({"expectedProfile":"main","message":"First question"});
-    let refused = chat_reply(State(app), Body::from(asked.to_string())).await;
+    let turn = chat_reply(State(app), Body::from(asked.to_string()));
+    let refused = timeout(Duration::from_secs(8), turn)
+        .await
+        .expect("the turn waited for the check");
     assert_eq!(refused.status(), StatusCode::BAD_GATEWAY);
     assert!(profiles::confirmed("main").is_ok());
     fs::write(root.join("passed"), "").unwrap();

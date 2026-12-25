@@ -3,7 +3,9 @@
 //! over an ephemeral 0700 socket directory, WebSocket JSON-RPC via `tokio-tungstenite`
 //! over `tokio::net::UnixStream`, and read-only `codex resume --remote unix://... <threadId>`
 //! inside `runtime::terminal::Viewer`. The Docker node is the execution boundary for subscription agents.
-use super::super::{Dir, Kind, Lent, TempDir, resources};
+#[cfg(test)]
+use super::super::TempDir;
+use super::super::{Dir, Kind, Lent, resources};
 use super::lane::hand_in;
 use super::tags::Tags;
 use super::{
@@ -61,6 +63,7 @@ const MSG_CANCELLED: &str = "The operation is paused";
 const MOVED: StatusCode = StatusCode::PRECONDITION_FAILED;
 /// The home of a line with a gateway, in its own folder: empty at the start (no sign-in), and nothing comes back.
 const LINE_HOME: &str = "home";
+const LINE_TMP: &str = "tmp";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Setting {
@@ -132,7 +135,7 @@ fn valid_thread_id(s: &str) -> bool {
 }
 
 /// Removes everything in the sockets' folder once the server stopped; the folder itself goes with its
-/// [`TempDir`].
+/// [`Sockets`].
 fn clear(dir: &Dir) {
     for entry in dir.list("").unwrap_or_default() {
         let _ = match entry.kind {
@@ -146,44 +149,6 @@ fn clear(dir: &Dir) {
 /// and ours.
 fn codex_daemon() -> Option<Dir> {
     resources().dir("codex-daemon").ok()
-}
-
-/// The longest socket path below a line's folder: the TUI's `/tmux.sock` and the server's `/app.sock`.
-fn socket_tail() -> usize {
-    "/tmux.sock".len().max("/app.sock".len()) + socket_pad()
-}
-
-/// Test only: bytes added to every socket path, so that none fits.
-#[cfg(test)]
-static SOCKET_PAD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-#[cfg(test)]
-fn socket_pad() -> usize {
-    SOCKET_PAD.load(Ordering::SeqCst)
-}
-
-#[cfg(not(test))]
-fn socket_pad() -> usize {
-    0
-}
-
-/// A fresh private folder of the app-server's and tmux's sockets, removed when dropped. It holds the
-/// longest socket path whole ([`socket_tail`], [`terminal::socket_fits`]): a temporary one, else a short
-/// one (a macOS `$TMPDIR` alone is 49 bytes); where neither fits, the line does not start.
-fn create_socket_dir() -> Result<TempDir, String> {
-    let tail = socket_tail();
-    let failed = |_| MSG_START_FAILED.to_string();
-    let granted = resources();
-    let dir = granted.temp("cx").map_err(failed)?;
-    if terminal::socket_fits(&dir, tail) {
-        return Ok(dir);
-    }
-    let short = granted.temp_short("cx").map_err(failed)?;
-    if terminal::socket_fits(&short, tail) {
-        Ok(short)
-    } else {
-        Err(MSG_START_FAILED.to_string())
-    }
 }
 
 /// Checks the app-server's socket without following any link the platform does not check. Accepted only:
@@ -547,6 +512,8 @@ enum RpcEvent {
         result: Option<Value>,
         error: bool,
     },
+    /// An item that is neither a word nor a thought: the turn has done something.
+    Worked { thread_id: String },
     ItemCompleted {
         thread_id: String,
         turn_id: String,
@@ -556,8 +523,20 @@ enum RpcEvent {
         thread_id: String,
         turn_id: String,
         completed: bool,
+        /// The turn failed because the sign-in is not accepted.
+        signed_out: bool,
         fallback_text: Option<String>,
     },
+}
+
+/// A failed turn's `codexErrorInfo` for a sign-in that is not accepted: `"unauthorized"` (a token that
+/// could not be refreshed), or a request answered 401 (no sign-in at all). A 403 is often the region, the network
+/// or the model, and closing the profile would end other turns on it.
+fn refused_sign_in(info: &Value) -> bool {
+    let status = info
+        .as_object()
+        .and_then(|kind| kind.values().next()?["httpStatusCode"].as_u64());
+    info == "unauthorized" || status == Some(401)
 }
 
 fn extract_agent_message(item: &Value) -> Option<String> {
@@ -602,21 +581,31 @@ fn turn_input(public_message: &str, images: &[Image]) -> Value {
     Value::Array(input)
 }
 
-/// A line's temporary folder on the private volume ([`super::lane::temp_dir`]), removed with the line.
-struct Temp {
+/// A line's folder on the private volume ([`super::lane::temp_dir`]): the app-server's and tmux's sockets,
+/// and [`LINE_TMP`], the line's temporary files. Removed with the line.
+struct Folder {
     line: PathBuf,
-    path: PathBuf,
+    dir: Dir,
 }
 
-impl Temp {
-    fn make(socket_dir: &Path) -> Result<Self, String> {
-        let line = PathBuf::from(socket_dir.file_name().ok_or(MSG_START_FAILED)?);
-        let path = super::lane::temp_dir(&line)?.path().to_path_buf();
-        Ok(Self { line, path })
+impl Folder {
+    fn make() -> Result<Self, String> {
+        let line = PathBuf::from(format!("cx{}", &super::lane::uuid()[..8]));
+        let dir = super::lane::temp_dir(&line)?;
+        dir.create_dir_all(LINE_TMP, 0o700)
+            .map_err(|_| MSG_START_FAILED.to_string())?;
+        Ok(Self { line, dir })
     }
 }
 
-impl Drop for Temp {
+impl std::ops::Deref for Folder {
+    type Target = Dir;
+    fn deref(&self) -> &Dir {
+        &self.dir
+    }
+}
+
+impl Drop for Folder {
     fn drop(&mut self) {
         super::lane::drop_temp(&self.line);
     }
@@ -633,10 +622,8 @@ struct Server {
     tui: Option<(PathBuf, Vec<String>)>,
     /// F91 K2: a task line's git ceiling (the copy's parent); `None` for a line without a task.
     git_ceiling: Option<PathBuf>,
-    /// The temporary files of the line.
-    temp: Temp,
     /// The sockets' folder as granted ([`PaneTarget::dir`]); `socket_dir` is its path.
-    socket: TempDir,
+    socket: Folder,
     socket_dir: PathBuf,
     sock_path: PathBuf,
     listen_uri: String,
@@ -698,7 +685,10 @@ impl PaneTarget for Server {
             ),
             (
                 "TMPDIR".to_string(),
-                self.temp.path.to_string_lossy().into_owned(),
+                self.socket_dir
+                    .join(LINE_TMP)
+                    .to_string_lossy()
+                    .into_owned(),
             ),
             (
                 "PATH".to_string(),
@@ -902,10 +892,8 @@ impl Server {
         if *lane_life.borrow() {
             return Err(MSG_CANCELLED.to_string());
         }
-        let socket = create_socket_dir()?;
+        let socket = Folder::make()?;
         let socket_dir = socket.path().to_path_buf();
-        // The line's temporary files are on the private volume.
-        let temp = Temp::make(&socket_dir)?;
         let sock_path = socket_dir.join("app.sock");
         let listen_uri = format!("unix://{}", sock_path.display());
         let mut args = server_args(&listen_uri);
@@ -950,7 +938,7 @@ impl Server {
                 (cmd, work_dir, home, Some(ceiling))
             }
         };
-        cmd.env("TMPDIR", &temp.path);
+        cmd.env("TMPDIR", socket_dir.join(LINE_TMP));
         if let Some(key) = key {
             cmd.env(LINE_KEY_ENV, key);
         }
@@ -983,7 +971,6 @@ impl Server {
             pane_cwd,
             tui: None,
             git_ceiling,
-            temp,
             socket,
             socket_dir: socket_dir.clone(),
             sock_path: sock_path.clone(),
@@ -1099,16 +1086,21 @@ impl Server {
                                     params["threadId"].as_str().unwrap_or_default().to_owned();
                                 match method {
                                     Some("item/completed") => {
-                                        let Some(text) = extract_agent_message(&params["item"]) else {
-                                            continue;
-                                        };
-                                        RpcEvent::ItemCompleted {
-                                            thread_id,
-                                            turn_id: params["turnId"]
-                                                .as_str()
-                                                .unwrap_or_default()
-                                                .to_owned(),
-                                            text,
+                                        let item = &params["item"];
+                                        match extract_agent_message(item) {
+                                            Some(text) => RpcEvent::ItemCompleted {
+                                                thread_id,
+                                                turn_id: params["turnId"]
+                                                    .as_str()
+                                                    .unwrap_or_default()
+                                                    .to_owned(),
+                                                text,
+                                            },
+                                            None if matches!(
+                                                item["type"].as_str(),
+                                                Some("userMessage" | "reasoning" | "agentMessage")
+                                            ) => continue,
+                                            None => RpcEvent::Worked { thread_id },
                                         }
                                     }
                                     Some("turn/completed") => {
@@ -1120,6 +1112,7 @@ impl Server {
                                                 .unwrap_or_default()
                                                 .to_owned(),
                                             completed: turn["status"] == "completed",
+                                            signed_out: refused_sign_in(&turn["error"]["codexErrorInfo"]),
                                             fallback_text: extract_turn_fallback(turn),
                                         }
                                     }
@@ -1374,6 +1367,7 @@ impl Server {
             let mut active_turn_id: Option<String> = None;
             let mut buffered: Vec<(String, String)> = Vec::new();
             let mut answer = String::new();
+            let mut worked = false;
             loop {
                 tokio::select! {
                     _ = fired(&mut life_rx) => return Err(MSG_CANCELLED.to_string()),
@@ -1418,7 +1412,10 @@ impl Server {
                                 buffered.push((turn_id, text));
                             }
                         }
-                        Some(RpcEvent::TurnCompleted { thread_id, turn_id, completed, fallback_text }) => {
+                        Some(RpcEvent::Worked { thread_id }) => {
+                            worked |= thread_id == self.thread_id;
+                        }
+                        Some(RpcEvent::TurnCompleted { thread_id, turn_id, completed, signed_out, fallback_text }) => {
                             if thread_id != self.thread_id {
                                 continue;
                             }
@@ -1430,7 +1427,11 @@ impl Server {
                             }
                             guard.clean = true;
                             if !completed {
-                                return Err(MSG_NO_REPLY.to_string());
+                                // With a word said or anything done, no reason is given, so the letter is
+                                // not given again.
+                                let reason = (signed_out && !worked && answer.is_empty())
+                                    .then_some(super::failure::Reason::SignIn);
+                                return Err(super::failure::marked(reason, MSG_NO_REPLY.to_string()));
                             }
                             if answer.trim().is_empty()
                                 && let Some(fb) = fallback_text
@@ -2739,10 +2740,20 @@ mod tests {
                                 continue;
                             }
                             // A turn Codex ends without an answer.
-                            if pub_text == "Failed" {
+                            if pub_text.ends_with("SignedOut") || pub_text == "Failed" {
+                                if pub_text == "WorkedSignedOut" {
+                                    let ran = json!({"jsonrpc": "2.0", "method": "item/completed",
+                                        "params": {"threadId": thread_id, "turnId": turn_id,
+                                            "item": {"type": "commandExecution"}}});
+                                    let _ = ws.send(Message::Text(ran.to_string().into())).await;
+                                }
+                                let info = pub_text.ends_with("SignedOut").then(
+                                    || json!({"httpConnectionFailed": {"httpStatusCode": 401}}),
+                                );
                                 let failed = json!({"jsonrpc": "2.0", "method": "turn/completed",
                                     "params": {"threadId": thread_id,
-                                        "turn": {"id": turn_id, "status": "failed", "items": []}}});
+                                        "turn": {"id": turn_id, "status": "failed", "items": [],
+                                            "error": {"message": "no", "codexErrorInfo": info}}}});
                                 let _ = ws.send(Message::Text(failed.to_string().into())).await;
                                 continue;
                             }

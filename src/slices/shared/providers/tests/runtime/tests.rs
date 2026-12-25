@@ -2072,7 +2072,11 @@ esac
         fs::File::create(stale.join("standing.md"))
             .and_then(|file| file.set_modified(month_ago))
             .unwrap();
+        let talk = run_dir.join("lanes/0123456789ab");
+        fs::create_dir_all(talk.join("work/project")).unwrap();
+        fs::write(talk.join("tmux.sock"), b"").unwrap();
         Runtime::with_test_roots(&base, None).sweep_left();
+        assert!(!run_dir.join("lanes").exists(), "a line's talk stayed");
         assert!(!temp.exists(), "a line's temporary folder stayed");
         assert!(!stale.exists(), "a block of a month ago stayed");
         assert_eq!(fs::read_dir(&kept).unwrap().count(), 1);
@@ -2084,6 +2088,11 @@ esac
         let log = fs::read_to_string(&kill_log).unwrap();
         assert!(
             log.lines().any(|l| l.ends_with("oc-left00/tmux.sock")),
+            "{log}"
+        );
+        assert!(
+            log.lines()
+                .any(|l| l.ends_with("lanes/0123456789ab/tmux.sock")),
             "{log}"
         );
     }

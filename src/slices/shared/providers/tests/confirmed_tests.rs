@@ -299,6 +299,21 @@ async fn asking_the_status_of_a_sign_in_does_not_clear_the_stored_limits() {
     fs::write(root.join("tested"), []).unwrap();
 }
 
+#[tokio::test]
+async fn the_button_signs_in_anew_into_a_profile_written_down_as_signed_out() {
+    let Some(root) = env::var_os(CHILD).map(std::path::PathBuf::from) else {
+        run_in_child(std::thread::current().name().unwrap(), write_profiles);
+        return;
+    };
+    let state: Shared = Arc::new(Bridge::default());
+    profiles::set_connected(SIGNED, false).unwrap();
+    let ticket = json!({"expectedProfile": SIGNED, "attempt": "0123456789abcdef"});
+    let (_, body) = read_of(operate(state, ticket, Operation::Start, true).await).await;
+    assert_ne!(body["status"], "connected", "{body}");
+    assert_eq!(calls(&root, "login"), 0, "the old sign-in was asked");
+    fs::write(root.join("tested"), []).unwrap();
+}
+
 #[path = "probe_races_tests.rs"]
 mod probe_races_tests;
 
@@ -330,8 +345,8 @@ async fn a_sign_in_that_hangs_holds_no_turn_of_another_profile() {
     let turn = tokio::time::timeout(std::time::Duration::from_secs(9), chat(&state, SIGNED)).await;
     let (status, body) = turn.expect("the turn of another profile was held");
     assert_ne!(body["code"], BUSY_CODE, "{status}: {body}");
-    // It reached its own client: the sign-in's check and the turn's.
-    assert_eq!(calls(&root, "login"), 2, "{status}: {body}");
+    // Only the sign-in asked its client's status: a turn asks none.
+    assert_eq!(calls(&root, "login"), 1, "{status}: {body}");
     // The profile being signed into takes no turn, and no second sign-in crosses the first.
     let (status, body) = chat(&state, SIGNED_OUT).await;
     assert_eq!(body["kind"], "login", "{status}: {body}");

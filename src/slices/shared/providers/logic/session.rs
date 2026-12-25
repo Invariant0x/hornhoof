@@ -92,13 +92,13 @@ pub(super) fn codex_bin_path() -> Result<PathBuf, String> {
     Ok(bin)
 }
 
-/// An empty working folder for the CLI: the slice's own private scratch folder (the platform makes it 0700,
-/// never a link).
+/// An empty working folder for the CLI, where a Codex line without a task talks: beside the lanes' folders
+/// ([`super::lane::lanes_root`]), on the ship's volume.
 pub(super) fn codex_work_dir() -> Result<PathBuf, String> {
-    super::super::resources()
-        .scratch("mira-empty")
-        .map(|dir| dir.path().to_path_buf())
-        .map_err(|_| MSG_PREPARE.to_string())
+    let failed = |_| MSG_PREPARE.to_string();
+    let root = super::lane::lanes_root().map_err(failed)?;
+    private_in(&root, Path::new("mira-empty"))?;
+    root.join("mira-empty").map_err(failed)
 }
 
 /// The arguments of the app-server that reads the limits and signs in. Without plugins: it would fetch over a

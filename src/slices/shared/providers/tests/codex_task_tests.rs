@@ -897,27 +897,6 @@ async fn a_task_line_holds_its_copys_mark_while_its_server_lives() {
     stage.passed();
 }
 
-/// A socket path past what every platform takes (sun_path) is refused before Codex starts: nothing is
-/// started, no line is there; the line without a task, its sockets fitting, starts as before.
-#[tokio::test]
-async fn a_task_line_whose_socket_path_is_too_long_starts_no_codex() {
-    let Some(stage) = stage().await else { return };
-    let scene = copies();
-    let mgr = managed();
-    SOCKET_PAD.store(terminal::SOCKET_PATH_MAX, Ordering::SeqCst);
-    assert!(
-        turn(&mgr, &stage, Some(work(&scene, "copy", "t1")))
-            .await
-            .is_err()
-    );
-    assert_eq!(starts(&stage), 0, "a Codex was started");
-    assert!(mgr.server_for_test("main", "mira", Some("t1")).is_none());
-    SOCKET_PAD.store(0, Ordering::SeqCst);
-    assert!(turn(&mgr, &stage, None).await.is_ok());
-    assert_eq!(starts(&stage), 1);
-    stage.passed();
-}
-
 /// V2, §2: every turn of a task's line ends its gateway turn once it is over (the slot closes, what still
 /// streams is cut), one end for each begin.
 #[tokio::test]
@@ -953,8 +932,28 @@ async fn a_thread_whose_first_turn_failed_counts_as_briefed() {
     };
     let model = Setting::Unspecified;
     let talk = mgr.reply_in(&stage.target, said, model.clone(), model, &held, None);
-    assert!(talk.await.is_err());
+    let error = talk.await.unwrap_err();
+    assert!(super::super::failure::of(&error).is_none(), "{error}");
     assert!(mgr.has_live_thread_in("main", "mira", None));
+    // A sign-in Codex no longer accepts is told by the turn itself: no check before it asks.
+    let lost = Said {
+        public_message: "SignedOut",
+        ..said
+    };
+    let model = Setting::Unspecified;
+    let talk = mgr.reply_in(&stage.target, lost, model.clone(), model, &held, None);
+    let error = talk.await.unwrap_err();
+    let reason = super::super::failure::of(&error).map(|(reason, _)| reason);
+    assert_eq!(reason, Some("sign_in"), "{error}");
+    // After a command ran the letter is not given again, so no reason is named.
+    let after_work = Said {
+        public_message: "WorkedSignedOut",
+        ..said
+    };
+    let model = Setting::Unspecified;
+    let talk = mgr.reply_in(&stage.target, after_work, model.clone(), model, &held, None);
+    let error = talk.await.unwrap_err();
+    assert!(super::super::failure::of(&error).is_none(), "{error}");
     stage.passed();
 }
 

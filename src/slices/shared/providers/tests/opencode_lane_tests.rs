@@ -770,11 +770,11 @@ async fn opencode_runs_in_the_lane_pane_in_the_copy_and_ends_with_it() {
         "the pane's variables are not exactly OpenCode's"
     );
 
-    // Its home and temp are on the private volume, not beside the socket: a ship's `/tmp` is 16 MB and
-    // runs nothing.
+    // Its home and temp are in the lanes' own place (in a ship, the private volume), not beside the socket.
     let home: std::collections::BTreeMap<_, _> = lane.env().into_iter().collect();
+    let run = super::super::run_dir().unwrap();
     assert!(
-        home["HOME"].contains("/agent-runtime/run/lane-"),
+        std::path::Path::new(&home["HOME"]).starts_with(run.path()),
         "{}",
         home["HOME"]
     );

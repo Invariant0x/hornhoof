@@ -10,6 +10,7 @@
 use super::super::{Dir, Kind, Lent, Lock};
 use super::git::{Reach, Run, Transports, git, git_copy, git_mirror, git_mirror_keyed};
 use app_core::git_ref::valid_branch;
+use app_platform::storage::CACHE_TAG;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::{self, Read};
@@ -121,9 +122,6 @@ const MADE_AGAIN: &[&str] = &[
     "__pycache__",
     ".pytest_cache",
 ];
-
-/// How a `CACHEDIR.TAG` of a cache begins (the Cache Directory Tagging Specification).
-const CACHE_TAG: &[u8; 43] = b"Signature: 8a477f597d28d172789f06886806bc55";
 
 /// What a removal let go (R4): build output in a folder at the top of the agent's clone.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]

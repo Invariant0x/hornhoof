@@ -1,7 +1,7 @@
 //! Long-running tight-quota load, stale-temp retention, task preservation,
 //! external-free recovery, and bounded-cleanup starvation tests (I3).
 
-use super::retention::{DEFAULT_CACHE_AGE, DEFAULT_ROTATED_DIAGNOSTICS_AGE, MAX_WALK_ENTRIES};
+use super::retention::MAX_WALK_ENTRIES;
 use super::*;
 use serde_json::{Value, json};
 use std::sync::{Arc, Barrier};
@@ -58,10 +58,14 @@ fn concurrent_writers_readers_and_maintain_under_tight_quota() {
     init.write_json("state/project.json", &json!({ "rev": 0, "ok": true }))
         .unwrap();
 
-    // Seed expendable stale cache so check() and quota-triggered writes race safely.
-    let old = DEFAULT_CACHE_AGE + Duration::from_secs(3600);
+    // Seed stale leftovers so check() and quota-triggered writes race safely.
+    let old = Duration::from_secs(3600);
     for i in 0..4u32 {
-        write_aged(&data.join(format!("cache/old-{i}.bin")), &[b'c'; 2000], old);
+        write_aged(
+            &data.join(format!("state/.old.json.tmp-1-{i}")),
+            &[b'c'; 2000],
+            old,
+        );
     }
 
     let barrier = Arc::new(Barrier::new(5));
@@ -121,10 +125,10 @@ fn concurrent_writers_readers_and_maintain_under_tight_quota() {
 
 #[test]
 #[ignore = "creates 50,050 files on disk to verify bounded cleanup priority"]
-fn cleanup_reclaims_expendable_dirs_even_when_bulk_exceeds_walk_cap() {
+fn cleanup_reaches_stale_temps_even_when_bulk_exceeds_walk_cap() {
     let tmp = TempDir::new("bulk-starvation");
     let data = tmp.path().join("data");
-    // Create two bulk dirs named both before and after cache/diagnostics/state so the test
+    // Create two bulk dirs named both before and after state so the test
     // catches DFS starvation regardless of filesystem read_dir order.
     let per_dir = (MAX_WALK_ENTRIES / 2) + 50;
     for bulk_name in ["aaa-bulk", "zzz-bulk"] {
@@ -136,28 +140,14 @@ fn cleanup_reclaims_expendable_dirs_even_when_bulk_exceeds_walk_cap() {
     }
 
     let stale_temp = data.join("state/.project.json.tmp-777-1");
-    let stale_cache = data.join("cache/old-artifact.bin");
-    let stale_diag = data.join("diagnostics/server.log.1");
     let active_state = data.join("state/project.json");
     write_aged(&stale_temp, &[b't'; 4096], Duration::from_secs(3600));
-    write_aged(
-        &stale_cache,
-        &[b'c'; 8192],
-        DEFAULT_CACHE_AGE + Duration::from_secs(3600),
-    );
-    write_aged(
-        &stale_diag,
-        &[b'd'; 4096],
-        DEFAULT_ROTATED_DIAGNOSTICS_AGE + Duration::from_secs(3600),
-    );
     fs::write(&active_state, br#"{"active":true}"#).unwrap();
 
     let store = Store::new(data.clone(), 512 * 1024);
     let report = store.run_maintenance().unwrap();
     assert!(report.scan_truncated, "bulk must still keep pass bounded");
     assert!(!stale_temp.exists(), "stale temp starved by bulk");
-    assert!(!stale_cache.exists(), "stale cache starved by bulk");
-    assert!(!stale_diag.exists(), "stale diagnostic starved by bulk");
     assert!(active_state.is_file(), "active task data must stay intact");
-    assert!(report.freed_bytes >= 16_384);
+    assert!(report.freed_bytes >= 4096);
 }
