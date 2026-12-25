@@ -2,10 +2,11 @@
 //! machine; the words lie beside the bytes, so every record of the same bytes reads them. A recording that could not
 //! be heard stays what it was. Those still waiting are named in one record of the slice, so that a server that
 //! started again hears them too; one the model did not come for stays there for that, or for the model to come.
+//! A letter waits for the words of its recording, the download of the model included.
 
 use app_platform::storage::SliceStore;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io::Read,
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
@@ -40,11 +41,10 @@ impl Drop for Voice {
 
 /// Empty until the server starts it: nothing is heard elsewhere.
 static QUEUE: OnceLock<Sender<Voice>> = OnceLock::new();
-/// The recordings not heard yet, by the path of their bytes: true where the model was there when it came, so that
-/// a letter waits for its words.
-static QUEUED: Mutex<BTreeMap<String, bool>> = Mutex::new(BTreeMap::new());
+/// The recordings not heard yet, by the path of their bytes.
+static QUEUED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
-fn queued() -> MutexGuard<'static, BTreeMap<String, bool>> {
+fn queued() -> MutexGuard<'static, BTreeSet<String>> {
     QUEUED.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -65,16 +65,16 @@ pub(crate) fn start(store: SliceStore) {
 /// letter asks too: the mailbox starts before this slice does.
 pub(crate) fn recall(store: &SliceStore) -> &'static Mutex<Vec<Voice>> {
     static RECALLED: OnceLock<Mutex<Vec<Voice>>> = OnceLock::new();
-    RECALLED.get_or_init(|| Mutex::new(restore(store, || model().is_some())))
+    RECALLED.get_or_init(|| Mutex::new(restore(store)))
 }
 
 /// Lines up what the record names; a recording that is gone, or that the server stopped on too often, leaves it.
-pub(super) fn restore(store: &SliceStore, held: impl Fn() -> bool) -> Vec<Voice> {
+pub(super) fn restore(store: &SliceStore) -> Vec<Voice> {
     let mut voices = Vec::new();
     note(store, |waiting| {
         waiting
             .retain(|blob, begun| *begun < TRIES && matches!(store.open_blob(blob), Ok(Some(_))));
-        voices.extend(waiting.keys().map(|blob| line_up(blob, held())));
+        voices.extend(waiting.keys().map(|blob| line_up(blob)));
     });
     voices
 }
@@ -94,15 +94,15 @@ fn note(store: &SliceStore, change: impl FnOnce(&mut BTreeMap<String, u32>)) {
 /// A new recording lies at `blob`.
 pub(super) fn hear(store: &SliceStore, blob: &str) {
     let Some(queue) = QUEUE.get() else { return };
-    let _ = queue.send(enter(store, blob, model().is_some()));
+    let _ = queue.send(enter(store, blob));
 }
 
 /// Into the queue and into its record.
-pub(super) fn enter(store: &SliceStore, blob: &str, held: bool) -> Voice {
+pub(super) fn enter(store: &SliceStore, blob: &str) -> Voice {
     note(store, |waiting| {
         waiting.insert(blob.to_owned(), 0);
     });
-    line_up(blob, held)
+    line_up(blob)
 }
 
 /// The queue's turns. A recording is tried only once the model is `ready`: without it the recording only leaves
@@ -123,7 +123,7 @@ pub(super) fn serve(
         }
         take(store, voice, &heard);
         for blob in left.drain(..) {
-            take(store, line_up(&blob, true), &heard);
+            take(store, line_up(&blob), &heard);
         }
     }
 }
@@ -149,21 +149,16 @@ pub(super) fn take(
     });
 }
 
-pub(super) fn line_up(blob: &str, held: bool) -> Voice {
-    queued().insert(blob.to_owned(), held);
+pub(super) fn line_up(blob: &str) -> Voice {
+    queued().insert(blob.to_owned());
     Voice {
         blob: blob.to_owned(),
     }
 }
 
-/// Whether a letter with the recording at `blob` has something to wait for. A download of the model is no such thing.
-pub(crate) fn holds(blob: &str) -> bool {
-    queued().get(blob) == Some(&true)
-}
-
 /// Whether the words of the recording at `blob` may still come.
-pub(super) fn busy(blob: &str) -> bool {
-    queued().contains_key(blob)
+pub(crate) fn holds(blob: &str) -> bool {
+    queued().contains(blob)
 }
 
 /// The words of the recording at `blob`, once it was heard.

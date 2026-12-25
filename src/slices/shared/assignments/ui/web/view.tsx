@@ -685,12 +685,10 @@ export function Panel({
                   {t.answers}
                   <Select
                     aria-label={t.answers}
-                    value={form.responsibleId ?? ""}
-                    onChange={(id) => patch({ responsibleId: id || undefined })}
-                    options={[
-                      { value: "", label: t.byDefault },
-                      ...people.filter((m) => m.kind === "human").map((m) => ({ value: m.id, label: m.name })),
-                    ]}
+                    value={responsible(form, index)}
+                    // Saved only when somebody other than who would answer anyway is chosen.
+                    onChange={(id) => patch({ responsibleId: id === responsible({ ...form, responsibleId: item.responsibleId }, index) ? item.responsibleId : id })}
+                    options={people.filter((m) => m.kind === "human").map((m) => ({ value: m.id, label: m.name }))}
                   />
                 </label>
               )}
@@ -761,8 +759,12 @@ export function Panel({
               {item.ownerIds.slice(1).map((id) => (
                 <Person key={id} person={index.people.get(id)} index={index} />
               ))}
-              <h4>{t.answers}</h4>
-              <Person person={index.people.get(answers)} index={index} />
+              {!item.ownerIds.includes(answers) && (
+                <>
+                  <h4>{t.answers}</h4>
+                  <Person person={index.people.get(answers)} index={index} />
+                </>
+              )}
               {finish && canWrite && !draft && !!viewer && item.ownerIds.includes(viewer) && (!item.output || item.output.agentId === viewer) && (item.status === "pending" || item.status === "active") && (
                 <form
                   className={s.form}

@@ -111,7 +111,7 @@
       "ids": "the ids of the letter's files, 32 lowercase hex each"
     },
     "output": {
-      "hearing": "true while one of these files is being recognized; false while only the model is downloaded"
+      "hearing": "true while one of these files is being recognized; the download of the model included"
     },
     "rule": "read only"
   },

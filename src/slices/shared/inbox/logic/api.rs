@@ -3271,8 +3271,8 @@ async fn letter_by_request(
         && let Some(text) = &meta.response_text
         && !text.is_empty()
     {
-        let locale = (state.seats)().and_then(|crew| crew.locale);
-        let whole = read::with_plan(text, meta.shown_plan(), locale.as_deref());
+        let (crew, officer) = ((state.seats)(), state.officer());
+        let whole = read::with_plan(text, meta.shown_plan(), crew.as_ref(), officer.as_deref());
         out["responseText"] = json!(whole);
     }
     Ok(Json(out))

@@ -28,11 +28,7 @@ pub(super) fn order(crew: &Value, answer: &str, id: &str, asker: Option<&str>) -
     let blocks = officers(answer)?.1.into_iter().filter_map(Result::ok);
     let mut next = None;
     for (number, block) in blocks.filter(|b| b["action"] == "hire").enumerate() {
-        // The first keeps the letter's id.
-        let id = match number {
-            0 => id.to_owned(),
-            _ => format!("{id}-{}", number + 1),
-        };
+        let id = hire_id(id, number);
         if let Some(staged) = stage(next.as_ref().unwrap_or(crew), &block, &id, asker) {
             next = Some(staged);
         }
@@ -62,6 +58,9 @@ fn stage(crew: &Value, order: &Value, id: &str, asker: Option<&str>) -> Option<V
     let wanted = wanted.filter(|n| !n.is_empty() && utf16(&order["name"]) <= 100);
     let (avatar, name) = candidate(&taken, wanted)?;
     let mut person = newcomer(crew, &json!(id), order, (avatar, name), sub);
+    if let Some(department) = department(order) {
+        person["department"] = json!(department);
+    }
     if let Some(prompt) = order["instructions"].as_str() {
         person["prompt"] = json!(brief(prompt.trim()));
     }
@@ -70,6 +69,50 @@ fn stage(crew: &Value, order: &Value, id: &str, asker: Option<&str>) -> Option<V
     queue.push(json!({ "id": id, "person": person, "profileId": sub["profileId"] }));
     next.insert("hiring".into(), Value::Array(queue));
     Some(Value::Object(next))
+}
+
+/// The department a hire names, as its record takes it.
+fn department(order: &Value) -> Option<&str> {
+    let name = order["department"].as_str()?.trim();
+    (!name.is_empty() && name.chars().count() <= 80).then_some(name)
+}
+
+/// The departments the hires of `answer` name, one of each name with its head, of those who were taken
+/// under `id`: the departments slice makes what is new (operation `plan`).
+fn departments(crew: &Value, answer: &str, id: &str) -> Vec<Value> {
+    let Some((_, blocks)) = officers(answer) else {
+        return Vec::new();
+    };
+    let taken: Vec<&Value> = list(crew, "members")
+        .iter()
+        .chain(list(crew, "hiring").iter().map(|q| &q["person"]))
+        .map(|m| &m["id"])
+        .collect();
+    let hires = blocks.into_iter().filter_map(Result::ok);
+    let mut drafts: Vec<Value> = Vec::new();
+    for (number, block) in hires.filter(|b| b["action"] == "hire").enumerate() {
+        let id = hire_id(id, number);
+        let Some(name) = department(&block).filter(|_| taken.iter().any(|m| **m == *id)) else {
+            continue;
+        };
+        let at = drafts.iter().position(|d| d["name"] == name);
+        let at = at.unwrap_or_else(|| {
+            drafts.push(json!({ "name": name }));
+            drafts.len() - 1
+        });
+        if block["head"] == true || block["head"] == "true" {
+            drafts[at]["leadId"] = json!(id);
+        }
+    }
+    drafts
+}
+
+/// The first of an answer keeps the letter's id.
+fn hire_id(id: &str, number: usize) -> String {
+    match number {
+        0 => id.to_owned(),
+        _ => format!("{id}-{}", number + 1),
+    }
 }
 
 /// Who waits to come aboard: the role as ordered, or the post of the standing duty it names.
@@ -617,8 +660,8 @@ fn instruction(crew: &Value) -> String {
         .collect();
     [
         &order,
-        "When you see that somebody is needed, or the captain names whom to hire, write one short sentence and then this JSON, a block for each hire. A yes such as \"ок\" or \"го\" belongs to the plan.",
-        r#"{"action":"hire","role":"job title, in the captain's words if given","name":"only if the captain gave one or left the choice to you; the one you say","subscriptionId":"one listed id","duty":"optional matching skill id","instructions":"brief English job requirements"}"#,
+        "A wish for people is hires, a wish for a result is a plan, and a yes such as \"ок\" or \"го\" is to the plan. To hire, write one short sentence and then this JSON, a block for each.",
+        r#"{"action":"hire","role":"job title, in the captain's words if given","name":"only if the captain gave one or left the choice to you; the one you say","subscriptionId":"one listed id","duty":"optional matching skill id","department":"only if they join one; a new name makes it","head":"true for its head only","instructions":"brief English job requirements"}"#,
         "A separate inbox order then asks you to choose the model, and the hire is complete after that.",
         &json!({ "duties": duties }).to_string(),
     ]
@@ -628,7 +671,24 @@ fn instruction(crew: &Value) -> String {
 /// `hire_step` (`contract/operations.json`), asked by the mailbox: `apply` an answer of the officer, name the
 /// letter that is `due`, or write it (`letter`). The mailbox asks none of this while the work is paused.
 pub(in super::super) fn step(who: &Principal, input: &Value) -> Result<Value, OperationError> {
-    step_on(input, read, |edit| write(who, edit))
+    let done = step_on(input, read, |edit| write(who, edit))?;
+    // Told again until it succeeds; a department that is there stays as it is.
+    if input["do"] == "apply"
+        && let (Some(request), Some(answer)) = (input["requestId"].as_str(), input["text"].as_str())
+    {
+        let crew = read().ok_or(OperationError::Internal)?;
+        let drafts = departments(&crew, answer, &format!("hire-{request}"));
+        if !drafts.is_empty() {
+            app_platform::operations::call(
+                "shared/departments",
+                who,
+                "plan",
+                json!({ "departments": drafts }),
+                super::super::resources(),
+            )?;
+        }
+    }
+    Ok(done)
 }
 
 fn step_on(

@@ -552,14 +552,11 @@ async fn only_the_recording_in_the_queue_is_being_heard_wherever_its_record_is()
     let lev = Thread::parse("direct:lev").unwrap();
     // Taken into another conversation: the same bytes under another record.
     let taken = refer(&rig.store, &mira, &found, &lev, 1, None).unwrap();
-    let queued = speech::line_up(&paths(&mira, &id).0, true);
+    let queued = speech::line_up(&paths(&mira, &id).0);
     // Not confirmed yet, not even taken by a letter.
     assert!(ask("direct:mira", &id));
     assert!(ask("direct:lev", &taken.id));
     assert!(!ask("direct:mira", &other));
     drop(queued);
-    assert!(!ask("direct:mira", &id));
-    // While the model is downloaded letters do not wait.
-    let _downloading = speech::line_up(&paths(&mira, &id).0, false);
     assert!(!ask("direct:mira", &id));
 }

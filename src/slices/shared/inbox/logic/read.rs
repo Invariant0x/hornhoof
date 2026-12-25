@@ -16,6 +16,8 @@ use app_core::access::Principal;
 use app_platform::documents::{CrewSnapshot, agent_owner};
 use axum::extract::rejection::JsonRejection;
 
+const OFFICER_ROLES: &str = include_str!("../../crew/contract/officer-roles.json");
+
 const INDEX: &str = "inbox/index.json";
 const EPOCH: &str = "inbox/read-epoch.json";
 const GROUP_EPOCH: &str = "inbox/read-epoch-groups.json";
@@ -73,13 +75,13 @@ async fn recent(
     const TURNS: usize = 40;
     const BYTES: usize = 256 * 1024;
     let (doc, mut turns) = dialogue(&state, access, &recipient).await?;
-    let locale = (state.seats)().and_then(|crew| crew.locale);
+    let (crew, officer) = ((state.seats)(), state.officer());
     for turn in &mut turns {
         turn.text = shortened(&turn.text).to_owned();
         if turn.role == "assistant" {
             let meta = doc.meta.get(&turn.letter_id);
             let plan = meta.and_then(LetterMeta::shown_plan);
-            turn.text = with_plan(&turn.text, plan, locale.as_deref());
+            turn.text = with_plan(&turn.text, plan, crew.as_ref(), officer.as_deref());
         }
     }
     let mut size = 0;
@@ -94,40 +96,97 @@ async fn recent(
     Ok(Json(turns))
 }
 
-/// An answer as a messenger gets it: the plan the page draws as a card stands under the words, in the
-/// card's order and words, so nobody says yes to what they have not seen.
-pub(super) fn with_plan(text: &str, plan: Option<&String>, locale: Option<&str>) -> String {
+/// An answer as a messenger gets it: under the words the plan in short, its goal, its sub-goals with their
+/// number of tasks and who joins, so nobody says yes to what they have not seen; the whole stands on the card.
+pub(super) fn with_plan(
+    text: &str,
+    plan: Option<&String>,
+    crew: Option<&CrewSnapshot>,
+    officer: Option<&str>,
+) -> String {
     let Some(plan) = plan.and_then(|block| serde_json::from_str::<Value>(block).ok()) else {
         return text.to_owned();
     };
-    let word = |english: &str| {
+    let locale = crew.and_then(|crew| crew.locale.as_deref());
+    let word = |english: &str, values: &[&str]| {
         let locale = locale.unwrap_or_default();
-        app_platform::words::said_from(super::port::SAID, english, locale, &[])
+        app_platform::words::said_from(super::port::SAID, english, locale, values)
     };
-    let (criteria, department) = (word("Readiness criteria"), word("Department"));
     let of = |v: &Value, key: &str| v[key].as_str().unwrap_or_default().trim().to_owned();
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
     let title = format!("\n{}", of(&plan, "title"));
     let mut parts = vec![text.to_owned(), title, of(&plan, "result")];
+    let mut joining: Vec<String> = Vec::new();
     for (at, branch) in list(&plan["branches"]).iter().enumerate() {
-        parts.push(format!("\n{:02} {}", at + 1, of(branch, "title")));
-        parts.push(of(branch, "reason"));
-        for task in list(&branch["tasks"]) {
-            parts.push(format!("• {} · {}", of(&task, "title"), of(&task, "role")));
-            parts.push(of(&task, "detail"));
-            let done = of(&task, "criteria");
-            if !done.is_empty() {
-                parts.push(format!("{criteria}: {done}"));
+        let tasks = list(&branch["tasks"]);
+        let gap = if at == 0 { "\n" } else { "" };
+        let count = word("tasks: {}", &[&tasks.len().to_string()]);
+        parts.push(format!(
+            "{gap}{:02} {} · {count}",
+            at + 1,
+            of(branch, "title")
+        ));
+        for role in tasks.iter().map(|task| of(task, "role")) {
+            let new = !role.is_empty() && !aboard(crew, &role);
+            if new && !joining.iter().any(|have| fold(have) == fold(&role)) {
+                joining.push(role);
             }
         }
     }
-    for (at, unit) in list(&plan["departments"]).iter().enumerate() {
-        let gap = if at == 0 { "\n" } else { "" };
-        let (name, purpose) = (of(unit, "name"), of(unit, "purpose"));
-        parts.push(format!("{gap}{department}: {name} · {purpose}"));
+    // Newcomers start on the first officer's subscription.
+    let subscription = crew.and_then(|crew| {
+        let officer = crew.members.iter().find(|m| m["id"].as_str() == officer)?;
+        let own = crew
+            .subscriptions
+            .iter()
+            .find(|s| s["id"] == officer["subscriptionId"])?;
+        own["name"].as_str()
+    });
+    if !joining.is_empty() {
+        let who = joining.join(", ");
+        parts.push(match subscription {
+            Some(name) => word("Joining: {} (subscription {})", &[&who, name]),
+            None => word("Joining: {}", &[&who]),
+        });
     }
+    parts.push(word("To start, answer yes.", &[]));
     parts.retain(|part| !part.is_empty());
     parts.join("\n")
+}
+
+fn fold(word: &str) -> String {
+    word.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+        .replace('ё', "е")
+}
+
+/// Whether a role of the plan is somebody who is there already: the captain, the first officer, or a member
+/// by name or role (as the start of a plan takes it).
+fn aboard(crew: Option<&CrewSnapshot>, role: &str) -> bool {
+    let role = fold(role);
+    let taken = [
+        "captain",
+        "капитан",
+        "capitão",
+        "first mate",
+        "старший помощник",
+        "imediato",
+    ];
+    let officers: Vec<String> = serde_json::from_str(OFFICER_ROLES).unwrap_or_default();
+    taken.contains(&role.as_str())
+        || officers.contains(&role)
+        || crew.is_some_and(|crew| {
+            crew.members
+                .iter()
+                .filter(|m| m["excluded"].is_null())
+                .any(|m| {
+                    [&m["name"], &m["role"]]
+                        .iter()
+                        .any(|w| w.as_str().is_some_and(|w| fold(w) == role))
+                })
+        })
 }
 
 /// How long a letter waits for a busy agent before that is told.

@@ -1,10 +1,10 @@
 {
   "plan": {
-    "callers": ["shared/plan-start"],
-    "caller": "the start of an approved plan",
+    "callers": ["shared/crew", "shared/plan-start"],
+    "caller": "the start of an approved plan; crew, for the hires of the first officer that name a department",
     "input": { "departments": "[{ name, purpose, leadId? }]" },
     "output": {},
-    "rule": "a department of the same name is used as it is, so a repeat adds none; a draft the rules refuse is left out"
+    "rule": "a department of the same name is used as it is (only a missing head is set), so a repeat adds none; a draft the rules refuse is left out"
   },
   "roster": {
     "callers": ["shared/inbox", "shared/membership", "shared/message-media"],

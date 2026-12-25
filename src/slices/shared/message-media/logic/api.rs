@@ -834,7 +834,7 @@ async fn words(
         Ok(Some(a)) if shown(&who, &a) => {
             let blob = blob_of(&a, &thread);
             // Asked before the words are read: they are written before the recording leaves the queue.
-            let queued = blob.as_deref().is_some_and(speech::busy);
+            let queued = blob.as_deref().is_some_and(speech::holds);
             let text = blob.and_then(|blob| speech::words(&state.store, &blob));
             let hearing = text.is_none() && queued;
             Json(json!({ "text": text, "hearing": hearing })).into_response()

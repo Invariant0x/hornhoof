@@ -1463,7 +1463,7 @@ async fn say(fx: &TestFixture, runner: &Arc<MockRunner>, id: &str, word: &str) {
     fx.advance(1_000);
 }
 
-/// A messenger has no card: the plan comes under the officer's words, in the card's order.
+/// A messenger has no card: the plan comes under the officer's words in short.
 #[tokio::test]
 async fn a_messenger_gets_the_plan_under_the_words() {
     let (mut fx, runner, _) = planning("plan-in-messenger");
@@ -1482,9 +1482,8 @@ async fn a_messenger_gets_the_plan_under_the_words() {
         json!({ "text": "Here is the plan", "plan": plan.to_string() })
     });
     say(&fx, &runner, "r1", "A").await;
-    let whole = "Here is the plan\n\nPage\nA page with reviews\n\n01 Reviews\nAnna asks\n\
-        • Collect · editor\nAsk five people\nReadiness criteria: Five texts\n\
-        • Publish · developer\nPut them up\n\nDepartment: Words · Texts";
+    let whole = "Here is the plan\n\nPage\nA page with reviews\n\n01 Reviews · tasks: 2\n\
+        Joining: editor, developer\nTo start, answer yes.";
     for uri in ["/mira/letters/r1", "/mira/recent"] {
         let (_, mut answer) = fx.call(Method::GET, uri, Some(owner_access()), None).await;
         if uri.ends_with("recent") {

@@ -189,8 +189,16 @@ pub(super) fn planned(input: &Value) -> Option<Value> {
         };
         draft.reuse = true;
         let revision = stored()?.revision;
+        let lead = draft.lead_id.clone();
         let done = mutate(&deps, revision, |data| {
-            ensure_department(data, draft, (deps.clock)())
+            let found = ensure_department(data, draft, (deps.clock)())?;
+            // A head hired into a department that has none.
+            let row = data.departments.iter_mut().find(|d| d.id == found.0.id);
+            if let Some(row) = row.filter(|d| d.lead_id.is_none() && lead.is_some()) {
+                row.lead_id = lead;
+                data.revision += 1;
+            }
+            Ok(())
         });
         // A limit or a name the rules refuse is left out; a store that moved or failed is tried again.
         if done.is_err_and(|e| matches!(e.code, "revision_conflict" | "storage_error")) {
