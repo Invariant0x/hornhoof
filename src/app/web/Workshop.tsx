@@ -68,7 +68,9 @@ export function useWorkshop(
   const [review, inspect] = useState(
     !server && (sampleHash(location.hash) || isSampleShip(ship)),
   );
-  const { balance, milestones } = budget(server, review, ship, earned);
+  const balance = budget(server, review, ship, earned);
+  // What last added to the stock: the result of an accepted task.
+  const paid = server?.work()?.items.filter((t) => t.status === "done").sort((a, b) => (a.output?.at ?? 0) - (b.output?.at ?? 0)).at(-1);
   const [saved, setSaved] = useState<FurnitureLayout | undefined>(() => server?.decor());
   const [trial, tryLayout] = useState<FurnitureLayout>();
   const [decorating, rearrange] = useState(false);
@@ -155,7 +157,7 @@ export function useWorkshop(
     const previous = { ...current.current, credits: balance };
     const valid = resolveJoint(plan, draft.joint);
     if (valid.issue) return;
-    const next = reserve(previous, draft.room.id, compatible, draft.joint, milestones);
+    const next = reserve(previous, draft.room.id, compatible, draft.joint);
     if (next === previous) return;
     store(next);
     progressBar(true);
@@ -199,9 +201,11 @@ export function useWorkshop(
       lastSaved = last;
     function tick() {
       const now = performance.now();
-      if (current.current.job) {
-        const next = advance(current.current, now - last);
-        const persist = !next.job || now - lastSaved > (server ? 2000 : 650);
+      const job = current.current.job;
+      if (job) {
+        // A project's assembly is finished by its server; the screen only shows it, short of the last step.
+        const next = advance(current.current, server ? Math.min(now - last, buildTime - 1 - job.elapsed) : now - last);
+        const persist = !server && (!next.job || now - lastSaved > 650);
         if (persist) lastSaved = now;
         store(next, persist);
         if (!next.job) {
@@ -212,7 +216,7 @@ export function useWorkshop(
       last = now;
     }
     const saveNow = () => {
-      if (current.current.job) persistShip(current.current);
+      if (!server && current.current.job) persistShip(current.current);
     };
     const timer = window.setInterval(tick, 50);
     const wake = () => (document.hidden ? saveNow() : tick());
@@ -243,7 +247,6 @@ export function useWorkshop(
     />
   ) : (
     <Yard
-      milestones={milestones}
       onRearrange={
         server?.owner && !busy
           ? () => {
@@ -267,7 +270,9 @@ export function useWorkshop(
       paused={busy ? frozen : paused}
       job={job}
       credits={balance}
-      rewardHint={participant ? tr("Строительством управляет капитан") : review ? tr("Образец") : rewardHint}
+      rewardHint={
+        participant ? tr("Строительством управляет капитан") : review ? tr("Образец") : paid ? "+3 · " + paid.title : rewardHint
+      }
     />
   );
   const bar = busy ? (
@@ -287,7 +292,11 @@ export function useWorkshop(
       tryLayout(undefined);
       reload((n) => n + 1);
     }
-    const incoming = restore(server);
+    let incoming = restore(server);
+    // The server counts in steps: the progress on screen does not step back to it.
+    const shown = current.current.job;
+    if (incoming.job && shown?.id === incoming.job.id)
+      incoming = { ...incoming, job: { ...incoming.job, elapsed: Math.max(incoming.job.elapsed, shown.elapsed) } };
     store(incoming, false);
     if (incoming.job) rearrange(false);
     else cancel();

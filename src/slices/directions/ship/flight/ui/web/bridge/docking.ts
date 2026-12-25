@@ -1,5 +1,5 @@
 import { tr } from "./labels";
-import { rooms, sockets, resolveSelection, type Room, type Point, type Plan, type Link } from "./plan";
+import { rooms, sockets, ownPorts, resolveSelection, type Room, type Point, type Plan, type Link } from "./plan";
 export const normals: Point[] = [
   [1, 0],
   [0, 1],
@@ -38,20 +38,8 @@ function port(id: number, index: number, direction: number, point: Point, peer?:
 // Plates which meet an integral short antechamber are measured at the
 // habitable wall. The permanent pilot glazing has no forward connector.
 function native(r: Room) {
-  switch (r.id) {
-    case 1:
-      return [
-        port(1, 0, 2, [-1.741, -0.551], 10),
-        port(1, 1, 3, [2.627, -4.64], 2),
-        port(1, 2, 1, [0.884, 0.19]),
-      ];
-    case 10:
-      return [port(10, 0, 0, [-1.741, -0.551], 1), port(10, 1, 2, [-8.82, -2.5])];
-    case 13:
-      return [port(13, 0, 2, [2.5, 4.06]), port(13, 1, 0, [8.603, 4.72], 14)];
-    case 17:
-      return [port(17, 0, 0, [-0.555, 6.117]), port(17, 1, 1, [-2.7, 9.433], 12)];
-  }
+  const own = ownPorts[r.id];
+  if (own) return own.map((d, i) => port(r.id, i, d.direction, d.point as Point, d.peer));
   return sockets.flatMap((l, i) => {
     if (l.builtIn || (l.a !== r.id && l.b !== r.id)) return [];
     const first = l.a === r.id;

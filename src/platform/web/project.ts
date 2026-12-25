@@ -33,13 +33,12 @@ export type ProjectWiring<R> = {
   keepalive: (key: Key<R>) => boolean;
 };
 type Snapshot<R> = {
-  milestones?: number;
   revision: number;
   credits: number;
   records: { [K in Key<R>]?: { revision: number; value: R[K] } };
 };
 /** A receipt names a record's `value` only when the server stored something else than was sent. */
-type Saved = { revision: number; credits: number; milestones?: number; value?: unknown };
+type Saved = { revision: number; credits: number; value?: unknown };
 
 // Each slice owns its endpoint. Mutations are serialised in this tab,
 // and compared against the per-slice revision on the server. A competing
@@ -67,9 +66,6 @@ export class ProjectClient<R extends Record<string, unknown>> {
   /** A write or the reread after a refused one is under way: what is stored is not yet what the screen shows. */
   get busy() {
     return this.writes > 0 || this.reloading;
-  }
-  get milestones() {
-    return this.data.milestones ?? 0;
   }
   get credits() {
     return this.data.credits;
@@ -223,13 +219,11 @@ export class ProjectClient<R extends Record<string, unknown>> {
           keys.map((key) => [key, { revision: this.data.records[key]?.revision ?? 0, value: values[key] }]),
         );
         let credits: number;
-        let milestones: number | undefined;
         const revisions: Partial<Record<Key<R>, number>> = {};
         let stored: Partial<R> = {};
         if (batch) {
           const receipt = await apiWrite<{
             credits: number;
-            milestones?: number;
             revisions: Partial<Record<Key<R>, number>>;
             values?: Partial<R>;
           }>(
@@ -241,7 +235,6 @@ export class ProjectClient<R extends Record<string, unknown>> {
             },
           );
           credits = receipt.credits;
-          milestones = receipt.milestones;
           Object.assign(revisions, receipt.revisions);
           stored = receipt.values ?? {};
         } else {
@@ -254,14 +247,11 @@ export class ProjectClient<R extends Record<string, unknown>> {
             keepalive: this.wiring.keepalive(id),
           });
           credits = res.credits;
-          milestones = res.milestones;
           revisions[id] = res.revision;
           if (res.value !== undefined) stored = { [id]: res.value } as Partial<R>;
         }
         if (this.stopped) return false;
         const previous = this.data.credits;
-        const oldCount = this.milestones;
-        this.data.milestones = milestones ?? oldCount;
         this.data.credits = credits;
         for (const key of keys)
           this.data.records = {
@@ -271,7 +261,7 @@ export class ProjectClient<R extends Record<string, unknown>> {
         // What the server stored differently is shown as it is, or the next write from the screen would take it back.
         // A write still waiting carries the screen as it is now and brings its own answer.
         const differs = new Set(this.writes > 1 ? [] : keys.filter((key) => stored[key] !== undefined));
-        if (!this.stopped && (differs.size || previous !== credits || this.milestones !== oldCount)) this.subscriber?.(differs);
+        if (!this.stopped && (differs.size || previous !== credits)) this.subscriber?.(differs);
         return true;
       } catch (error) {
         // Never apply a queued stale payload against a newer revision.

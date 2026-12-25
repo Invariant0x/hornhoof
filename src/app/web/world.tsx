@@ -41,7 +41,6 @@ export {
   buildTime,
   isSampleShip,
   keptLocally,
-  maxMilestones,
   preview,
   reserve,
   restoreShip,

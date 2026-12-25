@@ -38,8 +38,6 @@ struct Document {
     grants: BTreeMap<String, u32>,
     #[serde(default)]
     spent: u32,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    milestones: BTreeSet<String>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -55,10 +53,6 @@ struct Project {
 }
 
 impl Project {
-    fn milestones(&self) -> usize {
-        self.records.values().map(|doc| doc.milestones.len()).sum()
-    }
-
     // Compare an editor's inventory with the last committed build, never with a client balance.
     fn modules(&self) -> BTreeSet<u8> {
         crate::catalog::get().ship_modules(&self.view())
@@ -90,8 +84,6 @@ pub struct Change {
     pub value: Value,
     pub grants: Vec<(String, u32)>,
     pub cost: u32,
-    pub milestones: Vec<String>,
-    pub min_milestones: usize,
     pub expected_modules: Option<BTreeSet<u8>>,
 }
 
@@ -195,6 +187,8 @@ pub struct Records {
     pub revisions: BTreeMap<String, u64>,
     /// Built ship modules as committed by the shipyard (at least the cabin).
     pub modules: BTreeSet<u8>,
+    /// Materials in stock.
+    pub credits: u32,
 }
 
 /// The first officer as a crew record names it; the crew slice writes the name there.
@@ -244,6 +238,7 @@ fn read_records_from(store: &Store, keys: &[&str]) -> Option<Records> {
         values,
         revisions,
         modules: project.modules(),
+        credits: project.balance().unwrap_or(0),
     })
 }
 
@@ -383,8 +378,7 @@ fn snapshot_from(store: &Store, since: Option<u64>) -> Result<Option<Value>, Fai
     Ok(Some(json!({
         "revision": project.revision,
         "records": records,
-        "credits": project.balance().unwrap_or(0),
-        "milestones": project.milestones()
+        "credits": project.balance().unwrap_or(0)
     })))
 }
 
@@ -453,8 +447,7 @@ async fn change_in(
         .ok_or_else(unavailable)?;
     let mut answer = json!({
         "revision": revision,
-        "credits": receipt.credits,
-        "milestones": receipt.milestones
+        "credits": receipt.credits
     });
     if let Some(value) = receipt.values.remove(record.key) {
         answer["value"] = value;
@@ -567,7 +560,6 @@ fn apply_checked(
     drop(current);
     let mut revisions = BTreeMap::new();
     let mut sent = Vec::new();
-    let mut minimum = 0usize;
     let mut expected = Vec::new();
     for (record, update) in batch {
         let doc = project.records.entry(record.key.to_owned()).or_default();
@@ -581,9 +573,7 @@ fn apply_checked(
         sent.push((record.key, update.value.clone()));
         let next = (record.rule)(user, &doc.value, update.value)
             .map_err(|text| ApplyError::Other(fail(StatusCode::UNPROCESSABLE_ENTITY, text)))?;
-        minimum = minimum.max(next.min_milestones);
         expected.extend(next.expected_modules);
-        doc.milestones.extend(next.milestones);
         for (id, amount) in next.grants {
             let entry = doc.grants.entry(id).or_insert(0);
             *entry = amount.max(*entry);
@@ -595,13 +585,6 @@ fn apply_checked(
         doc.value = next.value;
         doc.revision += 1;
         revisions.insert(record.key.to_owned(), doc.revision);
-    }
-    let milestones = project.milestones();
-    if minimum > milestones {
-        return Err(ApplyError::Other(fail(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "Complete more objectives to unlock this module.",
-        )));
     }
     if expected.iter().any(|modules| *modules != project.modules()) {
         return Err(ApplyError::Other(fail(
@@ -620,7 +603,6 @@ fn apply_checked(
     let mut receipt = StoredReceipt {
         revisions,
         credits,
-        milestones,
         values: BTreeMap::new(),
     };
     if let Some(req) = idempotency {

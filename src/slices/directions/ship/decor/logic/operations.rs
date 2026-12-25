@@ -1,128 +1,70 @@
-//! What the decor slice offers to other slices (see `contract/operations.json`): the crew moves a
-//! group of furniture and the owner puts it back. The decor record stays written only here, through
-//! its own rule (`document::save`, via `documents::commit_as`) as the principal the caller names.
+//! What the decor slice offers to other slices (see `contract/operations.json`): a compartment's pieces as they
+//! stand and a crew member's move of one. The decor record stays written only here, through its own rule
+//! (`document::save`, via `documents::commit_as`) as the principal the caller names.
 
 #[path = "furniture.rs"]
 mod furniture;
+use super::document::{ERR_COLLISION, floor};
 use app_core::access::Principal;
 use app_platform::{documents, operations::OperationError};
 use serde_json::{Value, json};
-use std::cell::Cell;
 
 const KEY: &str = "directions/ship/decor";
 
 pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, OperationError> {
     match op {
-        "crew_move" => {
-            let (code, to) = parse_move(&input)?;
-            Ok(commit(
-                who,
-                |old, modules| furniture::crew_move(old, modules, code, &to),
-                None,
-            ))
+        "pieces" => {
+            let room = small(&input["room"], "room")?;
+            let records = documents::read_records(&[KEY]).ok_or(OperationError::Internal)?;
+            let layout = records.values.get(KEY).unwrap_or(&Value::Null);
+            floor::pieces(layout, &records.modules, room).ok_or(OperationError::Invalid("room"))
         }
-        "revert" => {
-            let (code, from, to) = parse_revert(&input)?;
-            let mismatch = Cell::new(false);
-            Ok(commit(
-                who,
-                |old, modules| furniture::revert(old, modules, code, from.as_ref(), &to, &mismatch),
-                Some(&mismatch),
-            ))
-        }
+        "crew_move" => crew_move(who, &input),
         _ => Err(OperationError::UnknownOperation),
     }
 }
 
-/// `{ outcome: "written", revision }`, `"unchanged"`, `"mismatch"` (revert only: the group moved since)
-/// or `"refused", status, message` (the record's own rule said no, or the write failed).
-fn commit(
-    who: &Principal,
-    edit: impl Fn(&Value, &std::collections::BTreeSet<u8>) -> Option<Value>,
-    mismatch: Option<&Cell<bool>>,
-) -> Value {
+/// One piece to where a crew member says, signed with their name. A refusal is one sentence they can act on:
+/// `{ outcome: "written", revision }` or `{ outcome: "refused", status, message }`.
+fn crew_move(who: &Principal, input: &Value) -> Result<Value, OperationError> {
+    let code: u16 = small(&input["code"], "code")?;
+    let room: u8 = small(&input["room"], "room")?;
+    let number = |name| input[name].as_f64().ok_or(OperationError::Invalid(name));
+    let (x, y) = (number("x")?, number("y")?);
+    let turn: u8 = small(&input["turn"], "turn")?;
+    let mut to = json!({ "code": code, "room": room, "x": x, "y": y, "turn": turn });
+    if let Some(member) = documents::crew_actor(who) {
+        to["by"] = member.into();
+    }
     // The built modules are read at the moment of writing: the owner checks the edit against its own data.
-    let modules = documents::read_records(&[])
-        .map(|r| r.modules)
-        .unwrap_or_default();
-    match documents::commit_as(KEY, who, |old| edit(old, &modules)) {
+    let records = documents::read_records(&[]).ok_or(OperationError::Internal)?;
+    let written = documents::commit_as(KEY, who, |old| {
+        furniture::crew_move(old, &records.modules, u64::from(code), &to)
+    });
+    Ok(match written {
         Ok(Some(revision)) => json!({ "outcome": "written", "revision": revision }),
-        Ok(None) if mismatch.is_some_and(Cell::get) => json!({ "outcome": "mismatch" }),
         Ok(None) => json!({ "outcome": "unchanged" }),
-        Err((status, message)) => {
+        Err((status, mut message)) => {
+            if message == ERR_COLLISION {
+                let records = documents::read_records(&[KEY]).ok_or(OperationError::Internal)?;
+                let layout = records.values.get(KEY).unwrap_or(&Value::Null);
+                let at = (x, y, turn);
+                if let Some(name) = floor::in_the_way(layout, &records.modules, code, room, at) {
+                    message = format!("The {name} is in the way.");
+                }
+            }
             json!({ "outcome": "refused", "status": status.as_u16(), "message": message })
         }
-    }
+    })
 }
 
-fn pose(value: &Value, code: u64) -> Result<Value, OperationError> {
-    let ok = value.is_object()
-        && value["code"].as_u64() == Some(code)
-        && value["room"].is_u64()
-        && value["x"].is_number()
-        && value["y"].is_number()
-        && value["turn"].is_i64();
-    if ok {
-        Ok(value.clone())
-    } else {
-        Err(OperationError::Invalid("pose"))
-    }
-}
-
-fn parse_move(input: &Value) -> Result<(u64, Value), OperationError> {
-    let code = input["code"]
+fn small<T: TryFrom<u64>>(value: &Value, field: &'static str) -> Result<T, OperationError> {
+    value
         .as_u64()
-        .ok_or(OperationError::Invalid("code"))?;
-    Ok((code, pose(&input["to"], code)?))
-}
-
-fn parse_revert(input: &Value) -> Result<(u64, Option<Value>, Value), OperationError> {
-    let code = input["code"]
-        .as_u64()
-        .ok_or(OperationError::Invalid("code"))?;
-    let from = match &input["from"] {
-        Value::Null => None,
-        other => Some(pose(other, code)?),
-    };
-    Ok((code, from, pose(&input["to"], code)?))
+        .and_then(|n| T::try_from(n).ok())
+        .ok_or(OperationError::Invalid(field))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn crew() -> Principal {
-        documents::crew_principal("m0", "Mira")
-    }
-
-    #[test]
-    fn unknown_operations_and_malformed_input_are_refused_before_any_write() {
-        assert_eq!(
-            handle(&crew(), "paint", json!({})),
-            Err(OperationError::UnknownOperation)
-        );
-        assert_eq!(
-            handle(&crew(), "crew_move", json!({})),
-            Err(OperationError::Invalid("code"))
-        );
-        let bad = json!({"code": 2, "to": {"code": 3, "room": 1, "x": 1.0, "y": 1.0, "turn": 0}});
-        assert_eq!(
-            handle(&crew(), "crew_move", bad),
-            Err(OperationError::Invalid("pose"))
-        );
-        let no_to = json!({"code": 2, "from": null});
-        assert_eq!(
-            handle(&crew(), "revert", no_to),
-            Err(OperationError::Invalid("pose"))
-        );
-    }
-
-    #[test]
-    fn a_revert_may_come_without_a_previous_pose() {
-        let to = json!({"code": 2, "room": 1, "x": 5.2, "y": -3.0, "turn": 0, "by": "m0"});
-        let (code, from, parsed) =
-            parse_revert(&json!({"code": 2, "from": null, "to": to})).unwrap();
-        assert_eq!((code, from), (2, None));
-        assert_eq!(parsed, to);
-    }
-}
+#[path = "../tests/operations_tests.rs"]
+mod tests;

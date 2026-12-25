@@ -201,66 +201,6 @@ struct Record {
     _retired_acceptances: Option<Value>,
 }
 
-// Branches whose tasks are all done or cancelled, with at least one done.
-fn closed(value: &Value) -> BTreeSet<&str> {
-    let mut seen = BTreeMap::new();
-    for item in value["items"].as_array().into_iter().flatten() {
-        let (Some(goal), Some(status)) = (item["goalId"].as_str(), item["status"].as_str()) else {
-            continue;
-        };
-        let row = seen.entry(goal).or_insert((false, true));
-        row.0 |= status == "done";
-        row.1 &= matches!(status, "done" | "cancelled");
-    }
-    seen.into_iter()
-        .filter(|(_, (done, all))| *done && *all)
-        .map(|(goal, _)| goal)
-        .collect()
-}
-
-// A branch pays only when it becomes closed in this save, had a real
-// pending->done transition, existed before, and holds no done task that was
-// moved in from another branch (rebinding old results never pays).
-fn earned(old: &Value, new: &Value) -> Vec<String> {
-    let (was, had) = (states(old), closed(old));
-    let homes: BTreeMap<&str, &str> = old["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| Some((item["id"].as_str()?, item["goalId"].as_str()?)))
-        .collect();
-    let known: BTreeSet<&str> = old["subgoals"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|goal| goal["id"].as_str())
-        .collect();
-    let (mut fresh, mut moved) = (BTreeSet::new(), BTreeSet::new());
-    for item in new["items"].as_array().into_iter().flatten() {
-        let (Some(id), Some(goal)) = (item["id"].as_str(), item["goalId"].as_str()) else {
-            continue;
-        };
-        if item["status"] != "done" {
-            continue;
-        }
-        if was.get(id).copied() != Some("done") {
-            fresh.insert(goal);
-        } else if homes.get(id).copied() != Some(goal) {
-            moved.insert(goal);
-        }
-    }
-    closed(new)
-        .into_iter()
-        .filter(|goal| {
-            fresh.contains(goal)
-                && !moved.contains(goal)
-                && !had.contains(goal)
-                && known.contains(goal)
-        })
-        .map(str::to_owned)
-        .collect()
-}
-
 const UNFINISHED: [&str; 3] = ["active", "pending", "blocked"];
 
 /// Hands every unfinished task of an excluded assignee to `to`: the excluded id leaves `ownerIds`,
@@ -519,11 +459,6 @@ pub(super) fn save(
             grants.push((format!("{}:{scope}:{}", scope.len(), task.id), 3));
         }
     }
-    // Stable key per branch id under the board's original scope; the host dedupes forever.
-    let milestones = earned(old, &value)
-        .into_iter()
-        .map(|goal| format!("{}:{scope}:goal:{goal}", scope.len()))
-        .collect();
     // The time of a result is the server's: a new or replaced result is stamped now, an unchanged one keeps its time.
     if let Some(rows) = value["items"].as_array_mut() {
         for row in rows {
@@ -565,7 +500,6 @@ pub(super) fn save(
     Ok(Change {
         value,
         grants,
-        milestones,
         ..Change::default()
     })
 }
@@ -732,29 +666,6 @@ mod tests {
     }
 
     #[test]
-    fn a_handed_off_task_is_unfinished_for_goal_rewards() {
-        let mut old = project();
-        old["items"][0]["status"] = json!("handed-off");
-        old["items"][0]["handoff"] =
-            json!({"from":"x","to":"mira","at":1,"letter":"handoff:x:first"});
-        let mut other = task();
-        other["id"] = json!("second");
-        other["goalId"] = json!("launch");
-        other["status"] = json!("done");
-        old["items"].as_array_mut().unwrap().push(other);
-        assert!(
-            closed(&old).is_empty(),
-            "a branch with a handed-off task is not closed"
-        );
-        assert!(
-            save(&user(true), &Value::Null, old)
-                .unwrap()
-                .milestones
-                .is_empty()
-        );
-    }
-
-    #[test]
     fn contract_task_with_every_stored_field_is_accepted() {
         // The same fields as `assignments/contract.test.ts` (typed by `WorkItem` in shared/contract.ts).
         let stored = json!({
@@ -882,55 +793,28 @@ mod tests {
         assert_eq!(next.grants, first.grants);
     }
     #[test]
-    fn finished_branch_earns_one_stable_milestone() {
+    fn the_work_that_closes_a_task_a_subgoal_and_the_goal_pays_once() {
         let owner = user(true);
         let mut done = project();
         done["items"][0]["status"] = json!("done");
         let first = save(&owner, &project(), done.clone()).unwrap();
-        assert_eq!(first.milestones, vec!["4:site:goal:launch".to_string()]);
         assert_eq!(first.grants, vec![("4:site:first".to_string(), 3)]);
-        let again = save(&owner, &done, done.clone()).unwrap();
-        assert!(again.milestones.is_empty());
-    }
-
-    #[test]
-    fn rebinding_or_cancelling_does_not_earn_milestones() {
-        let owner = user(true);
-        let mut done = project();
-        done["items"][0]["status"] = json!("done");
-        let mut fake = done.clone();
-        fake["subgoals"]
+        // Another subgoal for the same work, the work moved to it: the same key, nothing more.
+        let mut moved = done.clone();
+        moved["subgoals"]
             .as_array_mut()
             .unwrap()
-            .push(json!({"id":"fake","title":"Fake","reason":"Same work"}));
-        let staged = save(&owner, &done, fake.clone()).unwrap();
-        assert!(staged.milestones.is_empty());
-        fake["items"][0]["goalId"] = json!("fake");
-        let moved = save(&owner, &staged.value, fake).unwrap();
-        assert!(moved.milestones.is_empty());
+            .push(json!({"id":"other","title":"Other","reason":"Same work"}));
+        moved["items"][0]["goalId"] = json!("other");
+        assert_eq!(save(&owner, &done, moved).unwrap().grants, first.grants);
         let mut cancelled = project();
         cancelled["items"][0]["status"] = json!("cancelled");
-        let skipped = save(&owner, &project(), cancelled).unwrap();
-        assert!(skipped.milestones.is_empty());
-    }
-
-    #[test]
-    fn milestone_waits_for_every_task_in_the_branch() {
-        let mut old = project();
-        let mut extra = task();
-        extra["id"] = json!("second");
-        extra["goalId"] = json!("launch");
-        old["items"].as_array_mut().unwrap().push(extra);
-        let mut half = old.clone();
-        half["items"][0]["status"] = json!("done");
-        let one = save(&user(false), &old, half.clone()).unwrap();
-        assert!(one.milestones.is_empty());
-        assert_eq!(one.grants.len(), 1);
-        let mut all = half.clone();
-        all["items"][1]["status"] = json!("done");
-        let two = save(&user(false), &half, all).unwrap();
-        assert_eq!(two.milestones, vec!["4:site:goal:launch".to_string()]);
-        assert_eq!(two.grants.len(), 2);
+        assert!(
+            save(&owner, &project(), cancelled)
+                .unwrap()
+                .grants
+                .is_empty()
+        );
     }
 
     fn completed_work() -> Value {
@@ -1222,7 +1106,6 @@ mod tests {
         let second = save(&owner, &returned, done.clone()).unwrap();
         // The same key and the same amount: the store keeps the larger value per key, so the second close adds nothing.
         assert_eq!(second.grants, first.grants);
-        assert_eq!(second.milestones, first.milestones);
     }
 
     fn with_repository(repository: Value) -> Value {

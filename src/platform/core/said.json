@@ -133,7 +133,6 @@
   "Expected JSON like {}": { "ru": "Ожидается JSON вида {}", "pt-BR": "Esperado um JSON como {}" },
   "Unknown profile": { "ru": "Неизвестный профиль", "pt-BR": "Perfil desconhecido" },
   "Unknown provider": { "ru": "Неизвестный поставщик", "pt-BR": "Provedor desconhecido" },
-  "Complete more objectives to unlock this module.": { "ru": "Выполните ещё цели, чтобы открыть этот модуль.", "pt-BR": "Conclua mais objetivos para liberar este módulo." },
   "The ship has changed. Reopen the layout.": { "ru": "Корабль изменился. Откройте расстановку заново.", "pt-BR": "A nave mudou. Reabra a disposição." },
   "The application keeps a logical quota of the records Store manages and counts the space they take, but it does not replace a hard quota of the OS volume and does not limit other files on the Docker host.": { "ru": "Приложение обеспечивает логическую квоту управляемых записей Store и учёт занятого места, но не заменяет жёсткую квоту тома ОС и не ограничивает произвольные файлы на хосте Docker.", "pt-BR": "O aplicativo mantém uma cota lógica dos registros gerenciados pelo Store e contabiliza o espaço ocupado, mas não substitui uma cota rígida do volume do sistema nem limita outros arquivos no host Docker." }
 }

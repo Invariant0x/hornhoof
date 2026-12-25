@@ -199,11 +199,6 @@ export const tr = labels({
   ],
   Пауза: ["Paused", "Pausado"],
   "Мало материалов": ["Not enough materials", "Poucos materiais"],
-  "Нужны цели": ["Objectives required", "Objetivos necessários"],
-  Цели: ["Objectives", "Objetivos"],
-  "Ещё {n} цель": ["{n} more objective", "Mais {n} objetivo"],
-  "Ещё {n} цели": ["{n} more objectives", "Mais {n} objetivos"],
-  "Ещё {n} целей": ["{n} more objectives", "Mais {n} objetivos"],
   "Нужен {n} материал": ["Need {n} material", "Falta {n} material"],
   "Нужно {n} материала": ["Need {n} materials", "Faltam {n} materiais"],
   "Нужно {n} материалов": ["Need {n} materials", "Faltam {n} materiais"],
@@ -216,11 +211,6 @@ function pluralKey(n: number, one: string, few: string, many: string): string {
   if (mod10 === 1 && mod100 !== 11) return one;
   if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
   return many;
-}
-
-export function moreObjectives(count: number): string {
-  const n = Math.max(1, Math.ceil(count));
-  return tr(pluralKey(n, "Ещё {n} цель", "Ещё {n} цели", "Ещё {n} целей")).replace("{n}", String(n));
 }
 
 export function needMaterials(count: number): string {

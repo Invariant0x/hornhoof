@@ -1,5 +1,5 @@
 import rules from "../../contract/rules.json";
-import { cost, milestones, valid } from "./catalog";
+import { cost, valid } from "./catalog";
 
 export type Joint = Readonly<{
   id: number;
@@ -37,7 +37,6 @@ export function reserve(
   id: number,
   ports: readonly number[],
   joint?: Joint,
-  completedMilestones = 0,
 ): Ship {
   if (
     ship.job ||
@@ -46,9 +45,7 @@ export function reserve(
     ship.ids.includes(id) ||
     !ports.includes(id) ||
     !Number.isFinite(ship.credits) ||
-    cost(id) > ship.credits ||
-    !Number.isFinite(completedMilestones) ||
-    milestones(id) > completedMilestones
+    cost(id) > ship.credits
   )
     return ship;
   return {
@@ -75,7 +72,6 @@ export function spent(ship: Ship): number {
   return [...paid].reduce((sum, id) => sum + cost(id), 0);
 }
 const previewBudget = rules.prices.reduce((sum, price, index) => sum + (index === 0 ? 0 : price), 0);
-export const maxMilestones = Math.max(0, ...rules.milestones);
 export function preview(ids: readonly number[]): Ship {
   return { ids, credits: Math.max(0, previewBudget - spent({ ids, credits: 0 })) };
 }

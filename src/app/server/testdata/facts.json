@@ -53,7 +53,6 @@
     "snapshot": {
       "body": {
         "credits": 8,
-        "milestones": 0,
         "records": {
           "shared/crew": {
             "revision": 3,
@@ -174,7 +173,6 @@
     "snapshot": {
       "body": {
         "credits": 16,
-        "milestones": 0,
         "records": {
           "directions/ship/shipyard": {
             "revision": 3,
@@ -325,7 +323,6 @@
     "snapshot": {
       "body": {
         "credits": 8,
-        "milestones": 0,
         "records": {
           "shared/assignments": {
             "revision": 3,
@@ -421,7 +418,6 @@
     "snapshot": {
       "body": {
         "credits": 0,
-        "milestones": 0,
         "records": {},
         "revision": 1
       },
@@ -439,7 +435,6 @@
     "snapshot": {
       "body": {
         "credits": 4,
-        "milestones": 0,
         "records": {
           "shared/goals": {
             "revision": 3,
@@ -467,7 +462,6 @@
     "snapshot": {
       "body": {
         "credits": 72,
-        "milestones": 0,
         "records": {
           "directions/ship/unknown": {
             "revision": 3,
