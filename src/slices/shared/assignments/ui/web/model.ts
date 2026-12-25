@@ -203,6 +203,22 @@ const norm = (value: string) =>
     .normalize("NFD")
     .replace(/([a-z])[\u0300-\u036f]+/g, "$1")
     .normalize("NFC");
+/** F102: who answers for a task, always a person, by the server's own order: the one named, else the person
+ * who does it, else whose agent does it, else the captain. */
+export function responsible(item: Pick<WorkItem, "ownerIds" | "responsibleId">, index: Pick<Index, "people" | "connection">) {
+  const person = (id?: string) => {
+    const found = id ? index.people.get(id) : undefined;
+    return found?.kind === "human" && !found.excluded ? found.id : undefined;
+  };
+  const doers = item.ownerIds.map((id) => index.people.get(id));
+  return (
+    person(item.responsibleId) ??
+    item.ownerIds.map(person).find(Boolean) ??
+    doers.map((doer) => person(index.connection(doer)?.ownerId)).find(Boolean) ??
+    "captain"
+  );
+}
+
 export function visibleRows(
   items: readonly WorkItem[],
   index: Index,
@@ -285,7 +301,9 @@ export function replaceItem(
   if (!title) throw new TaskError("missingTitle");
   const allowed = allowedStatuses(original);
   if (!allowed.includes(draft.status)) throw new TaskError("invalidStatus");
-  const reason = draft.status === "blocked" ? draft.reason?.trim() : undefined;
+  // Where a task stands stays with it while its status does; a waiting one must say why.
+  const stays = draft.status === "blocked" || draft.status === original?.status;
+  const reason = stays ? draft.reason?.trim() || undefined : undefined;
   if (draft.status === "blocked" && !reason) throw new TaskError("missingReason");
   if (draft.dueOn !== undefined) {
     if (typeof draft.dueOn !== "string") throw new TaskError("invalidDue");

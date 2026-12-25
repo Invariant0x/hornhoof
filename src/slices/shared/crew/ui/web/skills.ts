@@ -12,6 +12,7 @@ export const maxCustomSkills = 24;
 export const maxAgentPrompt = 12000;
 const PRIVILEGED_SKILL_IDS = new Set([
   WATCH_SKILL,
+  "ops-task-manager",
   "ops-schedule",
   "ops-meeting",
   "goal-discovery",

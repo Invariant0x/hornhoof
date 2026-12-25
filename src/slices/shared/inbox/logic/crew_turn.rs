@@ -10,9 +10,9 @@ use std::collections::HashMap;
 /// Who puts the letters of the board (`shared/task-turns`).
 const BOARD: &str = "task-turns";
 
-const BOARD_OF_THE_OFFICER: &str = r#"
+const BOARD_ACTS: &str = r#"
 An answer may carry several JSON blocks, one for each thing you do (a hire, another hire, a change of the board); each is taken by itself. Do everything asked in this very answer: another turn comes only with a new letter. What you say to people stands around the blocks, never inside them.
-You change the board as the captain does: answer with a JSON block {"action":"tasks","change":[{"id":"task id","remark":"what to redo and what came","files":["ID or name"]}],"add":[{"goalId":"sub-goal id","title":"…","detail":"…","acceptanceCriteria":"…","ownerIds":["member id"],"after":["id of a task, or the number of one added here"],"code":false,"files":["ID or name"]}],"goals":[{"id":"…","title":"…","reason":"…"}]}. The ids are in "team"; each added task has at least one of them in ownerIds, and code is true when it changes the project's code."#;
+You change the board as the captain does: answer with a JSON block {"action":"tasks","change":[{"id":"task id","remark":"what to redo and what came","reason":"where it stands, in plain words","files":["ID or name"]}],"add":[{"goalId":"sub-goal id","title":"…","detail":"…","acceptanceCriteria":"…","ownerIds":["member id"],"responsible":"person who answers for it, if not the usual one","after":["id of a task, or the number of one added here"],"code":false,"files":["ID or name"]}],"goals":[{"id":"…","title":"…","reason":"…"}],"lookInHours":24}. "lookInHours" brings the board back to its keeper then; goals are the first officer's. The ids are in "team"; each added task has at least one of them in ownerIds, and code is true when it changes the project's code."#;
 
 const LONG_LETTER: &str = "\n[The rest did not fit: a letter holds 16 KB, hand a long one over as a file (HORNHOOF_FILES).]";
 
@@ -77,7 +77,8 @@ pub(in super::super) async fn context(
     let (_, crew) = group(state, CREW_ID, &who).await.ok()?;
     let agent_id = agent.to_owned();
     let officer = state.officer().as_deref() == Some(agent);
-    let officers = officer.then(|| crew.clone());
+    let boards = officer || state.keeper().as_deref() == Some(agent);
+    let officers = boards.then(|| crew.clone());
     let waits = match &officers {
         Some(crew) => waiting_for(state, crew).await,
         None => Default::default(),
@@ -151,16 +152,16 @@ pub(in super::super) async fn context(
             context.push_str(&standing::mark(rule));
         }
     }
-    if officer {
+    if boards {
         context.push('\n');
-        context.push_str(&standing::mark(BOARD_OF_THE_OFFICER.trim_start()));
+        context.push_str(&standing::mark(BOARD_ACTS.trim_start()));
     }
     let lounge = batch.scope == super::LOUNGE;
     // Every turn has every act: a colleague, the lounge, the captain, a vote.
     let members = super::roster::agents(&super::roster::lounge(&crew), &crew);
     let colleagues = names(&crew, &members, agent);
     for part in [
-        acts(!colleagues.is_empty()),
+        acts(),
         format!("{}{VOTE}", SHARE.trim_start()),
         voice(&crew, agent),
     ] {
@@ -335,6 +336,8 @@ pub(in super::super) struct Post {
     awaits: bool,
     /// What only the captain can help with, said to them by the officer.
     captain: Option<String>,
+    /// The same word from the turn on a task somebody else answers for: it goes to them.
+    theirs: Option<(String, String)>,
     /// A vote cast outside the lounge, as the agent wrote it.
     vote: Option<String>,
 }
@@ -345,6 +348,39 @@ fn of_the_officer(doc: &MailboxFile, id: &str) -> bool {
         let letters = mailbox.chronological_letters();
         letters.iter().any(|l| l.id == id && l.task.is_none())
     })
+}
+
+/// Who answers for the task of this letter, when it is not the captain.
+fn responsible_of(doc: &MailboxFile, id: &str) -> Option<String> {
+    let letters = doc.load_mailbox().ok()?.chronological_letters();
+    let task = letters.into_iter().find(|l| l.id == id)?.task?;
+    task["responsible"]
+        .as_str()
+        .filter(|who| *who != "captain")
+        .map(str::to_owned)
+}
+
+/// On a task's turn what the answer adds stays in it, for the board to hold the task on it; the rest of the
+/// change goes on as ever. `(the rest, what it adds)`.
+pub(in super::super) fn apart(act: &str) -> (Option<String>, Option<String>) {
+    let tasks = |v: &Value| v["action"] == "tasks";
+    let Some((_, blocks)) = app_platform::blocks::cut(act, tasks, &["\"tasks\""]) else {
+        return (Some(act.to_owned()), None);
+    };
+    let (mut rest, mut adds) = (Vec::new(), Vec::new());
+    for mut block in blocks.into_iter().flatten() {
+        let add = block.as_object_mut().and_then(|b| b.remove("add"));
+        adds.extend(
+            add.and_then(|add| add.as_array().cloned())
+                .unwrap_or_default(),
+        );
+        if block.as_object().is_some_and(|b| b.len() > 1) {
+            rest.push(block.to_string());
+        }
+    }
+    let rest = (!rest.is_empty()).then(|| rest.join("\n"));
+    let adds = (!adds.is_empty()).then(|| json!({ "action": "tasks", "add": adds }).to_string());
+    (rest, adds)
 }
 
 /// A letter a person wrote into their own talk with this agent.
@@ -377,13 +413,25 @@ fn of_the_board(doc: &MailboxFile, id: &str) -> bool {
 /// unasked: unread, and carried to Telegram and Slack as any other.
 fn say(doc: &mut MailboxFile, origin: &str, said: &str, now: u64) -> Option<String> {
     let asked = doc.meta.get(origin)?.clone();
-    let mut mailbox = doc.load_mailbox().ok()?;
-    let letters = mailbox.chronological_letters();
+    let letters = doc.load_mailbox().ok()?.chronological_letters();
     let person = letters.into_iter().find(|l| l.id == origin)?.sender;
     let request = format!("said-{}", super::super::new_claim_id().ok()?);
+    speak(doc, request, person, asked, said, now)
+}
+
+/// The agent's own message in `person`'s chat, unread; `like` gives what such a chat keeps of its letters.
+pub(in super::super) fn speak(
+    doc: &mut MailboxFile,
+    request: String,
+    person: super::super::Party,
+    like: super::super::LetterMeta,
+    said: &str,
+    now: u64,
+) -> Option<String> {
+    let mut mailbox = doc.load_mailbox().ok()?;
     // The label is never shown: only what the agent says is.
     let (letter, _) = mailbox
-        .send_about(&request, "A colleague answered", person, None)
+        .send_about(&request, "A word for you", person, None)
         .ok()?;
     let ids = [letter.id.clone()];
     mailbox.mark_checked(&ids).ok()?;
@@ -405,10 +453,20 @@ fn say(doc: &mut MailboxFile, origin: &str, said: &str, now: u64) -> Option<Stri
         batch_id: None,
         origin: None,
         awaits: None,
-        ..asked
+        ..like
     };
     doc.meta.insert(letter.id.clone(), meta);
     Some(letter.id)
+}
+
+/// The people aboard, by id and name.
+pub(in super::super) fn humans(crew: &Value) -> impl Iterator<Item = (&str, &str)> {
+    crew["members"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["kind"] == "human" && m["excluded"].is_null())
+        .filter_map(|m| Some((m["id"].as_str()?, m["name"].as_str()?)))
 }
 
 struct Ask {
@@ -449,6 +507,7 @@ pub(in super::super) fn split(
     doc: &MailboxFile,
     letter_ids: &[String],
     answer: &str,
+    people: &[String],
 ) -> Option<Post> {
     let metas = letter_ids
         .iter()
@@ -520,6 +579,7 @@ pub(in super::super) fn split(
         conclusion: None,
         awaits: false,
         captain: None,
+        theirs: None,
         vote: None,
     };
     let ask = |to: String, text: String, step: u8, files: Vec<String>| Ask {
@@ -598,18 +658,26 @@ pub(in super::super) fn split(
     if said.is_some() || !questions.is_empty() || vote.is_some() || shares {
         let mut shown = Vec::new();
         post.origin = origin.clone().filter(|_| board || held);
+        let responsible = board
+            .then(|| responsible_of(doc, letter_ids.first()?))
+            .flatten();
         if let Some(said) = said {
-            // With no talk of the captain's here it is said in the lounge.
-            let talked = doc.meta.values().any(captains_own);
-            if !talked {
-                post.note = match post.note.take() {
-                    Some((text, to, files)) => Some((after(&text, &said), to, files)),
-                    None => Some((said.clone(), false, Vec::new())),
-                };
+            if let Some(person) = responsible {
+                post.theirs = Some((person, said.clone()));
+                shown.push(said);
+            } else {
+                // With no talk of the captain's here it is said in the lounge.
+                let talked = doc.meta.values().any(captains_own);
+                if !talked {
+                    post.note = match post.note.take() {
+                        Some((text, to, files)) => Some((after(&text, &said), to, files)),
+                        None => Some((said.clone(), false, Vec::new())),
+                    };
+                }
+                post.conclusion = held.then(|| said.clone());
+                post.captain = (talked && !own).then(|| said.clone());
+                shown.push(said);
             }
-            post.conclusion = held.then(|| said.clone());
-            post.captain = (talked && !own).then(|| said.clone());
-            shown.push(said);
         }
         if shares {
             let told = reply.clone().unwrap_or_else(|| words_before.to_owned());
@@ -617,19 +685,29 @@ pub(in super::super) fn split(
             post.origin = origin.clone();
             shown.extend(reply);
         }
+        // A person writes when they do: only a colleague's answer is waited for.
+        let person = |name: &str| people.iter().any(|p| *p == name.trim().to_lowercase());
+        let awaited = questions.iter().any(|(to, ..)| !to.split(" @").all(person));
         for (to, text, whole, files) in questions {
             // In a group the private question is not shown.
             if !group {
                 shown.push(format!("@{to}: {whole}"));
             }
             post.letters.push(ask(to, text, next(step), files));
-            post.awaits = board || held;
         }
+        // The tasks it asks for are read off the answer itself, which then waits for them.
+        let tasks: Vec<String> = of("tasks").map(Value::to_string).collect();
+        post.awaits = awaited && (board || held) && tasks.is_empty();
         if let Some((text, raw)) = vote {
             post.vote = Some(raw);
             shown.push(text);
         }
         post.reply = after(words_before, &shown.join("\n\n"));
+        if board {
+            post.reply = tasks
+                .iter()
+                .fold(post.reply, |reply, block| after(&reply, block));
+        }
         return Some(post);
     }
     // The board reads its own answers, JSON or words.
@@ -701,6 +779,15 @@ impl Post {
 
     pub(in super::super) async fn publish(self, state: &InboxState, agent: &str, ids: &[String]) {
         let Some(first) = ids.first() else { return };
+        if let Some((person, said)) = self.theirs {
+            let id = format!("theirs-{first}");
+            if super::super::port::to_person(state, agent, &person, &id, &said)
+                .await
+                .is_err()
+            {
+                eprintln!("[inbox] a word to the one who answers for a task was not put");
+            }
+        }
         if let Some((text, answers, files)) = self.note {
             let who = crew_principal(agent, agent);
             let thread = format!("group:{CREW_ID}");
@@ -750,6 +837,28 @@ impl Ask {
         named.retain(|to| to != agent);
         let mut missing = None;
         let mut sent = false;
+        let people: Vec<String> = humans(&crew).map(|(id, _)| id.to_owned()).collect();
+        let persons = super::roster::named(&name, &people, &crew, false).unwrap_or_default();
+        for (n, person) in persons.iter().enumerate() {
+            let text = self.text.clone();
+            let thread = format!("direct:{person}");
+            match super::super::attachments::passed(
+                state.media,
+                &who,
+                agent,
+                &self.files,
+                &thread,
+                text,
+            ) {
+                Ok(text) => {
+                    let request = format!("{request}-p{n}");
+                    sent |= super::super::port::to_person(state, agent, person, &request, &text)
+                        .await
+                        .is_ok();
+                }
+                Err(file) => missing = Some(file),
+            }
+        }
         for (n, to) in named.iter().enumerate() {
             let thread = format!("direct:{to}");
             let text = self.text.clone();
@@ -774,7 +883,7 @@ impl Ask {
         if !sent && self.step % 2 == 1 {
             let why = match missing {
                 Some(file) => format!("you have no file «{file}»"),
-                None => "there is no such colleague, or they take no letters now".to_owned(),
+                None => "there is nobody of that name, or they take no letters now".to_owned(),
             };
             let text = format!("Your message to «{}» was not delivered: {why}.", self.to);
             let request = format!("{request}-no");
@@ -960,16 +1069,11 @@ fn names(crew: &Value, ids: &[String], but: &str) -> String {
 
 /// F93: how the agent speaks with colleagues in this turn.
 /// How a turn of any kind ends and whom it can tell: an agent does not know by itself when its turn is over.
-fn acts(colleagues: bool) -> String {
-    let mut ask =
-        "Your answer ends the turn: nothing you write after it reaches anyone, not even when a command you left running ends.\nTo say something to the captain from any turn: {\"action\":\"captain\",\"text\":\"…\"}."
-            .to_owned();
-    if colleagues {
-        ask.push_str(
-            "\nTo ask colleagues privately: {\"action\":\"direct\",\"to\":\"name, several names or @all\",\"text\":\"question\"}; each answer comes back to you.",
-        );
-    }
-    ask
+fn acts() -> String {
+    "Your answer ends the turn: nothing you write after it reaches anyone, not even when a command you left running ends.
+To say something to the captain from any turn: {\"action\":\"captain\",\"text\":\"…\"}.
+To write to anybody privately, a colleague or a person: {\"action\":\"direct\",\"to\":\"name, several names or @all\",\"text\":\"…\"}; a colleague's answer comes back to you, a person writes when they do."
+        .to_owned()
 }
 
 /// What this letter is in an exchange between colleagues; nothing for a letter that starts one.

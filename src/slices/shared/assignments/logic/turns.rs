@@ -20,11 +20,17 @@ fn tries(task: &Value) -> u64 {
     task["tries"].as_u64().unwrap_or(0)
 }
 
+/// F102: how many times the agent asked somebody else for a part.
+fn helped(task: &Value) -> u64 {
+    task["helped"].as_u64().unwrap_or(0)
+}
+
 /// How many times the result was given back.
 fn returns(task: &Value) -> u64 {
     task["returns"].as_u64().unwrap_or(0)
 }
 
+const DONE_FOR_YOU: &str = "What you asked for is done: go on.";
 const REFUSED: &str = "The agent's answer was not accepted";
 /// To the agent whose push of the own repository's base came after another's: said as git says it.
 const BASE_MOVED: &str = "Another task was merged into main before your push, so main did not take it; your task's branch is kept. Run `git fetch origin`, then `git checkout main && git merge origin/main`, and `git push origin main`, and return to your task with `git checkout task-";
@@ -71,6 +77,88 @@ fn letter_id(task: &str, turn: &str, over: u64, tries: u64) -> String {
     let digest = Sha256::digest(format!("{task}\n{turn}\n{over}\n{tries}"));
     let hex: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
     format!("wk-{hex}")
+}
+
+/// A task waits while one it follows is neither done nor dropped.
+fn waits(board: &Value, task: &Value) -> bool {
+    rows(task, "after")
+        .filter(|id| **id != task["id"])
+        .filter_map(|id| rows(board, "items").find(|row| row["id"] == *id))
+        .any(|row| !matches!(row["status"].as_str(), Some("done" | "cancelled")))
+}
+
+/// Somebody of the crew who can be given a part of a task: an agent aboard or a person, by id or by name.
+pub(super) fn named<'a>(
+    crew: &'a Value,
+    excluded: &BTreeSet<String>,
+    word: &str,
+) -> Option<&'a str> {
+    let word = word.trim().trim_start_matches('@').to_lowercase();
+    let can = |m: &&Value| {
+        let id = m["id"].as_str().unwrap_or_default();
+        !excluded.contains(id) && (m["kind"] == "human" || aboard(crew, id, excluded).is_some())
+    };
+    let is = |m: &&Value, key: &str| m[key].as_str().is_some_and(|s| s.to_lowercase() == word);
+    rows(crew, "members")
+        .filter(can)
+        .find(|m| is(m, "id"))
+        .or_else(|| rows(crew, "members").filter(can).find(|m| is(m, "name")))?["id"]
+        .as_str()
+}
+
+/// Room of a work letter in the mailbox, with a little left for the names of its files; and of one result
+/// it follows.
+const LETTER: usize = 15_000;
+const BEFORE: usize = 1_500;
+
+/// `text` cut to `room` bytes, saying where the rest is.
+fn shortened(text: &str, room: usize) -> String {
+    if text.len() <= room {
+        return text.to_owned();
+    }
+    let mut end = room - 64;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}… (the rest is on the board)", &text[..end])
+}
+
+const HELP: &str = r#"If somebody else has to do a part of it, a person or a colleague, end your answer with {"action":"tasks","add":[{"title":"…","detail":"what to do","ownerIds":["name"]}]}: your task waits for it and goes on with their words."#;
+
+fn name<'a>(crew: &'a Value, id: &str) -> &'a str {
+    app_platform::documents::member_name(crew, id).unwrap_or_default()
+}
+
+/// What a work letter says beside the task: who answers for it, what came of the tasks it follows, the
+/// people aboard, and how to ask one of them or a colleague for a part.
+fn with_facts(mut letter: Value, board: &Value, task: &Value, crew: &Value) -> Value {
+    let before: Vec<Value> = rows(task, "after")
+        .filter_map(|id| rows(board, "items").find(|row| row["id"] == *id))
+        .filter(|row| row["status"] == "done" && row["output"]["text"].is_string())
+        .map(|row| {
+            let by = row["output"]["agentId"].as_str().unwrap_or_default();
+            let said = row["output"]["text"].as_str().unwrap_or_default();
+            json!({ "task": row["title"], "by": name(crew, by), "said": shortened(said, BEFORE) })
+        })
+        .collect();
+    let people: Vec<&Value> = rows(crew, "members")
+        .filter(|m| m["kind"] == "human")
+        .map(|m| &m["name"])
+        .collect();
+    let responsible = super::super::document::responsible(task, crew);
+    letter["responsible"] = json!(responsible);
+    let mut facts = json!({
+        "responsible": name(crew, responsible),
+        "people": people,
+    });
+    if !before.is_empty() {
+        facts["before"] = json!(before);
+    }
+    if let Some(text) = letter["text"].as_str() {
+        let whole = format!("{text}\n{HELP}\n{facts}");
+        letter["text"] = json!(shortened(&whole, LETTER));
+    }
+    letter
 }
 
 fn aboard<'a>(crew: &'a Value, id: &str, excluded: &BTreeSet<String>) -> Option<&'a Value> {
@@ -137,10 +225,12 @@ fn letter_text(board: &Value, task: &Value, remark: Option<&str>) -> String {
         "Do the task in your copy of the project's repository, on the branch checked out there. Your answer is its result, the files you hand in lie beside it.\n{}\nThe work is done when it is committed and pushed to your branch (git push origin HEAD): that is what gets accepted. If the push is refused, `git pull --no-rebase origin` your branch first: what was handed in lies there. Then report what you did.",
         Value::Object(facts)
     );
-    if let (Some(remark), Some(result)) = (remark, task["output"]["text"].as_str()) {
-        text.push_str(&format!(
+    match (remark, task["output"]["text"].as_str()) {
+        (Some(remark), Some(result)) => text.push_str(&format!(
             "\nYour previous result:\n{result}\nIt is returned to you with this remark, redo it:\n{remark}"
-        ));
+        )),
+        (Some(remark), None) => text.push_str(&format!("\n{remark}")),
+        (None, _) => {}
     }
     text
 }
@@ -151,8 +241,12 @@ fn work_letter(board: &Value, task: &Value, agent: &str, remark: Option<&str>) -
     let notes = task["remark"].as_str();
     let back = notes.is_some();
     let remark = remark.or(notes);
-    let turn = if back {
+    let turn = if back && helped(task) > 0 {
+        format!("back\n{}\n{}", returns(task), helped(task))
+    } else if back {
         format!("back\n{}", returns(task))
+    } else if helped(task) > 0 {
+        format!("work\n{}", helped(task))
     } else {
         "work".to_owned()
     };
@@ -162,75 +256,10 @@ fn work_letter(board: &Value, task: &Value, agent: &str, remark: Option<&str>) -
         "id": letter_id(id, &turn, over(task), tries(task)),
         "text": letter_text(board, task, remark),
         // A task with a result is run again only when it is given back, or by the owner's button.
-        "send": if back || task["output"].is_null() { "free" } else { "never" },
+        "send": if (back || task["output"].is_null()) && !waits(board, task) { "free" } else { "never" },
         "turn": "work",
         "taken": task["status"] == "active",
     })
-}
-
-fn brief(text: &str) -> String {
-    // Secrets never travel in a handoff: long opaque tokens are masked, the text is cut short.
-    let words: Vec<String> = text
-        .split_whitespace()
-        .map(|w| {
-            let opaque = w.chars().count() >= 24
-                && w.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "-_.=+/".contains(c));
-            if opaque {
-                "…".to_owned()
-            } else {
-                w.to_owned()
-            }
-        })
-        .collect();
-    let joined = words.join(" ");
-    let mut out: String = joined.chars().take(300).collect();
-    if joined.chars().count() > 300 {
-        out.push('…');
-    }
-    out
-}
-
-/// F76: the letter about a task handed over because its assignee was excluded. The id comes from the
-/// mark on the board, so a tick or a restart puts none twice. A mark written `handoff:…` belongs to a
-/// letter an earlier release has already delivered.
-fn handoff_letter(task: &Value, crew: &Value) -> Option<Value> {
-    let mark = &task["handoff"];
-    let letter = mark["letter"].as_str()?;
-    if !letter.starts_with("handoff-")
-        || matches!(task["status"].as_str(), Some("done" | "cancelled"))
-    {
-        return None;
-    }
-    let (id, title) = (task["id"].as_str()?, task["title"].as_str()?);
-    let name = |who: &str| {
-        rows(crew, "members")
-            .find(|m| m["id"] == who)
-            .and_then(|m| m["name"].as_str())
-            .unwrap_or(who)
-            .to_owned()
-    };
-    let from = name(mark["from"].as_str()?);
-    let mut left: Vec<String> = rows(task, "ownerIds")
-        .filter_map(|o| o.as_str().map(name))
-        .collect();
-    if left.is_empty() {
-        left.push("-".to_owned());
-    }
-    let left = left.join(", ");
-    let progress = match task["output"]["text"].as_str() {
-        Some(text) => format!("Result so far: {}", brief(text)),
-        None => "No result yet.".to_owned(),
-    };
-    let text = format!(
-        "Task handed to you: \"{title}\" ({id}). Assignee {from} was excluded from the crew. Remaining assignees: {left}. Progress: {progress}\nReassign the task; do not rerun steps that are already done."
-    );
-    Some(json!({
-        "agent": mark["to"].as_str()?,
-        "id": letter_id(id, letter, 0, 0),
-        "text": text,
-        "send": "now",
-    }))
 }
 
 /// Who of the crew can take a task.
@@ -258,28 +287,169 @@ pub(super) fn board_letter(board: &Value, officer: &str, team: &[&Value]) -> Opt
     }))
 }
 
-/// A result of the team that nobody has decided on goes to the first officer.
+/// Aboard at all: a member of the crew who was not excluded, agent or person.
+fn present(crew: &Value, id: &str, excluded: &BTreeSet<String>) -> bool {
+    !excluded.contains(id)
+        && rows(crew, "members").any(|m| m["id"] == id && m["excluded"].is_null())
+}
+
+/// The hire of this id still in the crew's queue.
+fn hire<'a>(crew: &'a Value, id: &str) -> Option<&'a Value> {
+    rows(crew, "hiring").find(|q| q["person"]["id"] == id)
+}
+
+/// Neither aboard nor on the way: a hire of the queue is waited for unless it could not be made.
+fn gone(crew: &Value, id: &str, excluded: &BTreeSet<String>) -> bool {
+    !present(crew, id, excluded) && hire(crew, id).is_none_or(|q| q["unfit"] == true)
+}
+
+/// What the keeper is told happened: a number of the letter, and a sentence.
+fn events(
+    board: &Value,
+    crew: &Value,
+    excluded: &BTreeSet<String>,
+    managed: bool,
+) -> Vec<(String, String)> {
+    let mut events = Vec::new();
+    let mut left_us = BTreeSet::new();
+    for task in rows(board, "items") {
+        let (Some(id), status) = (task["id"].as_str(), task["status"].as_str()) else {
+            continue;
+        };
+        if let Some(why) = task["reason"].as_str().filter(|why| stopped_by_turns(why))
+            && status == Some("blocked")
+        {
+            let count = tries(task) + 100 * returns(task);
+            let title = task["title"].as_str().unwrap_or_default();
+            events.push((
+                letter_id(id, "stop", over(task), count),
+                format!("The task \"{title}\" ({id}) is waiting. {why}."),
+            ));
+        }
+        if let Some(said) = task["late"]["said"].as_str() {
+            let by = task["late"]["by"].as_str().unwrap_or_default();
+            let title = task["title"].as_str().unwrap_or_default();
+            events.push((
+                letter_id(&format!("{id}\n{by}\n{said}"), "late", 0, 0),
+                format!(
+                    "{}, who is no longer on the task \"{title}\" ({id}), answered: {said}",
+                    name(crew, by)
+                ),
+            ));
+        }
+        if !matches!(status, Some("done" | "cancelled")) {
+            let named = rows(task, "ownerIds").chain(Some(&task["responsibleId"]));
+            left_us.extend(
+                named
+                    .filter_map(Value::as_str)
+                    .filter(|who| gone(crew, who, excluded)),
+            );
+        }
+    }
+    for who in left_us {
+        let queued = hire(crew, who);
+        let name = app_platform::documents::member_name(crew, who)
+            .or_else(|| queued?["person"]["name"].as_str())
+            .unwrap_or(who);
+        let how = match queued {
+            Some(_) => "could not be hired",
+            None => "is no longer aboard",
+        };
+        let theirs: Vec<String> = rows(board, "items")
+            .filter(|task| !matches!(task["status"].as_str(), Some("done" | "cancelled")))
+            .filter(|task| {
+                task["responsibleId"] == who || rows(task, "ownerIds").any(|owner| owner == who)
+            })
+            .take(20)
+            .map(|task| {
+                let part = |key: &str| task[key].as_str().unwrap_or_default();
+                format!("{} \"{}\"", part("id"), part("title"))
+            })
+            .collect();
+        let headed: Vec<&str> = rows(board, "departments")
+            .filter(|department| department["leadId"] == who)
+            .filter_map(|department| department["name"].as_str())
+            .collect();
+        let mut what = format!(
+            "{name} {how}. Decide who takes their open tasks and what they answered for ({}); until then the usual person answers. Work of theirs that was not pushed stays in their copy.",
+            theirs.join(", ")
+        );
+        if !headed.is_empty() {
+            what.push_str(&format!(" They headed {}.", headed.join(", ")));
+        }
+        events.push((letter_id(who, "gone", 0, 0), what));
+    }
+    if let Some(at) = board["look"].as_u64()
+        && board["now"].as_u64().is_some_and(|now| now >= at)
+    {
+        let words = "It is the time you set to look at the board.".to_owned();
+        events.push((letter_id("", "look", at, 0), words));
+    }
+    // The officer hears of goals where they are made; a task manager of their own is told.
+    let goals: Vec<Value> = rows(board, "subgoals")
+        .map(|g| json!({ "id": g["id"], "title": g["title"] }))
+        .collect();
+    if managed && !goals.is_empty() {
+        let goals = json!(goals);
+        events.push((
+            letter_id(&goals.to_string(), "goals", 0, 0),
+            format!("The sub-goals now: {goals}"),
+        ));
+    }
+    events
+}
+
+/// F102: one letter to the keeper of the board for each thing that happened; the board itself is in their turn.
+fn keeper_letters(
+    board: &Value,
+    crew: &Value,
+    excluded: &BTreeSet<String>,
+    keeper: &str,
+    managed: bool,
+) -> Vec<Value> {
+    let events = events(board, crew, excluded, managed);
+    if events.is_empty() {
+        return Vec::new();
+    }
+    let language = crew["locale"].as_str().unwrap_or("en");
+    events
+        .into_iter()
+        .map(|(id, what)| {
+            json!({
+                "agent": keeper,
+                "id": id,
+                "text": format!(
+                    "You keep the team's board. {what}\nWrite every \"reason\" in the captain's language ({language})."
+                ),
+                "send": "free",
+            })
+        })
+        .collect()
+}
+
+/// A result of the team that nobody has decided on goes to the keeper of the board.
 pub(super) fn result_letters(
     board: &Value,
     crew: &Value,
     excluded: &BTreeSet<String>,
-    officer: &str,
+    keeper: &str,
+    officer: Option<&str>,
 ) -> Vec<Value> {
-    if aboard(crew, officer, excluded).is_none() {
-        return Vec::new();
-    }
     rows(board, "items")
-        .filter(|task| {
-            open(task)
-                && task["remark"].is_null()
-                && !rows(task, "ownerIds").any(|owner| owner == officer)
-        })
+        .filter(|task| open(task) && task["remark"].is_null())
         .filter_map(|task| {
             let id = task["id"].as_str()?;
             let result = task["output"]["text"].as_str()?;
+            // Nobody decides on their own work: the keeper's goes to the first officer.
+            let theirs = |who: &str| rows(task, "ownerIds").any(|owner| owner == who);
+            let reader = match theirs(keeper) {
+                true => officer.filter(|officer| !theirs(officer))?,
+                false => keeper,
+            };
+            aboard(crew, reader, excluded)?;
             let part = |key: &str| task[key].as_str().unwrap_or_default();
             let text = format!(
-                "A result of your team. You head the crew: decide what happens to it.\nTask {id}: {}\nDetails: {}\nReadiness criteria: {}\nBy: {}\nResult:\n{result}\nYou can change the board with this JSON: {{\"action\":\"tasks\",\"change\":[{{\"id\":\"{id}\",\"status\":\"done\"}}],\"add\":[],\"goals\":[]}}. Status done accepts a result; \"remark\" gives it back to its executor with what to fix or what was missing. A change may also set title, detail, acceptanceCriteria, ownerIds, status and after (ids of the tasks it follows); add puts new tasks (goalId, title, detail, ownerIds, after), goals adds or changes sub-goals (id, title, reason).",
+                "A result of your team: decide what happens to it.\nTask {id}: {}\nDetails: {}\nReadiness criteria: {}\nBy: {}\nResult:\n{result}\nStatus done accepts a result; \"remark\" gives it back to its executor with what to fix or what was missing.",
                 part("title"),
                 part("detail"),
                 part("acceptanceCriteria"),
@@ -288,9 +458,9 @@ pub(super) fn result_letters(
                     .and_then(|m| m["name"].as_str())
                     .unwrap_or_default(),
             );
-            let turn = format!("result\n{officer}");
+            let turn = format!("result\n{reader}");
             Some(json!({
-                "agent": officer,
+                "agent": reader,
                 "id": letter_id(id, &turn, over(task), returns(task)),
                 "text": text,
                 "send": "free",
@@ -299,8 +469,8 @@ pub(super) fn result_letters(
         .collect()
 }
 
-/// The letters of the board as it stands, in its order: the work of each open task, one to the
-/// officer about each task that stopped after its turns failed, and one about each task handed over.
+/// The letters of the board as it stands, in its order: the work of each open task, then what its keeper is
+/// asked, then what the first officer is asked about the board itself.
 pub(super) fn due(
     board: &Value,
     crew: &Value,
@@ -309,33 +479,21 @@ pub(super) fn due(
 ) -> Vec<Value> {
     let mut letters = Vec::new();
     for task in rows(board, "items") {
-        let Some(id) = task["id"].as_str() else {
-            continue;
-        };
-        letters.extend(handoff_letter(task, crew));
-        let stop = task["reason"].as_str().filter(|why| stopped_by_turns(why));
-        if open(task) {
-            if let Some(agent) = worker(task, crew, excluded) {
-                let letter = work_letter(board, task, agent, None);
-                letters.push(with_others(letter, task, crew, excluded));
-            }
-        } else if let (Some(officer), Some(why), true) =
-            (officer, stop, task["status"] == "blocked")
+        if open(task)
+            && (task["status"] == "active" || !waits(board, task))
+            && let Some(agent) = worker(task, crew, excluded)
         {
-            let count = tries(task) + 100 * returns(task);
-            letters.push(json!({
-                "agent": officer,
-                "id": format!("{}-stop", letter_id(id, "stop", over(task), count)),
-                "text": format!(
-                    "The task \"{}\" ({id}) is waiting. {why}.",
-                    task["title"].as_str().unwrap_or_default(),
-                ),
-                "send": "now",
-            }));
+            let letter = work_letter(board, task, agent, None);
+            let letter = with_facts(letter, board, task, crew);
+            letters.push(with_others(letter, task, crew, excluded));
         }
     }
-    if let Some(officer) = officer {
-        letters.extend(result_letters(board, crew, excluded, officer));
+    let members = crew["members"].as_array().into_iter().flatten();
+    let keeper = app_platform::documents::keeper_of(members, |id| excluded.contains(id), officer);
+    if let Some(keeper) = keeper {
+        letters.extend(result_letters(board, crew, excluded, keeper, officer));
+        let managed = officer != Some(keeper);
+        letters.extend(keeper_letters(board, crew, excluded, keeper, managed));
     }
     letters.extend(
         officer
@@ -353,7 +511,7 @@ pub(super) fn held(board: &Value, crew: &Value, excluded: &BTreeSet<String>) -> 
             matches!(
                 task["status"].as_str(),
                 Some("blocked" | "cancelled" | "done")
-            )
+            ) || task["status"] == "pending" && waits(board, task)
         })
         .flat_map(|task| {
             rows(task, "ownerIds")
@@ -378,11 +536,72 @@ pub(super) fn wanted(
 ) -> Option<Value> {
     let row = rows(board, "items")
         .find(|row| row["id"] == task)
-        .filter(|row| open(row))?;
+        .filter(|row| open(row) && !waits(board, row))?;
     worker_is(row, agent, crew, excluded).then(|| {
         let letter = work_letter(board, row, agent, remark);
+        let letter = with_facts(letter, board, row, crew);
         with_others(letter, row, crew, excluded)
     })
+}
+
+/// F102: what an answer asks others to do: the tasks it adds, and the word to the agent when it named
+/// nobody who can take one. `None` when it asks for nothing.
+pub(super) fn asks(
+    crew: &Value,
+    excluded: &BTreeSet<String>,
+    answer: &str,
+    now: u64,
+) -> Option<(Vec<Value>, Option<String>)> {
+    let (mut added, unknown) = super::officer_board::asked(crew, excluded, answer, now);
+    for (number, task) in added.iter_mut().enumerate() {
+        task["id"] = json!(format!("help-{now}-{}", number + 1));
+    }
+    let note = unknown.then(|| {
+        let names: Vec<&str> = rows(crew, "members")
+            .filter_map(|m| named(crew, excluded, m["id"].as_str()?).and(m["name"].as_str()))
+            .collect();
+        format!(
+            "Nobody here goes by a name you put in \"ownerIds\"; the names are {}.",
+            names.join(", ")
+        )
+    });
+    (!added.is_empty() || note.is_some()).then_some((added, note))
+}
+
+/// The word to each person about a task that is theirs to do now, from the keeper of the board, as the task
+/// was written.
+pub(super) fn tells(
+    board: &Value,
+    crew: &Value,
+    excluded: &BTreeSet<String>,
+    keeper: &str,
+) -> Vec<Value> {
+    let mut tells = Vec::new();
+    for task in rows(board, "items").filter(|task| open(task) && !waits(board, task)) {
+        let Some(id) = task["id"].as_str() else {
+            continue;
+        };
+        let text: Vec<&str> = [&task["title"], &task["detail"]]
+            .into_iter()
+            .filter_map(Value::as_str)
+            .filter(|text| !text.trim().is_empty())
+            .collect();
+        let people = rows(task, "ownerIds")
+            .filter_map(Value::as_str)
+            .filter(|who| {
+                rows(crew, "members").any(|m| m["id"] == *who && m["kind"] == "human")
+                    && present(crew, who, excluded)
+            });
+        for person in people {
+            tells.push(json!({
+                "agent": keeper,
+                "person": person,
+                "id": letter_id(id, &format!("tell\n{person}"), 0, 0),
+                "text": shortened(&text.join("\n"), LETTER),
+            }));
+        }
+    }
+    tells
 }
 
 /// What became of a letter.
@@ -392,10 +611,32 @@ pub(super) enum End<'a> {
     Started,
     /// The reply, and how the work was handed into the task's branch.
     Answered(&'a str, Option<&'a Value>),
+    /// The reply asked others for a part: the tasks it added. The task waits for them.
+    Asked(&'a [Value], Option<&'a str>),
+    /// The letter of somebody taken off the task: what they answered, if anything came.
+    Late(Option<&'a str>),
     /// The mailbox gave it up: three turns failed, or the owner took it out.
     Gone,
     /// The turn did not start, and why in words for the card.
     NoCopy(&'a str),
+}
+
+/// How much of a late answer goes to the keeper.
+const LATE: usize = 2_000;
+
+/// F102: the letters of those taken off a task, to be asked about: their answer is work nobody else would see.
+pub(super) fn left(board: &Value, crew: &Value, excluded: &BTreeSet<String>) -> Vec<Value> {
+    rows(board, "items")
+        .flat_map(|task| {
+            rows(task, "left")
+                .filter_map(Value::as_str)
+                .filter(|who| aboard(crew, who, excluded).is_some())
+                .map(|agent| {
+                    let letter = work_letter(board, task, agent, None);
+                    json!({ "taskId": task["id"], "agent": agent, "id": letter["id"] })
+                })
+        })
+        .collect()
 }
 
 /// The words for a code of why a task's turn did not start.
@@ -465,6 +706,18 @@ pub(super) fn turn(
     now: u64,
 ) -> Option<Value> {
     let mut next = board.clone();
+    if let End::Late(said) = end {
+        let rows = next["items"].as_array_mut()?;
+        let row = rows.iter_mut().find(|row| row["id"] == task)?;
+        let left = row["left"].as_array_mut()?;
+        let at = left.iter().position(|who| who == agent)?;
+        left.remove(at);
+        if let Some(said) = said.filter(|said| !said.trim().is_empty()) {
+            let said: String = said.chars().take(LATE).collect();
+            row["late"] = json!({ "by": agent, "said": said });
+        }
+        return Some(next);
+    }
     let row = next["items"]
         .as_array_mut()?
         .iter_mut()
@@ -477,6 +730,31 @@ pub(super) fn turn(
     match end {
         End::Started if row["status"] == "pending" => row["status"] = json!("active"),
         End::Started => return None,
+        // The wrong name three times over: the captain or the keeper looks.
+        End::Asked(added, Some(note)) if added.is_empty() && helped(row) >= 3 => {
+            row["status"] = json!("blocked");
+            row["reason"] = json!(format!("{REFUSED}: {note}"));
+        }
+        End::Asked(added, note) => {
+            // A result already there is not run again by itself: with a remark it is.
+            if let Some(note) = note {
+                row["remark"] = json!(note);
+            } else if row["output"].is_object() && row["remark"].is_null() {
+                row["remark"] = json!(DONE_FOR_YOU);
+            }
+            let mut after = row["after"].as_array().cloned().unwrap_or_default();
+            after.extend(added.iter().map(|task| task["id"].clone()));
+            row["status"] = json!("pending");
+            row["after"] = json!(after);
+            row["helped"] = json!(helped(row) + 1);
+            let goal = row.get("goalId").cloned();
+            for mut task in added.iter().cloned() {
+                if let Some(goal) = &goal {
+                    task["goalId"] = goal.clone();
+                }
+                next["items"].as_array_mut()?.push(task);
+            }
+        }
         End::Answered(text, hand_in) => {
             row["status"] = json!("active");
             row["output"] = json!({ "agentId": agent, "text": text, "at": now });
@@ -499,6 +777,7 @@ pub(super) fn turn(
                 }
             }
         }
+        End::Late(_) => return None,
         // The mailbox has already tried three times.
         End::Gone => failed(row, 0),
         End::NoCopy(why) => not_copied(row, why),

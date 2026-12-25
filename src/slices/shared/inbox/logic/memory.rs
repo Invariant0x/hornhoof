@@ -279,12 +279,24 @@ pub(super) fn team(crew: &Value, tasks: &Value, waits: &HashMap<String, String>)
                 .flatten()
                 .filter_map(name)
                 .collect();
-            json!({
+            let mut row = json!({
                 "id":t["id"],"title":pick(&t["title"],140),"status":pick(&t["status"],30),"who":who,
                 "blocker":t["id"].as_str().and_then(|id| waits.get(id).cloned())
                     .unwrap_or_else(|| pick(&t["reason"],128)),"returned":pick(&t["remark"],160),
                 "result":pick(&t["output"]["text"],280)
-            })
+            });
+            // What the keeper of the board looks at beside that.
+            if let Some(named) = name(&t["responsibleId"]) {
+                row["responsible"] = named;
+            }
+            if t["after"].as_array().is_some_and(|after| !after.is_empty()) {
+                row["after"] = t["after"].clone();
+            }
+            if let Some(since) = t["since"].as_u64() {
+                let still = app_core::clock::now_ms().saturating_sub(since);
+                row["hoursSinceChange"] = json!(still / 3_600_000);
+            }
+            row
         })
         .collect();
     json!({

@@ -1051,6 +1051,28 @@ async fn an_agent_writes_to_several_and_the_one_asked_asks_further() {
 }
 
 #[tokio::test]
+async fn an_agent_writes_to_a_person_with_direct_and_it_lies_in_their_chat() {
+    let h = Harness::custom("to-person", |mut s| {
+        let seats = app_platform::documents::CrewSnapshot {
+            members: crew()["members"].as_array().unwrap().clone(),
+            subscriptions: crew()["subscriptions"].as_array().unwrap().clone(),
+            locale: None,
+        };
+        s.seats = std::sync::Arc::new(move || Some(seats.clone()));
+        s.with_groups(Sources::fixed(vec![ops()], crew()))
+    });
+    let send = json!({"id":"t-1","text":"Ask Anna","binding":binding()});
+    h.call(Method::POST, "/mira/send", who("captain", true), Some(send))
+        .await;
+    h.answer(
+        "mira",
+        r#"{"action":"direct","to":"Anna","text":"Sign the paper"}"#,
+    )
+    .await;
+    assert_eq!(h.mail("mira", "direct:anna", 1).await, 1);
+}
+
+#[tokio::test]
 async fn several_names_in_one_string_are_several_letters_with_the_file() {
     let h = Harness::custom("by-commas", |s| {
         let mut three = crew();

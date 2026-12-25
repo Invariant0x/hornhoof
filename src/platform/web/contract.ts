@@ -357,6 +357,8 @@ export type WorkItem = {
   title: string;
   detail: string;
   ownerIds: string[];
+  /** F102: the person who answers for the task, when somebody was named. */
+  responsibleId?: string;
   status: "done" | "active" | "blocked" | "pending" | "cancelled" | "handed-off";
   /** F76: the assignee was excluded; the task waits for the orchestrator to reassign it, progress kept. */
   handoff?: { from: string; to: string; at: number; letter: string };
@@ -372,7 +374,7 @@ export type WorkItem = {
   /** A task with code: it gets its own copy of the ship's repository. */
   code?: boolean;
   reason?: string;
-  /** The tasks this one follows: the graph draws them, nothing waits for them. */
+  /** The tasks this one follows: the task waits until each is done or cancelled. */
   after?: string[];
 };
 export type Subgoal = { id: string; title: string; reason: string };
@@ -393,6 +395,8 @@ export type AssignmentsProps = Partial<Feature> & {
   paused?: boolean;
   /** Whether the active principal owns the project; acceptance controls fail closed unless explicitly true. */
   owner?: boolean;
+  /** The signed-in person: theirs is the result of a task they do, and the acceptance of one they answer for. */
+  viewer?: string;
   /** The server takes this viewer's files: the same condition as the chat's paperclip. */
   canAttach?: boolean;
   onChange?: (items: WorkItem[]) => void;

@@ -206,6 +206,14 @@ impl InboxState {
         (self.officer)()
     }
 
+    /// F102: who keeps the board.
+    pub(super) fn keeper(&self) -> Option<String> {
+        let officer = self.officer();
+        let members = (self.seats)().map(|crew| crew.members).unwrap_or_default();
+        let gone = |id: &str| self.is_excluded(id);
+        app_platform::documents::keeper_of(&members, gone, officer.as_deref()).map(str::to_owned)
+    }
+
     pub(super) fn is_excluded(&self, recipient: &str) -> bool {
         (self.excluded)(recipient)
     }
@@ -2276,7 +2284,9 @@ async fn claim_inner(
                     return Ok(None);
                 }
                 // A lost moment has passed.
-                turn if lost || spent || (moment && !matches!(turn, recover::Turn::NotSent)) => {
+                // A turn that never reached a client is none of the tries: within the first day the ship's own trouble
+                // gives nothing up. After 24 hours the outcome is Unknown and the tries count again.
+                turn if lost || ((spent || moment) && !matches!(turn, recover::Turn::NotSent)) => {
                     let scope = meta.scope.clone();
                     let mut mailbox = mailbox;
                     let why = spent.then_some("turns_lost");
@@ -2312,6 +2322,9 @@ async fn claim_inner(
                                 now.saturating_add(if paid { doubled } else { RETRY_MS })
                             });
                             m.retry.epoch = pause_epoch;
+                            if matches!(turn, recover::Turn::NotSent) {
+                                m.retry.failures = m.retry.failures.saturating_sub(1);
+                            }
                             if matches!(turn, recover::Turn::Unknown) {
                                 m.retry.again = m.retry.again.saturating_add(1);
                             }
@@ -2501,7 +2514,7 @@ pub(super) async fn complete_inner(
     settle_complete(state, recipient, doc, claim_id, &response_text, now).await
 }
 
-/// The officer's change of the board: whether it was written, and what the board refused, empty when it
+/// The officer's or the keeper's change of the board: whether it was written, and what the board refused, empty when it
 /// took all.
 async fn change_board(agent: &str, act: &str) -> (bool, String) {
     let who = app_platform::documents::crew_principal(agent, agent);
@@ -2647,6 +2660,14 @@ async fn settle_complete(
         let step = json!({ "do": "said", "text": text, "ownersWord": owners });
         said = hire_step(state, step).await;
     }
+    // A task manager who is not the officer changes the board too: that is all of their answer that is taken.
+    if !officer
+        && state.keeper().as_deref() == Some(recipient)
+        && let Some((words, _)) =
+            app_platform::blocks::cut(text, |v| v["action"] == "tasks", &["\"tasks\""])
+    {
+        said = json!({ "text": words, "tasks": text });
+    }
     // Outside the captain's own talk an answer of which nothing can be taken is left as written.
     if !scope.starts_with("direct:") && said["refused"].is_string() && said["partly"] != true {
         said = Value::Null;
@@ -2711,8 +2732,18 @@ async fn settle_complete(
         }
     }
     let mut refused = String::new();
-    if let Some(act) = said["tasks"].as_str() {
-        let (written, why) = match member {
+    // On the turn of a task what it asks others to do is the task's own.
+    let work = letters
+        .iter()
+        .any(|l| leased.contains(&l.id) && work_task(l).is_some());
+    let (act, adds) = match said["tasks"].as_str() {
+        Some(act) if work => groups::turn::apart(act),
+        act => (act.map(str::to_owned), None),
+    };
+    let asking;
+    if let Some(act) = act.as_deref() {
+        // Whoever answers the keeper about their task is heard; the officer takes a member's word as before.
+        let (written, why) = match member && officer {
             true => (false, String::new()),
             false => change_board(recipient, act).await,
         };
@@ -2727,6 +2758,10 @@ async fn settle_complete(
         }
         refused = why;
     }
+    if let Some(adds) = adds {
+        asking = format!("{text}\n{adds}");
+        text = asking.trim();
+    }
     // Blocks alone that nothing above could tell of still answer.
     let silent;
     if text.is_empty() && said["text"] == "" {
@@ -2738,7 +2773,11 @@ async fn settle_complete(
         && command_of(text).is_none()
         && leased.iter().any(|id| doc.of_the_world(id));
     let told = moment.then(|| json!({ "action": "captain", "text": text }).to_string());
-    let post = groups::turn::split(&doc, leased, told.as_deref().unwrap_or(text));
+    let crew = (state.seats)().map(|crew| json!({ "members": crew.members }));
+    let people: Vec<String> = groups::turn::humans(crew.as_ref().unwrap_or(&Value::Null))
+        .flat_map(|(id, name)| [id.to_lowercase(), name.to_lowercase()])
+        .collect();
+    let post = groups::turn::split(&doc, leased, told.as_deref().unwrap_or(text), &people);
     let text = post.as_ref().map_or(text, |p| p.reply.trim());
     let (mailbox, lease) = doc.settle_lease(claim_id, text, now)?;
     doc.remember(&mailbox, &lease, text, now);

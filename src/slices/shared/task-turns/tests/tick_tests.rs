@@ -59,7 +59,10 @@ impl Calls for Ship {
                 {
                     return None;
                 }
-                self.sent.borrow_mut().push(input);
+                // A letter already there is not put twice.
+                if !self.letters.borrow().contains_key(&id) {
+                    self.sent.borrow_mut().push(input);
+                }
                 self.letters
                     .borrow_mut()
                     .insert(id, json!({ "state": "waiting" }));

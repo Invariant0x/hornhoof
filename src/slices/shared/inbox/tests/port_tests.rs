@@ -518,3 +518,42 @@ async fn a_moment_waits_for_no_letter_the_server_cannot_give_and_is_in_no_count(
         .await;
     assert_eq!(body["total"], 1, "{body}");
 }
+
+/// On a task's turn what the answer adds stays in it; any other change of the board goes on.
+#[test]
+fn what_a_task_turn_adds_is_kept_apart_from_the_rest_of_the_change() {
+    let act = r#"{"action":"tasks","add":[{"title":"Sign"}],"change":[{"id":"a"}]}"#;
+    let (rest, adds) = super::groups::turn::apart(act);
+    assert!(rest.is_some_and(|rest| rest.contains("change") && !rest.contains("add")));
+    assert!(adds.is_some_and(|adds| adds.contains("Sign")));
+}
+
+#[tokio::test]
+async fn a_turn_that_never_reached_a_client_is_none_of_the_three() {
+    let mut fx = fixture("port-unsent");
+    fx.state.outcomes = std::sync::Arc::new(|_, _| Some(json!({ "outcome": "not_sent" })));
+    fx.restart();
+    let task = json!({ "id": "t-1", "turn": "work" });
+    let letter = json!({ "agent": "mira", "id": "w-1", "text": "Do it", "task": task });
+    op(&fx, "task-turns", "send", letter).await.unwrap();
+
+    let mut turns = 0;
+    for _ in 0..12 {
+        let (_, body) = fx.claim("mira", binding_a(), "tab").await;
+        let batch = &body["batch"];
+        if batch.is_object() {
+            let lost = json!({ "claimId": batch["claimId"], "ambiguous": true });
+            let access = Some(super::tests::owner_access());
+            fx.call(axum::http::Method::POST, "/mira/fail", access, Some(lost))
+                .await;
+            turns += 1;
+        }
+        fx.advance(3_600_000);
+    }
+    assert!(turns > 3, "{turns}");
+    let asked = json!({ "agent": "mira", "requestIds": ["w-1"] });
+    assert_eq!(
+        op(&fx, "task-turns", "answer", asked).await,
+        Ok(json!({ "answers": [{ "state": "waiting" }] }))
+    );
+}

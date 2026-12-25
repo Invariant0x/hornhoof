@@ -210,7 +210,8 @@ fn fold(word: &str) -> String {
 /// only a duty or the officer may hold are left out.
 fn learn(person: &mut Value, words: &[Value], people: &[&Value]) {
     let catalog: Vec<Value> = serde_json::from_str(CATALOG).unwrap_or_default();
-    let privileged = |id: &str| id == "ops-task-watch" || officers_skill(id);
+    let privileged =
+        |id: &str| matches!(id, "ops-task-watch" | "ops-task-manager") || officers_skill(id);
     let (mut skills, mut own): (Vec<String>, Vec<Value>) = (Vec::new(), Vec::new());
     for word in words.iter().filter_map(Value::as_str).map(str::trim) {
         let key = fold(word);

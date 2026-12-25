@@ -168,6 +168,21 @@ impl Mailbox {
         self.send_about(req, text, from, None)
     }
 
+    /// F102: new words for a letter under this request id that no turn has taken yet; whether it changed.
+    pub fn retext(&mut self, req: &str, text: &str, taken: impl Fn(&str) -> bool) -> bool {
+        let text = text.trim();
+        if text.is_empty() || text.len() > MAX_TEXT {
+            return false;
+        }
+        let waiting = self.rows.iter_mut().find(|x| {
+            x.request == req
+                && x.state == "pending"
+                && x.letter.text != text
+                && !taken(&x.letter.id)
+        });
+        waiting.map(|x| x.letter.text = text.into()).is_some()
+    }
+
     /// Whether any letter was ever put in with this request id, whoever sent it.
     pub fn has_request(&self, req: &str) -> bool {
         self.rows.iter().any(|x| x.request == req)

@@ -43,6 +43,7 @@ import {
   nameOf,
   progressOf,
   replaceItem,
+  responsible,
   statuses,
   TaskError,
   unassigned,
@@ -97,9 +98,9 @@ function TaskTitle({ row, today, index }: { row: Row; today: string; index?: Ind
   return (
     <span className={s.titles}>
       <span className={s.title}>{item.title}</span>
-      {item.status === "blocked" && item.reason ? (
+      {item.reason && item.status !== "done" && item.status !== "cancelled" ? (
         <span className={s.issue}>
-          <AlertTriangle />
+          {item.status === "blocked" && <AlertTriangle />}
           {say(item.reason, language)}
         </span>
       ) : (
@@ -380,6 +381,9 @@ type PanelProps = Execution & {
   index: Index;
   canWrite: boolean;
   owner: boolean;
+  viewer?: string;
+  /** The person who does the task says what was done: it is its result, and the task is done. */
+  finish?: (words: string) => void;
   /** The server takes this viewer's files. */
   canAttach?: boolean;
   close: () => void;
@@ -458,6 +462,8 @@ export function Panel({
   index,
   canWrite,
   owner,
+  viewer,
+  finish,
   canAttach,
   paused,
   close,
@@ -487,7 +493,11 @@ export function Panel({
   // What had the focus when a save began.
   const focused = useRef<HTMLElement | null>(null);
   const statusOptions = allowedStatuses(draft ? undefined : item, owner);
-  const canAccept = canAcceptTask(item, { owner, locked: assignOnly, draft, canWrite });
+  // The captain, or whoever answers for the task, names another and accepts its result.
+  const answers = responsible(item, index);
+  const theirs = owner || (!!viewer && viewer === answers);
+  const canAccept = canAcceptTask(item, { owner: theirs, locked: assignOnly, draft, canWrite });
+  const [words, setWords] = useState("");
   const people = [...index.people.values()];
   // One save per press; closing the form cancels the request still under way.
   const [submitter] = useState(taskSubmitter);
@@ -670,6 +680,20 @@ export function Panel({
                   )}
                 </>
               )}
+              {theirs && !assignOnly && (
+                <label>
+                  {t.answers}
+                  <Select
+                    aria-label={t.answers}
+                    value={form.responsibleId ?? ""}
+                    onChange={(id) => patch({ responsibleId: id || undefined })}
+                    options={[
+                      { value: "", label: t.byDefault },
+                      ...people.filter((m) => m.kind === "human").map((m) => ({ value: m.id, label: m.name })),
+                    ]}
+                  />
+                </label>
+              )}
               {(people.length > 0 || !draft) && (
                 <fieldset disabled={!canWrite} className={s.selection}>
                   <legend>
@@ -726,7 +750,7 @@ export function Panel({
               {item.reason && (
                 <div className={s.cause}>
                   <b>
-                    <AlertTriangle />
+                    {item.status === "blocked" && <AlertTriangle />}
                     {t.reason}
                   </b>
                   {say(item.reason, language)}
@@ -737,6 +761,25 @@ export function Panel({
               {item.ownerIds.slice(1).map((id) => (
                 <Person key={id} person={index.people.get(id)} index={index} />
               ))}
+              <h4>{t.answers}</h4>
+              <Person person={index.people.get(answers)} index={index} />
+              {finish && canWrite && !draft && !!viewer && item.ownerIds.includes(viewer) && (!item.output || item.output.agentId === viewer) && (item.status === "pending" || item.status === "active") && (
+                <form
+                  className={s.form}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    finish(words.trim() || t.finish);
+                  }}
+                >
+                  <label>
+                    {t.whatWasDone}
+                    <textarea maxLength={8000} rows={2} value={words} onChange={(e) => setWords(e.target.value)} />
+                  </label>
+                  <Button type="submit" variant="primary">
+                    {t.finish}
+                  </Button>
+                </form>
+              )}
               <TaskRun
                 item={item}
                 index={index}
@@ -808,6 +851,7 @@ export default function View({
   onGoal,
   paused,
   owner,
+  viewer,
   canAttach,
   onChange: localChange,
   onSave,
@@ -921,7 +965,8 @@ export default function View({
   };
   const ownerCanAccept = owner === true;
   const accept = (target: WorkItem, contributions?: readonly TaskContribution[]) => {
-    if (!canWrite || !ownerCanAccept || !selected || target.id === running) return;
+    const theirs = ownerCanAccept || (!!viewer && viewer === responsible(target, index));
+    if (!canWrite || !theirs || !selected || target.id === running) return;
     const outcome: unknown = write(acceptItem(items, target, contributions));
     // An acceptance closes the panel as before; a refusal is the host's to show (it puts its list back).
     if (outcome instanceof Promise) outcome.catch(() => undefined);
@@ -1154,6 +1199,12 @@ export default function View({
           subgoals={subgoals}
           canWrite={canWrite && running !== chosen.id}
           owner={ownerCanAccept}
+          viewer={viewer}
+          finish={(words) => {
+            const output = { text: words, agentId: viewer!, at: Date.now() };
+            const done = { ...chosen, status: "done" as const, output };
+            void write?.(items.map((t) => (t.id === chosen.id ? done : t)));
+          }}
           canAttach={canAttach}
           paused={paused}
           run={onRun ? request : undefined}

@@ -75,7 +75,7 @@ fn send(calls: &dyn Calls, letter: &Value) -> bool {
     let mut input = json!({ "agent": letter["agent"], "id": letter["id"], "text": letter["text"] });
     // A letter with no turn (the decision asked of the one responsible) is a plain one.
     if letter["turn"].is_string() {
-        input["task"] = json!({ "id": letter["taskId"], "turn": letter["turn"] });
+        input["task"] = json!({ "id": letter["taskId"], "turn": letter["turn"], "responsible": letter["responsible"] });
     }
     calls.call("shared/inbox", "send", input).is_some()
 }
@@ -88,7 +88,7 @@ fn report(calls: &dyn Calls, letter: &Value, end: &str, told: &Value) -> bool {
     if end == "gone" && told["reason"].is_string() {
         input["why"] = told["reason"].clone();
     }
-    if end == "answered" {
+    if end == "answered" || end == "late" {
         input["answer"] = told["text"].clone();
         if told["handIn"].is_object() {
             input["handIn"] = told["handIn"].clone();
@@ -143,14 +143,36 @@ pub(super) fn tick(calls: &dyn Calls, paused: bool) {
             // Waiting, or the mailbox cannot be asked: the agent gets nothing new.
             waiting => {
                 busy.insert(agent);
+                // The mailbox takes the same letter once; one still waiting gets the task's new words.
+                if task && waiting == Some("waiting") && !paused {
+                    send(calls, letter);
+                }
                 if task && waiting.is_some() && letter["taken"] == false {
                     report(calls, letter, "started", &Value::Null);
                 }
             }
         }
     }
+    // Somebody taken off a task: their answer goes to the board, a letter not yet taken goes off their box.
+    let left = due["left"].as_array().map_or(&[][..], Vec::as_slice);
+    for (letter, told) in self::found(calls, left) {
+        match told["state"].as_str() {
+            Some("completed" | "gone" | "absent") => {
+                report(calls, &letter, "late", &told);
+            }
+            Some("waiting") => {
+                let input = json!({ "agent": letter["agent"], "ids": [letter["id"]] });
+                calls.call("shared/inbox", "withdraw", input);
+            }
+            _ => {}
+        }
+    }
     if paused {
         return;
+    }
+    // The same id again tells nobody twice.
+    for word in due["tell"].as_array().into_iter().flatten() {
+        calls.call("shared/inbox", "tell", word.clone());
     }
     for letter in unsent {
         let agent = letter["agent"].as_str().unwrap_or_default();
