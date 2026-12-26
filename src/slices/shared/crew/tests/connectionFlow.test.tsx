@@ -5,7 +5,7 @@ import { LocaleProvider } from "#locale";
 import Connect, { FirstConnection } from "../ui/web/Connect";
 import { connectionCopy } from "../ui/web/connectCopy";
 import { draftFor, displayName } from "../ui/web/catalog";
-import { availableConnections } from "../ui/web/connectionFlow";
+import { availableConnections, standsOn } from "../ui/web/connectionFlow";
 import { submit, type ConnectionProps } from "../ui/web/connectionFlow";
 
 function example() {
@@ -149,4 +149,22 @@ test("legacy accounts remain usable, named and linked without duplicate provider
   expect(displayName({ name: "Desk", provider: "ChatGPT" })).toBe("Desk");
   expect(draftFor(data, "Codex").name).toBe("Codex 2");
   expect(submit({ ...example(), data }, { provider: "Codex", name: "codex" })).toBe("duplicateName");
+});
+
+test("a subscription stands only on the computers of its own person", () => {
+  const props = example();
+  const { data } = props;
+  data.members.push({ id: "vasya", name: "Vasya", kind: "human", role: "Member" });
+  data.machines.push({ id: "tower", name: "Tower", ownerId: "vasya", online: true, platform: "Linux" });
+  // A computer that names nobody is the captain's.
+  expect(standsOn(data, "captain", "ship-31")).toBe(true);
+  expect(standsOn(data, "vasya", "tower")).toBe(true);
+  expect(standsOn(data, "captain", "tower")).toBe(false);
+  expect(standsOn(data, "vasya", "ship-31")).toBe(false);
+  // The captain signs in here: another person's computer is not offered, so there is nothing to choose.
+  const picker = () => renderToStaticMarkup(<Connect {...props} />);
+  expect(picker()).toContain('data-machines="false"');
+  data.machines.push({ id: "spare", name: "Spare", ownerId: "captain", online: true, platform: "Linux" });
+  expect(picker()).toContain('data-machines="true"');
+  expect(picker()).not.toContain("Tower");
 });

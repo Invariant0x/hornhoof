@@ -34,9 +34,11 @@ type MoveProps = {
   say?: (notice: string) => void;
   /** F98: the targets are computers, and the move is not a change of one field of the record. */
   carry?: (member: Member, id: string) => void;
+  /** A target that this member is not offered at all. */
+  fits?: (member: Member, id: string) => boolean;
 };
 
-export function useTransfers({ data, field, targets, source, locked, change, say, carry }: MoveProps) {
+export function useTransfers({ data, field, targets, source, locked, change, say, carry, fits = () => true }: MoveProps) {
   const words = useCrewCopy();
   const profile = useCopy(profileCopy);
   const [dragging, drag] = useState<string>();
@@ -54,6 +56,7 @@ export function useTransfers({ data, field, targets, source, locked, change, say
       person.kind === "agent" &&
       !locked &&
       source(person) !== id &&
+      fits(person, id) &&
       targets.some((target) => target.id === id && !target.disabled)
     );
   }
@@ -151,7 +154,7 @@ export function useTransfers({ data, field, targets, source, locked, change, say
         title={label}
         name={picked.name}
         current={source(picked)}
-        targets={targets}
+        targets={targets.filter((t) => t.id === source(picked) || fits(picked, t.id))}
         unavailable={carry ? words.offline : words.disabled}
         cancel={() => open(undefined)}
         choose={(id) => {

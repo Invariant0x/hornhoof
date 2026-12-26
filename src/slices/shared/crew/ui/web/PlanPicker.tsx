@@ -8,7 +8,7 @@ import { useCopy } from "#locale";
 import { PLAN_PROVIDERS } from "./personal-plans";
 import { suggestedName, MODEL_PROVIDERS, PROVIDER_NAMES, providerLabel, type ProviderId } from "./catalog";
 import { connectionCopy } from "./connectCopy";
-import { ownerFor, type ErrorKey } from "./connectionFlow";
+import type { ErrorKey } from "./connectionFlow";
 import { ProviderMark } from "./ProviderMark";
 import s from "./connect.module.css";
 
@@ -42,7 +42,7 @@ export function PlanPicker({
   const [pending, setPending] = useState(false);
   const locked = busy || pending;
   const machine = machines.find((m) => m.id === (machineId ?? initialMachine));
-  const showMachine = !onSkip && (data.machines.length > 1 || !machine);
+  const showMachine = !onSkip && (machines.length > 1 || !machine);
   const name = edited ?? (picked ? suggestedName(data, picked, t.localModel) : "");
   const issue = failure ?? (!machine ? "noInstallation" : error);
 
@@ -123,11 +123,6 @@ export function PlanPicker({
                     ...machines.map((m) => ({ value: m.id, label: m.name })),
                   ]}
                 />
-                {machine && (
-                  <small>
-                    {t.owner} · {ownerFor(data, machine)?.name}
-                  </small>
-                )}
               </label>
             )}
           </div>

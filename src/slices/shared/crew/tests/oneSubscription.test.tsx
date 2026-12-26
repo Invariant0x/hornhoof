@@ -140,6 +140,18 @@ test("F100: the plus waits for a computer the subscription is not on", () => {
   expect(plus(data)).toBe("");
 });
 
+test("the plus offers the person's own computers only", () => {
+  const data = team([record("s1", "a", { ownerId: "captain" })]);
+  data.members = [
+    { id: "captain", name: "Cap", role: "Captain", kind: "human" },
+    { id: "vasya", name: "Vasya", role: "Member", kind: "human" },
+  ];
+  Object.assign(data.machines[1]!, { online: true, ownerId: "vasya" });
+  expect(plus(data)).toContain("disabled");
+  data.machines[1]!.ownerId = "captain";
+  expect(plus(data)).not.toContain("disabled");
+});
+
 test("F100: a sign-in asked for as one more computer makes one subscription of both records", () => {
   const data = team([record("s1", "a", { group: undefined, cap: 80 })]);
   const asked = record("s2", "b", { group: "s1", profileId: undefined });
