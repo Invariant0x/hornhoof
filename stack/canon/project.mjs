@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const [command, ...rest] = process.argv.slice(2);
 if (!command) {
-  console.log("create --slug NAME --root DIR (any language, a screen only where people need one)\ncheck DIR\nmigrate DIR");
+  console.log("create --slug NAME --root DIR (any language, a screen only where people need one)\ncheck DIR (the whole check of a project, for its release too)\nmigrate DIR");
   process.exit(0);
 }
 const [release] = readdirSync(join(here, "canon/releases"));
@@ -19,4 +19,6 @@ const args = command === "check"
   : [join(here, "canon/releases", release, "standard/project.mjs"), command, ...(command === "migrate" ? ["--root"] : []), ...rest, "--system", here, "--release", release];
 // 3 is a clean check by a release no owner has approved, which is what every ship has: not a failure.
 const { status } = spawnSync(process.execPath, args, { stdio: "inherit" });
-process.exit(command === "check" && status === 3 ? 0 : (status ?? 1));
+const clean = command === "check" && (status === 0 || status === 3);
+if (clean) console.log("The project is clean.");
+process.exit(clean ? 0 : (status ?? 1));

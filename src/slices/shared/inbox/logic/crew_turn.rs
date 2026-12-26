@@ -266,7 +266,7 @@ pub(in super::super) async fn context(
     let members = super::roster::agents(&super::roster::lounge(&crew), &crew);
     let colleagues = names(&crew, &members, agent);
     for part in [
-        acts(),
+        acts(&crew),
         format!("{}{VOTE}", SHARE.trim_start()),
         voice(&crew, agent),
     ] {
@@ -1306,15 +1306,18 @@ fn names(crew: &Value, ids: &[String], but: &str) -> String {
 
 /// F93: how the agent speaks with colleagues in this turn.
 /// How a turn of any kind ends and whom it can tell: an agent does not know by itself when its turn is over.
-fn acts() -> String {
-    "Your answer ends the turn: nothing you write after it reaches anyone, not even when a command you left running ends.
+fn acts(crew: &Value) -> String {
+    let language = crew["locale"].as_str().unwrap_or("en");
+    let acts = "Your answer ends the turn: nothing you write after it reaches anyone, not even when a command you left running ends.
 To say something to the captain from any turn: {\"action\":\"captain\",\"text\":\"…\"}.
 To write to anybody privately, a colleague or a person: {\"action\":\"direct\",\"to\":\"name, several names or @all\",\"text\":\"…\"}; a colleague's answer comes back to you, a person writes when they do.
 What only a person can do goes on the board as their task: {\"action\":\"tasks\",\"add\":[{\"title\":\"…\",\"detail\":\"…\",\"ownerIds\":[\"the person's name\"]}]}, and their word that it is done closes it: {\"action\":\"tasks\",\"change\":[{\"id\":\"id from peopleTasks\",\"status\":\"done\"}]}; both go beside your words.
 When the captain tells you to take an agent off the crew: {\"action\":\"dismiss\",\"member\":\"name\"}. It is done at once on their word to you in their private talk with you, nowhere else: no vote, no confirmation.
 The head of a department, or the first officer, may give it a git repository of its own: {\"action\":\"repository\",\"department\":\"name\"} keeps one on the ship; \"url\" with \"entry\" (the id of the vault entry with its key) and \"branch\" puts it at an address.
-Where nothing needs saying (a reaction, a thanks, a line others have answered), answer with only {\"action\":\"silent\"} and nobody gets a message."
-        .to_owned()
+Where nothing needs saying (a reaction, a thanks, a line others have answered), answer with only {\"action\":\"silent\"} and nobody gets a message.";
+    format!(
+        "{acts}\nWords for a person, a task's title and detail included, are in that person's language (the captain's: {language})."
+    )
 }
 
 /// What this letter is in an exchange between colleagues; nothing for a letter that starts one.
