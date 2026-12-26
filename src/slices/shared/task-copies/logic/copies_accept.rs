@@ -41,7 +41,7 @@ enum Way {
     /// accept_kept: the branch only goes forward, a kept bundle may be long after its work.
     Kept,
     /// accept_kept of what a disconnected computer left, when its task's branch does not take it: a branch of
-    /// its own, `left-task-<id>-<commit>`.
+    /// its own, `left-task-<id>-<commit>`; what it merged into the base, `left-<base>-<commit>`.
     Aside,
 }
 
@@ -163,10 +163,19 @@ impl Place {
             }
             None => Ok(()),
         };
-        if way == Way::Aside {
+        // What would otherwise be lost stays under a branch of its own, `left-<name>-<commit>`.
+        let put_aside = |name: &str, commit: &str| {
             let short = commit.get(..8).unwrap_or(commit);
-            let aside = format!("refs/heads/left-{}-{short}", target.branch());
-            self.must(&mirror, &["update-ref", &aside, commit])?;
+            let aside = format!("refs/heads/left-{name}-{short}");
+            self.must(&mirror, &["update-ref", &aside, commit])
+                .map(drop)
+        };
+        if way == Way::Aside {
+            put_aside(&target.branch(), commit)?;
+            // What the computer merged into the base and the ship has not goes with it.
+            if let Some(merged) = merged {
+                put_aside(&target.base, &merged)?;
+            }
             return Ok(true);
         }
         if passed == Passed::InBranch {
@@ -178,6 +187,18 @@ impl Place {
             Way::Kept => tip,
         }
         .unwrap_or_default();
+        // Work is replaced, as a copy that was behind replaces it: what the repository has not is put aside.
+        if way == Way::Work
+            && !before.is_empty()
+            && !self.is_ancestor(
+                &mirror,
+                &self.work_head(target, &mirror, before.clone())?,
+                commit,
+            )?
+            && !self.on_remote(target, &mirror, &before)?
+        {
+            put_aside(&target.branch(), &before)?;
+        }
         #[cfg(test)]
         kept::seam("before_branch_move");
         if let Err(failed) = self.must(&mirror, &["update-ref", &branch_ref, commit, &before]) {

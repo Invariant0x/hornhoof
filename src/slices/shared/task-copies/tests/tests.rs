@@ -1908,6 +1908,12 @@ fn an_address_named_later_gets_the_base_and_every_task_branch() {
     let out = w.dir.join("one.bundle");
     let bundle = bundle_of(&copy, &out, &["refs/heads/task-one", "refs/heads/main"]);
     w.place.accept(&own, bundle, &head).unwrap();
+    // A line proposes a change under a name of its own.
+    let mirror = w.place.root().join("mirrors/dept-1/own.git");
+    sh(
+        &copy,
+        &["push", "-q", mirror.to_str().unwrap(), "HEAD:design"],
+    );
 
     let theirs = w.remote_main();
     w.place.adopt(&own, &named).unwrap();
@@ -1916,6 +1922,7 @@ fn an_address_named_later_gets_the_base_and_every_task_branch() {
     w.place.publish(&named).unwrap();
     assert!(!w.place.pending(&named));
     assert_eq!(sh(&w.remote, &["rev-parse", "task-one"]), head);
+    assert_eq!(sh(&w.remote, &["rev-parse", "design"]), head);
     for work in [head.as_str(), theirs.as_str()] {
         sh(&w.remote, &["merge-base", "--is-ancestor", work, "main"]);
     }
@@ -1978,6 +1985,33 @@ fn a_departments_repository_takes_new_tasks_and_moves_with_its_own_copies() {
         &["remote", "get-url", "origin"],
     );
     assert_eq!(origin, w.address);
+}
+
+/// The address has a base ours cannot be joined with: ours goes there as `hornhoof-main`, and the next task
+/// still gets its copy.
+#[test]
+fn a_task_begins_after_an_address_would_not_take_our_base() {
+    let w = World::new("named-conflict");
+    let own = Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target("one")
+    };
+    let named = |task: &str| Target {
+        folder: "r1".into(),
+        ..w.target(task)
+    };
+    w.place.prepare(&own).unwrap();
+    let copy = w.place.root().join("copies/one");
+    for (at, text) in [(&copy, "ours\n"), (&w.other, "theirs\n")] {
+        commit(at, "CLASH.md", text, "clash");
+    }
+    sh(&copy, &["push", "-q", "origin", "HEAD:main"]);
+    sh(&w.other, &["push", "-q", "origin", "main"]);
+
+    w.place.adopt(&own, &named("one")).unwrap();
+    assert!(w.place.publish(&named("one")).unwrap());
+    w.place.prepare(&named("two")).unwrap();
 }
 
 /// The empty first commit of a repository on the ship is carried to the address named later only when a branch
@@ -2664,6 +2698,67 @@ fn a_colleagues_push_into_the_tasks_branch_is_not_rolled_back() {
         &["merge-base", "--is-ancestor", &theirs, "task-t1"],
     );
     sh(&mirror, &["merge-base", "--is-ancestor", &mine, "task-t1"]);
+}
+
+/// Another computer merges the branch into the base with no new commit on it: the second hand-in of the same
+/// commit brings the base.
+#[test]
+fn a_merge_with_no_new_commit_reaches_the_ships_own_base() {
+    let w = World::new("own-merged-later");
+    let t = Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target("t1")
+    };
+    let d = desk_of(w, t);
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let head = d.bundle_work(&mira, "a.txt");
+    assert_eq!(
+        d.accept(&mira, work_turn(&head)).unwrap()["outcome"],
+        "taken"
+    );
+
+    let copy = d.w.place.root().join("copies/t1");
+    sh(&copy, &["fetch", "-q", ".", "HEAD:main"]);
+    bundle_of(
+        &copy,
+        &d.w.place.root().join("outbox/t1/task-t1.bundle"),
+        &["task-t1", "refs/heads/main"],
+    );
+    let again = d.accept(&mira, work_turn(&head)).unwrap();
+    assert_eq!(again["outcome"], "unchanged", "{again}");
+    let mirror = d.w.place.root().join("mirrors/dept-1/own.git");
+    assert_eq!(sh(&mirror, &["rev-parse", "refs/heads/main"]), head);
+}
+
+/// A copy that was behind replaces the branch: work the repository has not is put aside and sent there, work it
+/// has is not.
+#[test]
+fn replaced_work_the_repository_has_not_is_put_aside() {
+    let d = desk("replaced");
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let copy = d.w.place.root().join("copies/t1");
+    let behind = || sh(&copy, &["reset", "-q", "--hard", "HEAD~1"]);
+    commit(&copy, "a.txt", "a\n", "a");
+    // Taken and never sent.
+    let unsent = hand_in(&d.w, &d.t);
+    let left = format!("refs/heads/left-task-t1-{}", &unsent[..8]);
+
+    behind();
+    let sent = d.bundle_work(&mira, "b.txt");
+    d.accept(&mira, work_turn(&sent)).unwrap();
+    assert_eq!(d.w.mirror_ref(&left), unsent);
+    assert_eq!(sh(&d.w.remote, &["rev-parse", &left]), unsent);
+
+    behind();
+    let last = d.bundle_work(&mira, "c.txt");
+    d.accept(&mira, work_turn(&last)).unwrap();
+    let mirror = d.w.place.root().join("mirrors/dept-1/shop.git");
+    let aside = sh(
+        &mirror,
+        &["for-each-ref", "--format=%(refname)", "refs/heads/left-*"],
+    );
+    assert_eq!(aside, left, "what the repository holds is not put aside");
 }
 
 /// The work handed in goes on to the repository under the task's own branch; the base is not touched.

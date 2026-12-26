@@ -167,8 +167,9 @@ impl Place {
 
     /// Everything the adopted mirror holds goes to the address: the base (joined first with what the address
     /// already has; a base that cannot be joined or sent goes as `hornhoof-<base>`, and the address keeps its
-    /// own), then every task's branch. The network is asked outside a step. The mark stays until the
-    /// repository has everything it will take. `true`: the base went as a branch of its own.
+    /// own), then every other branch: the tasks', and those the lines pushed. The network is asked outside a
+    /// step. The mark stays until the repository has everything it will take. `true`: the base went as a
+    /// branch of its own.
     pub(in super::super) fn publish(&self, target: &Target) -> Result<bool, Refusal> {
         match self.fetch(target) {
             Ok(()) => {}
@@ -204,10 +205,10 @@ impl Place {
         let branches = self.run(
             &mirror,
             Reach::Local,
-            &["for-each-ref", "--format=%(refname)", "refs/heads/task-*"],
+            &["for-each-ref", "--format=%(refname)", "refs/heads"],
         )?;
         let mut refused = None;
-        for branch in branches.out.lines() {
+        for branch in branches.out.lines().filter(|branch| *branch != base) {
             let spec = format!("{branch}:{branch}");
             let sent = self.remote(&mirror, target, &["push", "--porcelain", "origin", &spec])?;
             // One the repository has another history of stays here; any other refusal is tried again.

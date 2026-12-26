@@ -4,7 +4,7 @@
   "acceptance": [
     "Each task gets a separate working copy of the ship repository on branch task-<id> from the ship's branch, with the real origin; repeated preparation does not touch started work, other tasks live in their own copies.",
     "A repository without an address the ship keeps itself: the task gets a copy then too, the copy's origin brings the current base and task branches, a finished task's merged branch goes away with the copy, a connected computer gets all this too, and a base handed in with a task branch is accepted only as a fast-forward; merging is still done by the agent team.",
-    "An address named later receives everything accumulated: base and all task branches, never by force; what it already holds is merged with ours, and if merging is impossible our base goes as branch hornhoof-<base>.",
+    "An address named later receives everything accumulated: base and every other branch, never by force; what it already holds is merged with ours, and if merging is impossible our base goes as branch hornhoof-<base>.",
     "Handed-in work goes to the repository under the task branch, never by force; the agent team decides how to merge it, the program does not delay work.",
     "A copy with uncommitted, unmerged or unrecoverable work is not removed; paths come only from verified identifiers inside their own directory; tokens are not stored; ordinary conversation with the agent does not work in a copy. Copies themselves are removed only on reaching the space limit: copies of finished and cancelled tasks whose whole content is saved."
   ],

@@ -1040,6 +1040,28 @@ impl Place {
         let _ = self.try_push_task(target);
     }
 
+    /// What a disconnected computer left of the task, beside its branch ([`Place::accept_aside`]), to the
+    /// repository's remote under the same names.
+    pub(super) fn push_aside(&self, target: &Target) {
+        if target.is_own() {
+            return;
+        }
+        let spec = format!(
+            "refs/heads/left-{0}-*:refs/heads/left-{0}-*",
+            target.branch()
+        );
+        let _ = self
+            .mirror(target)
+            .and_then(|mirror| self.remote(&mirror, target, &["push", "origin", &spec]));
+    }
+
+    /// Whether the task's branch, at `head`, holds `commit` already.
+    pub(super) fn in_branch(&self, target: &Target, commit: &str, head: &str) -> bool {
+        self.mirror(target)
+            .and_then(|mirror| self.is_ancestor(&mirror, commit, head))
+            .unwrap_or(false)
+    }
+
     fn try_push_task(&self, target: &Target) -> Result<(), Refusal> {
         let status = self.status(target)?;
         let mirror = self.mirror(target)?;
@@ -1121,6 +1143,7 @@ impl Place {
             &[
                 "merge-tree",
                 "--write-tree",
+                "--allow-unrelated-histories",
                 "--name-only",
                 "--no-messages",
                 ours,

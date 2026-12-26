@@ -278,7 +278,13 @@ fn left_work_the_branch_does_not_take_gets_a_branch_of_its_own() {
 fn left_work_of_no_agent_gets_a_branch_of_its_own() {
     let d = desk("late-nobody");
     let (late, _) = keep_work(&d, 1);
-    let refs = refs_of(&mirror(&d));
+    let branches = || {
+        let refs = refs_of(&mirror(&d));
+        refs.lines()
+            .filter(|r| r.starts_with("refs/heads/"))
+            .count()
+    };
+    let before = branches();
     let input = json!({ "taskId": "t1", "sessionId": hex32(1), "commit": late, "agentId": "", "left": true });
     let answer = d.accept_kept(&owner(), &ready_turn(), input).unwrap();
     assert_eq!(answer["outcome"], "aside", "{answer}");
@@ -286,8 +292,73 @@ fn left_work_of_no_agent_gets_a_branch_of_its_own() {
         d.w.mirror_ref(&format!("refs/heads/left-task-t1-{}", &late[..8])),
         late
     );
-    assert_eq!(
-        refs_of(&mirror(&d)).lines().count(),
-        refs.lines().count() + 1
+    assert_eq!(branches(), before + 1);
+}
+
+/// The copy on the ship stands where it was made while a connected computer handed work in: a turn there with
+/// nothing new takes nothing back.
+#[test]
+fn a_copy_behind_the_branch_takes_none_of_anothers_work_back() {
+    let d = desk("behind");
+    let start = branch(&d);
+    let (theirs, _) = keep_work(&d, 1);
+    assert_eq!(take(&d, 1, &theirs).unwrap()["outcome"], "taken");
+    let copy = d.w.place.root().join("copies/t1");
+    let outbox = open_outbox_in(&d.store, &d.w.place, &ready_turn(), &mira(), "t1").unwrap();
+    bundle_of(&copy, &outbox.path().join("task-t1.bundle"), &["task-t1"]);
+    let answer = d.accept(&mira(), work_turn(&start)).unwrap();
+    assert_eq!(answer["outcome"], "unchanged", "{answer}");
+    assert_eq!(branch(&d), theirs);
+}
+
+/// The task was given to another meanwhile, and the repository has an address: the work is there to be seen.
+#[test]
+fn left_work_of_a_task_given_to_another_is_in_the_repository() {
+    let d = desk("late-given");
+    let (late, _) = keep_work(&d, 1);
+    let input = json!({ "taskId": "t1", "sessionId": hex32(1), "commit": late, "agentId": "nobody-of-it", "left": true });
+    let answer = d.accept_kept(&owner(), &ready_turn(), input).unwrap();
+    assert_eq!(answer["outcome"], "aside", "{answer}");
+    let aside = format!("left-task-t1-{}", &late[..8]);
+    assert_eq!(sh(&d.w.remote, &["rev-parse", &aside]), late);
+}
+
+/// A merge into the base of the ship's own repository that the ship had no place for is kept beside too.
+#[test]
+fn left_work_brings_the_base_it_merged() {
+    let w = World::new("late-base");
+    let own = Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target("t1")
+    };
+    w.place.prepare(&own).unwrap();
+    let mirror = w.place.root().join("mirrors/dept-1/own.git");
+    sh(
+        &w.dir,
+        &["clone", "-q", mirror.to_str().unwrap(), "computer"],
     );
+    let computer = w.dir.join("computer");
+    sh(&computer, &["checkout", "-q", "-b", "task-t1"]);
+    let work = commit(&computer, "work.txt", "work\n", "work");
+    sh(&computer, &["checkout", "-q", "main"]);
+    let merged = commit(&computer, "merged.txt", "merged\n", "merged");
+    let slot = w.dir.join("slot");
+    std::fs::create_dir(&slot).unwrap();
+    bundle_of(
+        &computer,
+        &slot.join("task-t1.bundle"),
+        &["task-t1", "main"],
+    );
+
+    // The ship's base goes its own way meanwhile.
+    sh(&w.dir, &["clone", "-q", mirror.to_str().unwrap(), "ship"]);
+    let ship = w.dir.join("ship");
+    commit(&ship, "ship.txt", "ship\n", "ship");
+    sh(&ship, &["push", "-q", "origin", "main"]);
+
+    let slot = w.scene.sub("slot").unwrap();
+    w.place.accept_aside(&slot, &own, &work).unwrap();
+    let aside = format!("left-main-{}", &merged[..8]);
+    assert_eq!(sh(&mirror, &["rev-parse", &aside]), merged);
 }

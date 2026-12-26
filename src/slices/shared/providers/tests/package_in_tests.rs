@@ -263,3 +263,36 @@ async fn the_copy_stands_on_main() {
     let sent = mail.read_to_string("head").unwrap();
     assert_eq!(git(&copy, &["rev-parse", &format!("{sent}^")]), work);
 }
+
+/// The folder goes by the mark: a commit on another branch, or a stash, goes up with nothing and keeps it.
+#[tokio::test]
+async fn a_copy_with_work_off_the_tasks_branch_is_not_let_go() {
+    let (scene, ship, copy, lent) = scene("package-off");
+    let home = scene.path().join("home");
+    scene.sub_create("mail", 0o700).unwrap();
+    let mail = scene.lend("mail").unwrap();
+    git(&ship, &["branch", "main"]);
+    git(&ship, &["switch", "-q", "-c", "task-other", "main"]);
+    commit(&ship, "other.txt");
+    git(&ship, &["switch", "-q", "task-t1"]);
+    apply(&lent, &home, "t1", &own_package(&ship))
+        .await
+        .unwrap();
+    // What the ship gave is no work of this computer.
+    git(&copy, &["fetch", "-q", "origin"]);
+    give(&lent, &mail, &home, "t1").await.unwrap();
+    assert!(mail.exists("clean"));
+
+    std::fs::write(copy.join("a.txt"), "stashed\n").unwrap();
+    git(&copy, &["stash", "-q"]);
+    give(&lent, &mail, &home, "t1").await.unwrap();
+    assert!(!mail.exists("clean"), "a stash");
+    git(&copy, &["stash", "drop", "-q"]);
+
+    git(&copy, &["switch", "-q", "-c", "design"]);
+    commit(&copy, "design.txt");
+    git(&copy, &["push", "-q", "origin", "design"]);
+    git(&copy, &["switch", "-q", "task-t1"]);
+    give(&lent, &mail, &home, "t1").await.unwrap();
+    assert!(!mail.exists("clean"), "another branch");
+}
