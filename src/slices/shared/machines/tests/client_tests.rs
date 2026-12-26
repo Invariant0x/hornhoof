@@ -597,7 +597,7 @@ async fn what_the_host_has_not_said_of_the_computer_waits_and_a_line_left_after_
     assert!(commands(&sent).is_empty());
     assert!(!journal_has(&machine, &code));
     assert!(journal_has(&machine, "did not say what this computer is"));
-    // Joined some other way: the line that is left is of no use, and is removed.
+    // Joined some other way: the line that is left goes with the first round the ship takes.
     let counted = reads();
     assert_eq!(
         client::begin(
@@ -607,16 +607,60 @@ async fn what_the_host_has_not_said_of_the_computer_waits_and_a_line_left_after_
         .await,
         client::Begun::Joined
     );
-    // (The owner command would not keep it now: it is in the fleet. A file that was kept before is what is left.)
-    let left = json!({"origin": ORIGIN, "server": server.identity.id, "code": code}).to_string();
-    fs::write(root.own().path().join(owner_cli::JOIN_FILE), left).unwrap();
+    kept_by_the_owner(&machine, &server, &code);
     assert!(the_file(&root));
     let source = client::JoinSource::host(root.own(), env_of(&host_env()));
     assert_eq!(
         client::begin(&machine, &source).await,
         client::Begun::Already
     );
+    machine.client_round().await.unwrap();
     assert!(!the_file(&root));
+}
+
+/// A computer removed on the ship while it was off is given a new line before it has heard of that: the line is not lost, also when the
+/// work of a copy cannot be sent. Until it has joined again nobody may clear away an installation that still holds work.
+#[tokio::test]
+async fn a_line_given_before_the_computer_knows_it_is_out_connects_it_again() {
+    let (_server_root, server) = fleet_server();
+    let (root, sent) = (Fixture::new(), Kept::default());
+    let machine = joining_computer(&root, &server, &sent);
+    let source = client::JoinSource::host(root.own(), env_of(&host_env()));
+    kept_by_the_owner(&machine, &server, &code_for(&server, "alice"));
+    assert_eq!(
+        client::begin(&machine, &source).await,
+        client::Begun::Joined
+    );
+    let id = machine.identity.id.clone();
+    for held in [
+        (|| Ok(Vec::new())) as fn() -> std::result::Result<Vec<String>, ()>,
+        || Ok(vec!["t-1".into()]),
+    ] {
+        machine.set_tasks(received::Tasks {
+            captain: || false,
+            held,
+            leave: |_| false,
+            drop: |_| panic!("the copy holds unsent work"),
+            clear: |_| true,
+            ..Default::default()
+        });
+        server.update(|book| book.fleet.revoke(&id)).unwrap();
+        kept_by_the_owner(&machine, &server, &code_for(&server, "alice"));
+        assert_eq!(
+            client::begin(&machine, &source).await,
+            client::Begun::Already
+        );
+        assert!(machine.client_round().await.is_err());
+        assert_eq!(
+            machine.read(|book| book.left).unwrap(),
+            held().unwrap().is_empty()
+        );
+        assert_eq!(
+            client::begin(&machine, &source).await,
+            client::Begun::Joined
+        );
+        machine.client_round().await.unwrap();
+    }
 }
 
 /// The files under `folder` that hold `text`.

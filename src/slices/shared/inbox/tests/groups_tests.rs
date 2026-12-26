@@ -91,6 +91,7 @@ impl Harness {
 
     /// A harness whose state the test tunes first (a stand-in for message-media, an excluded agent).
     pub(super) fn custom(tag: &str, tune: impl FnOnce(InboxState) -> InboxState) -> Self {
+        super::super::super::ensure_catalog();
         // The platform's temporary folder of the slice: unique, closed, removed with everything when dropped.
         let dir = super::super::super::granted()
             .temp(&format!("groups-{tag}"))

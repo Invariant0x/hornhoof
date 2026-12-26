@@ -238,6 +238,20 @@ test("F69: the command waits for an address and the panel shows progress immedia
   expect(issue).toHaveBeenCalledTimes(1);
 });
 
+test("F69: a screen left while the address opens issues no code over the one of the next screen", async () => {
+  let resolve!: () => void;
+  const waiting = new Promise<void>((done) => { resolve = done; });
+  const issue = vi.fn(codeFor("https://studio.example"));
+  await loaded({ ensureAddress: () => waiting, issue });
+  control(addButton).onClick?.();
+  draw();
+  vi.stubGlobal("window", { clearTimeout });
+  drawn.effects.filter((_, at) => drawn.deps[at]?.length === 0).forEach((effect) => effect()?.());
+  resolve();
+  await settled();
+  expect(issue).not.toHaveBeenCalled();
+});
+
 test("F69: an unavailable address can be retried without leaving the panel", async () => {
   const ensureAddress = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(undefined);
   const issue = vi.fn(codeFor("https://studio.example"));

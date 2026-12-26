@@ -14,7 +14,7 @@
 //!
 //! The codes: 0 done, 64 a usage error (the platform's), 65 refused (the input is not a join line, the join failed, or this installation is
 //! in another fleet:
-//! the same fleet is done, nothing more is written), 73 the folder cannot be written. The first line of stderr says why in a fixed phrase.
+//! the same fleet is done at once), 73 the folder cannot be written. The first line of stderr says why in a fixed phrase.
 use super::{client::spelled, directory::Directory};
 use app_platform::facts::{OwnerCommand, ReadOwner};
 use serde::{Deserialize, Serialize};
@@ -173,12 +173,8 @@ fn join(
         let _ = writeln!(stderr, "machines join: the book cannot be read");
         return STORAGE;
     };
-    if let Some(joined) = joined {
-        // The fleet it is in: done, and nothing is kept for a second join. Another: it leaves that fleet first, which is not this.
-        if joined.server == offer.server {
-            let _ = writeln!(stdout, "{}", json!({"join": "already"}));
-            return DONE;
-        }
+    // Another fleet: it leaves that one first, which is not this.
+    if joined.as_ref().is_some_and(|joined| joined.server != offer.server) {
         return refused(stderr, "this installation is in another fleet");
     }
     let Ok(kept) = serde_json::to_vec(&offer) else {
@@ -191,7 +187,9 @@ fn join(
     }
     // The reason of an earlier try is not this line's. Removed after the line is kept: an earlier line still being tried sees the new one.
     let _ = dir.own.remove_file(JOIN_WHY);
-    let _ = writeln!(stdout, "{}", json!({"join": "kept"}));
+    // The fleet it is in: the line is still kept, the ship may have put this computer out and not have been heard yet.
+    let word = if joined.is_some() { "already" } else { "kept" };
+    let _ = writeln!(stdout, "{}", json!({ "join": word }));
     DONE
 }
 
