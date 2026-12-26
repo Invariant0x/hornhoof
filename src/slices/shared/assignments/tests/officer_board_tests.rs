@@ -37,6 +37,11 @@ fn a_task_goes_to_a_person_named_and_somebody_is_named_to_answer() {
 fn a_letter_is_written_for_an_empty_queue_under_agreed_sub_goals() {
     let dev = dev();
     let text = letter(&board(), &[&dev]).unwrap().1;
+    // With nothing to do no word is asked for: the captain's talk gets none.
+    assert!(
+        text.ends_with(r#"answer with only {"action":"silent"}."#),
+        "{text}"
+    );
     assert!(text.contains("- dev «Anna» Developer"), "{text}");
     assert!(
         text.contains("- data «Collect data»") && text.contains("- a «Table» done"),
