@@ -27,7 +27,6 @@ const english = {
   skip: "Skip",
   back: "Back",
 
-  owner: "Owner",
   device: "Computer",
   offline: "Offline",
   note: "Agents do not work without a connection.",
@@ -67,7 +66,6 @@ export const connectionCopy: Copy<ConnectionCopy> = {
     skip: "Пропустить",
     back: "Назад",
 
-    owner: "Владелец",
     device: "Компьютер",
     offline: "Не в сети",
     note: "Без подключения агенты не работают.",
@@ -104,7 +102,6 @@ export const connectionCopy: Copy<ConnectionCopy> = {
     skip: "Pular",
     back: "Voltar",
 
-    owner: "Responsável",
     device: "Computador",
     offline: "Offline",
     note: "Sem uma conexão os agentes não trabalham.",

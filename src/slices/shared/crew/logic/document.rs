@@ -435,8 +435,19 @@ pub(super) fn save(
                 let machine = identifier(&row["machineId"])
                     .filter(|s| machines.contains_key(s))
                     .ok_or("The subscription's computer is not in this installation")?;
-                // The captain's own subscription may stand on anybody's computer; another person's only on their own.
-                if owner != "captain" && machines[machine].is_some_and(|id| id != owner) {
+                // A subscription stands only on the computers of its own person; the ship's own computer, and one that
+                // names nobody, is the captain's. A record that stands elsewhere already stays as it is.
+                let person = machines[machine].filter(|_| machine != LOCAL);
+                let stands = old["subscriptions"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|s| {
+                        ["id", "ownerId", "machineId"]
+                            .iter()
+                            .all(|key| s[*key] == row[*key])
+                    });
+                if owner != person.unwrap_or("captain") && !stands {
                     return Err("The computer and the subscription belong to different people");
                 }
                 let profile = identifier(&row["profileId"])
@@ -843,10 +854,27 @@ mod tests {
                 "{list} {index} {field}"
             );
         }
-        // The captain's own subscription may stand on anybody's computer; another person's only on their own.
+        // The captain's subscription is not put on another person's computer, and the other's not on the captain's.
         let mut abroad = good.clone();
         abroad["subscriptions"][0]["machineId"] = json!("remote");
-        assert!(save(&owner(), &good, abroad).is_ok());
+        assert!(save(&owner(), &good, abroad.clone()).is_err());
+        // One that stands there already does not stop the next save.
+        let mut renamed = abroad.clone();
+        renamed["subscriptions"][0]["name"] = json!("Work");
+        assert!(save(&owner(), &abroad, renamed).is_ok());
+        let mut theirs = good.clone();
+        theirs["subscriptions"][0]["ownerId"] = json!("other");
+        theirs["subscriptions"][0]["machineId"] = json!("remote");
+        assert!(save(&owner(), &good, theirs.clone()).is_ok());
+        for computer in ["installation", "local"] {
+            let mut value = theirs.clone();
+            value["machines"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"id":"local","name":"Ship"}));
+            value["subscriptions"][0]["machineId"] = json!(computer);
+            assert!(save(&owner(), &good, value).is_err(), "{computer}");
+        }
         let mut legacy = good.clone();
         legacy["members"][0]["subscriptionId"] = json!("primary");
         let saved = save(&owner(), &legacy, legacy.clone()).unwrap();

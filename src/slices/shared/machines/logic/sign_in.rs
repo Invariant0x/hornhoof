@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 const LOCAL: &str = "local";
+/// The person the ship's own computer belongs to.
+const CAPTAIN: &str = "captain";
 /// The longest the new computer is waited for before anything of the sign-in is taken.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
 /// How often a copy that a computer could not take off yet is tried again.
@@ -49,6 +51,31 @@ fn the_captain(access: &Access, delegated: &Option<Extension<Delegated>>) -> Res
         return Err(Error::DENIED);
     }
     app_platform::access::captain(Some(Extension(access.clone()))).map_err(|_| Error::DENIED)
+}
+
+/// A subscription stands only on the computers of its own person: its owner by the record of the crew, or, for a
+/// sign-in the record does not have, the person of the computer it is on.
+fn of_one_person(dir: &Shared, from: &str, profile: &str, to: &str) -> Result<()> {
+    let person_of = |machine: &str| -> Result<String> {
+        if machine == LOCAL {
+            return Ok(CAPTAIN.to_owned());
+        }
+        dir.read(|book| book.fleet.machines.get(machine).map(|m| m.owner_id.clone()))?
+            .ok_or(Error::INVALID)
+    };
+    let crew = dir.crew()?.read().ok_or(Error::STORAGE)?;
+    let recorded = crew.subscriptions.iter().find(|s| {
+        let at = written_machine(s, &Value::Null);
+        s["profileId"] == profile && at.as_deref().unwrap_or(LOCAL) == from
+    });
+    let person = match recorded.and_then(|s| s["ownerId"].as_str()) {
+        Some(owner) => owner.to_owned(),
+        None => person_of(from)?,
+    };
+    if person_of(to)? != person {
+        return Err(Error::DENIED);
+    }
+    Ok(())
 }
 
 /// An order to the profiles of one computer. A refusal of another computer is its own answer, passed on as it is.
@@ -94,7 +121,7 @@ fn copy_id(from: &str, profile: &str) -> String {
 /// `POST /sign-in` `{from, to, profileId, agent}` → `{profileId}`: the sign-in of `profileId` of `from` stands on `to`
 /// too. The record of the crew is the screen's to rewrite, and the copy left at `from` is taken off by `/sign-in/release`
 /// after that. Refused before anything is taken: a computer that does not
-/// answer.
+/// answer, or one of another person than the subscription's.
 pub(super) async fn copy(
     State(dir): State<Service>,
     Extension(access): Extension<Access>,
@@ -106,6 +133,7 @@ pub(super) async fn copy(
         return Err(Error::INVALID);
     }
     let dir = dir.ok_or(Error::STORAGE)?;
+    of_one_person(&dir, &wanted.from, &wanted.profile_id, &wanted.to)?;
     if wanted.to != LOCAL {
         answers_now(&dir, &wanted.to).await?;
     }

@@ -35,6 +35,11 @@ export function ownerFor(data: Directory, machine: Machine) {
     ? data.members.find((m) => m.kind === "human" && m.id === machine.ownerId)
     : captain(data);
 }
+/** A subscription stands only on the computers of its own person (the server's rule, crew/logic/document.rs). */
+export function standsOn(data: Directory, owner: string | undefined, computer: string) {
+  const machine = data.machines.find((m) => m.id === computer);
+  return !!machine && ownerFor(data, machine)?.id === owner;
+}
 export function localInstallation(data: Directory) {
   const owner = captain(data);
   return (

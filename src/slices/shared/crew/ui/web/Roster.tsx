@@ -42,6 +42,7 @@ import { localPhoto } from "./profile";
 import { ProviderMark } from "./ProviderMark";
 import { MachineCapacity, MachineSpec } from "./MachineCapacity";
 import { useTransfers, type Transfers } from "./Transfers";
+import { standsOn } from "./connectionFlow";
 import { AddComputer, type AddTo } from "./AddComputer";
 import type { ComputerMove } from "./computerMove";
 import { capOf, capState, measured, primaryGroup } from "./cap";
@@ -631,6 +632,10 @@ export default function Roster({
     locked,
     source: (m) => machineFor(data, m)?.id ?? "",
     targets: data.machines.map((m) => ({ id: m.id, title: m.name, disabled: !m.online })),
+    fits: (person, id) => {
+      const sub = connectionFor(data, person);
+      return !sub || standsOn(data, sub.ownerId, id);
+    },
     carry: (person, id) => void computers?.carry(person, id),
   });
   const unassigned =

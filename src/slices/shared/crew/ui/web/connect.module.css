@@ -228,11 +228,6 @@
   min-height: 44px;
   font-size: var(--ui-size-large);
 }
-.machine small {
-  font-size: var(--ui-size-small);
-  color: var(--ui-muted);
-  overflow-wrap: anywhere;
-}
 .actions {
   border-top: var(--ui-border) solid var(--ui-line);
   display: flex;

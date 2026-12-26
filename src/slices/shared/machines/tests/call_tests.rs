@@ -950,7 +950,7 @@ async fn a_move_to_a_computer_that_does_not_answer_is_refused_as_offline_before_
     let w = work(lane_of(Ok(Some(lane())))).await;
     w.server
         .set_call_wait(std::time::Duration::from_millis(300));
-    let wanted = json!({"from":"local","to":w.id,"profileId":"p1"});
+    let wanted = json!({"from":w.other.identity.id,"to":w.id,"profileId":"p1"});
     let refused = sign_in::copy(
         axum::extract::State(Some(w.server.clone())),
         Extension(access(true, false)),
@@ -1186,6 +1186,23 @@ async fn a_round_does_not_take_off_what_was_put_back_while_its_sums_travelled() 
     tokio::time::timeout(std::time::Duration::from_secs(3), round)
         .await
         .expect("nothing more is asked of the computer");
+    assert_eq!(held(&w.server), (0, 0, 0));
+}
+
+/// A subscription is carried only between the computers of its own person: nothing is taken for another's.
+#[tokio::test]
+async fn a_sign_in_is_not_carried_to_another_persons_computer() {
+    let w = work(lane_of(Ok(Some(lane())))).await;
+    // The captain's sign-in on the ship, `alice`'s computer.
+    let wanted = json!({"from":"local","to":w.id,"profileId":"p1"});
+    let carried = sign_in::copy(
+        axum::extract::State(Some(w.server.clone())),
+        Extension(access(true, false)),
+        None,
+        axum::Json(serde_json::from_value(wanted).unwrap()),
+    );
+    // Refused before the computer is asked anything: nothing has to answer it.
+    assert_eq!(carried.await.unwrap_err(), Error::DENIED);
     assert_eq!(held(&w.server), (0, 0, 0));
 }
 

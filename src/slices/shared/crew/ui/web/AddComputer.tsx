@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Plus } from "lucide-react";
 import type { Connection, Directory } from "@contract";
 import { displayName } from "./catalog";
-import { captain, onlineInstallations } from "./connectionFlow";
+import { captain, onlineInstallations, standsOn } from "./connectionFlow";
 import { useCrewCopy } from "./crewCopy";
 import { machinesFor } from "./directory";
 import type { Entry } from "./entries";
@@ -27,7 +27,7 @@ export function AddComputer({ data, entry, item, add }: {
   );
   const taken = entry.records.flatMap((record) => machinesFor(data, record).map((pc) => pc.id));
   const targets = onlineInstallations(data)
-    .filter((pc) => source && !taken.includes(pc.id))
+    .filter((pc) => source && !taken.includes(pc.id) && standsOn(data, item.ownerId, pc.id))
     .map((pc) => ({ id: pc.id, title: pc.name }));
   // F98: another person's sign-in is not carried, so their row has no «+».
   if (item.ownerId !== captain(data)?.id) return null;
