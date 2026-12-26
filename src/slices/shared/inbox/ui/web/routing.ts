@@ -1,4 +1,3 @@
-import { told } from "#api";
 import type { Directory, Member } from "@contract";
 
 export type RouteResult =
@@ -6,7 +5,6 @@ export type RouteResult =
       ok: true;
       mode: "direct" | "manager" | "first-officer";
       recipient: Member;
-      chain: readonly string[];
     }
   | {
       ok: false;
@@ -18,8 +16,6 @@ export type RouteResult =
         | "cycle"
         | "no_intent"
         | "no_route";
-      cycle?: readonly string[];
-      error: string;
     };
 
 /**
@@ -55,33 +51,21 @@ function indexMembers(directory: Directory): Map<string, Member> {
   return byId;
 }
 
-function detectChainCycle(
-  startId: string,
-  byId: ReadonlyMap<string, Member>,
-): string[] | null {
-  const index = new Map<string, number>();
-  const path: string[] = [];
+function hasChainCycle(startId: string, byId: ReadonlyMap<string, Member>): boolean {
+  const seen = new Set<string>();
   let current: string | undefined = startId;
 
   while (current) {
-    const seenAt = index.get(current);
-    if (seenAt !== undefined) {
-      return [...path.slice(seenAt), current];
-    }
-    index.set(current, path.length);
-    path.push(current);
-    const member = byId.get(current);
-    if (!member?.managerId) {
-      return null;
-    }
-    current = member.managerId;
+    if (seen.has(current)) return true;
+    seen.add(current);
+    current = byId.get(current)?.managerId;
   }
-  return null;
+  return false;
 }
 
 /**
  * Recipient resolution by the sender's explicit intent:
- * - a clarification (`{kind:"clarification"}`, or a member id as before) goes to that member, never oneself, never
+ * - a clarification (`{kind:"clarification"}`) goes to that member, never oneself, never
  *   one the crew excluded;
  * - a decision goes to the direct supervisor the crew confirms, else to the acting first officer (the crew's
  *   officer, aboard, confirmed, not the sender), else nowhere (`no_route`), after the hierarchy is checked for cycles;
@@ -90,76 +74,43 @@ function detectChainCycle(
 export function resolveRecipient(
   directory: Directory,
   senderId: string,
-  intent?: string | RouteIntent,
+  intent?: RouteIntent,
   crew?: CrewReads,
 ): RouteResult {
   const byId = indexMembers(directory);
   const gone = new Set(crew ? crew.gone(directory) : []);
-  const direct = typeof intent === "string" ? intent.trim() : intent?.kind === "clarification" ? intent.to.trim() : "";
+  const direct = intent?.kind === "clarification" ? intent.to.trim() : "";
 
   if (direct) {
     if (direct === senderId) {
-      return {
-        ok: false,
-        reason: "self",
-        error: told("You cannot send a message to yourself"),
-      };
+      return { ok: false, reason: "self" };
     }
     const target = byId.get(direct);
     if (!target) {
-      return {
-        ok: false,
-        reason: "recipient_not_found",
-        error: told("The addressee is not in the team"),
-      };
+      return { ok: false, reason: "recipient_not_found" };
     }
     if (gone.has(target.id)) {
-      return {
-        ok: false,
-        reason: "recipient_gone",
-        error: told("The addressee was removed from the team"),
-      };
+      return { ok: false, reason: "recipient_gone" };
     }
     return {
       ok: true,
       mode: "direct",
       recipient: target,
-      chain: [senderId, target.id],
     };
   }
 
-  if (typeof intent !== "object" || intent.kind !== "decision") {
-    return {
-      ok: false,
-      reason: "no_intent",
-      error: told("It is not said whether this is a decision or a clarification"),
-    };
+  if (intent?.kind !== "decision") {
+    return { ok: false, reason: "no_intent" };
   }
 
   const sender = byId.get(senderId);
   if (!sender) {
-    return {
-      ok: false,
-      reason: "sender_not_found",
-      error: told("The sender is not in the team"),
-    };
+    return { ok: false, reason: "sender_not_found" };
   }
 
-  const cycle = detectChainCycle(sender.id, byId);
-  if (cycle) {
-    return {
-      ok: false,
-      reason: "cycle",
-      cycle,
-      error: told(`A loop in the chain of command: ${cycle.join(" → ")}`),
-    };
-  }
+  if (hasChainCycle(sender.id, byId)) return { ok: false, reason: "cycle" };
 
-  const noRoute: RouteResult = {
-    ok: false,
-    reason: "no_route",
-    error: told("There is no confirmed manager or acting first officer"),
-  };
+  const noRoute: RouteResult = { ok: false, reason: "no_route" };
   if (!crew) return noRoute;
 
   const managerId = sender.managerId?.trim();
@@ -169,7 +120,6 @@ export function resolveRecipient(
       ok: true,
       mode: "manager",
       recipient: manager,
-      chain: [sender.id, manager.id],
     };
   }
 
@@ -179,7 +129,6 @@ export function resolveRecipient(
       ok: true,
       mode: "first-officer",
       recipient: officer,
-      chain: [sender.id, officer.id],
     };
   }
   return noRoute;

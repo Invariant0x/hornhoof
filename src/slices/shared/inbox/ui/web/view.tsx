@@ -8,34 +8,12 @@ import { split } from "../../../team-log/ui/web";
 import { inboxCopy, type InboxCopy } from "./locale";
 import styles from "./view.module.css";
 
-export {
-  createInbox,
-  resolveBinding,
-  resolveRecipient,
-  sameBinding,
-  type ActiveLeaseSummary,
-  type Binding,
-  type ConversationTurn,
-  type DeliverRequest,
-  type DeliveryKind,
-  type DeliveryState,
-  type HistoryEntry,
-  type InboxController,
-  type InboxLetter,
-  type InboxOptions,
-  type InboxPage,
-  type InboxParty,
-  type MailboxStatus,
-  type QueuedDeliveryError,
-  type ResolvedBinding,
-  type RouteResult,
-} from "./delivery";
+export { createInbox } from "./delivery";
 
 export type InboxProps = Partial<Feature> & {
   directory?: Directory;
   recipientId?: string;
   inbox?: InboxController;
-  paused?: boolean;
 };
 
 const PAGE_LIMIT = 20;

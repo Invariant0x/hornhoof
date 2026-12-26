@@ -1,6 +1,6 @@
 import { ApiError } from "#api";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createInbox, resolveBinding } from "../ui/web/view";
+import { createInbox, resolveBinding } from "../ui/web/delivery";
 import { fakeInbox, makeDirectory } from "./fakeServer";
 
 beforeEach(() => vi.useFakeTimers());

@@ -5,10 +5,8 @@ import { LocaleProvider } from "#locale";
 import type { Directory } from "@contract";
 import { useInboxDelivery, type HostInboxPorts } from "../ui/web/hostInbox";
 import { inboxCopy } from "../ui/web/locale";
-import InboxView, {
-  createInbox,
-  type QueuedDeliveryError,
-} from "../ui/web/view";
+import InboxView from "../ui/web/view";
+import { createInbox, type QueuedDeliveryError } from "../ui/web/delivery";
 import { fakeInbox, makeDirectory } from "./fakeServer";
 
 afterEach(() => {
@@ -193,6 +191,6 @@ describe("F72 hostInbox and localization parity", () => {
     expect(Object.keys(inboxCopy.en).sort()).toEqual(ruKeys);
     expect(Object.keys(inboxCopy["pt-BR"]).sort()).toEqual(ruKeys);
     const dir: Directory = makeDirectory();
-    expect(renderToStaticMarkup(<LocaleProvider initial="ru"><InboxView directory={dir} paused /></LocaleProvider>)).toContain("Старпом");
+    expect(renderToStaticMarkup(<LocaleProvider initial="ru"><InboxView directory={dir} /></LocaleProvider>)).toContain("Старпом");
   });
 });

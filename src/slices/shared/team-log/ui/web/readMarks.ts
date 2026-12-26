@@ -23,15 +23,19 @@ export class ReadMarks {
   private readonly read = new Map<string, Set<string>>();
 
   /** `report` takes an agent for a direct dialog, a group's `group:<id>` for a group. */
-  constructor(private readonly report: (of: string, throughId: string) => void) {}
+  constructor(private readonly report: (of: string, throughId: string) => unknown) {}
 
   /** The dialog `key` is on screen with these lines. */
   shown(key: string, lines: readonly Shown[]) {
     const last = lastId(lines);
     const read = this.read.get(key) ?? new Set<string>();
     if (!last || read.has(last.id)) return;
-    for (const line of lines.slice(0, last.at + 1)) if (line.id && line.who !== "me") read.add(line.id);
+    const told = lines.slice(0, last.at + 1).flatMap((line) => (line.id && line.who !== "me" && !read.has(line.id) ? [line.id] : []));
+    for (const id of told) read.add(id);
     this.read.set(key, read);
-    this.report(key.startsWith("direct:") ? key.slice("direct:".length) : key, last.id);
+    void Promise.resolve(this.report(key.startsWith("direct:") ? key.slice("direct:".length) : key, last.id)).then((marked) => {
+      // A mark that was lost on the way is sent again when the lines are next on screen.
+      if (marked === false) for (const id of told) read.delete(id);
+    });
   }
 }

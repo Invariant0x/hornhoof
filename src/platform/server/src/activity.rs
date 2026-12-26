@@ -37,6 +37,12 @@ pub fn leaving() -> bool {
     TURNS.load(SeqCst) == CLOSED
 }
 
+/// How many turns run: for a test of what must not be cut by an update.
+#[cfg(any(test, feature = "test-support"))]
+pub fn running() -> usize {
+    TURNS.load(SeqCst)
+}
+
 /// For the test that closes the door: the other tests of the process have turns of their own.
 #[cfg(test)]
 pub(crate) fn open_turns() {

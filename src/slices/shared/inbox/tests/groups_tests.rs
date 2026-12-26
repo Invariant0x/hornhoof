@@ -1800,3 +1800,121 @@ fn where_a_department_works_is_for_its_head_or_the_first_officer_to_say() {
     assert!(super::headed(&rows, "Ops", "zed", false).is_err());
     assert!(super::headed(&rows, "Design", "mira", true).is_err());
 }
+
+/// Mira is Anna's own agent; a file says into which talk it was passed.
+fn of_a_member(tag: &str) -> Harness {
+    Harness::custom(tag, |mut s| {
+        let mut team = crew();
+        let captain = json!({ "id": "captain", "kind": "human", "name": "Captain" });
+        team["members"].as_array_mut().unwrap().push(captain);
+        team["subscriptions"][0]["ownerId"] = json!("anna");
+        let seats = app_platform::documents::CrewSnapshot {
+            members: team["members"].as_array().unwrap().clone(),
+            subscriptions: team["subscriptions"].as_array().unwrap().clone(),
+            locale: None,
+        };
+        s.seats = Arc::new(move || Some(seats.clone()));
+        s.with_groups(Sources::fixed(vec![ops()], team))
+            .with_media(|_, _, input| {
+                let id = "0123456789abcdef0123456789abcdef";
+                Ok(json!({ "id": id, "size": 5, "type": "image/png", "name": input["thread"] }))
+            })
+    })
+}
+
+impl Harness {
+    async fn write(&self, agent: &str, person: &str, id: &str) {
+        let send = Some(json!({ "id": id, "text": "Go", "binding": binding() }));
+        let path = format!("/{agent}/send");
+        let owner = person == "captain";
+        let (status, sent) = self
+            .call(Method::POST, &path, who(person, owner), send)
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{sent}");
+    }
+
+    /// Everything said to one person in their own talk with the agent.
+    async fn said_to(&self, agent: &str, person: &str) -> String {
+        let doc = self.state.load_doc(agent).await.unwrap();
+        let scope = format!("direct:{person}");
+        let theirs = doc.meta.values().filter(|m| m.scope == scope);
+        theirs.filter_map(|m| m.response_text.clone()).collect()
+    }
+}
+
+/// A member's agent has words for the captain: they lie in the captain's talk, whoever wrote to it last.
+#[tokio::test]
+async fn words_to_the_captain_do_not_stop_at_a_member() {
+    let h = of_a_member("members-agent");
+    h.write("mira", "anna", "a-1").await;
+    h.answer("mira", r#"{"action":"captain","text":"First"}"#)
+        .await;
+    h.mail("mira", "direct:captain", 1).await;
+    assert!(h.said_to("mira", "captain").await.contains("First"));
+    h.write("mira", "captain", "c-1").await;
+    h.answer("mira", "Hello").await;
+    h.write("mira", "anna", "a-2").await;
+    h.answer("mira", "Good day").await;
+    let task = json!({ "id": "t-1", "turn": "work" });
+    let letter = json!({ "agent": "mira", "id": "w-1", "text": "Do it", "task": task });
+    let tasks = app_platform::documents::crew_principal("task-turns", "Tasks");
+    super::super::port::run(&h.state, &tasks, "send", &letter)
+        .await
+        .unwrap();
+    h.answer("mira", r#"{"action":"captain","text":"Second"}"#)
+        .await;
+    assert!(h.said_to("mira", "captain").await.contains("Second"));
+    assert!(!h.said_to("mira", "anna").await.contains("Second"));
+}
+
+/// A person reads their talk with an agent: the file of a message lies there.
+#[tokio::test]
+async fn a_message_to_a_person_is_put_where_they_read_it() {
+    let h = of_a_member("to-person");
+    h.write("mira", "captain", "c-1").await;
+    let to_anna = r#"{"action":"direct","to":"Anna","text":"Report","files":["a.png"]}"#;
+    h.answer("mira", to_anna).await;
+    h.mail("mira", "direct:anna", 1).await;
+    let said = h.said_to("mira", "anna").await;
+    assert!(
+        said.contains("Report") && said.contains("direct:mira"),
+        "{said}"
+    );
+}
+
+/// An update waits for what an answer sends, not only for the turn: a letter cut there is lost, a task is put twice.
+#[tokio::test]
+async fn the_server_does_not_leave_while_an_answer_is_sent_out() {
+    let h = Harness::custom("settling", |s| {
+        s.with_groups(Sources::fixed(vec![ops()], crew()))
+            .with_media(|_, _, _| {
+                let id = "0123456789abcdef0123456789abcdef";
+                let name = format!("{} run", app_platform::activity::running());
+                let file = json!({ "id": id, "size": 5, "type": "image/png", "name": name });
+                let mut out = file.clone();
+                // The lounge binds the file to its line.
+                out["files"] = json!([file]);
+                out["outcome"] = json!("attached");
+                Ok(out)
+            })
+    });
+    for (id, act) in [("t-1", "captain"), ("t-2", "crew")] {
+        h.write("mira", "captain", id).await;
+        let act = json!({ "action": act, "text": "Look", "reply": "Look", "files": ["a.png"] });
+        h.answer("mira", &act.to_string()).await;
+    }
+    let mut lounge = String::new();
+    for _ in 0..500 {
+        let path = "/groups/crew/messages";
+        let (_, page) = h.call(Method::GET, path, who("captain", true), None).await;
+        lounge = page["messages"].to_string();
+        if lounge.contains(" run") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let mine = h.said_to("mira", "captain").await;
+    for said in [mine, lounge] {
+        assert!(said.contains(" run") && !said.contains(":0 run"), "{said}");
+    }
+}

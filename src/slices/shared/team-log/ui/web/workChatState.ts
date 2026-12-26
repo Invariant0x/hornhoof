@@ -122,7 +122,10 @@ export class ChatStore {
       loaded lines is loaded once, after a load or a send in flight; the same id is never asked again. */
   fresh(id: string, latest: string | undefined) {
     if (latest) this.wanted.set(id, latest);
-    else this.wanted.delete(id);
+    else {
+      this.wanted.delete(id);
+      this.reloadedFor.delete(id);
+    }
     this.check(id);
   }
 

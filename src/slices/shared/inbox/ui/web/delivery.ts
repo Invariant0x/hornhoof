@@ -1,11 +1,6 @@
 import { api, apiWrite, ApiError, told } from "#api";
 import type { Connection, Directory, Member } from "@contract";
 
-export {
-  resolveRecipient,
-  type RouteResult,
-} from "./routing";
-
 export type HistoryEntry = {
   role: "user" | "assistant";
   text: string;
@@ -112,10 +107,8 @@ export type InboxPage = {
   letters: InboxLetter[];
   total: number;
   pendingCount: number;
-  abandonedCount: number;
   more: boolean;
   activeLease: ActiveLeaseSummary | null;
-  headPending?: { id: string; binding: Binding } | null;
   waitingReasonCode?: string;
   conversation: ConversationTurn[];
 };
@@ -295,7 +288,6 @@ async function boxPage(
   const res = await api<InboxPage>(`${endpoint}/${encodeURIComponent(recipientId)}/page${qs ? `?${qs}` : ""}`);
   return {
     ...res,
-    abandonedCount: res.abandonedCount ?? 0,
     conversation: Array.isArray(res.conversation) ? res.conversation : [],
   };
 }

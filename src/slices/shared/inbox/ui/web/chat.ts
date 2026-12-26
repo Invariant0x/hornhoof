@@ -77,34 +77,14 @@ export function savedDirectLines(
   });
 }
 
-/** Combines conversation lines and saved extras, keeping each turn with its reply when timestamps are present. */
+/** Combines conversation lines and saved extras by time, as the server orders the conversation itself. */
 export function mergeLines(lines: readonly PublicLine[], bubbles: readonly ChatLine[], extras: readonly { line: ChatLine; at?: number }[]): ChatLine[] {
-  if (!extras.length) return [...bubbles];
-  if (!lines.length || !lines.every((l) => parseTime(l.at) !== undefined)) return [...bubbles, ...extras.map((e) => e.line)];
-  const blocks: Array<{ at: number; items: ChatLine[] }> = [];
-  for (let i = 0; i < bubbles.length; i++) {
-    const at = parseTime(lines[i]?.at) ?? 0;
-    const item = bubbles[i]!;
-    const prev = blocks.at(-1);
-    if (prev && item.who === "mira" && item.id && prev.items.some((p) => p.who === "me" && p.id === item.id)) {
-      prev.items.push(item);
-    } else {
-      blocks.push({ at, items: [item] });
-    }
-  }
-  const out: ChatLine[] = [];
-  let bi = 0;
-  let ei = 0;
-  while (bi < blocks.length || ei < extras.length) {
-    const nextExtra = extras[ei];
-    const nextBlock = blocks[bi];
-    if (!nextExtra || (nextBlock && nextBlock.at <= (nextExtra.at ?? Infinity))) {
-      out.push(...nextBlock!.items);
-      bi++;
-    } else {
-      out.push(nextExtra.line);
-      ei++;
-    }
+  const out = [...bubbles];
+  const dated = lines.every((l) => parseTime(l.at) !== undefined);
+  // From the last to the first, so the places of the earlier lines stay.
+  for (const extra of [...extras].reverse()) {
+    const later = dated ? lines.findIndex((l) => parseTime(l.at)! > (extra.at ?? Infinity)) : -1;
+    out.splice(later < 0 ? bubbles.length : later, 0, extra.line);
   }
   return out;
 }

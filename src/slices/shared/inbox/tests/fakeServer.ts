@@ -1,5 +1,5 @@
 import type { Directory } from "@contract";
-import type { Binding, ConversationTurn, DeliveryKind, InboxLetter, InboxPage } from "../ui/web/view";
+import type { Binding, ConversationTurn, DeliveryKind, InboxLetter, InboxPage } from "../ui/web/delivery";
 
 // The in-memory inbox server behind `view.test.tsx`: moved out of that file as is, no new logic.
 // It imports nothing from vitest (only `*.test.*` files may): `view.test.tsx` wraps `handle` in `vi.fn` and stubs `fetch`.
@@ -368,10 +368,6 @@ export function fakeInbox(worker?: (text: string) => string) {
         );
       }
       const status = box.lease ? "busy" : "open";
-      const head =
-        status === "open"
-          ? box.letters.find((l) => !l.agentReceipt && l.deliveryState === "pending" && !box.waiting.has(l.id))
-          : undefined;
       const page: InboxPage = {
         recipientId: recipient,
         status,
@@ -379,9 +375,6 @@ export function fakeInbox(worker?: (text: string) => string) {
         total: box.letters.length,
         pendingCount: box.letters.filter(
           (l) => l.deliveryState === "pending" || l.deliveryState === "claimed",
-        ).length,
-        abandonedCount: box.letters.filter(
-          (l) => l.deliveryState === "abandoned",
         ).length,
         more: reversed.length > limit,
         activeLease: box.lease
@@ -393,7 +386,6 @@ export function fakeInbox(worker?: (text: string) => string) {
               expiresAtMs: box.lease.expiresAtMs,
             }
           : null,
-        headPending: head ? { id: head.id, binding: head.binding } : null,
         ...(status === "open" && box.waitingReasonCode
           ? { waitingReasonCode: box.waitingReasonCode }
           : {}),

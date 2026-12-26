@@ -91,3 +91,13 @@ test("one reply to a batch carries the id inbox gave it (the batch's first lette
   marks.shown("direct:mira", [mine("L1"), mine("L2"), reply("L1")]);
   expect(report.mock.calls).toEqual([["mira", "L1"]]);
 });
+
+test("a mark lost on the way is sent again when the same lines are next on screen", async () => {
+  const { marks, report } = rig();
+  report.mockResolvedValueOnce(false).mockResolvedValue(true);
+  for (let look = 0; look < 3; look++) {
+    marks.shown("direct:mira", lines("1", "2"));
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  expect(report.mock.calls).toEqual([["mira", "2"], ["mira", "2"]]);
+});

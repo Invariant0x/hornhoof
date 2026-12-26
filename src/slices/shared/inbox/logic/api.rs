@@ -4,9 +4,6 @@ mod aboard;
 mod attachments;
 #[path = "groups.rs"]
 mod groups;
-#[cfg(test)]
-#[path = "../tests/load_tests.rs"]
-mod load_tests;
 #[path = "mailbox.rs"]
 mod mailbox;
 #[path = "memory.rs"]
@@ -928,17 +925,6 @@ fn reply_key_for(meta: &LetterMeta, reply_text: &str) -> ReplyKey {
     }
 }
 
-fn head_pending_entry(doc: &MailboxFile, mailbox: &Mailbox, now: u64) -> Option<Value> {
-    // A letter of a running turn is passed over: the talk goes on beside a task's work.
-    let letters = mailbox.pull_where(|id| !doc.waits(id, now)).ok()?;
-    let (head, meta) = letters.into_iter().find_map(|head| {
-        let meta = doc.meta.get(&head.id)?;
-        let waits = doc.shown_state(&head.id, meta, now) == DeliveryState::Pending;
-        waits.then_some((head, meta))
-    })?;
-    Some(json!({ "id": head.id, "binding": meta.binding }))
-}
-
 impl MailboxFile {
     fn load_mailbox(&self) -> Result<Mailbox, Failure> {
         let state = if self.entries.is_null() {
@@ -1233,21 +1219,21 @@ impl MailboxFile {
         only.is_none_or(|scope| self.meta.get(letter_id).is_some_and(|m| m.scope == scope))
     }
 
-    fn counts_at(&self, total: usize, now: u64, only: Option<&str>) -> (usize, usize) {
+    fn counts_at(&self, total: usize, now: u64, only: Option<&str>) -> usize {
         let mut pending = 0usize;
-        let mut abandoned = 0usize;
         let counted = |id: &str| self.within(id, only) && !self.of_the_world(id);
         for (lid, m) in self.meta.iter().filter(|(id, _)| counted(id)) {
-            match self.shown_state(lid, m, now) {
-                DeliveryState::Pending | DeliveryState::Claimed => pending += 1,
-                DeliveryState::Abandoned => abandoned += 1,
-                _ => {}
+            if matches!(
+                self.shown_state(lid, m, now),
+                DeliveryState::Pending | DeliveryState::Claimed
+            ) {
+                pending += 1;
             }
         }
         if only.is_none() && self.meta.is_empty() && total > 0 {
-            return (total, 0);
+            return total;
         }
-        (pending, abandoned)
+        pending
     }
 
     fn public_direct_conversation(
@@ -1353,7 +1339,9 @@ impl MailboxFile {
             }
             match shown {
                 Some(at) => {
-                    let reply = turns.remove(at);
+                    let mut reply = turns.remove(at);
+                    // A messenger whose letter it answers too has it already.
+                    reply.source = reply.source.or(assistant_turn.source);
                     turns.push(reply);
                 }
                 None => {
@@ -2678,6 +2666,8 @@ async fn settle_complete(
     text: &str,
     now: u64,
 ) -> Result<Value, Failure> {
+    // The turn itself is over, its letters and tasks are not yet out: the server does not leave between.
+    let settling = app_platform::activity::turn();
     // What a person decided aboard leaves the answer here, whoever reads it next.
     let (mut words, acts) = aboard::take(text);
     // Every letter of the batch: one that is not the captain's own word takes the mark from the whole answer.
@@ -2986,7 +2976,9 @@ async fn settle_complete(
     if let Some(why) = unread {
         // Apart: this agent's lock is still held here.
         let (state, agent) = (state.clone(), recipient.to_owned());
+        let settling = app_platform::activity::turn();
         tokio::spawn(async move {
+            let _settling = settling;
             let sent = match captain {
                 Some(captain) => state.put_repair_letter(&agent, captain, &told, &why).await,
                 None => port::send(&state, "task-turns", &agent, &told, &why, None)
@@ -3007,7 +2999,10 @@ async fn settle_complete(
     if let Some(post) = post {
         // Apart: it writes into another mailbox, and this agent's lock is still held here.
         let (state, agent) = (state.clone(), recipient.to_owned());
-        tokio::spawn(async move { post.publish(&state, &agent, &lease.letter_ids).await });
+        tokio::spawn(async move {
+            let _settling = settling;
+            post.publish(&state, &agent, &lease.letter_ids).await;
+        });
     }
     Ok(result)
 }
@@ -3242,7 +3237,7 @@ async fn page(
         fail(st, msg)
     })?;
     let (status, active_lease) = doc.effective_status(now);
-    let (pending_count, abandoned_count) = doc.counts_at(mailbox_page.total, now, only);
+    let pending_count = doc.counts_at(mailbox_page.total, now, only);
     let letters: Vec<EnrichedLetter> = mailbox_page
         .letters
         .into_iter()
@@ -3253,28 +3248,20 @@ async fn page(
     } else {
         doc.direct_talk_by_time(&mailbox, Some(&person.id), scope_filter.as_deref())
     };
-    let head_pending = if status == "open" {
-        head_pending_entry(&doc, &mailbox, now)
-    } else {
-        None
-    };
     let mut payload = json!({
         "recipientId": recipient,
         "status": status,
         "letters": letters,
         "total": mailbox_page.total,
         "pendingCount": pending_count,
-        "abandonedCount": abandoned_count,
         "more": mailbox_page.more,
         "activeLease": active_lease,
-        "headPending": head_pending,
         "conversation": conversation,
     });
     if only.is_some() {
         // The size of the whole box would count the letters of others.
         payload.as_object_mut().map(|p| p.remove("total"));
         payload["activeLease"] = Value::Null;
-        payload["headPending"] = Value::Null;
     } else if let Some(waiting) = &doc.waiting_owner_action {
         payload["waitingReasonCode"] = json!(waiting);
     }

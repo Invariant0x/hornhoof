@@ -23,9 +23,13 @@ const serverPorts: SummaryPorts = {
   post: (conversation, through) => api(READ_THROUGH_PATH, { method: "POST", body: JSON.stringify({ conversation, through }) }),
 };
 
-/** The newest line id of an open direct dialog, from the one summary: WorkChat loads the dialog once when it lacks it. */
+/** The newest line id of an open direct dialog, from the one summary: WorkChat loads the dialog once when it lacks it.
+ *  The summary names one line, of whoever spoke last: of another agent the number of unread answers tells. */
 export function freshFor(summary: InboxSummary | undefined, agentId: string | undefined): string | undefined {
-  return agentId && summary?.latest?.agentId === agentId ? summary.latest.id : undefined;
+  if (!agentId) return undefined;
+  if (summary?.latest?.agentId === agentId) return summary.latest.id;
+  const unread = summary?.unreadBy?.[agentId];
+  return unread ? `unread:${unread}` : undefined;
 }
 
 /** The number a screen shows for the whole of Communications: the marks of the rows it lists (agents, and groups as
@@ -70,15 +74,12 @@ export function summarySource(ports: SummaryPorts, clean: (agentId: string, body
       // the last summary stays on a transient failure
     }
   };
-  /** `of`: an agent, for the direct chat with them, or a group's `group:<id>`. */
+  /** `of`: an agent, for the direct chat with them, or a group's `group:<id>`. False: the mark did not reach the server. */
   const read = async (of: string, through: string) => {
-    if (controller.signal.aborted) return;
-    try {
-      await ports.post(of.startsWith("group:") ? of : directConversation(of), through);
-    } catch {
-      // the server keeps its cursor; the next summary tells the truth
-    }
+    if (controller.signal.aborted) return true;
+    const marked = await ports.post(of.startsWith("group:") ? of : directConversation(of), through).then(() => true, () => false);
     await refresh();
+    return marked;
   };
   return { refresh, read, stop: () => controller.abort() };
 }
@@ -102,6 +103,6 @@ export function useInboxSummary(enabled: boolean, userId: string | undefined, cl
     };
   }, [enabled, userId]);
   const refresh = useCallback(() => void source.current?.refresh(), []);
-  const read = useCallback((of: string, through: string) => void source.current?.read(of, through), []);
+  const read = useCallback(async (of: string, through: string) => (await source.current?.read(of, through)) ?? true, []);
   return { summary, refresh, read };
 }

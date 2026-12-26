@@ -1350,7 +1350,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         <div hidden={panel !== "chat"}>
           <Window title={t.chat} onClose={() => { if (panel === "chat") close(); }} back={panel === "chat" && overCard ? back : undefined}>
             <WorkChat
-              key={comms.key + resetVersion}
+              key={comms.key}
               visible={panel === "chat"}
               contacts={bridgeContacts}
               onTerminal={owner ? (id) => openAgentTerminal(id, "messenger") : undefined}
@@ -1359,6 +1359,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
               onConnect={owner ? () => go("add") : undefined}
               loadConversation={loadConversation}
               {...comms.workChat}
+              revision={(comms.workChat.revision ?? "") + resetVersion}
               waitNote={waitNote}
               meeting={meeting ? (
                 <TeamLog

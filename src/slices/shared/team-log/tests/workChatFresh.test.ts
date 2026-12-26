@@ -184,3 +184,14 @@ test("a reload marks nothing: the read mark still follows only what was shown, u
   expect(report).toHaveBeenLastCalledWith("mira", "L2");
   expect(report).toHaveBeenCalledTimes(2);
 });
+
+test("an unread answer told by its number alone loads once, and again after it was read and another came", async () => {
+  const { store, ports } = rig([mine("L1")]);
+  store.open(KEY);
+  await flush();
+  for (const fresh of ["unread:1", "unread:1", undefined, "unread:1"]) {
+    store.fresh(KEY, fresh);
+    await flush();
+  }
+  expect(ports.load).toHaveBeenCalledTimes(3);
+});
