@@ -9,6 +9,9 @@ $LauncherArgs = @($args)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+# Windows PowerShell started by a program that PowerShell 7 started looks for modules in 7's folders and does not
+# find its own, as Get-FileHash: it takes the machine's list.
+if ($PSVersionTable.PSEdition -eq 'Desktop') { $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine') }
 # Windows PowerShell 5.1 of an older Windows does not offer TLS 1.2 by itself.
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 

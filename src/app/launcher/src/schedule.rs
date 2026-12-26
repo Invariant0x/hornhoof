@@ -69,13 +69,21 @@ pub fn every(
             })
         }
         HostOs::Windows => {
-            let run = format!("conhost.exe --headless \"{program}\" {}", args.join(" "));
-            let minutes = minutes.to_string();
-            let task = |args: &[&str]| quiet(Command::new(tool("schtasks")).args(args));
-            task(&[
-                "/create", "/f", "/sc", "minute", "/mo", &minutes, "/tn", label, "/tr", &run,
-            ])
-            .and_then(|made| Ok(made && task(&["/query", "/tn", label])?))
+            // `schtasks` has no words for battery and for how long a run may take: the task is told as XML.
+            let xml = task_xml(&program, args, minutes);
+            let file = data.join(format!("{label}.xml"));
+            // It reads the file as UTF-16.
+            let bytes: Vec<u8> = std::iter::once(0xfeff)
+                .chain(xml.encode_utf16())
+                .flat_map(u16::to_le_bytes)
+                .collect();
+            std::fs::write(&file, bytes).and_then(|()| {
+                let task = |args: &[&str]| quiet(Command::new(tool("schtasks")).args(args));
+                let path = file.to_string_lossy();
+                let made = task(&["/create", "/f", "/tn", label, "/xml", &path]);
+                let _ = std::fs::remove_file(&file);
+                Ok(made? && task(&["/query", "/tn", label])?)
+            })
         }
     };
     match done {
@@ -83,6 +91,37 @@ pub fn every(
         Ok(false) => Err("the scheduler did not take it".into()),
         Err(e) => Err(e.to_string()),
     }
+}
+
+/// A task of the person's own that runs every `minutes`, also on battery and for as long as its run takes.
+fn task_xml(program: &str, args: &[&str], minutes: u32) -> String {
+    let text = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;");
+    let arguments = text(&format!("--headless \"{program}\" {}", args.join(" ")));
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers>
+    <TimeTrigger>
+      <Repetition>
+        <Interval>PT{minutes}M</Interval>
+      </Repetition>
+      <StartBoundary>2020-01-01T00:00:00</StartBoundary>
+    </TimeTrigger>
+  </Triggers>
+  <Settings>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+  </Settings>
+  <Actions>
+    <Exec>
+      <Command>conhost.exe</Command>
+      <Arguments>{arguments}</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+"#
+    )
 }
 
 /// Whether an entry stops running once its person logs out: a Linux user without linger.

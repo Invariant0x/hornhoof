@@ -16,7 +16,7 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 jobs:
   rust:
-    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-') && !startsWith(github.ref, 'refs/heads/check/updates') && !startsWith(github.ref, 'refs/heads/check/access')"
+    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-') && !startsWith(github.ref, 'refs/heads/check/updates') && !startsWith(github.ref, 'refs/heads/check/access') && !startsWith(github.ref, 'refs/heads/check/windows')"
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
@@ -127,6 +127,140 @@ jobs:
           cargo build --locked -p hornhoof-launcher
           node stack/kit/access/walk.mjs target/debug/hornhoof-launcher
 
+  # The kit on the computers of people that are not Linux (stack/kit/desktop/walk.mjs), only for check/windows*: the
+  # latest release's kit with this commit's launcher in it, on GitHub's Windows with its Docker engine in WSL2 and
+  # on its Intel Mac with colima. The Windows launcher is built as build-kit.sh builds it.
+  windows-launcher:
+    if: startsWith(github.ref, 'refs/heads/check/windows')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(gh release list -R Invariant0x/hornhoof --exclude-drafts --limit 30 --json tagName \
+            -q '[.[].tagName|select(startswith("v2."))]|max_by(ltrimstr("v")|split(".")|map(tonumber))')
+          sed -i "s/^version = \"[0-9.]*\"$/version = \"${version#v}\"/" Cargo.toml
+          docker run --rm -v "$PWD:/src" -w /src -e CARGO_TARGET_DIR=/tmp/target \
+            -e CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc rust:1.92-slim-bookworm sh -c '
+              apt-get update -qq && apt-get install -y -qq gcc-mingw-w64-x86-64 >/dev/null &&
+              rustup target add x86_64-pc-windows-gnu && cargo update -q --workspace &&
+              cargo build --locked --release --target x86_64-pc-windows-gnu -p hornhoof-launcher &&
+              cp /tmp/target/x86_64-pc-windows-gnu/release/hornhoof-launcher.exe /src/'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-launcher
+          path: hornhoof-launcher.exe
+          retention-days: 1
+
+  windows:
+    name: windows
+    needs: windows-launcher
+    if: startsWith(github.ref, 'refs/heads/check/windows')
+    runs-on: windows-2025
+    # GitHub's runner-images issue 14938: now and then WSL2 freezes and only the job's limit ends it.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-launcher
+      - name: The kit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(gh release list -R Invariant0x/hornhoof --exclude-drafts --limit 30 --json tagName \
+            -q '[.[].tagName|select(startswith("v2."))]|max_by(ltrimstr("v")|split(".")|map(tonumber))')
+          version=${version#v}
+          sed -i "s/^version = \"[0-9.]*\"$/version = \"$version\"/" Cargo.toml
+          gh release download "v$version" -R Invariant0x/hornhoof -p "hornhoof-$version-windows-amd64.zip" -O release.zip
+          bash stack/kit/desktop/kit.sh windows-amd64 release.zip hornhoof-launcher.exe channel
+      - name: Docker in WSL2
+        shell: pwsh
+        run: |
+          wsl --install -d Ubuntu-24.04 --no-launch
+          wsl -d Ubuntu-24.04 -u root -- bash -c 'apt-get update -qq && apt-get install -y -qq docker.io >/dev/null'
+          # The engine stays as long as this process does, and with it the distribution.
+          Start-Process -WindowStyle Hidden wsl -ArgumentList '-d', 'Ubuntu-24.04', '-u', 'root', '--', 'bash', '-c', '"systemctl stop docker docker.socket; exec dockerd > /var/log/dockerd.log 2>&1"'
+      - name: The pipe of Docker Desktop
+        shell: bash
+        working-directory: stack/kit/desktop
+        run: |
+          go mod init relay && go get github.com/Microsoft/go-winio@v0.6.2
+          go build -o "$RUNNER_TEMP/relay.exe" .
+      - name: A certificate of localhost
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -addext subjectAltName=DNS:localhost -keyout key.pem -out cert.pem
+          MSYS_NO_PATHCONV=1 certutil -addstore -f Root cert.pem
+      - name: The walk
+        shell: pwsh
+        env:
+          WSL: Ubuntu-24.04
+        run: |
+          $env:RELAY = "$env:RUNNER_TEMP\relay.exe"
+          $env:TLS_KEY = "$env:RUNNER_TEMP\key.pem"
+          $env:TLS_CERT = "$env:RUNNER_TEMP\cert.pem"
+          node --experimental-strip-types stack/kit/desktop/walk.mjs channel
+      - if: failure()
+        shell: pwsh
+        # A job that stopped before the distribution was there has no log to show.
+        run: |
+          wsl -d Ubuntu-24.04 -u root -- tail -60 /var/log/dockerd.log
+          exit 0
+
+  intel-mac:
+    if: startsWith(github.ref, 'refs/heads/check/windows')
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: The kit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(gh release list -R Invariant0x/hornhoof --exclude-drafts --limit 30 --json tagName \
+            -q '[.[].tagName|select(startswith("v2."))]|max_by(ltrimstr("v")|split(".")|map(tonumber))')
+          version=${version#v}
+          sed -i '' "s/^version = \"[0-9.]*\"$/version = \"$version\"/" Cargo.toml
+          rustup toolchain install 1.92 --profile minimal
+          rustup default 1.92
+          cargo update -q --workspace
+          cargo build --locked --release -p hornhoof-launcher
+          codesign --force -s - --identifier app.hornhoof.launcher target/release/hornhoof-launcher
+          gh release download "v$version" -R Invariant0x/hornhoof -p "hornhoof-$version-macos-amd64.zip" -O release.zip
+          bash stack/kit/desktop/kit.sh macos-amd64 release.zip target/release/hornhoof-launcher channel
+      - name: Docker in colima
+        run: |
+          brew install -q colima docker
+          colima start --cpu 4 --memory 8 --disk 40
+      - name: The walk
+        run: |
+          cd "$RUNNER_TEMP"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -addext subjectAltName=DNS:localhost -keyout key.pem -out cert.pem
+          cd "$GITHUB_WORKSPACE"
+          TLS_KEY="$RUNNER_TEMP/key.pem" TLS_CERT="$RUNNER_TEMP/cert.pem" CURL_CA_BUNDLE="$RUNNER_TEMP/cert.pem" \
+            node --experimental-strip-types stack/kit/desktop/walk.mjs channel
+
   # F94: the trial of the real clients against the model the test holds itself; no sign-in of anybody. Only for
   # check/clients*, beside the usual checks: the pinned files, then the newest a publisher has.
   clients:
@@ -164,7 +298,7 @@ jobs:
         run: HORNHOOF_F94_NODE="$(command -v node)" cargo test --locked -p app-server f94_the_real -- --ignored --nocapture
 
   web:
-    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-') && !startsWith(github.ref, 'refs/heads/check/updates') && !startsWith(github.ref, 'refs/heads/check/access')"
+    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-') && !startsWith(github.ref, 'refs/heads/check/updates') && !startsWith(github.ref, 'refs/heads/check/access') && !startsWith(github.ref, 'refs/heads/check/windows')"
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -189,7 +323,7 @@ jobs:
 
   # The reference builds: the project without the ship and other optional parts still builds and passes its tests.
   configs:
-    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-') && !startsWith(github.ref, 'refs/heads/check/updates') && !startsWith(github.ref, 'refs/heads/check/access')"
+    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-') && !startsWith(github.ref, 'refs/heads/check/updates') && !startsWith(github.ref, 'refs/heads/check/access') && !startsWith(github.ref, 'refs/heads/check/windows')"
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
