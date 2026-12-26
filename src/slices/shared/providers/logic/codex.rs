@@ -1628,6 +1628,7 @@ impl Lane {
             return Err(StatusCode::BAD_GATEWAY);
         }
         live.server = Some(server.clone());
+        place.started(&self.agent);
         live.place = Some(place);
         Ok(server)
     }
@@ -1847,6 +1848,9 @@ impl super::capacity::Lines for StdMutex<HashMap<Key, Arc<Lane>>> {
             let Some(lane) = found else {
                 return false;
             };
+            if let Some(place) = &lane.live.lock().await.place {
+                place.ends_for("memory");
+            }
             lane.stop().await;
             true
         })
@@ -1919,7 +1923,11 @@ impl Manager {
             // A turn that took the line and is not at it yet holds it, and so does one typed into its TUI.
             let held = Arc::strong_count(lane) > 1
                 || server.is_some_and(|s| s.at_turn.load(Ordering::SeqCst));
-            !kept || (!held && server.is_some_and(|s| s.bin != current))
+            let end = !kept || (!held && server.is_some_and(|s| s.bin != current));
+            if let Some(place) = live.place.as_ref().filter(|_| end) {
+                place.ends_for(if kept { "newer client" } else { "idle" });
+            }
+            end
         })
         .map(|(_, lane)| lane)
         .collect()

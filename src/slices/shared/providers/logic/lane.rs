@@ -1418,6 +1418,13 @@ impl NativeLane {
         !self.revoked() && terminal::session_alive(self).await
     }
 
+    fn ends_for(&self, why: &'static str) {
+        let place = self.place.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(place) = place.as_ref() {
+            place.ends_for(why);
+        }
+    }
+
     /// Closes the lane: the CLI process and its tmux server end. Work in flight is lost.
     pub(super) async fn stop(&self) {
         self.revoked.store(true, Ordering::SeqCst);
@@ -2388,6 +2395,7 @@ impl capacity::Lines for Lanes {
             let Some((k, lane, _held)) = found else {
                 return false;
             };
+            lane.ends_for("memory");
             lane.stop().await;
             self.mark(k, End::Stopped);
             true
@@ -2739,6 +2747,7 @@ impl Lanes {
         let crew = line == Some(console::CREW);
         match NativeLane::start(&target.id, agent, target, spec, (task, crew), self).await {
             Ok(lane) => {
+                place.started(agent);
                 *lane.place.lock().unwrap_or_else(|e| e.into_inner()) = Some(place);
                 if let Ok(mut m) = self.ended.lock() {
                     m.remove(&key);
@@ -2807,7 +2816,7 @@ impl Lanes {
     /// Ends lanes nobody has used for a long time, except those with a reply running or an open terminal, and
     /// the ones that serve no further turn as soon as theirs is over, watched or not.
     pub(super) async fn reap(&self) {
-        self.end_where(|_, lane| {
+        self.end_where("idle or spent", |_, lane| {
             (lane.spent.load(Ordering::SeqCst) && !lane.unfinished())
                 || (lane.idle_for() >= IDLE && !terminal::watched(lane))
         })
@@ -2817,7 +2826,7 @@ impl Lanes {
     /// The lines of finished tasks end at once: nobody speaks in them again, and each would keep its memory
     /// and its mark on the task's copy. One still at a command is left to it.
     pub(super) async fn end_finished(&self, finished: &std::collections::HashSet<String>) {
-        self.end_where(|(_, _, _, task), lane| {
+        self.end_where("task finished", |(_, _, _, task), lane| {
             task.as_ref().is_some_and(|task| finished.contains(task)) && !lane.unfinished()
         })
         .await;
@@ -2836,7 +2845,7 @@ impl Lanes {
         if work.2 == Cli::OpenCode {
             return;
         }
-        self.end_where(|key, lane| {
+        self.end_where("another model or effort", |key, lane| {
             key == work
                 && !lane.unfinished()
                 && (model.is_some_and(|m| m != lane.model())
@@ -2846,7 +2855,7 @@ impl Lanes {
     }
 
     /// Ends the picked lanes that have no reply running.
-    async fn end_where(&self, pick: impl Fn(&Key, &NativeLane) -> bool) {
+    async fn end_where(&self, why: &'static str, pick: impl Fn(&Key, &NativeLane) -> bool) {
         let gone: Vec<_> = {
             let mut map = self.map.lock().await;
             let keys: Vec<_> = map
@@ -2862,6 +2871,7 @@ impl Lanes {
                 .collect()
         };
         for (k, lane, _held) in gone {
+            lane.ends_for(why);
             lane.stop().await;
             self.mark(k, End::Stopped);
         }

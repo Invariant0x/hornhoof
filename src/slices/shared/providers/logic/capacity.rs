@@ -5,7 +5,7 @@ use axum::http::StatusCode;
 use std::{
     future::Future,
     pin::Pin,
-    sync::{Arc, LazyLock, Mutex as StdMutex, Weak},
+    sync::{Arc, LazyLock, Mutex as StdMutex, OnceLock, Weak},
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex;
@@ -66,12 +66,42 @@ pub(super) fn register(lines: impl Fn() -> Option<Arc<dyn Lines>> + Send + 'stat
     all.push(Box::new(lines));
 }
 
-/// A line's place among those just started; the line holds it while it lives.
-pub(super) type Place = Arc<()>;
+/// A line's place among those just started; the line holds it while it lives, and through it the log tells the
+/// line's start and end.
+pub(super) type Place = Arc<Told>;
+
+#[derive(Default)]
+pub(super) struct Told {
+    agent: OnceLock<String>,
+    why: OnceLock<&'static str>,
+}
+
+impl Told {
+    pub(super) fn started(&self, agent: &str) {
+        if self.agent.set(agent.to_owned()).is_ok() {
+            eprintln!("lane: started: {agent}");
+        }
+    }
+
+    /// The reason the end is told with; the first one stays.
+    pub(super) fn ends_for(&self, why: &'static str) {
+        let _ = self.why.set(why);
+    }
+}
+
+impl Drop for Told {
+    fn drop(&mut self) {
+        // A place whose line never started tells nothing.
+        if let Some(agent) = self.agent.get() {
+            let why = self.why.get().unwrap_or(&"stopped");
+            eprintln!("lane: ended: {agent}: {why}");
+        }
+    }
+}
 
 /// The lines just started, one at a time: lines asked for at the same moment would each see the same room.
 pub(super) struct Starts {
-    started: Mutex<Vec<(Instant, Weak<()>)>>,
+    started: Mutex<Vec<(Instant, Weak<Told>)>>,
     /// When a person last found no room.
     person_waits: StdMutex<Option<Instant>>,
 }

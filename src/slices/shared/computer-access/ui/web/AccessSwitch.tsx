@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { History, Monitor } from "lucide-react";
-import { Button, Field, LogList, Notice, Switch } from "#controls";
+import { Button, CommandBox, LogList, Notice, Switch } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import { api, pollVisible } from "#api";
 import { words } from "./copy";
 import { commands, type Installation } from "./commands";
+import css from "./access.module.css";
 
 const endpoint = "/api/shared/computer-access";
 type State = "off" | "asked" | "on";
@@ -15,7 +16,8 @@ type Taken = { at: number; agent: string; command: string; ended?: string };
 export function Commands({ log }: { log: Taken[] }) {
   const t = useCopy(words);
   if (!log.length) return <p>{t.none}</p>;
-  const lines = log.map((l) => ({ who: l.agent, what: l.ended ? `${l.command} · ${l.ended}` : l.command, at: l.at }));
+  // The ship's own reasons are said in the card's language; an exit code stands as it is.
+  const lines = log.map((l) => ({ who: l.agent, what: l.ended ? `${l.command} · ${t.ended[l.ended] ?? l.ended}` : l.command, at: l.at }));
   return <LogList lines={lines} />;
 }
 
@@ -46,14 +48,26 @@ function Record({ machine }: { machine: string }) {
   );
 }
 
+function Command({ system, line }: { system: string; line: string }) {
+  const t = useCopy(words);
+  const [failed, setFailed] = useState(false);
+  return (
+    <div>
+      <span>{system}</span>
+      <CommandBox line={line} label={system} copyLabel={t.copy} onResult={(ok) => setFailed(!ok)} />
+      <Notice error>{failed ? t.manual : null}</Notice>
+    </div>
+  );
+}
+
 /** What to run where no window came. */
-export function Run({ lines }: { lines: { system: string; line: string }[] }) {
+function Run({ lines }: { lines: { system: string; line: string }[] }) {
   const t = useCopy(words);
   if (!lines.length) return null;
   return (
-    <div>
+    <div className={css.run}>
       <p>{t.run}</p>
-      {lines.map(({ system, line }) => <Field key={system} label={system} multiline readOnly rows={3} value={line} onFocus={(e) => e.currentTarget.select()} />)}
+      {lines.map(({ system, line }) => <Command key={system} system={system} line={line} />)}
     </div>
   );
 }
@@ -69,7 +83,7 @@ function Late({ machine, installation, version }: { machine: string; installatio
 export function Row({ state, failed, busy, onFlip }: { state: State; failed?: boolean; busy?: boolean; onFlip: () => void }) {
   const t = useCopy(words);
   return (
-    <div>
+    <div className={css.row}>
       <Switch checked={state !== "off"} disabled={busy} icon={<Monitor aria-hidden />} onClick={onFlip}>
         {t.title}
       </Switch>
@@ -113,10 +127,10 @@ export default function AccessSwitch({ machine, installation }: { machine: strin
     setBusy(false);
   }
   return (
-    <>
+    <div className={css.access}>
       <Row state={state} failed={failed} busy={busy} onFlip={() => void flip()} />
       {state === "asked" && late && <Late machine={machine} installation={installation} version={release} />}
       <Record machine={machine} />
-    </>
+    </div>
   );
 }

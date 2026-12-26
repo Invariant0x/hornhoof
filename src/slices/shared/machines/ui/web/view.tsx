@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, LoaderCircle, Plus, Unlink } from "lucide-react";
+import { LoaderCircle, Plus, Unlink } from "lucide-react";
 import type { MachinesProps } from "@contract";
-import { Button, ConfirmInline, Field, Notice, Select } from "#controls";
+import { Button, CommandBox, ConfirmInline, Field, Notice, Select } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import { ApiError, keepSame, left, pollVisible } from "#api";
 import {
@@ -104,7 +104,7 @@ function CommandField({ cpu, ram, issued, windows, busy, copied, warning, retry 
   if (!line || busy) {
     const badShare = issued && (!parseShare(cpu) || !parseShare(ram));
     return (
-      <div className={css.command} aria-busy={busy}>
+      <CommandBox busy={busy} label={t.commandLabel} copyLabel={copyLabel}>
         {busy ? (
           <span className={css.feedback} role="status">
             <LoaderCircle aria-hidden /> {t.preparing}
@@ -117,25 +117,12 @@ function CommandField({ cpu, ram, issued, windows, busy, copied, warning, retry 
             <Button onClick={retry}>{t.retry}</Button>
           </div>
         )}
-      </div>
+      </CommandBox>
     );
   }
   return (
     <>
-      <div className={css.command}>
-        <textarea
-          readOnly
-          spellCheck={false}
-          rows={3}
-          aria-label={t.commandLabel}
-          className={css.link}
-          value={line}
-          onFocus={(e) => e.currentTarget.select()}
-        />
-        <Button type="submit" variant="ghost" className={css.copy} aria-label={copyLabel} title={copyLabel}>
-          {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-        </Button>
-      </div>
+      <CommandBox line={line} label={t.commandLabel} copyLabel={copyLabel} copied={copied} />
       {warning === "manual" && <Notice error>{t.manual}</Notice>}
       {copied ? (
         <span className={css.feedback} role="status">
