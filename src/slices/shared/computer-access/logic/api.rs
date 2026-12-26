@@ -143,7 +143,7 @@ async fn flip(State(hub): State<Arc<Hub>>, Json(said): Json<Switch>) -> StatusCo
         _ => "en",
     };
     match hub.switch(&said.machine, said.on, lang) {
-        true => StatusCode::OK,
+        true => StatusCode::NO_CONTENT,
         false => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
