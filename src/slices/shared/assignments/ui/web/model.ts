@@ -227,6 +227,8 @@ export function visibleRows(
   index: Index,
   f: Filters,
   language: Language = "en",
+  /** How many done tasks have left the board: the numbers of the rest go on from them. */
+  past = 0,
 ): Row[] {
   const needle = norm(f.query),
     words = needle.split(/\s+/);
@@ -234,7 +236,7 @@ export function visibleRows(
   return items
     .map((item, i) => ({
       item,
-      no: numberOf(i),
+      no: numberOf(past + i),
       owners: item.ownerIds.flatMap((id) => index.people.get(id) ?? []),
     }))
     .filter(({ item, no, owners }) => {

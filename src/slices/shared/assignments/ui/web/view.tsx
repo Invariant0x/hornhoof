@@ -893,8 +893,9 @@ export default function View({
   const index = directoryIndex(directory, items);
   // The goals and their graph show the whole board: no filters, no strip of the goal, no button of a new task.
   const whole = mode === "goals" || mode === "graph";
-  const rows = visibleRows(items, index, whole ? clean : filters, language);
-  const { done, total } = progressOf(items, pastOf(past));
+  const gone = pastOf(past);
+  const rows = visibleRows(items, index, whole ? clean : filters, language, gone);
+  const { done, total } = progressOf(items, gone);
   const active = Boolean(filters.owner || filters.status || filters.subscription);
   const narrowed = active || Boolean(filters.query.trim());
   // The host's onSave answers whether the project took the list; an older host has only the canon onChange.

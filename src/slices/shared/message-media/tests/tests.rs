@@ -214,6 +214,17 @@ async fn a_member_brings_files_to_their_own_agent_and_sees_no_other() {
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     let res = call(&rig, get("/direct:lev/media".to_owned()), guest()).await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    // What their agent sent into the talk they open; the same from another's agent they do not.
+    for (agent, status) in [("lev", StatusCode::OK), ("mira", StatusCode::FORBIDDEN)] {
+        let to = Thread::parse(&format!("direct:{agent}")).unwrap();
+        let from = Thread::parse("direct:lev").unwrap();
+        let file = store::record(&rig.store, &from, &captains)
+            .unwrap()
+            .unwrap();
+        let sent = refer(&rig.store, &from, &file, &to, 1, Some("passed")).unwrap();
+        let path = format!("/direct:{agent}/media/{}", sent.id);
+        assert_eq!(call(&rig, get(path), guest()).await.status(), status);
+    }
     let del = |id: &str| Request::delete(at(id)).body(Body::empty()).unwrap();
     let res = call(&rig, del(&captains), guest()).await;
     assert_eq!(res.status(), StatusCode::CONFLICT);
