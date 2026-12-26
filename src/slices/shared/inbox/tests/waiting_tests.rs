@@ -431,7 +431,9 @@ async fn an_old_mailbox_loses_nothing_and_sends_nothing_that_was_given_up() {
     let page = fx.page("mira", "").await;
     assert_eq!(page["total"], 4, "{page}");
     assert_eq!(page["pendingCount"], 2);
-    assert_eq!(page["abandonedCount"], 2);
+    let letters = page["letters"].as_array().unwrap();
+    let abandoned = letters.iter().filter(|l| l["deliveryState"] == "abandoned");
+    assert_eq!(abandoned.count(), 2, "{page}");
     let mut given = Vec::new();
     loop {
         let batch = take(&fx, binding_a()).await;

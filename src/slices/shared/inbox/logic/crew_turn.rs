@@ -516,8 +516,13 @@ pub(in super::super) fn apart(act: &str) -> (Option<String>, Option<String>) {
     (rest, adds)
 }
 
-/// A letter a person wrote into their own talk with this agent.
+/// A letter the captain wrote into their own talk with this agent.
 fn captains_own(meta: &super::super::LetterMeta) -> bool {
+    meta.sender_id == "captain" && persons_own(meta)
+}
+
+/// A letter a person wrote into their own talk with this agent.
+fn persons_own(meta: &super::super::LetterMeta) -> bool {
     meta.public == Some(true)
         && direct(
             &meta.scope,
@@ -665,7 +670,7 @@ pub(in super::super) fn split(
     let colleague = metas
         .iter()
         .all(|m| m.step > 0 && m.scope == format!("direct:{}", m.sender_id));
-    let own = metas.iter().all(|m| captains_own(m));
+    let own = metas.iter().all(|m| persons_own(m));
     let board = letter_ids.first().is_some_and(|id| of_the_board(doc, id));
     let group = metas.iter().all(|m| m.scope.starts_with("group:"));
     let lounge = metas.iter().all(|m| m.scope == super::LOUNGE);
@@ -836,7 +841,7 @@ pub(in super::super) fn split(
             } else {
                 // A group turn's words are its line there already.
                 if !group {
-                    post.tell(doc, &said, room, own, colleague);
+                    post.tell(doc, &said, room, own && sender == "captain", colleague);
                 }
                 post.conclusion = held.then(|| said.clone());
                 shown.push(said);
@@ -941,7 +946,7 @@ impl Post {
     }
 
     /// Words to the captain go back to where the question came from: the group they asked in, else their talk
-    /// here, and with none the lounge.
+    /// here, begun or not when another person talks with this agent, and with neither the lounge.
     fn tell(
         &mut self,
         doc: &MailboxFile,
@@ -956,6 +961,10 @@ impl Post {
             return;
         }
         let talked = doc.meta.values().any(captains_own);
+        if !talked && doc.meta.values().any(persons_own) {
+            self.theirs = Some(("captain".to_owned(), said.to_owned()));
+            return;
+        }
         if !talked {
             let mut files = std::mem::take(&mut self.files);
             self.note = Some(match self.note.take() {
@@ -1069,7 +1078,7 @@ impl Ask {
         let persons = super::roster::named(&name, &people, &crew, false).unwrap_or_default();
         for (n, person) in persons.iter().enumerate() {
             let text = self.text.clone();
-            let thread = format!("direct:{person}");
+            let thread = format!("direct:{agent}");
             match super::super::attachments::passed(
                 state.media,
                 &who,

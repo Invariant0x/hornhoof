@@ -4,13 +4,9 @@ import { LocaleProvider } from "#locale";
 import { allowStorageWrites, ApiError } from "#api";
 import type { Directory, Member } from "@contract";
 import type { CrewReads, RouteIntent } from "../ui/web/routing";
-import InboxView, {
-  formatTime,
-  createInbox,
-  resolveBinding,
-  resolveRecipient,
-  waitingWords,
-} from "../ui/web/view";
+import InboxView, { formatTime, waitingWords } from "../ui/web/view";
+import { createInbox, resolveBinding } from "../ui/web/delivery";
+import { resolveRecipient } from "../ui/web/routing";
 import { fakeInbox, makeDirectory } from "./fakeServer";
 
 function createFakeServer(worker?: (text: string) => string) {
@@ -65,17 +61,16 @@ describe("hierarchy routing", () => {
     };
   }
 
-  test("a clarification goes to any member but oneself, by id or as an explicit clarification", () => {
+  test("a clarification goes to any member but oneself", () => {
     const dir = makeDirectory();
-    expect(resolveRecipient(dir, "nav", "eng")).toMatchObject({ ok: true, mode: "direct", recipient: { id: "eng" } });
     expect(resolveRecipient(dir, "nav", { kind: "clarification", to: "eng" })).toMatchObject({
       ok: true,
       mode: "direct",
       recipient: { id: "eng" },
     });
-    expect(resolveRecipient(dir, "captain", "nav")).toMatchObject({ ok: true, mode: "direct", recipient: { id: "nav" } });
-    expect(resolveRecipient(dir, "nav", "nav")).toMatchObject({ ok: false, reason: "self" });
-    expect(resolveRecipient(dir, "nav", "nobody")).toMatchObject({ ok: false, reason: "recipient_not_found" });
+    expect(resolveRecipient(dir, "captain", { kind: "clarification", to: "nav" })).toMatchObject({ ok: true, mode: "direct", recipient: { id: "nav" } });
+    expect(resolveRecipient(dir, "nav", { kind: "clarification", to: "nav" })).toMatchObject({ ok: false, reason: "self" });
+    expect(resolveRecipient(dir, "nav", { kind: "clarification", to: "nobody" })).toMatchObject({ ok: false, reason: "recipient_not_found" });
   });
 
   test("a clarification is not sent to a member the crew has excluded", () => {
@@ -84,12 +79,12 @@ describe("hierarchy routing", () => {
       ok: false,
       reason: "recipient_gone",
     });
-    expect(resolveRecipient(dir, "nav", "eng", crew)).toMatchObject({ ok: false, reason: "recipient_gone" });
+    expect(resolveRecipient(dir, "nav", { kind: "clarification", to: "eng" }, crew)).toMatchObject({ ok: false, reason: "recipient_gone" });
   });
 
   test("nothing is a decision unless the sender says so: no intent, no route", () => {
     expect(resolveRecipient(shipDirectory(), "nav", undefined, crew)).toMatchObject({ ok: false, reason: "no_intent" });
-    expect(resolveRecipient(shipDirectory(), "nav", "  ", crew)).toMatchObject({ ok: false, reason: "no_intent" });
+    expect(resolveRecipient(shipDirectory(), "nav", { kind: "clarification", to: "  " }, crew)).toMatchObject({ ok: false, reason: "no_intent" });
   });
 
   test("a decision goes to the confirmed direct supervisor", () => {
@@ -97,7 +92,6 @@ describe("hierarchy routing", () => {
       ok: true,
       mode: "manager",
       recipient: { id: "lead" },
-      chain: ["nav", "lead"],
     });
     // A person supervisor counts as confirmed while aboard (the captain's open question, one place in routing).
     expect(resolveRecipient(shipDirectory(), "lead", decision, crew)).toMatchObject({
@@ -110,7 +104,7 @@ describe("hierarchy routing", () => {
   test("without a confirmed supervisor a decision goes to the acting first officer", () => {
     const toMira = { ok: true, mode: "first-officer", recipient: { id: "mira" } };
     // No supervisor at all.
-    expect(resolveRecipient(shipDirectory(), "eng", decision, crew)).toMatchObject({ ...toMira, chain: ["eng", "mira"] });
+    expect(resolveRecipient(shipDirectory(), "eng", decision, crew)).toMatchObject(toMira);
     // The supervisor's account is not active (its machine is offline).
     expect(resolveRecipient(shipDirectory(), "cook", decision, crew)).toMatchObject(toMira);
     // The supervisor was excluded, agent or person.

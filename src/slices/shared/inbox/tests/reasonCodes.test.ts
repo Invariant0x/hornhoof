@@ -17,7 +17,7 @@ const letter = {
   scope: "direct:captain", receivedAt: "2026-12-20T00:00:00Z", text: "Hello", agentReceipt: false,
   deliveryState: "pending", binding, responseText: null, completedAtMs: null, error: null, attempts: 0,
 };
-const page = { recipientId: "nav", status: "open", letters: [letter], total: 1, pendingCount: 1, abandonedCount: 0, more: false, activeLease: null, conversation: [] };
+const page = { recipientId: "nav", status: "open", letters: [letter], total: 1, pendingCount: 1, more: false, activeLease: null, conversation: [] };
 
 /** A mailbox that gives one claim and records what `/fail` is told. */
 function mailbox() {

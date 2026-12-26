@@ -66,7 +66,7 @@ export function MemberTools({
         open={inboxOpen}
         onToggle={() => setInboxOpen((v) => !v)}
       >
-        <Inbox directory={directory} recipientId={member.id} inbox={inbox} paused={paused} />
+        <Inbox directory={directory} recipientId={member.id} inbox={inbox} />
       </ToolRow>
     </div>
   );

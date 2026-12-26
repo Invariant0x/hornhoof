@@ -1,4 +1,4 @@
-//! Tests for F72 headPending and batch_id grouping.
+//! Tests for F72: a long queue and batch_id grouping.
 
 use super::off_tab_tests::{TestFixture, binding_b};
 use super::tests::{binding_a, owner_access};
@@ -19,7 +19,7 @@ async fn post_complete(fx: &TestFixture, agent: &str, claim_id: &Value, text: &s
 }
 
 #[tokio::test]
-async fn page_reports_head_pending_even_when_queue_exceeds_page_limit() {
+async fn oldest_pending_letter_is_reachable_when_queue_exceeds_page_limit() {
     let fx = TestFixture::new("head-pending");
     let first = fx.send_plain("fo", "p-0", "Head", binding_b()).await;
     for i in 1..=22 {
@@ -28,10 +28,19 @@ async fn page_reports_head_pending_even_when_queue_exceeds_page_limit() {
     }
     let page = fx.page("fo", "?limit=20&queue=true").await;
     assert_eq!(
-        (page["more"].as_bool(), page["headPending"]["id"].as_str()),
-        (Some(true), Some(first.as_str()))
+        (page["more"].as_bool(), page["pendingCount"].as_u64()),
+        (Some(true), Some(23))
     );
-    assert_eq!(page["headPending"]["binding"], binding_b());
+    let before = page["letters"][19]["id"].as_str().unwrap();
+    let older = fx
+        .page("fo", &format!("?limit=20&queue=true&before={before}"))
+        .await;
+    let head = older["letters"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        (head["id"].as_str(), head["deliveryState"].as_str()),
+        (Some(first.as_str()), Some("pending"))
+    );
+    assert_eq!(head["binding"], binding_b());
 }
 
 #[tokio::test]

@@ -78,6 +78,13 @@ describe("READ: one summary for every screen", () => {
   });
 });
 
+it("a mark that did not reach the server says so", async () => {
+  const get = async () => ({});
+  const lost = summarySource({ get, post: () => Promise.reject(new Error("offline")) }, (_, body) => body, () => {});
+  expect(await lost.read("kai", "A7")).toBe(false);
+  expect(await summarySource({ get, post: async () => ({}) }, (_, body) => body, () => {}).read("kai", "A7")).toBe(true);
+});
+
 describe("READ: the open dialog takes the newest line", () => {
   it("fresh is the summary's latest line id when it belongs to the open dialog, else nothing", () => {
     const summary = { latest: { agentId: "kai", id: "A7", body: "Done.", unread: true } };
@@ -86,6 +93,8 @@ describe("READ: the open dialog takes the newest line", () => {
     expect(freshFor({}, "kai")).toBeUndefined();
     expect(freshFor(undefined, "kai")).toBeUndefined();
     expect(freshFor(summary, undefined)).toBeUndefined();
+    // Another agent spoke last: the unread answer of this one still asks for a load.
+    expect(freshFor({ ...summary, unreadBy: { mira: 2 } }, "mira")).toBe("unread:2");
   });
 });
 

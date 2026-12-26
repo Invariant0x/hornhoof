@@ -62,10 +62,6 @@ pub struct Page {
     pub letters: Vec<Letter>,
     pub total: usize,
     pub more: bool,
-    pub mode: Option<String>,
-    pub inherited_mode: String,
-    pub effective_mode: String,
-    pub can_change_mode: bool,
 }
 
 /// On-disk row. `state` is the agent receipt: "pending" until acked, then "done".
@@ -266,10 +262,6 @@ impl Mailbox {
             letters: Vec::new(),
             total: self.rows.len(),
             more: false,
-            mode: None,
-            inherited_mode: "inbox".into(),
-            effective_mode: "inbox".into(),
-            can_change_mode: false,
         };
         let mut found = before.is_empty();
         for x in self.rows.iter().rev() {
@@ -407,7 +399,6 @@ mod tests {
         assert_eq!(p.letters.len(), 1);
         assert_eq!(p.letters[0].id, l.id);
         assert!((p.total, p.more) == (1, false));
-        assert_eq!(p.effective_mode, "inbox");
     }
 
     #[test]
@@ -553,11 +544,6 @@ mod tests {
         assert!(l["source"].is_null() && l["task"].is_null());
         assert!(l["sender"]["role"].is_null() && l["sender"]["department"].is_null());
         assert!(l["receivedAt"].as_str().unwrap().ends_with('Z'));
-        let p =
-            serde_json::to_value(Mailbox::load(Some(&st)).unwrap().page("", 1).unwrap()).unwrap();
-        for k in ["inheritedMode", "effectiveMode", "canChangeMode", "mode"] {
-            assert!(p.get(k).is_some(), "{k}");
-        }
     }
 
     #[test]

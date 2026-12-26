@@ -361,3 +361,36 @@ async fn i2_one_answer_to_two_waiting_letters_goes_to_the_messenger_once_with_th
     assert!(first.get("responseText").is_none(), "{first}");
     assert_eq!(last["responseText"], "Both are fine.", "{last}");
 }
+
+/// A letter from the app and one from Telegram answered together: Telegram has the answer to its own letter, so
+/// the talk does not offer it once more as said in the app.
+#[tokio::test]
+async fn one_answer_to_the_app_and_to_telegram_is_telegrams() {
+    let h = Harness::new("tg-both");
+    for (id, source) in [("app-1", "captain"), ("tg-1", "telegram")] {
+        let mut letter = from_telegram(id, "direct:captain");
+        letter["sender"] = json!({ "kind": "person", "id": "captain", "name": "Captain" });
+        letter["source"] = json!(source);
+        send(&h, owner_access(), letter).await;
+    }
+    let body = Some(json!({ "binding": binding_a() }));
+    let (_, claimed) = h
+        .call(Method::POST, "/nav/claim", Some(owner_access()), body)
+        .await;
+    let batch = &claimed["batch"];
+    assert_eq!(batch["letters"].as_array().unwrap().len(), 2, "{claimed}");
+    let done =
+        json!({ "claimId": batch["claimId"], "responseText": "All fine", "binding": binding_a() });
+    h.call(
+        Method::POST,
+        "/nav/complete",
+        Some(owner_access()),
+        Some(done),
+    )
+    .await;
+    let turns = history(&h, owner_access()).await;
+    let turns = turns.as_array().unwrap();
+    let answers: Vec<&Value> = turns.iter().filter(|t| t["role"] == "assistant").collect();
+    assert_eq!(answers.len(), 1, "{turns:?}");
+    assert_eq!(answers[0]["source"], "telegram");
+}
