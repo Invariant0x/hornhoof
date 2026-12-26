@@ -73,7 +73,7 @@ pub(super) fn letter(board: &Value, team: &[&Value]) -> Option<(String, String)>
         return None;
     }
     let words = format!(
-        "No task is waiting in the queue.\nYour team:\n{}Add tasks with the board's {{\"action\":\"tasks\"}} JSON. When nothing is to be done, say so in words.",
+        "No task is waiting in the queue.\nYour team:\n{}Add tasks with the board's {{\"action\":\"tasks\"}} JSON. When there is nothing to do, answer with only {{\"action\":\"silent\"}}.",
         standing(board, team)
     );
     Some((json!(goals(board)).to_string(), words))
@@ -95,7 +95,7 @@ pub(super) fn department_letter(
         return None;
     }
     let words = format!(
-        "No task is waiting or under way in the department {}.\nIts agents:\n{}Add tasks for it with {{\"action\":\"tasks\",\"add\":[{{\"goalId\":\"sub-goal id\",\"title\":\"…\",\"detail\":\"…\",\"ownerIds\":[\"member id\"]}}]}}. When nothing is to be done, say so in words.",
+        "No task is waiting or under way in the department {}.\nIts agents:\n{}Add tasks for it with {{\"action\":\"tasks\",\"add\":[{{\"goalId\":\"sub-goal id\",\"title\":\"…\",\"detail\":\"…\",\"ownerIds\":[\"member id\"]}}]}}. When there is nothing to do, answer with only {{\"action\":\"silent\"}}.",
         text(department, "name"),
         standing(board, members)
     );
