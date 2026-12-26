@@ -29,7 +29,7 @@ struct Task {
     #[serde(default, rename = "since")]
     _since: Option<u64>,
     /// F102: agents taken off the task (`who`) with the number of the `letter` they had then, still to be
-    /// asked about, and the last answer one of them gave. Server's own.
+    /// asked about, and what they answered. Server's own.
     #[serde(default, rename = "left")]
     _left: Option<Vec<Value>>,
     #[serde(default, rename = "late")]

@@ -208,8 +208,8 @@ fn row_of(add: &Add, crew: &Value, excluded: &BTreeSet<String>) -> Option<Value>
     if !add.goal_id.is_empty() {
         row["goalId"] = json!(add.goal_id);
     }
-    if let Some(word) = &add.responsible {
-        row["responsibleId"] = json!(named(word).unwrap_or(word));
+    if let Some(id) = add.responsible.as_ref().and_then(named) {
+        row["responsibleId"] = json!(id);
     }
     if !add.acceptance_criteria.is_empty() {
         row["acceptanceCriteria"] = json!(add.acceptance_criteria);
@@ -229,6 +229,43 @@ pub(super) fn asked(crew: &Value, excluded: &BTreeSet<String>, reply: &str) -> (
     (rows, unknown)
 }
 
+/// Puts ids for the people a change names, by id or name; the word nobody who can take a task goes by is
+/// returned. Whoever stands on the task already may stay.
+fn name_people(
+    row: &mut Value,
+    board: &Value,
+    crew: &Value,
+    excluded: &BTreeSet<String>,
+) -> Option<String> {
+    let was = rows(board, "items").find(|had| had["id"] == row["id"]);
+    let stands = |word: &Value| {
+        was.is_some_and(|was| {
+            was["responsibleId"] == *word || rows(was, "ownerIds").any(|owner| owner == word)
+        })
+    };
+    if let Some(word) = row.get("responsible").filter(|word| word.is_string()) {
+        row["responsibleId"] = word.clone();
+    }
+    for (key, word) in row.as_object_mut()? {
+        let words = match (key.as_str(), word) {
+            ("ownerIds", Value::Array(words)) => words.as_mut_slice(),
+            ("responsibleId", word) => std::slice::from_mut(word),
+            _ => continue,
+        };
+        for word in words {
+            let Some(said) = word.as_str().map(str::to_owned) else {
+                continue;
+            };
+            match super::turns::named(crew, excluded, &said) {
+                Some(id) => *word = json!(id),
+                None if stands(word) => {}
+                None => return Some(said),
+            }
+        }
+    }
+    None
+}
+
 /// The board as the reply asks, `None` when nothing of it changes it; and why the rest was not taken.
 pub(super) fn apply(
     reply: &str,
@@ -244,29 +281,17 @@ pub(super) fn apply(
     let mut next = board.clone();
     let mut refused = Vec::new();
     let added = answer.add.len();
-    for row in &mut answer.change {
+    answer.change.retain_mut(|row| {
         if let Some(after) = row.get_mut("after") {
             numbered(after, stamp, added);
         }
-        // "responsible" is a person, by id or name.
-        if let Some(word) = row.get("responsible").and_then(Value::as_str) {
-            let id = super::turns::named(crew, excluded, word).unwrap_or(word);
-            row["responsibleId"] = json!(id);
+        let stranger = name_people(row, board, crew, excluded);
+        if let Some(word) = &stranger {
+            let id = text(row, "id");
+            refused.push(format!("{id}: {word} is nobody of the team"));
         }
-        for word in row
-            .get_mut("ownerIds")
-            .and_then(Value::as_array_mut)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(id) = word
-                .as_str()
-                .and_then(|w| super::turns::named(crew, excluded, w))
-            {
-                *word = json!(id);
-            }
-        }
-    }
+        stranger.is_none()
+    });
     if let Some(hours) = answer.look_in_hours.filter(|h| *h > 0.0) {
         next["look"] = json!(stamp + (hours * 3_600_000.0) as u64);
     }
@@ -287,6 +312,9 @@ pub(super) fn apply(
             refused.push(format!("{title}: ownerIds names nobody of the team"));
             continue;
         };
+        if let (Some(word), None) = (&add.responsible, row.get("responsibleId")) {
+            refused.push(format!("{title}: {word} is nobody of the team"));
+        }
         row["id"] = json!(row_id(stamp, number));
         numbered(&mut add.after, stamp, added);
         if add.after.as_array().is_some_and(|after| !after.is_empty()) {

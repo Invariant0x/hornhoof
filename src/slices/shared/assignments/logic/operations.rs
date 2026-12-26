@@ -15,6 +15,7 @@ use app_platform::{
 };
 use serde_json::{Value, json};
 use tasks::Held;
+pub(super) use turns::work_id;
 
 const KEY: &str = "shared/assignments";
 
@@ -273,11 +274,6 @@ pub(super) fn first_officer(crew: &Value) -> Option<(String, String)> {
     let id = documents::officer_of(crew)?;
     let name = documents::member_name(crew, id);
     Some((id.to_owned(), name.unwrap_or(id).to_owned()))
-}
-
-/// The number of the letter a task's work goes by now.
-pub(super) fn work_id(task: &Value) -> String {
-    turns::work_id(task)
 }
 
 /// The writer of what the server itself decides.

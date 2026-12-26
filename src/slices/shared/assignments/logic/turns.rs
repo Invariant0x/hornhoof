@@ -248,7 +248,7 @@ fn letter_text(board: &Value, task: &Value, remark: Option<&str>) -> String {
 }
 
 /// The number of the letter a task's work goes by now.
-pub(super) fn work_id(task: &Value) -> String {
+pub(in super::super) fn work_id(task: &Value) -> String {
     let back = task["remark"].is_string();
     let turn = if back && helped(task) > 0 {
         format!("back\n{}\n{}", returns(task), helped(task))
@@ -366,6 +366,15 @@ fn nobody_does(task: &Value, crew: &Value, excluded: &BTreeSet<String>) -> bool 
     open(task) && !rows(task, "ownerIds").filter_map(Value::as_str).any(does)
 }
 
+/// What those taken off the task answered since; boards before 2.0.28 kept the last one alone.
+fn lates(task: &Value) -> &[Value] {
+    match &task["late"] {
+        Value::Array(all) => all,
+        Value::Null => &[],
+        one => std::slice::from_ref(one),
+    }
+}
+
 /// What the keeper is told happened: a number of the letter, and a sentence.
 fn events(
     board: &Value,
@@ -389,8 +398,9 @@ fn events(
                 format!("The task \"{title}\" ({id}) is waiting. {why}."),
             ));
         }
-        if let Some(said) = task["late"]["said"].as_str() {
-            let by = task["late"]["by"].as_str().unwrap_or_default();
+        for late in lates(task) {
+            let part = |key: &str| late[key].as_str().unwrap_or_default();
+            let (by, said) = (part("by"), part("said"));
             let title = task["title"].as_str().unwrap_or_default();
             events.push((
                 letter_id(&format!("{id}\n{by}\n{said}"), "late", 0, 0),
@@ -782,7 +792,9 @@ pub(super) fn turn(
         left.remove(at);
         if let Some(said) = said.filter(|said| !said.trim().is_empty()) {
             let said: String = said.chars().take(LATE).collect();
-            row["late"] = json!({ "by": agent, "said": said });
+            let mut late = lates(row).to_vec();
+            late.push(json!({ "by": agent, "said": said }));
+            row["late"] = json!(late);
         }
         return Some(next);
     }
