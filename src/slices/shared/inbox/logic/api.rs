@@ -2879,12 +2879,26 @@ async fn settle_complete(
         asking = format!("{text}\n{adds}");
         text = asking.trim();
     }
+    // What drew no card or what the board did not take goes back to the officer, once: not from the letter
+    // that told it. A plan is told in the captain's own talk, so the repaired one is shown there.
+    let again = !leased.iter().any(|id| {
+        doc.meta
+            .get(id)
+            .is_some_and(|m| m.request_id.starts_with(REPAIR))
+    });
+    // That letter is the machinery's own and hidden: a block alone answers it, and the talk gets no line.
+    let repair = !leased.is_empty()
+        && leased.iter().all(|id| {
+            doc.meta
+                .get(id)
+                .is_some_and(|m| m.request_id.starts_with(REPAIR))
+        });
     // A head or the officer says where a department works.
     let named = groups::name_repositories(state, recipient, officer, member, text).await;
     let (unnamed, no_text);
     if let Some((words, why)) = &named {
         unnamed = why.clone();
-        no_text = words.is_empty().then(no_words);
+        no_text = (words.is_empty() && !repair).then(no_words);
         text = no_text.as_deref().unwrap_or(words);
     } else {
         unnamed = None;
@@ -2895,7 +2909,7 @@ async fn settle_complete(
     if text.is_empty()
         && said["text"] == ""
         && !words.is_empty()
-        && (!scope.starts_with("system:") || said["plan"].is_string())
+        && (!(scope.starts_with("system:") || repair) || said["plan"].is_string())
     {
         silent = no_words();
         text = &silent;
@@ -2927,13 +2941,6 @@ async fn settle_complete(
             meta.plan = said["plan"].as_str().map(str::to_owned);
         }
     }
-    // What drew no card or what the board did not take goes back to the officer, once: not from the letter
-    // that told it. A plan is told in the captain's own talk, so the repaired one is shown there.
-    let again = !lease.letter_ids.iter().any(|id| {
-        doc.meta
-            .get(id)
-            .is_some_and(|m| m.request_id.starts_with(REPAIR))
-    });
     let captain = scope.strip_prefix("direct:").and_then(|person| {
         let letters = mailbox.chronological_letters();
         let asked = letters

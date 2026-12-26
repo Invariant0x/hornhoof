@@ -1523,6 +1523,48 @@ async fn a_block_refused_outside_the_captains_talk_is_told_to_the_officer() {
     assert!(told[1].text.contains("no such block"), "{}", told[1].text);
 }
 
+/// The word of a refused block is a hidden letter: the block sent again alone leaves no "No words." in the talk.
+#[tokio::test]
+async fn a_block_sent_again_alone_adds_no_line_to_the_captains_talk() {
+    let mut fx = TestFixture::new("repaired-silently");
+    fx.set_crew(
+        vec![json!({ "id": "mira", "subscriptionId": "sub-1", "machineId": "local" })],
+        vec![json!({ "id": "sub-1", "profileId": "prof-1" })],
+    );
+    fx.state.hiring = Arc::new(|input| match input["do"].as_str() {
+        Some("said") if input["text"] == "A" => {
+            json!({ "text": "Hiring", "refused": "no such block" })
+        }
+        Some("said") => json!({ "text": "" }),
+        _ => json!({}),
+    });
+    let runner = MockRunner::new(&[("mira", binding_a())], |_, letter| {
+        let reply = if letter.contains("say A") {
+            "A"
+        } else {
+            "BLOCK"
+        };
+        Box::pin(async move { Ok(reply.to_owned()) })
+    });
+    fx.send_plain("mira", "r1", "say A", binding_a()).await;
+    run_tick(&fx, runner.clone()).await;
+    for _ in 0..200 {
+        let doc = fx.state.load_doc("mira").await.unwrap();
+        if doc.load_mailbox().unwrap().chronological_letters().len() > 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    run_tick(&fx, runner.clone()).await;
+    assert_eq!(runner.count(), 2);
+    let (_, page) = fx
+        .call(Method::GET, "/mira/page", Some(owner_access()), None)
+        .await;
+    // The repair was asked in the captain's own talk, and no line came of its answer.
+    assert!(page.to_string().contains("refused-"), "{page}");
+    assert!(!page.to_string().contains("No words."), "{page}");
+}
+
 /// A talk where "A" and "B" show a plan each and "GO" says yes; every start asked of the crew is kept.
 fn planning(name: &'static str) -> (TestFixture, Arc<MockRunner>, Arc<Mutex<Vec<Value>>>) {
     let mut fx = TestFixture::new(name);
