@@ -723,6 +723,9 @@ pub fn install_door(
     }
 
     // Create a verified data backup before replacing the container.
+    println!(
+        "Saving a copy of the data first: Hornhoof is off meanwhile and comes back afterwards."
+    );
     let pre_update_dir = match backup::create_auto_pre_update(d, &image_id, container) {
         Ok(dir) => {
             println!("Saved pre-update data backup to {}.", dir.display());
