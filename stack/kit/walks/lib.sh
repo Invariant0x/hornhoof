@@ -81,5 +81,11 @@ pair() {
   api walk-node POST /api/shared/membership/setup '{"name":"Stand Node","email":"node@example.com"}'
   local_profile walk-node stub
 }
+# active NAME: the profile last added on that computer.
+active() { api "$1" GET /api/shared/providers/profiles | grep -o '"active":"[^"]*"' | cut -d'"' -f4; }
+# How many long turns the model stub of a pair gave out.
+turns() { docker logs walk-stub 2>&1 | grep -c -- '-> bash'; }
+# state AGENT LETTER: how far a letter of the ship got.
+state() { api walk-ship GET "/api/shared/inbox/$1/letters/$2" | grep -o '"deliveryState":"[^"]*"' | cut -d'"' -f4; }
 # Without pipefail: `grep -q` leaves early and that is no failure of the writer.
 point() { if (set +o pipefail; eval "$2") >/dev/null 2>&1; then echo "PASS $1"; else echo "FAIL $1"; fi; }

@@ -12,7 +12,7 @@ KEY=MADEUP-$(openssl rand -hex 10)
 STUB=(--network-alias gitstand -v "$CERT:/cert:ro" -e KEY="$KEY")
 SHIP=(-v "$CERT/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro")
 pair /stand/code/stub.mjs 1g "${SHIP[@]}"
-NP=$(api walk-node GET /api/shared/providers/profiles | grep -o '"active":"[^"]*"' | cut -d'"' -f4)
+NP=$(active walk-node)
 node=$(docker exec -i -e NP="$NP" -e KEY="$KEY" walk-ship node --input-type=module - < "$WALKS/code/seed.mjs")
 
 turn() { api walk-ship POST "/api/shared/machines/$node/providers/chat" '{"expectedProfile":"'"$NP"'","agentId":"dev","taskId":"t-code","message":"'"$1"'"}' | cut -c1-400; }
