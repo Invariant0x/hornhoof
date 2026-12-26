@@ -609,7 +609,10 @@ export default function Roster({
     data,
     change,
     say,
-    locked: closed,
+    // Who is not the captain carries the agents of their own subscriptions between those alone.
+    locked: tab === "subscriptions" ? locked : closed,
+    may: (person) => mayChange(data, viewer, connectionFor(data, person)?.ownerId),
+    fits: (_, id) => !id || mayChange(data, viewer, data.subscriptions.find((s) => s.id === id)?.ownerId),
     source: byDepartment ? department : (m) => m.subscriptionId ?? "",
     targets: byDepartment
       ? departmentList.map((id) => ({ id, title: id || words.noDepartment }))
