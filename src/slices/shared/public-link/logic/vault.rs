@@ -2,7 +2,7 @@ use super::{Failure, Result};
 use app_platform::storage::{SliceStore, seal};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rand_core::{OsRng, RngCore};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 const DOCUMENT: &str = "state/public-link.sealed.json";
 const PURPOSE: &[u8] = b"hornhoof/public-link/v1";
@@ -44,8 +44,12 @@ impl Binding {
                 .all(|c| c.is_ascii_alphanumeric() || b"-._~+/=".contains(&c))
     }
 
+    pub fn host(&self) -> String {
+        format!("{}.hornhoof.org", self.name)
+    }
+
     pub fn url(&self) -> String {
-        format!("https://{}.hornhoof.org", self.name)
+        format!("https://{}", self.host())
     }
 }
 
@@ -55,6 +59,7 @@ struct Sealed {
     ciphertext: String,
 }
 
+#[derive(Clone)]
 pub struct Vault {
     store: SliceStore,
     wrap: Option<[u8; 32]>,
@@ -84,7 +89,30 @@ impl Vault {
         }
     }
 
+    /// The certificates of the names, their keys and the key of the account at the authority.
+    pub fn certificates(&self) -> Self {
+        Self {
+            store: self.store.clone(),
+            wrap: self.wrap,
+            document: "state/public-link.certificates.json",
+            purpose: b"hornhoof/public-link/certificates/v1",
+        }
+    }
+
     pub fn load(&self) -> Result<Option<Binding>> {
+        let binding: Option<Binding> = self.open()?;
+        if binding.as_ref().is_some_and(|binding| !binding.valid()) {
+            return Err(Failure::LOCKED);
+        }
+        Ok(binding)
+    }
+
+    pub fn save(&self, binding: Option<&Binding>) -> Result<()> {
+        self.seal(binding)
+    }
+
+    /// What the document holds, opened with the installation's key.
+    pub fn open<T: DeserializeOwned>(&self) -> Result<Option<T>> {
         let key = self.wrap.as_ref().ok_or(Failure::MISSING_KEY)?;
         let value = self
             .store
@@ -93,7 +121,7 @@ impl Vault {
         let Some(value) = value.flatten() else {
             return Ok(None);
         };
-        if value.ciphertext.len() > 4096 {
+        if value.ciphertext.len() > 1 << 20 {
             return Err(Failure::LOCKED);
         }
         let encrypted = STANDARD
@@ -101,17 +129,15 @@ impl Vault {
             .map_err(|_| Failure::LOCKED)?;
         let sealed = [&value.nonce[..], &encrypted].concat();
         let decoded = seal::open(key, self.purpose, &sealed).ok_or(Failure::LOCKED)?;
-        let binding: Binding = serde_json::from_slice(&decoded).map_err(|_| Failure::LOCKED)?;
-        if !binding.valid() {
-            return Err(Failure::LOCKED);
-        }
-        Ok(Some(binding))
+        serde_json::from_slice(&decoded)
+            .map(Some)
+            .map_err(|_| Failure::LOCKED)
     }
 
-    pub fn save(&self, binding: Option<&Binding>) -> Result<()> {
+    pub fn seal<T: Serialize>(&self, content: Option<&T>) -> Result<()> {
         let key = self.wrap.as_ref().ok_or(Failure::MISSING_KEY)?;
-        let value = if let Some(binding) = binding {
-            let raw = serde_json::to_vec(binding).map_err(|_| Failure::LOCAL)?;
+        let value = if let Some(content) = content {
+            let raw = serde_json::to_vec(content).map_err(|_| Failure::LOCAL)?;
             let sealed = seal::seal(key, self.purpose, &raw).ok_or(Failure::LOCAL)?;
             let (nonce, encrypted) = sealed.split_first_chunk::<12>().ok_or(Failure::LOCAL)?;
             Some(Sealed {

@@ -21,8 +21,8 @@ const escape = (s: string) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#x27;");
-const show = (link?: Link, issue = "") =>
-  renderToStaticMarkup(<Panel link={link} busy={false} issue={issue} submit={vi.fn()} refresh={vi.fn()} />);
+const show = (link?: Link | null, issue = "") =>
+  renderToStaticMarkup(<Panel link={link} busy={false} issue={issue} submit={vi.fn()} refresh={vi.fn()} take={vi.fn()} />);
 const button = (html: string, label: string) =>
   (html.match(/<button\b[\s\S]*?<\/button>/g) ?? []).find((b) => b.replace(/<[^>]*>/g, "").trim() === label);
 test("every sentence with a translation is one the server says", () => {
@@ -33,16 +33,27 @@ test("the panel shows the refusal it was given", () => {
   const none = show(undefined, CLIENT);
   expect(none).toContain(escape(CLIENT));
   expect(button(none, "Try again")).toBeDefined();
-  const refused = show({ state: "active", url: "https://orbit.hornhoof.org" }, TAKEN);
+  const refused = show({ state: "active", url: "https://orbit.hornhoof.org", open: true }, TAKEN);
   expect(refused).toContain(escape(TAKEN));
 });
 
 test("an assigned name can be copied and renamed, never disabled or released", () => {
   const url = "https://orbit.hornhoof.org";
-  const html = show({ state: "active", url });
+  const html = show({ state: "active", url, open: true });
   expect(html).toContain(url);
   expect(button(html, "Edit")).toBeDefined();
   expect(html).not.toMatch(/Disable|Restore|Release|Connect|my-team/);
-  expect(button(show({ state: "configured", url }), "Edit")).toBeUndefined();
+  expect(button(show({ state: "configured", url, open: true }), "Edit")).toBeUndefined();
   expect(show()).toContain('role="status"');
+});
+
+test("an address without its certificate says it is not open yet", () => {
+  const url = "https://orbit.hornhoof.org";
+  expect(show({ state: "active", url, open: false })).toContain("The address is not open yet.");
+  expect(show({ state: "active", url, open: true })).not.toContain("not open yet");
+});
+
+test("a ship with no address takes one only by the button", () => {
+  expect(button(show(null), "Get an address")).toBeDefined();
+  expect(button(show(null), "Edit")).toBeUndefined();
 });

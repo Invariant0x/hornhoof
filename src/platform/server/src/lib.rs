@@ -26,6 +26,7 @@ pub mod owner_command;
 pub mod owner_link;
 pub mod ports;
 pub mod processes;
+pub mod public_tls;
 pub mod resources;
 pub mod sessions;
 pub mod speech;

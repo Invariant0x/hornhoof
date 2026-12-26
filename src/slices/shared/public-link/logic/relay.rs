@@ -1,4 +1,7 @@
-use super::{Failure, Result, tunnel, vault::Binding};
+use super::{
+    Failure, Result, certificate, tunnel,
+    vault::{Binding, Vault},
+};
 use app_core::access::Publication;
 use axum::http::StatusCode;
 use reqwest::{Client, Response, redirect::Policy};
@@ -9,6 +12,15 @@ use tokio::{sync::oneshot, task::JoinHandle};
 pub struct Running {
     stop: oneshot::Sender<()>,
     task: JoinHandle<()>,
+    /// What lives as long as this tunnel: the keeper of its certificate. Held only to be ended with it.
+    _beside: Option<Aborted>,
+}
+
+struct Aborted(JoinHandle<()>);
+impl Drop for Aborted {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 // Clear access if the task finishes, errors or is cancelled on shutdown.
@@ -33,7 +45,16 @@ impl Running {
             let _lease = published;
             job.await;
         });
-        Self { stop, task }
+        Self {
+            stop,
+            task,
+            _beside: None,
+        }
+    }
+
+    pub fn beside(mut self, job: impl Future<Output = ()> + Send + 'static) -> Self {
+        self._beside = Some(Aborted(tokio::spawn(job)));
+        self
     }
 
     pub fn live(&self) -> bool {
@@ -62,10 +83,11 @@ pub struct Hornhoof {
     granted: super::super::Access,
     client: Option<Client>,
     base: String,
+    certificates: Vault,
 }
 
 impl Hornhoof {
-    pub fn installed(granted: super::super::Access) -> Self {
+    pub fn installed(granted: super::super::Access, certificates: Vault) -> Self {
         let endpoint = tunnel::endpoint();
         let client = Client::builder()
             .timeout(Duration::from_secs(8))
@@ -78,6 +100,7 @@ impl Hornhoof {
             granted,
             client,
             base: endpoint.api,
+            certificates,
         }
     }
 
@@ -131,7 +154,13 @@ impl Gateway for Hornhoof {
     }
 
     async fn start(&self, binding: &Binding, publication: Publication) -> Result<Running> {
-        tunnel::open(self.granted, binding, publication).await
+        let running = tunnel::open(self.granted, binding, publication.clone()).await?;
+        Ok(running.beside(certificate::keep(
+            self.certificates.clone(),
+            certificate::LetsEncrypt,
+            binding.host(),
+            publication,
+        )))
     }
 
     async fn release(&self, binding: &Binding) -> Result<()> {

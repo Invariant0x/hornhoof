@@ -14,6 +14,8 @@ use tokio::sync::Mutex;
 use app_platform::storage::Store;
 
 const SLICE_ID: &str = "shared/public-link";
+#[path = "certificate.rs"]
+mod certificate;
 #[path = "relay.rs"]
 mod relay;
 #[path = "tunnel.rs"]
@@ -86,13 +88,18 @@ type Shared<G> = Arc<Controller<G>>;
 struct Status {
     state: &'static str,
     url: String,
+    /// The address opens: its certificate is in. An address of the administrator is theirs to open.
+    open: bool,
 }
 
 impl Status {
     fn active(url: String) -> Self {
+        let host = url.strip_prefix("https://").unwrap_or_default();
+        let open = app_platform::public_tls::serves(host);
         Self {
             state: "active",
             url,
+            open,
         }
     }
 }
@@ -144,6 +151,7 @@ impl<G: Gateway> Controller<G> {
             return Ok(Status {
                 state: "configured",
                 url: fixed.clone(),
+                open: true,
             });
         }
         let requested = match &action {
@@ -248,6 +256,19 @@ async fn run<G: Gateway>(
         .map(Json)
 }
 
+/// Whether the ship has an address; asking takes none.
+async fn taken<G: Gateway>(
+    State(service): State<Shared<G>>,
+    Extension(access): Extension<Access>,
+    Extension(publication): Extension<Publication>,
+) -> Result<Json<serde_json::Value>> {
+    if access.user.is_none() {
+        return Err(Failure(StatusCode::UNAUTHORIZED, "Sign in to the project"));
+    }
+    let taken = publication.configured.is_some() || service.vault.load()?.is_some();
+    Ok(Json(json!({ "taken": taken })))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Enable {
@@ -259,15 +280,13 @@ fn installed() -> &'static Shared<Hornhoof> {
     INSTANCE.get_or_init(|| {
         let granted = super::resources();
         tunnel::sweep_leftovers(granted);
-        Controller::new(
-            Hornhoof::installed(granted),
-            Vault::new(
-                Store::configured()
-                    .for_slice(SLICE_ID)
-                    .unwrap_or_else(|e| panic!("{e}")),
-                vault::installation_key(granted),
-            ),
-        )
+        let vault = Vault::new(
+            Store::configured()
+                .for_slice(SLICE_ID)
+                .unwrap_or_else(|e| panic!("{e}")),
+            vault::installation_key(granted),
+        );
+        Controller::new(Hornhoof::installed(granted, vault.certificates()), vault)
     })
 }
 
@@ -280,17 +299,13 @@ pub(super) async fn maintain(publication: Publication) {
         return;
     }
     let service = installed();
+    // An address is taken when somebody first needs one; here only a taken one is kept up.
     loop {
-        let created = app_core::aboard::people().is_some_and(|users| !users.is_empty());
-        let delay = if created {
-            if publication.origin().is_none() || publication.transport().origin().is_none() {
-                let _ = service.apply(publication.clone(), Action::Restore).await;
-            }
-            15
-        } else {
-            2
-        };
-        tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+        let down = publication.origin().is_none() || publication.transport().origin().is_none();
+        if down && service.vault.load().is_ok_and(|taken| taken.is_some()) {
+            let _ = service.apply(publication.clone(), Action::Restore).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
     }
 }
 
@@ -308,7 +323,8 @@ fn serve<G: Gateway>(state: Shared<G>) -> Router {
                     let Json(input) = form.map_err(|_| Failure::NAME)?;
                     run::<G>(s, a, p, Action::Enable(input.name)).await
                 },
-            ),
+            )
+            .get(taken::<G>),
         )
         .route(
             "/restore",

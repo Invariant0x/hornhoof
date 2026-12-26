@@ -27,6 +27,8 @@ futures-util = { version = "0.3.34", default-features = false, features = ["sink
 
 [dev-dependencies]
 app-platform = { path = "../../platform/server", features = ["test-support"] }
+# Certificates of the public address's own tests.
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 # The paused clock of the slice tests.
 tokio = { version = "1", features = ["test-util"] }
 

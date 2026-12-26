@@ -1524,6 +1524,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                   mode="invite"
                   session={server.session}
                   publicUrl={server.session.external ? location.origin : publicUrl}
+                  ensureAddress={async () => setPublicUrl((await ensureAddress()).url)}
                   externalLink={publicLink}
                 />
               ) : (

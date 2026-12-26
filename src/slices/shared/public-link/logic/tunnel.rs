@@ -207,7 +207,7 @@ metadatas.key = "{}"
 metadatas.client = "{client}"
 [[proxies]]
 name = "{name}"
-type = "http"
+type = "https"
 subdomain = "{name}"
 localIP = "127.0.0.1"
 localPort = {port}

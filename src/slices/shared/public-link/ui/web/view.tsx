@@ -7,11 +7,19 @@ import { api, ApiError } from "#api";
 import styles from "./link.module.css";
 
 const endpoint = "/api/shared/public-link";
-export type Link = { state: "configured" | "active"; url: string };
+export type Link = { state: "configured" | "active"; url: string; open: boolean };
 type Props = Partial<Feature> & { onUrl?: (url?: string) => void };
 
-export function ensureAddress() {
-  return api<Link>(endpoint + "/restore", { method: "POST", body: "{}" });
+const restore = () => api<Link>(endpoint + "/restore", { method: "POST", body: "{}" });
+
+/** Takes the address if the ship has none and returns once it opens: what every action that needs it calls. */
+export async function ensureAddress() {
+  for (let asked = 0; ; asked++) {
+    const link = await restore();
+    if (link.open) return link;
+    if (asked === 30) throw new Error("the address is not open");
+    await new Promise((later) => setTimeout(later, 3000));
+  }
 }
 
 export function validName(name: string) {
@@ -41,12 +49,14 @@ function Address({ url }: { url: string }) {
   );
 }
 
-export function Panel({ link, busy, issue, submit, refresh }: {
-  link?: Link;
+export function Panel({ link, busy, issue, submit, refresh, take }: {
+  /** `null`: the ship has no address yet. */
+  link?: Link | null;
   busy: boolean;
   issue: string;
   submit: (name: string) => Promise<boolean>;
   refresh: () => void;
+  take: () => void;
 }) {
   const [name, edit] = useState<string>();
   const [invalid, mark] = useState(false);
@@ -85,31 +95,41 @@ export function Panel({ link, busy, issue, submit, refresh }: {
           </div>
         </form>
       ) : link ? (
-        <Address key={link.url} url={link.url} />
+        <>
+          <Address key={link.url} url={link.url} />
+          {!link.open && <Notice>{tr("Адрес ещё не открыт.")}</Notice>}
+        </>
+      ) : link === null ? (
+        <Button variant="primary" disabled={busy} onClick={take}>{tr("Получить адрес")}</Button>
       ) : <Loading text={tr("Проверяем адрес…")} error={issue} onRetry={refresh} />}
-      {link && issue && <Notice error>{issue}</Notice>}
+      {link !== undefined && issue && <Notice error>{issue}</Notice>}
     </Card>
   );
 }
 
+type Ask = { name?: string; take?: boolean; quiet?: boolean };
+
 export default function View({ onUrl }: Props) {
-  const [link, setLink] = useState<Link>();
+  const [link, setLink] = useState<Link | null>();
   const [busy, wait] = useState(false);
   const [issue, fail] = useState("");
   const revision = useRef(0);
-  const load = useCallback(async (name?: string) => {
+  const load = useCallback(async ({ name, take, quiet }: Ask = {}) => {
     const request = ++revision.current;
-    wait(true);
-    fail("");
+    if (!quiet) {
+      wait(true);
+      fail("");
+    }
     try {
-      const next = name === undefined ? await ensureAddress()
+      const has = take || name !== undefined || (await api<{ taken: boolean }>(endpoint)).taken;
+      const next = !has ? null : name === undefined ? await restore()
         : await api<Link>(endpoint, { method: "POST", body: JSON.stringify({ name }) });
       if (request !== revision.current) return false;
       setLink(next);
-      onUrl?.(next.url);
+      if (next) onUrl?.(next.url);
       return true;
     } catch (e) {
-      if (request === revision.current) fail(errorMessage(e));
+      if (request === revision.current && !quiet) fail(errorMessage(e));
       return false;
     } finally {
       if (request === revision.current) wait(false);
@@ -119,5 +139,18 @@ export default function View({ onUrl }: Props) {
     void load();
     return () => { revision.current++; };
   }, [load]);
-  return <Panel link={link} busy={busy} issue={issue} submit={load} refresh={() => void load()} />;
+  // Another action may take the address, and its certificate comes a little later: look until it opens.
+  useEffect(() => {
+    if (busy || link === undefined || link?.open) return;
+    // The next look comes after the answer to the last one: a slow answer is not overtaken.
+    let over = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const again = () => {
+      timer = setTimeout(() => void load({ quiet: true }).then(() => { if (!over) again(); }), 3000);
+    };
+    again();
+    return () => { over = true; clearTimeout(timer); };
+  }, [busy, link, load]);
+  return <Panel link={link} busy={busy} issue={issue} submit={(name) => load({ name })}
+    refresh={() => void load()} take={() => void load({ take: true })} />;
 }
