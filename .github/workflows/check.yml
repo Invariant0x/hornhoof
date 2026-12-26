@@ -16,7 +16,7 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 jobs:
   rust:
-    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-') && !startsWith(github.ref, 'refs/heads/check/access')"
+    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-') && !startsWith(github.ref, 'refs/heads/check/updates') && !startsWith(github.ref, 'refs/heads/check/access')"
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
@@ -164,7 +164,7 @@ jobs:
         run: HORNHOOF_F94_NODE="$(command -v node)" cargo test --locked -p app-server f94_the_real -- --ignored --nocapture
 
   web:
-    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-') && !startsWith(github.ref, 'refs/heads/check/access')"
+    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-') && !startsWith(github.ref, 'refs/heads/check/updates') && !startsWith(github.ref, 'refs/heads/check/access')"
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -189,7 +189,7 @@ jobs:
 
   # The reference builds: the project without the ship and other optional parts still builds and passes its tests.
   configs:
-    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-') && !startsWith(github.ref, 'refs/heads/check/access')"
+    if: "!startsWith(github.ref, 'refs/heads/check/ships') && !startsWith(github.ref, 'refs/heads/check/stands') && !startsWith(github.ref, 'refs/heads/check/image-') && !startsWith(github.ref, 'refs/heads/check/updates') && !startsWith(github.ref, 'refs/heads/check/access')"
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -319,7 +319,7 @@ jobs:
   # FAIL or SLOW line; the output and the logs are the artefact of each. A check/image-* branch takes the image alone,
   # for a ship of an arm64 machine that does not build it itself.
   image:
-    if: startsWith(github.ref, 'refs/heads/check/stands') || startsWith(github.ref, 'refs/heads/check/image-')
+    if: startsWith(github.ref, 'refs/heads/check/stands') || startsWith(github.ref, 'refs/heads/check/image-') || startsWith(github.ref, 'refs/heads/check/updates')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
@@ -327,7 +327,7 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          docker build --platform linux/arm64 --provenance=false -f stack/docker/Dockerfile -t hornhoof:walks .
+          docker build --platform linux/arm64 --provenance=false --build-arg "HORNHOOF_COMMIT=$GITHUB_SHA" -f stack/docker/Dockerfile -t hornhoof:walks .
           docker save hornhoof:walks | zstd -T0 -q > "$RUNNER_TEMP/image.tar.zst"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -373,4 +373,57 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: stands-${{ matrix.walk }}
+          path: ${{ runner.temp }}/out
+
+  # The update of a release, from the last published one to this commit's, only for check/updates*.
+  updates:
+    name: updates-${{ matrix.mode }}
+    needs: image
+    if: startsWith(github.ref, 'refs/heads/check/updates')
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [window, auto]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: ${{ runner.temp }}
+      - run: zstd -dc "$RUNNER_TEMP/image.tar.zst" | docker load
+      # What a release of this commit would offer: a draft is closed to this job's token, so it is made here.
+      - run: RELEASE_OUT="$RUNNER_TEMP/new" bash stack/kit/release.sh image hornhoof:walks
+      # The image of the last published release below this version, out of its kit.
+      - name: The published release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          new=$(sed -nE 's/^version = "([0-9.]+)"$/\1/p' Cargo.toml | head -1)
+          old=$( (gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName'; echo "v$new") | sort -uV | grep -B1 -x "v$new" | head -1)
+          old=${old#v}
+          echo "from $old to $new"
+          [ "$old" != "$new" ]
+          gh release download "v$old" --repo "$GITHUB_REPOSITORY" --pattern "hornhoof-$old-linux-arm64.zip" --dir "$RUNNER_TEMP/old"
+          loaded=$(unzip -p "$RUNNER_TEMP/old/hornhoof-$old-linux-arm64.zip" "*/hornhoof-trading-$old.tar.gz" | docker load | sed -n 's/^Loaded image[^:]*: //p')
+          [ -n "$loaded" ]
+          echo "OLD_IMAGE=$loaded" >> "$GITHUB_ENV"
+      - name: The walk
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          NEW_FILES="$RUNNER_TEMP/new" bash stack/kit/walks/update/walk.sh "$OLD_IMAGE" "$out" 2>&1 | tee "$out/walk.txt"
+          echo "PASS $(grep -c '^PASS' "$out/walk.txt")"
+          ! grep -E '^(FAIL|SLOW)' "$out/walk.txt"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: updates-${{ matrix.mode }}
           path: ${{ runner.temp }}/out
