@@ -46,11 +46,6 @@ async fn supergroup(
         let Ok(chat_id) = chat.parse::<i64>() else {
             continue;
         };
-        let ask = |method: &'static str, params: Value| async move {
-            api.call(method, params)
-                .await
-                .map_err(|_| "telegram_unreachable")
-        };
         let info = match api.call("getChat", json!({ "chat_id": chat_id })).await {
             Ok(info) => info,
             // A group the bot was taken out of while it was away does not stand in the way of the others.
@@ -62,7 +57,10 @@ async fn supergroup(
             continue;
         }
         let params = json!({ "chat_id": chat_id, "user_id": bot_id });
-        let me = ask("getChatMember", params).await?;
+        let me = api
+            .call("getChatMember", params)
+            .await
+            .map_err(|_| "telegram_unreachable")?;
         if me["status"] != "administrator" {
             reason = "bot_not_admin";
             continue;

@@ -5,12 +5,11 @@ import { connectorFor } from "../ui/web/connector";
 import { words } from "../ui/web/copy";
 
 const open = () => {};
-const working = parseOverview({ ready: true, status: "running", bot: { username: "hornbot" } });
-const linked = parseOverview({ ready: true, status: "running", bot: { username: "hornbot" }, linked: true });
+const working = parseOverview({ status: "running", bot: { username: "hornbot" } });
+const linked = parseOverview({ status: "running", bot: { username: "hornbot" }, linked: true });
 
 test("there is no connector until the integration works", () => {
   expect(connectorFor(undefined, open)).toBeUndefined();
-  expect(connectorFor({ ...working, ready: false }, open)).toBeUndefined();
   expect(connectorFor({ ...working, bot: null }, open)).toBeUndefined();
   expect(connectorFor({ ...working, status: "idle" }, open)).toBeUndefined();
   expect(connectorFor({ ...working, status: "token_revoked" }, open)).toBeUndefined();
@@ -30,14 +29,12 @@ test("the connector follows the viewer's link and the bot's faults, and the logo
 });
 
 const admin = {
-  tokenStored: false,
   people: {},
   groups: [],
   lacking: null,
   stuck: { incoming: 0, outgoing: 0 },
-  conversations: [],
 };
-const unset = { ready: true, status: "idle", bot: null };
+const unset = { status: "idle", bot: null };
 
 test("the local owner always has the connector: setup until the bot works, then as before", () => {
   const owner = parseOverview({ ...unset, admin });
@@ -45,10 +42,9 @@ test("the local owner always has the connector: setup until the bot works, then 
   expect(setup?.state).toBe("setup");
   expect(setup?.open).toBe(open);
   expect(setup?.label).toBe(words.en.connectSetup);
-  expect(connectorFor({ ...owner, ready: false }, open)?.state).toBe("setup");
-  const revoked = parseOverview({ ...unset, status: "token_revoked", bot: { username: "hornbot" }, admin: { ...admin, tokenStored: true } });
+  const revoked = parseOverview({ ...unset, status: "token_revoked", bot: { username: "hornbot" }, admin });
   expect(connectorFor(revoked, open)?.state).toBe("setup");
-  const working = parseOverview({ ...unset, status: "running", bot: { username: "hornbot" }, admin: { ...admin, tokenStored: true } });
+  const working = parseOverview({ ...unset, status: "running", bot: { username: "hornbot" }, admin });
   expect(connectorFor(working, open)?.state).toBe("ready");
   expect(connectorFor(working, open)?.label).toBe("Telegram");
   for (const copy of Object.values(words)) expect(copy.connectSetup).toMatch(/Telegram/);

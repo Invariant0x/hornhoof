@@ -1,13 +1,10 @@
 import { api, isRecord, listOf } from "#api";
 
-/** What a card shows of one person's field. */
-export type Person = { nick: string; linked: boolean };
-
 export type Group = { chatId: string; title: string; topics: number; blocked: string | null };
 
 export type Admin = {
-  tokenStored: boolean;
-  people: Record<string, Person>;
+  /** Each person's nick, for their card. */
+  people: Record<string, string>;
   groups: Group[];
   /** What the owner still has to do before the topics can be made. */
   lacking: string | null;
@@ -21,7 +18,6 @@ export type Overview = {
   me: string;
   nick: string;
   linked: boolean;
-  ready: boolean;
   status: string;
   bot: { username: string } | null;
   admin?: Admin;
@@ -30,17 +26,12 @@ export type Overview = {
 const text = (v: unknown): v is string => typeof v === "string";
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
-function person(v: unknown): Person {
-  return { nick: isRecord(v) && text(v.nick) ? v.nick : "", linked: isRecord(v) && v.linked === true };
-}
-
 function admin(v: unknown): Admin | undefined {
   if (v === undefined) return undefined;
   if (!isRecord(v) || !isRecord(v.stuck)) throw new Error("bad_response");
   const w = v.stuck;
   return {
-    tokenStored: v.tokenStored === true,
-    people: Object.fromEntries(Object.entries(isRecord(v.people) ? v.people : {}).map(([id, x]) => [id, person(x)])),
+    people: Object.fromEntries(Object.entries(isRecord(v.people) ? v.people : {}).map(([id, x]) => [id, text(x) ? x : ""])),
     groups: listOf(v.groups, (x) =>
       text(x.chatId)
         ? {
@@ -62,12 +53,12 @@ function admin(v: unknown): Admin | undefined {
 
 /** Checks the answer of `GET /` before anything is shown. */
 export function parseOverview(v: unknown): Overview {
-  if (!isRecord(v) || typeof v.ready !== "boolean" || !text(v.status)) throw new Error("bad_response");
+  if (!isRecord(v) || !text(v.status)) throw new Error("bad_response");
   const bot = isRecord(v.bot) && text(v.bot.username) ? { username: v.bot.username } : null;
   return {
     me: text(v.me) ? v.me : "",
-    ...person(v),
-    ready: v.ready,
+    nick: text(v.nick) ? v.nick : "",
+    linked: v.linked === true,
     status: v.status,
     bot,
     admin: admin(v.admin),

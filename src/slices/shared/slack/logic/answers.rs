@@ -67,9 +67,17 @@ impl relay::Answers for Waiting<'_> {
         let name = item.thread_ts.is_none().then(|| self.agent_name(item));
         let _ = self.engine.change(|s| {
             if reply == Reply::Held {
+                // Said once for all that wait for this agent here.
+                let here =
+                    |a: &Awaiting| a.channel == item.channel && a.thread_ts == item.thread_ts;
+                let said = |a: &Awaiting| a.told && a.agent_id == item.agent_id && here(a);
+                let known = s.awaiting.iter().any(said);
                 let mut waited = s.awaiting.iter_mut();
-                if let Some(a) = waited.find(|a| a.request_id == item.request_id && !a.told) {
-                    a.told = true;
+                let Some(a) = waited.find(|a| a.request_id == item.request_id) else {
+                    return;
+                };
+                a.told = true;
+                if !known {
                     s.outgoing.push(Outgoing {
                         id: format!("l-{}", a.request_id),
                         member_id: Some(a.member_id.clone()),

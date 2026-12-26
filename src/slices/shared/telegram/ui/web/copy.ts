@@ -17,7 +17,6 @@ type Words = {
   connect: string;
   disconnect: string;
   open: string;
-  notReady: string;
   stillInGroup: string;
   errors: Record<string, string>;
 };
@@ -33,7 +32,6 @@ const en: Words = {
   token: "Bot token from @BotFather",
   connect: "Connect bot",
   disconnect: "Disconnect bot",
-  notReady: "The server is still starting.",
   stillInGroup: "{name} is still in the Telegram group. Give the bot the right to remove members, or remove them yourself.",
   errors: {
     ...shared.en.errors,
@@ -74,7 +72,6 @@ const ru: Words = {
   token: "Токен бота от @BotFather",
   connect: "Подключить бота",
   disconnect: "Отключить бота",
-  notReady: "Сервер ещё запускается.",
   stillInGroup: "{name} всё ещё в группе Telegram. Дайте боту право удалять участников или уберите этого человека сами.",
   errors: {
     ...shared.ru.errors,
@@ -115,7 +112,6 @@ const pt: Words = {
   token: "Token do bot do @BotFather",
   connect: "Conectar bot",
   disconnect: "Desconectar bot",
-  notReady: "O servidor ainda está iniciando.",
   stillInGroup: "{name} continua no grupo do Telegram. Dê ao bot o direito de remover membros ou remova essa pessoa.",
   errors: {
     ...shared["pt-BR"].errors,

@@ -8,7 +8,7 @@ import { ENDPOINT } from "./view";
 const FAULTS: ReadonlySet<string> = new Set(["telegram_unreachable", "bot_taken"]);
 
 function stateOf(overview: Overview): Connector["state"] | undefined {
-  const works = overview.ready && !!overview.bot;
+  const works = !!overview.bot;
   if (works && FAULTS.has(overview.status)) return "error";
   if (works && overview.status === "running") return overview.linked ? "linked" : "ready";
   // The captain (the overview carries the owner's part only for them) can always begin the setup here.
@@ -17,8 +17,8 @@ function stateOf(overview: Overview): Connector["state"] | undefined {
 
 /**
  * The connector of the service for the one who looks, from the answer of `GET /`. For everyone but the owner
- * there is none until the integration works: the server runs the slice, a bot is connected with a stored token,
- * and Telegram answers. The owner has it always: `setup` until then, so the setup can start from the messenger.
+ * there is none until the integration works: a bot is connected with a stored token and Telegram answers. The
+ * owner has it always: `setup` until then, so the setup can start from the messenger.
  */
 export function connectorFor(
   overview: Overview | undefined,

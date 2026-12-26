@@ -21,6 +21,7 @@ pub(crate) const MAX_OWN_PER_SENDER: usize = 200;
 pub(crate) const MAX_GROUP_HELD: usize = 100;
 /// Accounts still to be told their queue is full; each appears once, and the list is bounded (K14).
 pub(crate) const MAX_OVERFLOW: usize = 200;
+/// Telegram takes at most this many UTF-16 units a message.
 pub(crate) const MAX_TEXT: usize = 4096;
 const MAX_REPLY_ROUTES: usize = 500;
 
@@ -64,7 +65,7 @@ pub(crate) struct Link {
     /// The Telegram name of the account, as it was at linking; a link made before this has none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub account: String,
-    /// The language the captain's Telegram named at «Start».
+    /// The language their Telegram named last.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub lang: String,
     /// Topics of the private chat, one per agent, when the bot has topics in private chats.
@@ -199,7 +200,7 @@ impl Outgoing {
                 return pieces.iter().map(|p| format!("{head}{p}")).collect();
             }
         }
-        split(&self.text)
+        relay::split(&self.text, MAX_TEXT, char::len_utf16)
     }
 }
 
@@ -250,7 +251,7 @@ pub(crate) struct State {
     #[serde(default)]
     pub overflow: Vec<i64>,
     /// Parts handed to Telegram whose success is not kept yet: outgoing id → (chat, part). Telegram keeps no
-    /// history to ask, so a mark left after a restart or a failed save is never sent again (delivery_unknown).
+    /// history to ask, so a mark left after a restart or a failed save is never sent again.
     #[serde(default)]
     pub inflight: BTreeMap<String, (i64, usize)>,
     /// The lines of each conversation's history already queued for Telegram, by chat and conversation, the newest last (at most
@@ -415,6 +416,11 @@ impl State {
             }
             KeptWhat::Message(mut m) => {
                 self.bind(&m.username, m.from_id, now);
+                let mut links = self.links.values_mut();
+                if let Some(link) = links.find(|l| l.telegram_id == m.from_id && !m.lang.is_empty())
+                {
+                    link.lang.clone_from(&m.lang);
+                }
                 let bound = self
                     .groups
                     .get(&m.chat_id.to_string())
@@ -581,13 +587,6 @@ pub(crate) enum KeptWhat {
         present: bool,
         added_by: Option<i64>,
     },
-}
-
-/// Telegram takes at most 4096 UTF-16 units a message. The text goes in pieces by the shared rule
-/// (`app_core::relay::split`): at most that many units, a surrogate pair never split, after a line end when one
-/// falls in the second half of a piece. Nothing is dropped except a text that is only whitespace.
-pub(crate) fn split(text: &str) -> Vec<String> {
-    relay::split(text, MAX_TEXT, char::len_utf16)
 }
 
 /// Request id of a letter: one per bot, chat and update, so a repeat or a restart delivers once.

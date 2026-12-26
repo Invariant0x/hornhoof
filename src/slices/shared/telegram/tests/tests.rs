@@ -3,7 +3,7 @@
 
 use super::bot::{BotApi, BotError, Reply, redact, token_shape};
 use super::engine::{Agent, Company, Directory, Engine, Fut, Keep, Parts, Reach, parse_update};
-use super::model::{Nick, Person, State, nick_of, request_id, split};
+use super::model::{Nick, Person, State, nick_of, request_id};
 use super::routes;
 use app_core::access::{Access, Principal};
 use axum::{
@@ -66,8 +66,6 @@ struct FakeBot {
     updates: Mutex<Vec<Value>>,
     /// Telegram ids present in every group.
     members: Mutex<BTreeSet<i64>>,
-    /// People in the groups the bot was never told about.
-    strangers: AtomicU64,
     /// One-shot failures, by method, in order.
     failures: Mutex<Vec<(String, BotError)>>,
     /// Results that replace the default ones, by method.
@@ -143,13 +141,6 @@ impl FakeBot {
                 } else {
                     json!({"status": "left"})
                 }
-            }
-            "getChatMemberCount" => {
-                json!(
-                    self.members.lock().unwrap().len() as u64
-                        + 1
-                        + self.strangers.load(Ordering::SeqCst)
-                )
             }
             "createForumTopic" => json!({"message_thread_id": next}),
             "getFile" => json!({"file_path": "photos/file_7.jpg"}),
@@ -813,7 +804,7 @@ async fn each_person_writes_their_own_nick_and_the_owner_anyones() {
     assert_eq!(view["linked"], false);
     assert!(view.get("admin").is_none() && !view.to_string().contains("oz_a"));
     let (_, view) = call(&app, Method::GET, "/", None, "cap", true).await;
-    assert_eq!(view["admin"]["people"]["oz"]["nick"], "oz_a");
+    assert_eq!(view["admin"]["people"]["oz"], "oz_a");
     // One who has left holds no nick.
     w.dir.people.lock().unwrap().remove("eve");
     assert_eq!(put("/nick/oz", "eve_a", "oz", false).await.0, 200);
@@ -1049,30 +1040,6 @@ async fn a_pause_holds_the_queue_and_nothing_is_lost() {
     w.paused.store(false, Ordering::SeqCst);
     w.run().await;
     assert_eq!(w.company.calls_to("/send").len(), 1);
-}
-
-#[tokio::test]
-async fn without_the_port_the_worker_waits_and_keeps_everything() {
-    let keep = Arc::new(MemKeep::default());
-    let bot = Arc::new(FakeBot::default());
-    let b = Arc::clone(&bot);
-    let engine = Engine::new(Parts {
-        keep: keep.clone(),
-        bots: Arc::new(move |_: &str| Arc::new(BotRef(Arc::clone(&b))) as Arc<dyn BotApi>),
-        directory: Arc::new(FakeDir::default()),
-        receive: attachments(&Brought::default()),
-        carry: files(),
-        clock: Arc::new(|| 1),
-        paused: Arc::new(|| false),
-    })
-    .unwrap();
-    keep.set_token(Some(TOKEN)).unwrap();
-    engine.change(|s| s.set_bot(BOT, "hornbot")).unwrap();
-    *bot.updates.lock().unwrap() = vec![private(1, 500, "hi")];
-    engine.poll_once(0).await.unwrap();
-    engine.work_once().await;
-    assert!(!engine.ready());
-    assert_eq!(engine.read(|s| s.incoming.len()).unwrap(), 1);
 }
 
 // ----- rights from the server's records (D4, R6) -----
@@ -1312,24 +1279,15 @@ async fn an_answer_goes_back_to_the_chat_split_into_pieces_without_repeats() {
 }
 
 #[test]
-fn split_counts_utf16_units_and_keeps_every_character() {
-    assert!(split("").is_empty() && split(" \n ").is_empty());
-    let emoji = "😀".repeat(4097);
-    let parts = split(&emoji);
-    assert_eq!(parts.len(), 3, "2048 emoji (4096 units) a piece");
-    assert!(parts.iter().all(|p| p.encode_utf16().count() <= 4096));
-    assert_eq!(parts.concat(), emoji);
-    // An emoji right at the boundary moves whole to the next piece.
-    let edge = format!("{}😀b", "a".repeat(4095));
-    let parts = split(&edge);
-    assert_eq!(parts, vec!["a".repeat(4095), "😀b".to_owned()]);
-    // A line that ends in the second half of a piece is not cut in the middle.
-    let lines = format!("{}\n{}", "x".repeat(3000), "y".repeat(3000));
-    let parts = split(&lines);
-    assert_eq!(
-        parts,
-        vec![format!("{}\n", "x".repeat(3000)), "y".repeat(3000)]
-    );
+fn a_line_end_cuts_a_message_from_exactly_half_of_the_limit() {
+    let split = |text: &str| {
+        let text = text.to_owned();
+        let item = super::model::Outgoing {
+            text,
+            ..Default::default()
+        };
+        item.pieces()
+    };
     // The shared norm (app_core::relay::split, C1): the units before the line end count, so a line end
     // after exactly 2048 units cuts, and one after 2047 is in the first half and does not.
     let half = format!("{}\n{}", "x".repeat(2048), "y".repeat(3000));
@@ -1454,23 +1412,6 @@ async fn press(w: &World) -> Value {
     json!(super::structure::bring(&w.engine).await.err())
 }
 
-#[tokio::test]
-async fn one_press_makes_every_group_a_topic_and_a_second_makes_nothing() {
-    let w = world();
-    a_supergroup_of_the_owner(&w);
-    assert_eq!(press(&w).await, Value::Null);
-    let topics = &w.state().groups["-100"].topics;
-    assert_eq!(
-        topics.keys().cloned().collect::<Vec<_>>(),
-        ["group:eng", "group:ops"]
-    );
-    press(&w).await;
-    assert_eq!(
-        w.bot.of("createForumTopic").len() - private_topics_made(&w),
-        2
-    );
-}
-
 /// The bot was taken out of one group while it was disconnected: the next one is still tried.
 #[tokio::test]
 async fn a_group_telegram_refuses_to_show_does_not_stop_the_next_one() {
@@ -1496,12 +1437,18 @@ fn private_topics_made(w: &World) -> usize {
 }
 
 #[tokio::test]
-async fn two_presses_at_once_make_each_topic_once() {
+async fn presses_at_once_and_again_make_each_topic_once() {
     let w = world();
     a_supergroup_of_the_owner(&w);
     w.bot.slow.store(true, Ordering::SeqCst);
     let (a, b) = tokio::join!(press(&w), press(&w));
     assert_eq!((a, b), (Value::Null, Value::Null));
+    let topics = &w.state().groups["-100"].topics;
+    assert_eq!(
+        topics.keys().cloned().collect::<Vec<_>>(),
+        ["group:eng", "group:ops"]
+    );
+    press(&w).await;
     assert_eq!(
         w.bot.of("createForumTopic").len() - private_topics_made(&w),
         2
@@ -1709,7 +1656,6 @@ async fn everybody_in_the_common_chat_reads_it_and_nothing_is_asked_about_them()
     let w = world();
     w.link("eve", 501);
     w.group(-100, "group:eng", &[501]);
-    w.bot.strangers.store(3, Ordering::SeqCst);
     group_line(&w);
     w.engine.send_ready().await;
     assert_eq!(w.bot.sent().len(), 1);
@@ -1739,8 +1685,11 @@ async fn a_stranger_is_answered_once_in_each_chat_and_nothing_of_theirs_goes_fur
     let kept = serde_json::to_string(&w.state()).unwrap();
     assert!(!kept.contains("secret"), "{kept}");
     w.run().await;
-    w.feed(vec![in_group(5, -100, Some(77), 999, "secret once more")])
-        .await;
+    w.feed(vec![
+        in_group(5, -100, Some(77), 999, "secret once more"),
+        private(6, 999, "secret in private again"),
+    ])
+    .await;
     w.run().await;
     assert!(w.company.calls_to("/messages").is_empty());
     assert!(w.company.calls_to("/send").is_empty());
@@ -1973,19 +1922,6 @@ async fn another_bot_starts_clean_and_the_same_bot_keeps_its_offset() {
     w.link("eve", 501);
     w.group(-100, "group:eng", &[501]);
     w.feed(vec![private(30, 501, "x")]).await;
-    w.engine.change(|s| s.set_bot(BOT, "hornbot")).unwrap();
-    assert_eq!(w.state().bot.unwrap().offset, 31);
-    w.engine.change(|s| s.set_bot(1234, "otherbot")).unwrap();
-    let state = w.state();
-    assert!(state.groups.is_empty() && state.incoming.is_empty());
-    assert_eq!(state.bot.unwrap().offset, 0);
-    assert!(state.links.contains_key("eve"), "people stay linked");
-}
-
-#[tokio::test]
-async fn another_bot_forgets_the_private_topics_of_the_old_one() {
-    let w = world();
-    w.link("eve", 501);
     w.engine
         .change(|s| {
             let link = s.links.get_mut("eve").unwrap();
@@ -1993,8 +1929,12 @@ async fn another_bot_forgets_the_private_topics_of_the_old_one() {
             link.heard.insert("mira".into(), Default::default());
         })
         .unwrap();
+    w.engine.change(|s| s.set_bot(BOT, "hornbot")).unwrap();
+    assert_eq!(w.state().bot.unwrap().offset, 31);
     w.engine.change(|s| s.set_bot(1234, "otherbot")).unwrap();
     let state = w.state();
+    assert!(state.groups.is_empty() && state.incoming.is_empty());
+    assert_eq!(state.bot.unwrap().offset, 0);
     let link = &state.links["eve"];
     assert!(link.topics.is_empty() && link.heard.is_empty());
 }
@@ -2382,7 +2322,7 @@ async fn the_owner_connects_a_bot_and_the_token_is_kept_apart_and_never_shown() 
     assert!(!saved.contains(TOKEN));
     let (_, view) = call(&app, Method::GET, "/", None, "cap", true).await;
     assert!(!view.to_string().contains(TOKEN));
-    assert_eq!(view["admin"]["tokenStored"], true);
+    assert_eq!(view["bot"]["username"], "hornbot");
 }
 
 #[tokio::test]
@@ -2594,18 +2534,6 @@ async fn review_a_permanent_bad_request_does_not_hold_the_chat_forever() {
         w.state().outgoing.iter().all(|o| o.id != "a-first"),
         "the hopeless item is closed"
     );
-}
-
-/// Anyone can write to a bot: an unlinked sender hears «not linked» once, not on every message.
-#[tokio::test]
-async fn review_an_unlinked_sender_is_answered_once_not_per_message() {
-    let w = world();
-    w.feed((1..=20).map(|i| private(i, 777, "hi")).collect())
-        .await;
-    w.run().await;
-    let to_stranger = w.bot.sent().iter().filter(|p| p["chat_id"] == 777).count();
-    assert!(to_stranger <= 1, "{to_stranger} notices to one stranger");
-    assert!(w.state().outgoing.len() <= 1);
 }
 
 #[tokio::test]
@@ -3424,6 +3352,39 @@ async fn a_ship_with_no_language_names_its_lounge_as_the_captains_telegram_speak
     with_the_lounge(&w);
     press(&w).await;
     assert_eq!(w.bot.of("editGeneralForumTopic")[0]["name"], "Курилка");
+}
+
+#[tokio::test]
+async fn a_group_brought_before_the_first_word_has_its_lounge_named_in_the_captains_language() {
+    let w = world();
+    a_supergroup_of_the_owner(&w);
+    with_the_lounge(&w);
+    // Another nick in the card: nobody is bound until its first word.
+    w.nick("cap", "boss");
+    w.feed(vec![from(1, 1, "boss", "/start")]).await;
+    w.run().await;
+    assert_eq!(w.bot.of("editGeneralForumTopic")[0]["name"], "Курилка");
+}
+
+#[tokio::test]
+async fn a_limit_is_told_once_for_all_that_wait_and_in_the_persons_language() {
+    let w = world();
+    w.link("eve", 501);
+    w.company
+        .respond(|m, sub, body| match sub.contains("/letters/") {
+            true => Ok((
+                200,
+                json!({"deliveryState": "queued", "errorCode": "limit"}),
+            )),
+            false => default_company(m, sub, body),
+        });
+    w.feed((1..=3).map(|i| private(i, 501, "ada: hello")).collect())
+        .await;
+    w.run().await;
+    assert_eq!(w.state().awaiting.len(), 3);
+    let texts: Vec<Value> = w.bot.sent().iter().map(|m| m["text"].clone()).collect();
+    let limit = "Достигнут лимит подписки. Сообщение остаётся в очереди.";
+    assert_eq!(texts, [limit]);
 }
 
 #[tokio::test]
