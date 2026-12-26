@@ -83,7 +83,10 @@ printf token > "$HOME/credentials/kimi"
  "login --no-browser")
    printf '%s\n' 'https://accounts.google.com/o/oauth2/v2/auth?client_id=fixture&state=abc'
    IFS= read -r value
-   test "$value" = "good-code-1234"
+   if test "$value" != "good-code-1234"; then
+     echo 'Error: token exchange failed: oauth2: "invalid_grant"' >&2
+     exit 1
+   fi
    printf ok > "$HOME/signed";;
  "login --status") test -s "$HOME/signed";;
  *) exit 97;;
@@ -310,6 +313,7 @@ async fn matrix(root: &Path, kind: &'static str) -> Vec<String> {
         .send(Operation::Check, fresh.clone(), StatusCode::OK)
         .await;
     assert_eq!(expired["status"], "failed", "{kind}");
+    assert_eq!(expired["reason"], "expired", "{kind}");
     assert_eq!(
         run.profile_count().await,
         0,
@@ -332,7 +336,11 @@ async fn matrix(root: &Path, kind: &'static str) -> Vec<String> {
         )
         .await;
     }
-    assert_eq!(run.settle(&refused).await["status"], "failed", "{kind}");
+    let end = run.settle(&refused).await;
+    assert_eq!(end["status"], "failed", "{kind}");
+    // Only a client that says the code is wrong is believed to.
+    let told = (kind == "antigravity").then_some("refused");
+    assert_eq!(end["reason"].as_str(), told, "{kind}");
     run.clean("refused");
     assert_eq!(
         run.profile_count().await,

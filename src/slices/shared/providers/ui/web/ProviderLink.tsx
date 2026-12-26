@@ -219,6 +219,7 @@ export function LinkForm({
             throw Error(t.changed);
           return;
         }
+        if (login.status === "failed" && login.reason) throw Error(login.reason === "expired" ? t.codeExpired : t.codeRefused);
         if (login.status !== "connected") throw Error(t.failed);
         await complete(session.expectedProfile, ac.signal);
       },

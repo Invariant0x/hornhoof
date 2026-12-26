@@ -18,7 +18,6 @@ const DIRECTORY: &str = "Could not prepare the Claude profile";
 const SIGNIN: &str = "Could not confirm the sign-in to Claude";
 const CAP: u64 = 2 * 1024 * 1024;
 const START: Duration = Duration::from_secs(28);
-const STATUS: Duration = Duration::from_secs(15);
 
 /// The file a profile's year-long token is kept in (0600), as V1 named it.
 const TOKEN_FILE: &str = "claude-oauth-token";
@@ -103,7 +102,8 @@ impl Client {
         let work = Scratch::temporary()?;
         let mut cmd = self.command(home, &work.0)?;
         cmd.args(["auth", "status", "--json"]);
-        let (ok, output) = timeout(STATUS, execute(cmd))
+        // As long as a start may take: a sign-in just made is thrown away when this says nothing.
+        let (ok, output) = timeout(super::lane::CLIENT_START, execute(cmd))
             .await
             .map_err(|_| SIGNIN)?
             .map_err(|_| SIGNIN)?;

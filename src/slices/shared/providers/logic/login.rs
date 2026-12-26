@@ -17,6 +17,9 @@ const START: &str =
     r#"{"id":2,"method":"account/login/start","params":{"type":"chatgptDeviceCode"}}"#;
 const MAX_LINE: u64 = 1 << 20;
 const START_WAIT: Duration = Duration::from_secs(30);
+const EXPIRED: &str = "Sign-in expired";
+/// The word the page is told for it.
+const EXPIRED_REASON: &str = "expired";
 #[cfg(not(test))]
 const EXPIRY: Duration = Duration::from_secs(600);
 // Short in tests so the real expiry path (the timer that releases a staged login) can run.
@@ -67,6 +70,7 @@ struct Pending {
     ticket: Ticket,
     task: JoinHandle<Result<Verified, String>>,
     until: Instant,
+    kind: String,
 }
 
 impl Drop for Pending {
@@ -80,6 +84,8 @@ pub(super) struct Login {
     pending: Option<Pending>,
     /// The last attempt that ended connected. After a restart none is: better a sign-in again than a false one.
     connected: Option<Ticket>,
+    /// The last attempt that did not, and what the person is told of why.
+    failed: Option<(Ticket, Option<&'static str>)>,
 }
 
 async fn line(r: &mut BufReader<ChildStdout>) -> Option<Value> {
@@ -140,6 +146,46 @@ impl Login {
         self.connected.as_ref().is_some_and(|c| Some(c) == ticket)
     }
 
+    /// What is said of the attempt of `ticket` that is over without a sign-in.
+    pub fn failure(&self, ticket: Option<&Ticket>) -> Value {
+        let late = |p: &Pending| Some(&p.ticket) == ticket && Instant::now() >= p.until;
+        let why = if self.pending.as_ref().is_some_and(late) {
+            Some(EXPIRED_REASON)
+        } else {
+            let last = self.failed.as_ref().filter(|(t, _)| Some(t) == ticket);
+            last.and_then(|(_, why)| *why)
+        };
+        match why {
+            Some(reason) => json!({"status":"failed","reason":reason}),
+            None => json!({"status":"failed"}),
+        }
+    }
+
+    /// One line in the log: the kind and a fixed phrase, never a code, a token or an address.
+    fn fail(&mut self, ticket: Ticket, kind: &str, why: &str) -> Value {
+        eprintln!("providers: a {kind} sign-in failed: {why}");
+        let reason = match why {
+            EXPIRED => Some(EXPIRED_REASON),
+            native::REFUSED => Some("refused"),
+            _ => None,
+        };
+        self.failed = Some((ticket.clone(), reason));
+        self.failure(Some(&ticket))
+    }
+
+    /// The attempt that ran out of its time is given up.
+    pub async fn expire(&mut self) {
+        let Some((ticket, kind)) = self
+            .pending
+            .as_ref()
+            .map(|p| (p.ticket.clone(), p.kind.clone()))
+        else {
+            return;
+        };
+        self.cancel().await;
+        self.fail(ticket, &kind, EXPIRED);
+    }
+
     pub fn deadline(&self) -> Option<Instant> {
         self.pending.as_ref().map(|p| p.until)
     }
@@ -175,7 +221,7 @@ impl Login {
             let task = tokio::spawn(async move {
                 timeout(EXPIRY, login.finish(rx))
                     .await
-                    .map_err(|_| "Sign-in expired")?
+                    .map_err(|_| EXPIRED)?
                     .map(Verified::Profile)
             });
             Pending {
@@ -184,6 +230,7 @@ impl Login {
                 ticket,
                 task,
                 until: Instant::now() + EXPIRY,
+                kind: target.kind.clone(),
             }
         } else if native::handles(&target.kind) {
             let (url, code, login) = native::login(target).await?;
@@ -196,7 +243,7 @@ impl Login {
             let task = tokio::spawn(async move {
                 timeout(EXPIRY, login.finish(channel))
                     .await
-                    .map_err(|_| "Sign-in expired")?
+                    .map_err(|_| EXPIRED)?
                     .map(Verified::Profile)
             });
             Pending {
@@ -205,6 +252,7 @@ impl Login {
                 ticket,
                 task,
                 until: Instant::now() + EXPIRY,
+                kind: target.kind.clone(),
             }
         } else if target.kind == "plan" {
             device(target, ticket).await?
@@ -247,8 +295,9 @@ impl Login {
     ) -> Result<Value, String> {
         if let Some(p) = self.pending.as_ref() {
             if Instant::now() >= p.until {
-                self.cancel().await;
-                return Ok(json!({"status":"failed"}));
+                let ticket = p.ticket.clone();
+                self.expire().await;
+                return Ok(self.failure(Some(&ticket)));
             }
             if !p.task.is_finished() {
                 return Ok(self.waiting());
@@ -258,7 +307,16 @@ impl Login {
                 Ok(Ok(Verified::Profile(home))) => home.publish()?,
                 // The client itself said so.
                 Ok(Ok(Verified::Codex)) => {}
-                _ => return Ok(json!({"status":"failed"})),
+                Ok(Err(why)) => {
+                    return Ok(self.fail(finished.ticket.clone(), &finished.kind, &why));
+                }
+                Err(_) => {
+                    return Ok(self.fail(
+                        finished.ticket.clone(),
+                        &finished.kind,
+                        "its task stopped",
+                    ));
+                }
             }
             self.connected = Some(finished.ticket.clone());
             return Ok(json!({"status":"connected"}));
@@ -312,7 +370,7 @@ async fn device(target: &Target, ticket: Ticket) -> Result<Pending, String> {
             }
         })
         .await
-        .map_err(|_| "Sign-in expired")?
+        .map_err(|_| EXPIRED)?
     });
     Ok(Pending {
         url,
@@ -320,6 +378,7 @@ async fn device(target: &Target, ticket: Ticket) -> Result<Pending, String> {
         ticket,
         task,
         until: Instant::now() + EXPIRY,
+        kind: target.kind.clone(),
     })
 }
 
@@ -341,8 +400,9 @@ mod tests {
                 ticket: scope.clone().unwrap(),
                 task: tokio::spawn(std::future::pending()),
                 until: Instant::now() + EXPIRY,
+                kind: "claude".into(),
             }),
-            connected: None,
+            ..Login::default()
         };
         assert!(state.matches(scope.as_ref()));
         assert!(!state.matches(other.as_ref()));
