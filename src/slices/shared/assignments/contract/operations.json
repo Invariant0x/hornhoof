@@ -1,0 +1,84 @@
+{
+  "suspend_tasks": {
+    "callers": ["directions/ship/awakening"],
+    "caller": "the owner (system principal of the caller)",
+    "input": { "ids": "task ids to put on hold", "reason": "the text written to `reason` of each held task" },
+    "output": { "outcome": "written | unchanged | refused",
+      "refused": "why the parts not taken were not, empty when all were", "revision": "when written", "status": "when refused", "message": "when refused" },
+    "rule": "moves the listed tasks that are `active` or `pending` to `blocked` with the reason; other tasks and payloads are untouched"
+  },
+  "restore_tasks": {
+    "callers": ["directions/ship/awakening"],
+    "caller": "the owner",
+    "input": {
+      "tasks": "[{ id, status, reason|null }]: how each task stood before",
+      "expectedReason": "only a task still `blocked` with exactly this reason is restored"
+    },
+    "output": { "outcome": "written | unchanged | refused",
+      "refused": "why the parts not taken were not, empty when all were", "revision": "when written", "status": "when refused", "message": "when refused" },
+    "rule": "a task edited meanwhile (done, cancelled, another reason) is left as it is; a task without an earlier reason loses the key"
+  },
+  "due": {
+    "callers": [
+      "shared/task-turns"
+    ],
+    "serviceActors": {
+      "shared/task-turns": "task-turns"
+    },
+    "caller": "task-turns, every tick and for the owner's button",
+    "input": {
+      "taskId": "optional: the button's task",
+      "agentId": "with taskId: its agent",
+      "remark": "optional with taskId: the owner's remark on the result"
+    },
+    "output": {
+      "tell": "without taskId: [{ taskId, agent, person, id, text }] to each person not yet told about a task that is theirs to do now","left": "without taskId: [{ taskId, agent, id }] of the letters of agents taken off their task","letters": "[{ agent, id, text, send: free | now | never, turn?: work, taskId?, taken?, also? }] in board order; free is sent only to an agent with no waiting letter","held": "without taskId: [{ agent, id }] of the letters of tasks that are blocked, cancelled or closed before their turn, to be taken back"
+    },
+    "rule": "read only; this slice decides what is due and to whom, the caller only carries it. A task waits while one it follows (after) is neither done nor cancelled. also: the other assignees of a work letter; a letter found in one of their boxes is theirs. What happens to the board (a stopped task, a task nobody can do, somebody gone, the time the keeper set, new sub-goals for a task manager) gives one letter each to its keeper: the task manager, else the first officer"
+  },
+  "officer": {
+    "callers": [
+      "shared/inbox"
+    ],
+    "caller": "the mailbox, for any answer of an agent that changes the board",
+    "input": {
+      "agent": "the agent who answers",
+      "member": "whether a member who is not the captain said the word: goals stay as they are",
+      "answer": "the reply with {\"action\":\"tasks\", change, add, goals}"
+    },
+    "output": {
+      "outcome": "written | unchanged | refused",
+      "refused": "why the parts not taken were not, empty when all were"
+    },
+    "rule": "the board changes as by the captain, never a result, a review or an acceptance; sub-goals only by the first officer; a task is dropped only with a reason; files named go to their tasks"
+  },
+  "turn": {
+    "callers": [
+      "shared/task-turns"
+    ],
+    "serviceActors": {
+      "shared/task-turns": "task-turns"
+    },
+    "caller": "task-turns, as it reads the letter",
+    "input": {
+      "taskId": "the task",
+      "agent": "the agent of the letter",
+      "id": "the letter's number as `due` gave it",
+      "end": "started | answered | gone | late (of an agent taken off the task: kept for the keeper, never a result) | told (`agent` is the person who has the word: not told again)",
+      "why": "optional with gone: the code of why the turn did not start",
+      "answer": "with answered: the reply",
+      "handIn": "optional with answered: how the work was handed into the task's branch"
+    },
+    "output": {
+      "outcome": "written | unchanged | refused"
+    },
+    "rule": "a report about a letter the task has moved on from changes nothing, so it may be repeated. An answer with {\"action\":\"tasks\",\"add\":[…]} naming who can take a part adds those tasks, and the task waits for them instead of getting a result"
+  },
+  "plan": {
+    "callers": ["shared/plan-start"],
+    "caller": "the start of an approved plan",
+    "input": { "subgoals": "[{ id, title, reason }]", "tasks": "[{ id, goalId, title, detail, ownerIds, status, acceptanceCriteria?, difficulty? }]" },
+    "output": { "outcome": "written | unchanged | refused", "message": "when refused" },
+    "rule": "adds what is not on the board by its id; nothing there is changed, so it may be repeated"
+  }
+}

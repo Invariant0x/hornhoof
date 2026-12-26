@@ -1,0 +1,92 @@
+{
+  "told": {
+    "callers": [
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as its service account, on a computer that joined a ship, when the ship sends a turn",
+    "input": {
+      "name": "who the ship signs commits as",
+      "email": "its address"
+    },
+    "output": {},
+    "rule": "kept until the ship tells another"
+  },
+  "line": {
+    "callers": [
+      "shared/providers",
+      "shared/task-copies",
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/providers": "providers",
+      "shared/task-copies": "task-copies",
+      "shared/machines": "machines"
+    },
+    "caller": "shared/providers, as its service account, when a line of an agent is about to start",
+    "input": { "agent": "optional: the line's agent, whose department may have a repository of its own" },
+    "output": {
+      "env": "variables of the line: who its commits are made by (GIT_AUTHOR_*, GIT_COMMITTER_*), the link and branch of its repository when that has an address, and git told to take the key from the vault for each address"
+    },
+    "rule": "no key is in the answer"
+  },
+  "source": {
+    "callers": [
+      "shared/task-copies",
+      "shared/inbox"
+    ],
+    "serviceActors": {
+      "shared/task-copies": "task-copies",
+      "shared/inbox": "inbox"
+    },
+    "caller": "shared/task-copies, as its service account, when it asks where a task with code works; shared/inbox, as its service account, with all, for the letter",
+    "input": {
+      "department": "optional: only that department's own repository",
+      "agent": "optional: the repository of this agent's department, else the ship's",
+      "url": "optional: the ship's or a department's repository at this address",
+      "all": "optional, true: { departments: { <id>: { url, branch, entry, name? } }, ship: {} or the ship's record }"
+    },
+    "output": {
+      "url": "the link of the repository; empty for a department's repository kept on the ship",
+      "branch": "its branch",
+      "entry": "the vault's entry that holds its key",
+      "department": "the department the repository is of; absent for the ship's"
+    },
+    "rule": "no key is in the answer; {} when there is no such repository; Internal when the record cannot be read"
+  },
+  "name": {
+    "callers": [
+      "shared/inbox"
+    ],
+    "serviceActors": {
+      "shared/inbox": "inbox"
+    },
+    "caller": "shared/inbox, as its service account, when a head or the first officer says which repository a department works in; on a thread that may wait",
+    "input": {
+      "department": "its id",
+      "url": "optional: the address; without one the repository is kept on the ship",
+      "branch": "optional, main",
+      "entry": "optional, with an address: the vault's entry that holds its key; none is put in by itself"
+    },
+    "output": {},
+    "rule": "{ outcome: keyless } for an address with no key, which is not kept: the department keeps what it has, or gets a repository on the ship; { outcome: refused, message } when the address does not answer the key; the same checks as the captain's save of the ship's repository"
+  },
+  "pushed": {
+    "callers": [
+      "shared/task-copies"
+    ],
+    "serviceActors": {
+      "shared/task-copies": "task-copies"
+    },
+    "caller": "shared/task-copies, as its service account, after sending to an address what the ship had kept before it was named",
+    "input": {
+      "url": "the address it was sent to",
+      "aside": "the branch the own base went to when the base would not take it, or null",
+      "refused": "what the repository said when it would not take it, or null"
+    },
+    "output": {},
+    "rule": "kept beside the ship's record of the same url, for the page to say; the next save clears it. For a department's url it is kept beside its record, for the letters to say"
+  }
+}

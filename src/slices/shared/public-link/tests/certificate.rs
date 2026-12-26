@@ -1,0 +1,107 @@
+//! The keeper of a certificate, with an authority of the test's own: nothing here asks a real one.
+use super::*;
+use app_platform::storage::Store;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+};
+
+struct Data(PathBuf);
+impl Data {
+    fn new(name: &str) -> Self {
+        let folder = format!("hh-cert-{name}-{}", std::process::id());
+        Self(std::env::temp_dir().join(folder))
+    }
+    /// Opened anew each time, as after a restart of the server.
+    fn vault(&self) -> Vault {
+        let store = Store::new(self.0.clone(), 1 << 20)
+            .for_slice("shared/public-link")
+            .unwrap();
+        Vault::new(store, Some(STANDARD.encode([9; 32]))).certificates()
+    }
+}
+impl Drop for Data {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(Default)]
+struct Example {
+    refuses: AtomicBool,
+    garbles: AtomicBool,
+    registered: AtomicUsize,
+    ordered: AtomicUsize,
+}
+
+impl Authority for Arc<Example> {
+    async fn register(&self) -> std::result::Result<String, Refused> {
+        self.registered.fetch_add(1, Ordering::Relaxed);
+        Ok("account".into())
+    }
+    async fn order(&self, _: &str, host: &str) -> std::result::Result<(String, String), Refused> {
+        self.ordered.fetch_add(1, Ordering::Relaxed);
+        if self.refuses.load(Ordering::Relaxed) {
+            return Err(Refused {
+                wait: Duration::from_secs(7200),
+                why: "too many".into(),
+            });
+        }
+        if self.garbles.load(Ordering::Relaxed) {
+            return Ok(("no chain".into(), "no key".into()));
+        }
+        let made = rcgen::generate_simple_self_signed(vec![host.to_owned()]).unwrap();
+        Ok((made.cert.pem(), made.signing_key.serialize_pem()))
+    }
+}
+
+#[tokio::test]
+async fn a_certificate_is_ordered_once_and_kept_sealed_across_restarts() {
+    let data = Data::new("once");
+    let authority = Arc::new(Example::default());
+    let host = "once.test.hornhoof.org";
+    pass(&data.vault(), &authority, host).await.unwrap();
+    assert!(public_tls::serves(host));
+    let wait = pass(&data.vault(), &authority, host).await.unwrap();
+    assert!(wait > RENEW - STARTED, "nothing to do until it is renewed");
+    assert_eq!(authority.ordered.load(Ordering::Relaxed), 1);
+
+    pass(&data.vault(), &authority, "second.test.hornhoof.org")
+        .await
+        .unwrap();
+    assert_eq!(authority.ordered.load(Ordering::Relaxed), 2);
+    assert_eq!(authority.registered.load(Ordering::Relaxed), 1);
+    let saved = fs::read_to_string(data.0.join("state/public-link.certificates.json")).unwrap();
+    assert!(!saved.contains("PRIVATE KEY") && !saved.contains("account"));
+}
+
+#[tokio::test]
+async fn a_refusal_is_waited_out_as_long_as_the_authority_says() {
+    let data = Data::new("refused");
+    let authority = Arc::new(Example::default());
+    authority.refuses.store(true, Ordering::Relaxed);
+    let host = "refused.test.hornhoof.org";
+    let wait = pass(&data.vault(), &authority, host).await.unwrap();
+    assert_eq!(wait, Duration::from_secs(7200));
+    let after_restart = pass(&data.vault(), &authority, host).await.unwrap();
+    assert!(after_restart > Duration::from_secs(7100));
+    assert_eq!(authority.ordered.load(Ordering::Relaxed), 1);
+    assert!(!public_tls::serves(host));
+}
+
+#[tokio::test]
+async fn a_certificate_that_cannot_be_shown_is_not_ordered_again_at_once() {
+    let data = Data::new("garbled");
+    let authority = Arc::new(Example::default());
+    authority.garbles.store(true, Ordering::Relaxed);
+    let host = "garbled.test.hornhoof.org";
+    let wait = pass(&data.vault(), &authority, host).await.unwrap();
+    assert_eq!(wait, UNUSABLE);
+    pass(&data.vault(), &authority, host).await.unwrap();
+    assert_eq!(authority.ordered.load(Ordering::Relaxed), 1);
+}

@@ -1,0 +1,31 @@
+/* The switch, what to run and the record, under the lists of the computer's card. */
+.access {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-space-10);
+  margin-top: var(--ui-space-24);
+}
+.access p {
+  margin: 0;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--ui-space-12);
+}
+/* The signs of the switch and of the record stand on the line of the card's other blocks. */
+.row button,
+.access > button {
+  justify-self: start;
+  margin-left: calc(-1 * var(--ui-space-10));
+  padding-inline: var(--ui-space-10);
+}
+.run {
+  display: grid;
+  gap: var(--ui-space-10);
+}
+.run > div {
+  display: grid;
+  gap: var(--ui-space-6);
+}

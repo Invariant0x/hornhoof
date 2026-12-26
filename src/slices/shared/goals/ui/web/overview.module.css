@@ -1,0 +1,268 @@
+.page {
+  --ink: var(--ui-text);
+  --muted: var(--ui-muted);
+  --ice: var(--ui-accent);
+  container: report / inline-size;
+  box-sizing: border-box;
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ui-line-strong) transparent;
+  color: var(--ink);
+  padding: var(--ui-border) var(--ui-space-6) var(--ui-space-16) 0;
+  font:
+    var(--ui-regular) var(--ui-size-large)/var(--ui-leading-text) var(--ui-font);
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.page * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.page :is(h1, h2, p, ul) {
+  margin: 0;
+  padding: 0;
+}
+.page small,
+.page p {
+  font:
+    var(--ui-regular) var(--ui-size-note)/var(--ui-leading-text) var(--ui-font);
+  color: var(--muted);
+}
+.page :is(h1, h2) {
+  font:
+    var(--ui-medium) var(--ui-size-title)/var(--ui-leading-row) var(--ui-display);
+}
+.page h1 {
+  font-size: var(--ui-size-heading);
+}
+.page h2 {
+  margin-bottom: var(--ui-space-8);
+}
+.heading,
+.actions,
+.heading small,
+.line,
+.name,
+.page summary {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-10);
+}
+.heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ui-space-16);
+  padding-bottom: var(--ui-space-24);
+}
+.heading > div:first-child {
+  flex: 1 1 220px;
+}
+.actions {
+  flex-wrap: wrap;
+}
+.heading small {
+  color: var(--ice);
+  margin-bottom: var(--ui-space-6);
+}
+.page :is(small, summary, .line) svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  color: var(--ice);
+}
+.layout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-12);
+  align-items: stretch;
+}
+.block {
+  flex: 2 1 425px;
+  background: linear-gradient(124deg, color-mix(in srgb, var(--ui-surface) 90%, transparent), color-mix(in srgb, var(--ui-bg) 75%, transparent));
+  border-top: var(--ui-border) solid var(--ui-line-strong);
+  box-shadow: inset 1px 0 color-mix(in srgb, var(--ui-muted) 15%, transparent);
+  padding: var(--ui-space-16) var(--ui-space-16);
+}
+
+.block[data-size="measure"] {
+  flex: 1 1 220px;
+  display: flex;
+  flex-direction: column;
+}
+
+.block[data-primary="true"] {
+  background: linear-gradient(124deg, color-mix(in srgb, var(--ui-line) 90%, transparent), color-mix(in srgb, var(--ui-elevated) 90%, transparent));
+  border-top-color: var(--ice);
+}
+.block[data-primary="true"] .measure strong {
+  color: var(--ice);
+}
+.measure {
+  display: grid;
+  gap: var(--ui-space-8);
+  padding-top: var(--ui-space-8);
+}
+.measure strong {
+  font:
+    var(--ui-medium) clamp(var(--ui-size-heading), 2.5cqw, 35px)/var(--ui-leading-title) var(--ui-display);
+}
+.measure progress {
+  width: 100%;
+  appearance: none;
+  height: 5px;
+  color: var(--ice);
+  accent-color: var(--ice);
+  background: var(--ui-line);
+  border: none;
+}
+.measure progress::-webkit-progress-bar {
+  background: var(--ui-line);
+}
+.measure progress::-webkit-progress-value {
+  background: var(--ice);
+}
+.measure progress::-moz-progress-bar {
+  background: var(--ice);
+}
+.page .description {
+  margin-bottom: var(--ui-space-10);
+}
+.page .caption {
+  display: block;
+  margin-top: var(--ui-space-10);
+  font-size: var(--ui-size-small);
+  letter-spacing: var(--ui-tracking);
+}
+.page .entries {
+  list-style: none;
+}
+.entries > li,
+.groups > details,
+.groups > div {
+  border-top: var(--ui-border) solid color-mix(in srgb, var(--ui-line-strong) 35%, transparent);
+  padding: var(--ui-space-10) 0;
+}
+.entries > li:last-child,
+.groups > details:last-child,
+.groups > div:last-child {
+  padding-bottom: 0;
+}
+.name {
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--ui-space-4) var(--ui-space-12);
+}
+.name strong,
+.line b,
+.groups summary b {
+  font-weight: var(--ui-medium);
+}
+.name span {
+  color: var(--muted);
+  font-size: var(--ui-size-small);
+}
+.name [data-state="active"] {
+  color: var(--ice);
+}
+.name [data-state="done"] {
+  color: var(--ui-success);
+}
+.name [data-state="blocked"] {
+  color: var(--ui-attention);
+}
+.page .body,
+.result p {
+  margin-top: var(--ui-space-6);
+  white-space: pre-wrap;
+}
+.page summary {
+  list-style: none;
+  cursor: pointer;
+  min-height: 35px;
+  color: var(--ui-text);
+}
+.page summary::-webkit-details-marker {
+  display: none;
+}
+.page summary:hover {
+  color: var(--ice);
+}
+.page summary:focus-visible {
+  outline: var(--ui-border) solid var(--ice);
+  outline-offset: 2px;
+}
+.page details[open] > summary > svg:first-child {
+  transform: rotate(90deg);
+}
+.groups details > .entries {
+  padding: var(--ui-space-4) 0 var(--ui-space-4) var(--ui-space-24);
+}
+.groups :is(summary, .line) > span {
+  margin-left: auto;
+  font-family: var(--ui-display);
+  color: var(--ice);
+}
+.result summary {
+  font-size: var(--ui-size-note);
+  color: var(--ice);
+  gap: var(--ui-space-6);
+}
+.result p {
+  color: var(--ink);
+  font-size: var(--ui-size-body);
+  padding: var(--ui-space-12);
+  background: color-mix(in srgb, var(--ui-bg) 50%, transparent);
+  border-left: var(--ui-border-bold) solid var(--ui-accent);
+}
+@container report (max-width:920px) {
+  .block[data-size="measure"] {
+    flex-basis: 180px;
+  }
+  .block[data-size="records"] {
+    flex-basis: 100%;
+  }
+}
+@container report (max-width:540px) {
+  .layout {
+    gap: var(--ui-space-10);
+  }
+  .heading {
+    gap: var(--ui-space-10);
+    padding-bottom: var(--ui-space-12);
+  }
+  .page h1 {
+    font-size: var(--ui-size-title);
+  }
+  .page h2 {
+    font-size: var(--ui-size-large);
+  }
+  .block {
+    padding: var(--ui-space-12);
+  }
+  .actions {
+    flex: 1 1 auto;
+  }
+  .actions button {
+    flex: auto;
+    padding-inline: var(--ui-space-10);
+    font-size: var(--ui-size-note);
+  }
+  .measure strong {
+    font-size: var(--ui-size-heading);
+  }
+  .block[data-size="measure"] {
+    flex-basis: 160px;
+  }
+}
+@container report (max-width:345px) {
+  .block[data-size="measure"] {
+    flex-basis: 100%;
+  }
+}

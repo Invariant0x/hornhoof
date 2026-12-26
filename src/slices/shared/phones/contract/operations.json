@@ -1,0 +1,145 @@
+{
+  "line": {
+    "callers": [
+      "shared/providers"
+    ],
+    "serviceActors": {
+      "shared/providers": "providers"
+    },
+    "caller": "shared/providers, as its service account, when a line of an agent is about to start",
+    "input": {
+      "agent": "the agent of the line",
+      "task": "the task of the line; absent for a line without one"
+    },
+    "output": {
+      "url": "the listener on this computer the line asks",
+      "token": "the line's own, for Authorization: Bearer"
+    },
+    "rule": "POST url {do: list|take|release|screen|shell|type, phone, command, text} and POST url/install?phone= with an apk; screen answers a PNG, shell {output} ending in a line `exit N`, a refusal is 409 {error} in words. The agent holds the phone, whichever of its lines asks; screen and shell take a free one; another agent is told who has it. Free again only on release, a person's Stop or the removal of the agent"
+  },
+  "line_end": {
+    "callers": [
+      "shared/providers"
+    ],
+    "serviceActors": {
+      "shared/providers": "providers"
+    },
+    "caller": "shared/providers, as its service account, when the line ends, also from a drop",
+    "input": {
+      "token": "as line gave it"
+    },
+    "output": {},
+    "rule": "the token asks nothing any more; what the agent holds stays its own; an unknown one changes nothing"
+  },
+  "agent": {
+    "callers": [
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as its service account, after it has seen that the agent sits on the computer that asks and has a turn of this server there",
+    "input": {
+      "agent": "the agent of the turn",
+      "line": "what the computer knows its line by",
+      "ask": "the body the line posted; from: the next piece of the picture"
+    },
+    "output": {
+      "status": "as the listener of a line would answer",
+      "body": "its answer; a picture is {png: base64 of a piece, size: of the whole}"
+    },
+    "rule": "the same as a line of this computer"
+  },
+  "fleet_state": {
+    "callers": [
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as its service account: after an accepted Poll with phones, when the state of a machine changes, and at least every 5 s; the snapshot of a revocation before the person is answered",
+    "input": {
+      "seq": "an integer that grows within the process",
+      "machines": "every machine: {id, state: online|offline|revoked, phones: null (nothing reported) or a list of {hardwareKey, model, transport: usb|wifi, status: device|unauthorized|offline}}"
+    },
+    "output": {},
+    "rule": "always the whole snapshot, kept in memory and written at once; a machine not in it is not there. One whose seq is not greater than the last is skipped. Older than 15 s it says nothing: other machines are offline, their phones are not added and get no order; a phone of this computer does not depend on it. A phone that moved to another machine is then followed by the worker. Only {} is accepted; after anything else the caller tells the snapshot again"
+  },
+  "local_phones": {
+    "callers": [
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as the service principal its contract binds, to put the phones of this computer into its Poll when they change",
+    "input": {},
+    "output": "an array, at most 32, of {hardwareKey, model, transport, status}: hardwareKey is the key the machines make of the phone (hardware_key), model what the phone calls itself, else the model adb names, or null, transport usb or wifi, status device and serialMark (the mark of its hardware serial); unauthorized (a cable not allowed yet) or unpaired (announces wireless debugging), where hardwareKey is a mark of what names it; offline, the mark of an announced phone connected here. Nothing of how adb names the phone, its maker or its hardware serial",
+    "rule": "reads what adb lists now, outside every lock; a phone is told once (the same key is one phone), an emulator is not told, nor is a phone whose key the machines cannot make or which adb does not list as a device; adb that does not answer tells none. Any input key is refused invalid"
+  },
+  "phone_act": {
+    "callers": [
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as the service principal its contract binds, on a machine, for an order of the server for a phone this machine reported; on a thread that may wait",
+    "input": {
+      "hardwareKey": "the key of the phone, as local_phones told it",
+      "verb": "shell | capture | pair",
+      "args": "shell {command}; capture {}; pair {code?, address?, service?}, under a hardwareKey of zeros: the output is the key and model of the phone, or code, or paired_unseen",
+      "limitMs": "how long the order may take, a whole number above 0; at most 15000 is used"
+    },
+    "output": {
+      "status": "\"done\", or {\"refused\": {\"code\": not_connected | invalid | timeout | timeout_delivered}}",
+      "frame": "only for a capture that is done: {mime: \"image/png\", base64}, at most 8 MiB"
+    },
+    "rule": "an order that is not whole (an input key more or less, an unknown verb, bad arguments, limitMs 0) is refused invalid and nothing is looked at; not_connected: no phone adb lists as a device has this key, it is stopped on this computer or the pause is on, all before the command; timeout: the limit ran out and nothing went to the phone; timeout_delivered: the command went and may have been done (also when adb itself failed it), do not repeat it. The verbs and their rules are those of a local line; done of a shell carries output, what it printed and then a line `exit N`; An order that was never taken (no worker, or too many at hand) is refused timeout in status; one that was taken and whose answer is lost is timeout_delivered"
+  },
+  "project_key": {
+    "callers": [
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as its service account, when it starts and when the key of the project changes",
+    "input": {
+      "key": "the key of the project as machines keeps it (base64url without padding, 32 bytes), or null: there is none now"
+    },
+    "output": {},
+    "rule": "kept in memory only and never written, answered or logged; answered at once. The keys of phones are HMAC-SHA256 of it over maker and serial (F69). Another key or null makes this process forget which phone of adb is which: what was added with the old key is not connected, the person adds it again. The same key again changes nothing. A bad input is refused invalid, changes nothing and does not repeat the value"
+  },
+  "take_order": {
+    "callers": [
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as its service account, for a machine: at the start of its Poll and while the Poll is held",
+    "input": {
+      "machine": "the machine's id"
+    },
+    "output": "null, or {order, hardwareKey, verb: shell|capture, args, limitMs: 1..15000}",
+    "rule": "never waits, memory only when nothing is up; an order is given once, and only when there is no pause since it was asked, the line is open, the phone is held as it was, the machine is online, it alone reports the phone and reports it as device; else who asked is refused and it is not given. Out of time before the taking is timeout, after it outcome_unknown, with no second try"
+  },
+  "finish_order": {
+    "callers": [
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as its service account, when the machine says what became of an order",
+    "input": {
+      "order": "as take_order gave it",
+      "status": "\"done\" or {refused: {code: not_connected|invalid|not_supported|timeout|timeout_delivered}}",
+      "frame": "only of a capture that is done: {mime: image/png, base64}, at most 8 MiB before base64",
+      "output": "only of a shell that is done: what it printed"
+    },
+    "output": {},
+    "rule": "a late, repeated or unknown one is answered {} and changes nothing"
+  }
+}
