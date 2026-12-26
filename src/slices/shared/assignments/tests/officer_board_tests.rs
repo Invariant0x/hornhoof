@@ -234,3 +234,19 @@ fn a_name_nobody_can_take_a_task_by_is_refused() {
     assert_eq!(why, ["Sign: Vera is nobody of the team"]);
     assert_eq!(next.unwrap()["items"][1].get("responsibleId"), None);
 }
+
+/// An empty word names nobody: the change is taken, and the usual person answers for the task again.
+#[test]
+fn an_empty_responsible_is_the_usual_person() {
+    super::super::super::ensure_catalog();
+    let mut board = board();
+    board["items"][0]["status"] = json!("pending");
+    board["items"][0]["responsibleId"] = json!("u1");
+    let reply = r#"{"action":"tasks","change":[{"id":"a","title":"Clean","responsible":""}],"add":[{"goalId":"data","title":"Sign","ownerIds":["Boris"],"responsible":""}]}"#;
+    let (next, why) = apply(reply, &board, &crew(), &BTreeSet::new(), false, 7);
+    assert_eq!(why, Vec::<String>::new());
+    let items = &next.unwrap()["items"];
+    assert_eq!(items[0]["title"], "Clean");
+    assert_eq!(items[0]["responsibleId"], "");
+    assert_eq!(items[1]["title"], "Sign");
+}
