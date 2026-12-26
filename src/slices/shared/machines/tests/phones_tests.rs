@@ -45,7 +45,13 @@ fn the_report_of_a_machine_is_in_memory_only_and_an_old_book_that_has_one_opens_
     fs::write(&path, old.to_string()).unwrap();
     let reopened = root.source();
     assert_eq!(of_three(&reopened), (None, None, None));
-    reopened.update(|_| Ok(())).unwrap();
+    // Only a change to what is kept writes the book.
+    reopened
+        .update(|book| {
+            book.fleet.machines.get_mut(&a).unwrap().name.push('!');
+            Ok(())
+        })
+        .unwrap();
     assert!(
         !fs::read_to_string(&path)
             .unwrap()
