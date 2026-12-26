@@ -82,6 +82,15 @@ impl Docker for Fake {
                     .map(|line| format!("{line}\n"))
                     .collect()
             }
+            ["container", "inspect", "--format", format, name]
+                if format.contains(".Config.Labels") =>
+            {
+                format!(
+                    "{{\"name\":\"/{name}\",\"labels\":{{\"{}\":\"{}\"}}}}",
+                    docker::LABEL_KEY,
+                    docker::LABEL_VALUE
+                )
+            }
             ["container", "inspect", "--format", format, _] if format.contains("NanoCpus") => {
                 format!("{}\n{}\n", stand.limits.0, stand.limits.1)
             }
@@ -176,4 +185,17 @@ fn a_share_that_is_missing_or_spoiled_is_none() {
         let d = stand(BIG, &half(edge, edge), HALF_OF_BIG);
         assert!(shares(&d).is_some(), "{edge}");
     }
+}
+
+#[test]
+fn install_over_a_ship_keeps_what_it_has_and_takes_what_is_given() {
+    let d = stand(BIG, &half("75", "60"), HALF_OF_BIG);
+    let got = |rest: &[&str]| {
+        let limits = install_limits(&d, rest).unwrap();
+        (limits.cpu_pct, limits.ram_pct, limits.disk_gib)
+    };
+    // Nothing is asked: the stand has no host to choose from and no one to answer.
+    assert_eq!(got(&[]), (75, 60, 20));
+    assert_eq!(got(&["30", "40"]), (30, 40, 20));
+    assert_eq!(got(&["30", "40", "25"]), (30, 40, 25));
 }

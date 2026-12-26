@@ -66,6 +66,26 @@ fn limits_from_args(d: &dyn Docker, rest: &[&str], default_disk_gib: u32) -> Res
     }
 }
 
+/// What an update runs with when no numbers are given: a ship that is here keeps what it has and nothing is
+/// asked. A new one, or one that cannot tell, is asked.
+fn kept_or_chosen(d: &dyn Docker) -> Result<Limits> {
+    if docker::owned(d, "container", docker::instance())? {
+        if let Some(limits) = installed_limits(d) {
+            return Ok(limits);
+        }
+        println!("Cannot read the current limits. Choose them again.");
+    }
+    wizard::choose(&docker::host(d)?)
+}
+
+/// `install [CPU% RAM% [DISK_GiB]]`: a data size that is not given is the one the ship has.
+fn install_limits(d: &dyn Docker, rest: &[&str]) -> Result<Limits> {
+    if rest.is_empty() {
+        return kept_or_chosen(d);
+    }
+    limits_from_args(d, rest, installed_disk_gib(d).unwrap_or(20))
+}
+
 /// Serialize local operations per instance, including updates and owner sign-in.
 /// Closing the file or exiting the process releases the lock.
 fn lock() -> Result<std::fs::File> {
@@ -330,16 +350,7 @@ fn interactive(d: &dyn Docker, root: &Path) -> Result<()> {
         return Ok(());
     }
     match line.trim() {
-        "" | "1" if outdated => {
-            let limits = match installed_limits(d) {
-                Some(l) => l,
-                None => {
-                    println!("Cannot read the current limits. Choose them again.");
-                    wizard::choose(&docker::host(d)?)?
-                }
-            };
-            deploy(d, root, &limits)
-        }
+        "" | "1" if outdated => deploy(d, root, &kept_or_chosen(d)?),
         "" | "1" => open_locked(d, root),
         "2" => stop_locked(d),
         "3" => {
@@ -467,10 +478,7 @@ fn run(args: &[String]) -> Result<()> {
     let _kit = storage_cmd::hold_kit(&root);
     match args.as_slice() {
         [] => interactive(d, &root),
-        ["install", rest @ ..] => {
-            let limits = limits_from_args(d, rest, 20)?;
-            deploy(d, &root, &limits)
-        }
+        ["install", rest @ ..] => deploy(d, &root, &install_limits(d, rest)?),
         ["list"] => show_list(d),
         ["start"] => start_locked(d, &root),
         ["open"] => open_locked(d, &root),

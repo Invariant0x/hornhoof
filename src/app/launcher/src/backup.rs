@@ -183,7 +183,23 @@ fn ensure_backup_root_in(base: &Path, instance: &str) -> crate::Result<PathBuf> 
     create_private_dir(&backups)?;
     let root = backups.join(instance);
     create_private_dir(&root)?;
+    drop_cut_off(&root);
     Ok(root)
+}
+
+/// A snapshot with an unfinished archive is what a run that was cut off left: it can restore nothing, and it
+/// goes before another one is written. The launcher's lock keeps a run at work away from here.
+fn drop_cut_off(root: &Path) {
+    for prefix in ["backup-", "pre-update-", "pre-restore-"] {
+        for (_, path) in auto_snapshots(root, prefix) {
+            let cut_off = [DATA_ARCHIVE, PRIVATE_ARCHIVE]
+                .iter()
+                .any(|name| path.join(format!("{name}.tmp")).is_file());
+            if cut_off {
+                let _ = fs::remove_dir_all(path);
+            }
+        }
+    }
 }
 
 fn ensure_backup_root(instance: &str) -> crate::Result<PathBuf> {
@@ -1290,6 +1306,26 @@ mod tests {
         assert!(!root.join("pre-update-100-0").exists());
         assert!(root.join("pre-update-200-0").exists());
         assert!(root.join("pre-update-300-0").exists());
+    }
+
+    #[test]
+    fn the_next_backup_takes_off_what_a_cut_off_run_left_and_no_finished_one() {
+        let t = TempDir::new();
+        let root = ensure_backup_root_in(&t.0, "hornhoof-keel").unwrap();
+        let put = |folder: &str, file: &str| {
+            fs::create_dir_all(root.join(folder)).unwrap();
+            fs::write(root.join(folder).join(file), "x").unwrap();
+        };
+        put("pre-update-100-0", DATA_ARCHIVE);
+        put("pre-update-200-0", "data.tar.tmp");
+        put("backup-300-0", "private.tar.tmp");
+        put("kept-by-hand", "data.tar.tmp");
+        create_auto_snapshot_in(&t.0, "hornhoof-keel", "pre-update", |_| Ok(())).unwrap();
+        assert!(!root.join("pre-update-200-0").exists());
+        assert!(!root.join("backup-300-0").exists());
+        // The cut off one did not take the place of a finished one.
+        assert!(root.join("pre-update-100-0").exists());
+        assert!(root.join("kept-by-hand").exists());
     }
 
     /// A restore cut off again and again leaves one safety snapshot per try, the first good one among them.
