@@ -241,19 +241,6 @@ pub(super) fn roster() -> Option<Value> {
     Some(roster_answer(&data, &crew()))
 }
 
-/// The group conversations of the departments for outside services, in board order (the order of
-/// `roster`): `[["group:<id>", "<name>"], …]`. Nothing about who is in them.
-pub(super) fn conversations() -> Option<Value> {
-    stored().map(|data| conversations_answer(&data))
-}
-
-fn conversations_answer(data: &DepartmentsStore) -> Value {
-    data.departments
-        .iter()
-        .map(|dept| json!([format!("group:{}", dept.id), dept.name]))
-        .collect()
-}
-
 /// Only who is in each group: ids and the department's name. An agent is in the department its crew record
 /// names, and nowhere else is that written.
 /// The lead, when the crew knows it as an agent, is always in the group. No repositories or anything else
