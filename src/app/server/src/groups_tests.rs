@@ -216,19 +216,10 @@ async fn story() {
         }
         let service = app_platform::documents::crew_principal(channel, "Service");
         let from = super::resource_grants::grant(client);
-        let get = |name, who: &Principal| {
-            app_platform::operations::call(DEPARTMENTS, who, name, json!({}), from)
-        };
+        let roster =
+            app_platform::operations::call(DEPARTMENTS, &service, "roster", json!({}), from);
         let denied = Err(app_platform::operations::OperationError::Forbidden);
-        assert_eq!(get("roster", &service), denied);
-        assert_eq!(get("conversations", &principal), denied);
-        // Only telegram carries the groups outside: the right goes with a call.
-        let groups = if client == "shared/telegram" {
-            Ok(json!([[format!("group:{id}"), "Навигация"]]))
-        } else {
-            denied
-        };
-        assert_eq!(get("conversations", &service), groups);
+        assert_eq!(roster, denied);
     }
 
     // The owner sees every group through the app.

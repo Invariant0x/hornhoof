@@ -273,7 +273,11 @@ async fn a_department_keeps_a_repository_of_its_own_on_the_ship_or_at_an_address
         ..record(url)
     };
     let private = "https://git.example/o/private.git";
-    assert!(name(&ship, "d-4", keyless(private)).await.is_ok_and(|k| k));
+    let master = Record {
+        branch: "master".to_owned(),
+        ..keyless(private)
+    };
+    assert!(name(&ship, "d-4", master).await.is_ok_and(|k| k));
     let good = format!("{url}/repo.git");
     assert!(name(&ship, "d-2", record(&good)).await.is_ok());
     assert!(name(&ship, "d-2", keyless(&good)).await.is_ok_and(|k| !k));
@@ -283,17 +287,25 @@ async fn a_department_keeps_a_repository_of_its_own_on_the_ship_or_at_an_address
     assert!(name(&ship, "d-3", record(&nothing)).await.is_err());
     let asked = |input: Value| {
         source_in(&ship.store, &input, || {
-            Some(json!([{ "id": "d-2", "name": "Marketing", "agentIds": ["mira"] }]))
+            Some(json!([
+                { "id": "d-1", "name": "Sales", "agentIds": ["mira"], "leadId": "mira" },
+                { "id": "d-2", "name": "Marketing", "agentIds": ["mira"] },
+            ]))
         })
         .unwrap()
     };
     let kept = json!({ "url": "", "branch": "main", "entry": "", "department": "d-1" });
     assert_eq!(asked(json!({ "department": "d-1" })), kept);
+    // The head of the first one was moved into the second.
     assert_eq!(asked(json!({ "agent": "mira" }))["url"], good.as_str());
     // A department with none of its own, and an agent of no department, work in the ship's.
     assert_eq!(asked(json!({ "department": "d-3" })), json!({}));
     assert_eq!(asked(json!({ "agent": "zed" })), json!({}));
-    assert_eq!(asked(json!({ "department": "d-4" }))["url"], "");
+    let started = asked(json!({ "department": "d-4" }));
+    assert_eq!(
+        (&started["url"], &started["branch"]),
+        (&json!(""), &json!("main"))
+    );
     let all = asked(json!({ "all": true }));
     assert_eq!(all["departments"]["d-2"]["name"], "Marketing");
 }

@@ -114,15 +114,6 @@ async fn create(rig: &Rig, rev: u64, department: Value) -> (StatusCode, Value) {
     create_as(rig, Some(owner_access()), rev, department).await
 }
 
-async fn new_department(rig: &Rig, name: &str, rev: u64) -> (String, u64) {
-    let (st, created) = create(rig, rev, json!({ "name": name })).await;
-    assert_eq!(st, StatusCode::CREATED, "{created}");
-    (
-        created["department"]["id"].as_str().unwrap().to_owned(),
-        created["revision"].as_u64().unwrap(),
-    )
-}
-
 /// A department as an earlier version stored it, with a repository added through the screen it then had.
 fn stored_with_repository(rig: &Rig, repository: Value) {
     store_of(rig)
@@ -291,72 +282,6 @@ fn the_roster_is_refused_to_a_principal_without_an_id() {
         owner: true,
     };
     let answer = super::super::operations::handle(&nobody, "roster", json!({}));
-    assert!(matches!(
-        answer,
-        Err(app_platform::operations::OperationError::Forbidden)
-    ));
-}
-
-#[tokio::test]
-async fn conversations_are_the_groups_in_roster_order_with_only_id_and_name() {
-    let rig = Rig::new("conversations");
-    let (st, created) = rig
-        .call(
-            Method::POST,
-            "/",
-            Some(owner_access()),
-            Some(json!({ "expectedRevision": 0, "department": {
-                "name": "Разработка", "purpose": "секретное назначение", "leadId": "lead-agent",
-                "personIds": ["p1"]
-            } })),
-        )
-        .await;
-    assert_eq!(st, StatusCode::CREATED, "{created}");
-    let dev = created["department"]["id"].as_str().unwrap().to_owned();
-    let (mkt, _) = new_department(&rig, "Маркетинг", created["revision"].as_u64().unwrap()).await;
-    let answer = conversations_answer(&read(&rig));
-    assert_eq!(
-        answer,
-        json!([
-            [format!("group:{dev}"), "Разработка"],
-            [format!("group:{mkt}"), "Маркетинг"]
-        ])
-    );
-    let roster: Vec<String> = read_roster(&rig, &crew_with_lead_agent())
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|d| format!("group:{}", d["id"].as_str().unwrap()))
-        .collect();
-    let ids: Vec<&str> = answer
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|c| c[0].as_str())
-        .collect();
-    assert_eq!(ids, roster, "the order of roster");
-    let text = answer.to_string();
-    for private in [
-        "p1",
-        "lead-agent",
-        "секретное",
-        "agentIds",
-        "personIds",
-        "leadId",
-    ] {
-        assert!(!text.contains(private), "{private}");
-    }
-}
-
-#[test]
-fn conversations_are_refused_to_a_principal_without_an_id() {
-    let nobody = Principal {
-        id: " ".into(),
-        name: String::new(),
-        email: String::new(),
-        owner: true,
-    };
-    let answer = super::super::operations::handle(&nobody, "conversations", json!({}));
     assert!(matches!(
         answer,
         Err(app_platform::operations::OperationError::Forbidden)
