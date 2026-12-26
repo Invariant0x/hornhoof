@@ -1389,7 +1389,7 @@ async fn a_dismissal_that_does_not_happen_says_so() {
     );
     let turns = AtomicUsize::new(0);
     let runner = MockRunner::new(&[("mira", binding_a())], move |_, _| {
-        let first = "Done.\n{\"action\":\"dismiss\",\"member\":\"Mateo\"}\n{\"action\":\"dismiss\",\"member\":\"Noor\"}";
+        let first = "Done.\n{\"action\":\"dismiss\",\"member\":\"Mateo\"}\n{\"action\":\"dismiss\",\"member\":\"Noor\"}\n{\"action\":\"dismiss\",\"member\":}";
         let reply = [first, "Noted"][turns.fetch_add(1, Ordering::SeqCst).min(1)];
         Box::pin(async move { Ok(reply.to_owned()) })
     });
@@ -1417,7 +1417,9 @@ async fn a_dismissal_that_does_not_happen_says_so() {
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
     assert!(
-        heard.contains("dismissal of Mateo") && heard.contains("dismissal of Noor"),
+        heard.contains("dismissal of Mateo")
+            && heard.contains("dismissal of Noor")
+            && heard.contains("the block could not be read"),
         "{heard}"
     );
 }

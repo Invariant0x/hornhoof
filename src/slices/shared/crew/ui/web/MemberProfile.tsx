@@ -261,13 +261,14 @@ export default function Profile(props: Props) {
     if (!links.length && !canStart(props)) return;
     link(links.length ? "choose" : "new");
   }
-  if (limited && sending) return <div className={ui.approval} role="status"><LoaderCircle aria-hidden />{crew.selecting}</div>;
+  if (!member && limited && sending) return <div className={ui.approval} role="status"><LoaderCircle aria-hidden />{crew.selecting}</div>;
   if (limited && linking !== "profile") {
     const person = identity();
     const directory = { ...data, members: put(data.members, person) };
     async function assign(id: string) {
       const account = links.find((sub) => sub.id === id);
       if (locked || sending || !account) return;
+      if (!validName()) return link("profile");
       const linked = bindMember(person, account, connectionFor(data, person));
       if (await commit({ ...data, members: put(data.members, linked) }, linked)) link("profile");
     }

@@ -208,8 +208,15 @@ fn joined(crew: &Value, input: &Value, locale: &str) -> Result<Option<Value>, &'
             .iter()
             .chain(queue.iter().map(|q| &q["person"]))
             .collect();
+        // One no model was chosen for never comes: the duty is still nobody's.
+        let failed = |m: &Value| {
+            let hire = queue.iter().find(|q| q["person"]["id"] == m["id"]);
+            hire.is_some_and(|q| q["unfit"] == true)
+        };
         let holds = |m: &&Value| {
-            m["excluded"].is_null() && list(m, "skills").iter().any(|s| *s == role["duty"])
+            m["excluded"].is_null()
+                && !failed(m)
+                && list(m, "skills").iter().any(|s| *s == role["duty"])
         };
         if people.iter().any(|m| m["id"] == role["id"])
             || (own && role["duty"].is_string() && people.iter().any(holds))

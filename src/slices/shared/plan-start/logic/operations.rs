@@ -131,11 +131,16 @@ fn clipped(word: &Value, most: usize) -> String {
     word.chars().take(most).collect()
 }
 
-/// Who aboard, or waiting to come aboard, the word names: by name first, then by role.
+/// Who aboard, or waiting to come aboard, the word names: by name first, then by role. A hire no model was
+/// chosen for never comes.
 fn aboard(crew: &Value, word: &str) -> Option<String> {
     let people = || {
         rows(crew, "members")
-            .chain(rows(crew, "hiring").map(|q| &q["person"]))
+            .chain(
+                rows(crew, "hiring")
+                    .filter(|q| q["unfit"] != true)
+                    .map(|q| &q["person"]),
+            )
             .filter(|m| m["excluded"].is_null())
     };
     people()

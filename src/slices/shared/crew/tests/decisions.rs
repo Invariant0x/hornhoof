@@ -92,6 +92,18 @@ fn the_captains_word_takes_an_agent_off_at_once() {
     );
     assert_eq!(dismissed(&ports, &who, "b")["outcome"], "dismissed");
     assert_eq!(dismissed(&ports, &who, "person")["outcome"], "refused");
+    // Taken off already, on the card or by the same word: they are off, whichever way they are called.
+    record.lock().unwrap()["members"][2]["name"] = json!("Bee");
+    assert_eq!(dismissed(&ports, &who, "bee")["outcome"], "dismissed");
+    // A newcomer has the name that is the id of another: the name is who was meant, aboard or not.
+    record.lock().unwrap()["members"][3]["name"] = json!("Gone");
+    record.lock().unwrap()["members"][4]["name"] = json!("A");
+    record.lock().unwrap()["members"][1]["name"] = json!("Kate");
+    assert_eq!(dismissed(&ports, &who, "Gone")["outcome"], "dismissed");
+    assert_eq!(dismissed(&ports, &who, "a")["outcome"], "dismissed");
+    let after = record.lock().unwrap()["members"].clone();
+    assert!(after[3]["excluded"].is_object() && after[4]["excluded"].is_object());
+    assert!(after[1]["excluded"].is_null());
     assert_eq!(
         dismissed(&ports, &who, "subject")["reason"],
         officer::NO_SUCCESSOR

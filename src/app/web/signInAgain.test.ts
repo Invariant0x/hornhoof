@@ -1,6 +1,7 @@
-import type { Connection } from "@contract";
+import type { Connection, Directory, Member } from "@contract";
 import { expect, test, vi } from "vitest";
-import { afterSignIn, renewedProfile, repeatSignIn, type Pending } from "./signInAgain";
+import { confirmSubscription, queueNewMembers } from "../../slices/shared/crew/ui/web";
+import { afterSignIn, newcomerOf, renewedProfile, repeatSignIn, withNewcomer, type Pending } from "./signInAgain";
 
 const account: Connection = {
   id: "s",
@@ -36,4 +37,23 @@ test("F45: nothing opens for a viewer who may not link, an unknown provider or a
   expect(repeatSignIn(account, false)).toBeUndefined();
   expect(repeatSignIn({ ...account, provider: "Unknown" }, true)).toBeUndefined();
   expect(repeatSignIn({ ...account, profileId: undefined }, true)).toBeUndefined();
+});
+
+test("an agent whose subscription is connected from the hiring form waits for the hire", () => {
+  const officer = { id: "mira", kind: "agent", name: "Mira", role: "First officer", subscriptionId: "s" } as Member;
+  const lev = { id: "new", kind: "agent", name: "Lev", role: "Tester" } as Member;
+  const crew: Directory = {
+    members: [{ id: "0", kind: "human", name: "Captain", role: "" }, officer],
+    machines: [{ id: "local", name: "Home", platform: "Linux", online: true }],
+    subscriptions: [account],
+  };
+  const second = { ...fresh.account, id: "s2", name: "Second" };
+  const newcomer = newcomerOf(crew, { ...crew, members: [...crew.members, lev] }, "new");
+  const pending: Pending = { ...fresh, account: second, target: "new", newcomer };
+  const linked = confirmSubscription(withNewcomer(crew, pending), second, "p2", "en", "new");
+  const next = queueNewMembers(crew, linked.directory);
+  expect(next.hiring).toMatchObject([{ profileId: "p2", person: { id: "new", name: "Lev", subscriptionId: "s2" } }]);
+  expect(next.members.map((m) => m.id)).toEqual(["0", "mira"]);
+  // One who is aboard is bound as they are.
+  expect(newcomerOf(crew, crew, "mira")).toBeUndefined();
 });

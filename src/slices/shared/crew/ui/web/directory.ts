@@ -158,7 +158,8 @@ export function matches(directory: Directory, item: Item, query: string) {
   return terms.some((s) => s.toLocaleLowerCase("ru").includes(term));
 }
 
-/** F100: the record without these subscriptions: their agents stay with none, a reserve among them is taken off. */
+/** F100: the record without these subscriptions: their agents stay with none, a reserve among them is taken off, and
+ * no model will be chosen for who waited to be hired on them. */
 export function withoutSubscriptions(data: Directory, ids: readonly string[]): Directory {
   const subscriptions = data.subscriptions
     .filter((s) => !ids.includes(s.id))
@@ -173,7 +174,8 @@ export function withoutSubscriptions(data: Directory, ids: readonly string[]): D
     const { homeSubscriptionId: _id, homeModel: _model, homeEffort: _effort, ...stays } = m;
     return stays;
   });
-  return { ...data, subscriptions, members };
+  const hiring = data.hiring?.map((hire) => (ids.includes(hire.person.subscriptionId ?? "") ? { ...hire, unfit: true as const } : hire));
+  return { ...data, subscriptions, members, ...(hiring && { hiring }) };
 }
 
 export type Destination = "subscriptionId" | "department";

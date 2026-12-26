@@ -1,7 +1,6 @@
 export { FirstConnection } from "./Connect";
 export { PROVIDER_NAMES, providerId } from "./catalog";
 export { agentPrompt, skillIds, skillLibraryOptions } from "./skills";
-export { profileOptions } from "./profiles";
 export { activeAccount, agentContext, confirmSubscription, galleryCast, initialTeam, leaders, localizeTeam, officer } from "./staffing";
 export { inLanguage, savedTeam, saveTeam } from "./savedTeam";
 export { default } from "./view";

@@ -47,7 +47,3 @@ export function profileInstructions(ids: readonly string[] | undefined, language
     return text ? [[text[0], text[2], text[3]].map((part) => part?.trim()).filter(Boolean).join("\n")] : [];
   });
 }
-
-/** F06 P4: the areas of work the officer's plan may name for a task: id and name, never the officer's coordination. */
-export const profileOptions = (language: Language): { id: string; label: string }[] =>
-  catalog.filter((p) => !p.officerOnly).map((p) => ({ id: p.id, label: p[language][0] ?? p.id }));

@@ -70,6 +70,14 @@ test("pending hires appear once under their subscription, without controls, unti
   const hiring = [{ id: "h", person: sofia, profileId: "p" }];
   for (const subscriptions of [[], [{ ...team.subscriptions[0]!, machineId: "tablet" }]])
     expect(render({ ...team, subscriptions, hiring })).toMatch(/<button[^>]*>[\s\S]{0,200}?Remove<\/button>/);
+  // While the subscription is off or its computer is away nobody is asked, and the card says so.
+  const off = render({ ...team, subscriptions: [{ ...team.subscriptions[0]!, enabled: false }], hiring });
+  expect(off).toContain("Subscription “Orbit” is turned off.");
+  expect(off).not.toContain("Choosing a model");
+  const machines = [{ id: "pc", name: "Desk", platform: "Windows", online: false }];
+  const there = { ...sofia, machineId: "pc" };
+  const away = render({ ...team, machines, subscriptions: [{ ...team.subscriptions[0]!, machineId: "pc" }], hiring: [{ ...hiring[0]!, person: there }] });
+  expect(away).toContain("Computer “Desk” is offline.");
   // Only such a card can be taken away.
   expect(unfit).toMatch(/<button[^>]*>[\s\S]{0,200}?Remove<\/button>/);
   const approved = render({ ...team, members: [owner, { ...sofia, model: "approved" }] });

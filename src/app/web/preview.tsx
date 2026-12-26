@@ -80,7 +80,7 @@ import { bridgeVoice, voiceTo } from "./bridgeVoice";
 import { loadChatOf } from "./officerChat";
 import { MemberTools } from "./MemberTools";
 import { teamDepartmentsOf, teamDirectoryOf } from "./teamMap";
-import { afterSignIn, renewedProfile, repeatSignIn, type Pending } from "./signInAgain";
+import { afterSignIn, newcomerOf, renewedProfile, repeatSignIn, withNewcomer, type Pending } from "./signInAgain";
 import { MessengerLinks } from "./services";
 import { TelegramNick } from "../../slices/shared/telegram/ui/web";
 import { TerminalPage, useSetupTerminal, signInFor, ownAccount } from "./TerminalPage";
@@ -541,13 +541,13 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     if (!confirmed && !mission.thread) mission.start();
     talk({ view: "talk", id: officerId });
   }
-  function live(_provider: string, _data: Directory, account: Connection, target?: string) {
+  function live(_provider: string, form: Directory, account: Connection, target?: string) {
     if (paused) return inform(t.paused);
     if (!providerId(account.provider)) {
       inform(t.unavailable);
       return;
     }
-    setPending({ account, target, embedded: panel === "start" });
+    setPending({ account, target, newcomer: newcomerOf(directory, form, target), embedded: panel === "start" });
     if (panel !== "start") go("provider");
   }
   function signInAgain(account: Connection) {
@@ -636,8 +636,9 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     });
   }
   async function connect(pending: Pending, profileId: string) {
-    const linked = confirmSubscription(hiringTeam.current, pending.account, profileId, language, pending.target, gone);
-    if (pending.embedded || linked.bind) return finish(linked.directory, linked.bind);
+    const crew = hiringTeam.current;
+    const linked = confirmSubscription(withNewcomer(crew, pending), pending.account, profileId, language, pending.target, gone);
+    if (pending.embedded || linked.bind) return finish(queueNewMembers(crew, linked.directory), linked.bind);
     const written = updateTeam(linked.directory);
     setPending(undefined);
     setPanels(["crew"]);

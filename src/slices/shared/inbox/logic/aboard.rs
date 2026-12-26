@@ -23,20 +23,24 @@ pub(super) fn take(answer: &str) -> (String, Vec<String>) {
     (words, acts.collect())
 }
 
-/// The answer without its `{"action":"dismiss","member":…}` blocks, and whom they name.
-pub(super) fn dismissals(answer: &str) -> (String, Vec<String>) {
+/// The answer without its `{"action":"dismiss","member":…}` blocks, and whom they name; `Err` for a block that
+/// names nobody or cannot be read, with its first words.
+pub(super) fn dismissals(answer: &str) -> (String, Vec<Result<String, String>>) {
     let marks = [r#""action":"dismiss""#, r#""action": "dismiss""#];
     let Some((words, blocks)) = cut(answer, |v| v["action"] == "dismiss", &marks) else {
         return (answer.to_owned(), Vec::new());
     };
-    let named = blocks.into_iter().flatten();
-    let named = named.filter_map(|v| v["member"].as_str().map(str::to_owned));
+    let named = blocks.into_iter().map(|block| {
+        let block = block?;
+        let member = block["member"].as_str().map(str::to_owned);
+        member.ok_or_else(|| block.to_string().chars().take(60).collect())
+    });
     (words, named.collect())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::take;
+    use super::{dismissals, take};
 
     const ACT: &str = r#"{"action":"aboard","doing":"tea {hot}","steps":[{"go":"window-1"}]}"#;
 
@@ -78,5 +82,16 @@ mod tests {
         ] {
             assert_eq!(take(kept), (kept.to_owned(), Vec::new()));
         }
+    }
+
+    #[test]
+    fn a_dismissal_that_cannot_be_read_is_told() {
+        let good = r#"{"action":"dismiss","member":"Ada"}"#;
+        let broken = r#"{"action":"dismiss","member":}"#;
+        let (words, named) = dismissals(&format!("Done.\n{good}\n{broken}"));
+        assert_eq!(words, "Done.");
+        assert_eq!(named, [Ok("Ada".to_owned()), Err(broken.to_owned())]);
+        let nobody = r#"{"action":"dismiss"}"#;
+        assert_eq!(dismissals(nobody).1, [Err(nobody.to_owned())]);
     }
 }

@@ -56,7 +56,7 @@ import Connect from "./Connect";
 import { ProviderMark } from "./ProviderMark";
 import { CapNote, Reserve, ReserveMark, useCapHandle } from "./CapControl";
 import { ComputerTotals, MachineCapacity, MachineSpec } from "./MachineCapacity";
-import Roster, { groupings, Profiles, Portrait, Limits, PeriodLabel } from "./Roster";
+import Roster, { groupings, Profiles, Portrait, Limits, PeriodLabel, useHireState } from "./Roster";
 import styles from "./crew.module.css";
 
 const makeTabs = (words: CrewWords) =>
@@ -467,6 +467,7 @@ export default function View({
   const records: Item[] = data[tab];
   const current = records.find((i) => i.id === selected);
   const hire = data.hiring?.find((q) => q.person.id === selected);
+  const waits = useHireState(data, hire);
   // Excluded members stay in the record (an old link still opens their card) but are not listed.
   const aboard: Item[] = tab === "members" ? rows : records;
   const locked = paused || !onChange;
@@ -819,8 +820,8 @@ export default function View({
                   <>
                     <Back className={styles.back} label={words.back} onClick={back} />
                     <div className={styles.approval} role="status">
-                      {!hire.unfit && <LoaderCircle aria-hidden />}
-                      {hire.unfit ? words.unfit : words.selecting}
+                      {waits.turning && <LoaderCircle aria-hidden />}
+                      {waits.text}
                     </div>
                   </>
                 ) : tab === "members" && (screen === "add" || (current && "kind" in current)) ? (

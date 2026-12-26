@@ -199,20 +199,22 @@ fn refusal(reason: &str) -> Value {
     json!({"outcome":"refused","reason":reason})
 }
 
-/// The agent of the crew called `word` (an id or a name), taken off as the card does.
+/// The agent of the crew called `word` (a name or an id), taken off as the card does. Whoever is aboard comes
+/// before one who left: a newcomer may be called as the id of another is.
 fn dismissed(ports: &Ports, who: &Principal, word: &str) -> Value {
     let word = word.trim().trim_start_matches('@').to_lowercase();
     let Some(crew) = (ports.read)() else {
         return refusal("Crew unavailable");
     };
     let is = |m: &&Value, key: &str| m[key].as_str().is_some_and(|s| s.to_lowercase() == word);
-    let agents = || {
-        let members = crew["members"].as_array().into_iter().flatten();
-        members.filter(|m| m["kind"] == "agent")
+    let agents = |aboard: bool, key: &'static str| {
+        let mut members = crew["members"].as_array().into_iter().flatten();
+        members.find(|m| m["kind"] == "agent" && active(m) == aboard && is(m, key))
     };
-    let Some(row) = agents()
-        .find(|m| is(m, "id"))
-        .or_else(|| agents().find(|m| active(m) && is(m, "name")))
+    let Some(row) = agents(true, "name")
+        .or_else(|| agents(true, "id"))
+        .or_else(|| agents(false, "name"))
+        .or_else(|| agents(false, "id"))
     else {
         return refusal("no agent of the crew has that name");
     };

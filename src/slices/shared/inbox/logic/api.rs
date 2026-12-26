@@ -2703,6 +2703,15 @@ async fn settle_complete(
         let silent = words.is_empty();
         let mut lines = Vec::new();
         for member in leaving {
+            let member = match member {
+                Ok(member) => member,
+                Err(head) => {
+                    not_dismissed.push(format!(
+                        "About your dismissal beginning `{head}`: it was not done, the block could not be read. It takes the captain's own word to you."
+                    ));
+                    continue;
+                }
+            };
             let done = match owners {
                 true => dismiss(recipient, &member).await,
                 false => Err("it takes the captain's own word to you".to_owned()),

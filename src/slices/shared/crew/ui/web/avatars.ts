@@ -16,8 +16,9 @@ export function female(avatar: number) {
   return (Math.floor(avatar / 5) % 5) % 2 === 0;
 }
 export function candidate(team: Directory) {
-  const used = new Set(team.members.map((m) => m.avatar));
-  const labels = new Set(team.members.map((m) => m.name.trim().normalize("NFKC").toLowerCase()));
+  const taken = [...team.members, ...(team.hiring ?? []).map((hire) => hire.person)];
+  const used = new Set(taken.map((m) => m.avatar));
+  const labels = new Set(taken.map((m) => m.name.trim().normalize("NFKC").toLowerCase()));
   const portraits = Array.from({ length: 100 }, (_, i) => i);
   const recent = portraits.filter((id) => !used.has(id));
   const random = (list: number[]) => list[Math.floor(Math.random() * list.length)]!;
