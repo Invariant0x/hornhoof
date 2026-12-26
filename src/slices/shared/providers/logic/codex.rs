@@ -761,6 +761,11 @@ impl Server {
             .and_then(|status| status.code())
     }
 
+    /// A turn runs in it, one typed into its TUI too.
+    fn works(&self) -> bool {
+        self.at_turn.load(Ordering::SeqCst) && !self.exited()
+    }
+
     fn exited(&self) -> bool {
         if self.dead.load(Ordering::SeqCst) || *self.life.borrow() {
             return true;
@@ -1816,7 +1821,7 @@ impl Lane {
         let server = self.running()?;
         let now = Instant::now();
         let watched = terminal::watched(server.as_ref());
-        let free = !self.is_busy() && !watched;
+        let free = !self.is_busy() && !watched && !server.works();
         Some(free.then(|| now.saturating_duration_since(self.last_used())))
     }
 }
@@ -1920,9 +1925,12 @@ impl Manager {
             let server = live.server.as_ref();
             let kept = now.saturating_duration_since(lane.last_used()) < IDLE_TTL
                 || server.is_some_and(|s| terminal::watched(s.as_ref()));
-            // A turn that took the line and is not at it yet holds it, and so does one typed into its TUI.
-            let held = Arc::strong_count(lane) > 1
-                || server.is_some_and(|s| s.at_turn.load(Ordering::SeqCst));
+            // A turn typed into the TUI goes on when its terminal is closed.
+            if server.is_some_and(|s| s.works()) {
+                return false;
+            }
+            // A turn that took the line and is not at it yet holds it.
+            let held = Arc::strong_count(lane) > 1;
             let end = !kept || (!held && server.is_some_and(|s| s.bin != current));
             if let Some(place) = live.place.as_ref().filter(|_| end) {
                 place.ends_for(if kept { "newer client" } else { "idle" });
@@ -3405,8 +3413,14 @@ esac
             sleep(Duration::from_millis(10)).await;
         }
         drop(server);
+        // Its terminal is closed and nobody has written for long: neither rest nor short memory ends it.
+        app.codex
+            .age_lane_for_test("main", "mira", IDLE_TTL + Duration::from_secs(5))
+            .await;
         app.codex.reap(Instant::now(), Path::new("/newer")).await;
         assert_eq!(app.codex.lane_count(), 1, "the typed turn is not cut");
+        let lines: &dyn super::super::capacity::Lines = &*app.codex.lanes;
+        assert!(!lines.end_idlest(false).await, "nor for its memory");
         assert!(turn("Its end").await.status().is_success());
         app.codex.reap(Instant::now(), Path::new("/newer")).await;
         assert_eq!(app.codex.lane_count(), 0);
