@@ -88,7 +88,7 @@
       "Invalid(<gate>)": "every refusal of open_copy (no_copy, removed, unsafe_path)",
       "Internal": "the record or the board cannot be read or written"
     },
-    "rule": "one step with the record: the work turn of whom may work; only task-<taskId> at exactly the commit named, through the quarantine (index-pack --strict, whole history, on the base, the bundle at most 256 MiB, one value of the branch, only packs moved); a commit already the branch's head is unchanged; in the ship's own repository the bundle's refs/heads/<base> is taken too when it continues the mirror's base (fast-forward only, whole history; any other is left alone), also when the branch is unchanged; a branch of a done or cancelled task that the base holds is then removed with its copy, never the turn's own; the bundle is removed and the turn's mark taken away"
+    "rule": "one step with the record: the work turn of whom may work; only task-<taskId> at exactly the commit named, through the quarantine (index-pack --strict, whole history, on the base, the bundle at most 256 MiB, one value of the branch, only packs moved); a commit the branch holds already is unchanged; in the ship's own repository the bundle's refs/heads/<base> is taken too when it continues the mirror's base (fast-forward only, whole history; any other is left alone), also when the branch is unchanged; a branch of a done or cancelled task that the base holds is then removed with its copy, never the turn's own; the bundle is removed and the turn's mark taken away"
   },
   "end_turn": {
     "callers": ["shared/providers"],

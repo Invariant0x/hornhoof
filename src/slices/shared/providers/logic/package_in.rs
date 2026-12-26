@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 /// What stands in the task's `mail` folder: the ship's package, the work's bundle for the ship with its
-/// head's name, and the mark that nothing in the copy is left uncommitted.
+/// head's name, and the mark that the copy holds nothing the ship does not get.
 const PACKAGE: &str = "package";
 const BUNDLE: &str = "bundle";
 const HEAD: &str = "head";
@@ -88,7 +88,7 @@ pub(in super::super) async fn take(
     apply(copy, home, task, &package).await
 }
 
-/// After the turn: what is new goes to `mail` for the ship, and whether anything stays uncommitted.
+/// After the turn: what is new goes to `mail` for the ship, and whether anything stays in the copy alone.
 pub(in super::super) async fn give(
     copy: &Lent,
     mail: &Lent,
@@ -104,10 +104,29 @@ pub(in super::super) async fn give(
         store(BUNDLE, &bundle)?;
         store(HEAD, commit.as_bytes())?;
     }
-    if clean(copy, home).await? {
+    if clean(copy, home).await? && all_given(copy, home, task).await? {
         store(CLEAN, b"")?;
     }
     Ok(())
+}
+
+/// Whether every commit of the copy, a stash too, is the ship's already or goes up with the task's branch and
+/// the base: one on another branch goes nowhere, and the copy that holds it stays.
+async fn all_given(copy: &Lent, home: &Path, task: &str) -> Result<bool, &'static str> {
+    let mut given = format!("^refs/heads/task-{task}\n^refs/ship/task-{task}\n");
+    if let Ok(base) = copy.read_to_string(SHIP_BASE) {
+        given.push_str(&format!("^refs/heads/{base}\n^{GIVEN_BASE}\n"));
+    }
+    let heads = copy.read_to_string(format!("{ORIGIN}/packed-refs"));
+    for line in heads.unwrap_or_default().lines() {
+        if let Some((commit, _)) = line.split_once(' ').filter(|(commit, _)| named(commit)) {
+            given.push_str(&format!("^{commit}\n"));
+        }
+    }
+    let other = ["rev-list", "-n1", "--all", "--stdin"];
+    Ok(git(copy, home, &other, given.into_bytes())
+        .await?
+        .is_empty())
 }
 
 /// The ship put this computer out: what the copy of `task` has and the ship has not, uncommitted changes

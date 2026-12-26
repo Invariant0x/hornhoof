@@ -752,7 +752,7 @@ fn room_for_bundle(size: u64, available: u64) -> bool {
 /// left in the outbox, taken at exactly `commit` ([`Place::accept_from`]) in one step with the record.
 /// Only the work turn (`taskTurn: work`) of whom may work on the task;
 /// anyone else is `Forbidden`. The task's repository and base must be the ones
-/// its copy was made from (`repository_changed`). A commit already the branch's head is `unchanged`:
+/// its copy was made from (`repository_changed`). A commit the branch holds already is `unchanged`:
 /// nothing is taken apart, nothing moves. Either way the bundle goes; the turn's mark stays (B1, F65): the
 /// CLI may still stand in the clone, and only the lane's `end_turn` (stop, close) or the owner's lets the
 /// copy go.
@@ -793,7 +793,15 @@ fn accept_work_in(
         let status = place.status(&entry.target).map_err(refused)?;
         let outbox = place.outbox(task).map_err(refused)?;
         let bundle = format!("{}.bundle", entry.target.branch());
-        let outcome = if status.head == commit {
+        // The copy may stand behind the branch: another computer handed in since. The branch never goes back.
+        // In the ship's own repository the bundle is looked into whenever there is one: what another computer
+        // merged into the base comes in it, with no new commit on the branch.
+        let held = if entry.target.is_own() {
+            status.head == commit && outbox.stat(&bundle).is_err()
+        } else {
+            status.head == commit || place.in_branch(&entry.target, commit, &status.head)
+        };
+        let outcome = if held {
             "unchanged"
         } else {
             if let Ok(stat) = outbox.stat(&bundle) {
@@ -823,6 +831,7 @@ fn accept_work_in(
     })?;
     sweep(store, place, &turn.board, &target, now_ms())?;
     place.push_task(&target);
+    place.push_aside(&target);
     Ok(answer)
 }
 
@@ -968,7 +977,7 @@ fn accept_aside_in(
     session: &str,
     commit: &str,
 ) -> Result<Value, OperationError> {
-    record_step(store, place, |data| {
+    let target = record_step(store, place, |data| {
         let target = data
             .copies
             .get(task)
@@ -980,8 +989,10 @@ fn accept_aside_in(
             .map_err(refused)?;
         drop(kept);
         let _ = place.drop_kept(task, session);
-        Ok((json!({ "outcome": "aside", "commit": commit }), false))
-    })
+        Ok((target, false))
+    })?;
+    place.push_aside(&target);
+    Ok(json!({ "outcome": "aside", "commit": commit }))
 }
 
 /// `accept_kept` (D): the owner takes a kept bundle into the task's branch for the session's agent, who
@@ -1032,8 +1043,8 @@ fn accept_kept_in(
         Ok(((answer, entry.target), false))
     });
     let (answer, target) = match taken {
-        // What a disconnected computer left is never turned away for its task's sake.
-        Err(OperationError::Invalid(_)) if input["left"] == true => {
+        // What a disconnected computer left is never turned away for its task's sake, given to another or not.
+        Err(OperationError::Invalid(_) | OperationError::Forbidden) if input["left"] == true => {
             return accept_aside_in(store, place, task, session, commit);
         }
         taken => taken?,

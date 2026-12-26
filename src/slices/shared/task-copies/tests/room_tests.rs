@@ -619,9 +619,10 @@ impl Room {
     }
 }
 
-#[tokio::test]
-async fn a_commit_the_clone_names_and_no_ref_of_the_mirror_reaches_keeps_the_copy() {
-    let room = Room::pair("room-rewritten");
+/// `t1` hands in a commit and then the same work rewritten, `t2` the same story with nothing rewritten; both are
+/// sent. Returns the commit the amend left behind and the branch it was put aside under.
+fn rewritten(name: &str) -> (Room, String, String) {
+    let room = Room::pair(name);
     let first = room.hands_in("t1", "one.txt");
     write(&room.copy("t1").join("one.txt"), "work, said better\n");
     sh(
@@ -629,13 +630,29 @@ async fn a_commit_the_clone_names_and_no_ref_of_the_mirror_reaches_keeps_the_cop
         &["commit", "-q", "-a", "--amend", "--no-edit"],
     );
     hand_in(&room.rig.world, &room.rig.world.target("t1"));
-    // Beside it the same story with nothing rewritten.
     room.hands_in("t2", "two.txt");
     room.hands_in("t2", "three.txt");
     for id in ["t1", "t2"] {
         room.rig.world.place.push_task(&room.rig.world.target(id));
     }
-    // The mirror still has the commit the amend left behind.
+    let left = format!("refs/heads/left-task-t1-{}", &first[..8]);
+    assert_eq!(sh(&room.mirror(), &["rev-parse", &left]), first);
+    (room, first, left)
+}
+
+#[tokio::test]
+async fn a_rewritten_commit_that_was_put_aside_does_not_keep_the_copy() {
+    let (room, first, left) = rewritten("room-put-aside");
+    room.make(u64::MAX).await;
+    assert!(!room.here("t1"), "the mirror holds all the clone names");
+    assert_eq!(sh(&room.mirror(), &["rev-parse", &left]), first);
+}
+
+#[tokio::test]
+async fn a_commit_the_clone_names_and_no_ref_of_the_mirror_reaches_keeps_the_copy() {
+    let (room, first, left) = rewritten("room-rewritten");
+    // The mirror still has the commit, and nothing there holds it any more.
+    sh(&room.mirror(), &["update-ref", "-d", &left]);
     sh(&room.mirror(), &["cat-file", "-e", &first]);
     room.only_the_other_goes().await;
 }
