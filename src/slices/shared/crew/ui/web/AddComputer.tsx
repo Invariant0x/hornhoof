@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Plus } from "lucide-react";
 import type { Connection, Directory } from "@contract";
 import { displayName } from "./catalog";
-import { onlineInstallations, readerOf, standsOn } from "./connectionFlow";
+import { isOwn, onlineInstallations, standsOn } from "./connectionFlow";
 import { useCrewCopy } from "./crewCopy";
 import { machinesFor } from "./directory";
 import type { Entry } from "./entries";
@@ -31,7 +31,7 @@ export function AddComputer({ data, entry, item, add, viewer }: {
     .filter((pc) => source && !taken.includes(pc.id) && standsOn(data, item.ownerId, pc.id))
     .map((pc) => ({ id: pc.id, title: pc.name }));
   // F98: another person's sign-in is not carried, so their row has no «+».
-  if (item.ownerId !== readerOf(data, viewer)) return null;
+  if (!isOwn(data, viewer, item.ownerId)) return null;
   return (
     <>
       <Button variant="ghost" className={css.add} aria-label={words.addComputer} title={words.addComputer} disabled={!targets.length}

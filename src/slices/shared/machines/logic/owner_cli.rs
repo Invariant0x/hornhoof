@@ -174,7 +174,10 @@ fn join(
         return STORAGE;
     };
     // Another fleet: it leaves that one first, which is not this.
-    if joined.as_ref().is_some_and(|joined| joined.server != offer.server) {
+    if joined
+        .as_ref()
+        .is_some_and(|joined| joined.server != offer.server)
+    {
         return refused(stderr, "this installation is in another fleet");
     }
     let Ok(kept) = serde_json::to_vec(&offer) else {

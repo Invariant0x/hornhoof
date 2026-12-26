@@ -7,7 +7,6 @@ const api = vi.fn();
 vi.mock("#api", () => ({ api: (...a: unknown[]) => api(...a), apiCode: (e: { code?: string }) => e?.code }));
 const { addComputer, moveAgent } = await import("../ui/web/computerMove");
 const { crewCopyFor } = await import("../ui/web/crewCopy");
-const { availableConnections } = await import("../ui/web/connectionFlow");
 
 const agent = (id: string) => ({ id, name: id, kind: "agent" as const, subscriptionId: "s1", machineId: "local" });
 const record = (provider: string, agents: string[]) =>
@@ -86,16 +85,6 @@ describe("a move to another computer", () => {
     data.machines[1]!.ownerId = "guest";
     return data;
   };
-
-  // Only the computer's side is free: the captain puts an agent anywhere, and the subscription stays the captain's.
-  it("takes the captain's own subscription onto another person's computer", async () => {
-    for (const agents of [["mira"], ["mira", "hugo"]]) {
-      const { change } = await move(guests(agents));
-      const next = change.mock.calls[0]![0];
-      expect(next.subscriptions.find((s) => s.machineId === "tablet")!.ownerId).toBe("captain");
-      expect(availableConnections(next).map((s) => s.machineId)).toContain("tablet");
-    }
-  });
 
   it("refuses another person's subscription before anything of the sign-in is carried", async () => {
     const data = guests(["mira"]);

@@ -23,7 +23,7 @@ export function refusedDrop(
   return offline ? offline.replace("{name}", target.title) : name + " · " + target.title + " · " + words.dropRefused;
 }
 
-type MoveProps = {
+export type MoveProps = {
   data: Directory;
   field: Destination;
   targets: Target[];

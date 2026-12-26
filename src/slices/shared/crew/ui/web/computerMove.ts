@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, apiCode } from "#api";
 import type { Connection, CrewPanelProps, Directory, Member } from "@contract";
 import { providerId, PROVIDER_NAMES, uid } from "./catalog";
-import { readerOf, submit } from "./connectionFlow";
+import { isOwn, submit } from "./connectionFlow";
 import { assignedTo, bindMember, connectionFor, machineFor, put, resetSettings } from "./directory";
 import { useCrewCopy, type CrewWords } from "./crewCopy";
 import { useCopy } from "#locale";
@@ -129,7 +129,7 @@ async function release(move: Move, data: Directory, left: Connection, now: Conne
 /** F98: whether the reader's record `sub` can leave its computer: nobody works on it, waits to be hired onto it or
  * returns to it from a reserve, and no reserve needs it there. */
 const deserted = (data: Directory, sub: Connection, viewer?: string) =>
-  sub.ownerId === readerOf(data, viewer) &&
+  isOwn(data, viewer, sub.ownerId) &&
   !assignedTo(data, sub.id).length &&
   !data.members.some((m) => m.homeSubscriptionId === sub.id) &&
   !data.hiring?.some((hire) => hire.person.subscriptionId === sub.id) &&
@@ -200,7 +200,7 @@ export async function moveAgent(move: Move, person: Member, to: string) {
   if (there) return rebind(move, person, sub, there, computer);
   // F98: another person's subscription is not moved without them. Said before anything of the sign-in leaves.
   const { viewer } = move.latest();
-  if (sub.ownerId !== readerOf(data, viewer)) return say(words.moveForeign);
+  if (!isOwn(data, viewer, sub.ownerId)) return say(words.moveForeign);
   // Only a subscription that goes as a whole takes its reserve along, and the record wants both on one computer.
   const paired = !!sub.reserveId || data.subscriptions.some((s) => s.reserveId === sub.id);
   if (paired && assignedTo(data, sub.id).length === 1) return say(words.moveReserve);

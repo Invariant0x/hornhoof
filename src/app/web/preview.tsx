@@ -1637,7 +1637,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                   canLink={signsIn}
                   onLive={signsIn ? live : undefined}
                   onSignIn={signsIn ? signInAgain : undefined}
-                  onDeleteSignIn={(canLink && owner) || invited ? leaveProfile : undefined}
+                  onDeleteSignIn={signsIn ? leaveProfile : undefined}
                   onTerminal={owner ? (id) => openAgentTerminal(id, "profile") : undefined}
                   onChat={openAgentChat}
                   onExclude={owner && server ? exclusion.request : undefined}
