@@ -3,9 +3,11 @@ import { rowStatus, displayName, displayProvider, signsIn } from "./catalog";
 import { avatarFor } from "./avatars";
 import { useCrewCopy, type CrewWords } from "./crewCopy";
 import { dropHire } from "./hiring";
-import { useLocale } from "#locale";
+import { useCopy, useLocale } from "#locale";
+import { unavailable } from "./connectionFlow";
+import { profileCopy } from "./profileCopy";
 import { createContext, useContext, useState, type HTMLAttributes, type ReactNode } from "react";
-import type { CrewPanelProps, Connection, Directory, Machine, Member, UsageLimits } from "@contract";
+import type { CrewPanelProps, Connection, Directory, HireRequest, Machine, Member, UsageLimits } from "@contract";
 import {
   ArrowDown,
   ArrowUp,
@@ -248,6 +250,22 @@ export function Limits({ subscription, summary = false, threshold, note, signIn,
   );
 }
 
+/** What stands on the card of somebody waiting to be hired, and whether nothing will come of it. */
+export function useHireState(data: Directory, hire?: HireRequest) {
+  const words = useCrewCopy();
+  const reasons = useCopy(profileCopy);
+  const stopped = unavailable(data, hire?.person);
+  // The first officer is asked only for the sign-in the hire was ordered on: once that is gone, nothing is chosen.
+  const unfit =
+    !!hire &&
+    (hire.unfit ||
+      !data.subscriptions.some(
+        (s) => s.id === hire.person.subscriptionId && s.profileId === hire.profileId && s.machineId === hire.person.machineId,
+      ));
+  const text = stopped ? reasons[stopped.reason].replace("{name}", stopped.name) : unfit ? words.unfit : words.selecting;
+  return { unfit, turning: !unfit && !stopped, text };
+}
+
 type Listing<T extends Item> = {
   data: Directory;
   item: T;
@@ -260,20 +278,15 @@ function MemberCard({ data, item, go, moves, selected, drop }: Listing<Member> &
   const profile = useContext(Profiles)[item.id];
   const isAgent = item.kind === "agent";
   const hire = isAgent ? data.hiring?.find(({ person }) => person.id === item.id) : undefined;
+  const { unfit, turning, text } = useHireState(data, hire);
   if (hire) {
-    // The first officer is asked only for the sign-in the hire was ordered on: once that is gone, nothing is chosen.
-    const unfit =
-      hire.unfit ||
-      !data.subscriptions.some(
-        (s) => s.id === hire.person.subscriptionId && s.profileId === hire.profileId && s.machineId === hire.person.machineId,
-      );
     return (
       <CutFrame as="div" className={css.member} data-agent="true" data-pending="true">
         <Portrait member={item} />
         <div className={css.bio}>
           <span className={css.name}><strong>{item.name}</strong></span>
           <span className={css.role}>{item.role || words.agent}</span>
-          <span className={css.approval} role="status" data-unfit={unfit || undefined}>{unfit ? words.unfit : words.selecting}</span>
+          <span className={css.approval} role="status" data-unfit={!turning || undefined}>{text}</span>
           {unfit && drop && (
             <Button variant="ghost" className={css.drop} onClick={() => drop(dropHire(data, hire.id))}>{words.drop}</Button>
           )}

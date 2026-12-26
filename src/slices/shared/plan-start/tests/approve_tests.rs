@@ -72,6 +72,17 @@ fn a_repeat_after_the_hire_names_the_same_people() {
     assert!(again.roles.is_empty());
 }
 
+/// Work is not given to a hire no model was chosen for: the role is hired anew.
+#[test]
+fn a_failed_hire_takes_no_work_of_the_plan() {
+    let mut failed = crew();
+    failed["hiring"] = json!([{ "id": "hire-1", "unfit": true,
+        "person": { "id": "hire-1", "name": "Lev", "role": "Developer", "kind": "agent" } }]);
+    let planned = planned(&serde_json::from_str(PLAN).unwrap(), &failed, "mira", "x");
+    assert_eq!(planned.tasks[0]["ownerIds"][0], "x-r1");
+    assert_eq!(planned.roles[0]["id"], "x-r1");
+}
+
 /// A stop between any two steps is finished by the repeat: every step is asked again with the same ids, and
 /// the goal is confirmed only when all the rest is written.
 #[test]

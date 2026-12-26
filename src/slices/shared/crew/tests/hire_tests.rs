@@ -56,6 +56,20 @@ fn the_newcomers_of_a_plan_wait_once_and_a_duty_is_not_doubled() {
     assert_eq!(joined(&declined, &none, "en"), Ok(None));
 }
 
+/// A hire no model was chosen for never comes: the duty it was for is hired again.
+#[test]
+fn a_failed_hire_does_not_hold_a_duty() {
+    let mut failed = order(&crew(), ORDER, "hire-r1", None).expect("staged");
+    let input = json!({ "software": false, "seed": "x", "roles": [] });
+    let watch = |crew: &Value| {
+        let next = joined(crew, &input, "en").unwrap().expect("the duties");
+        list(&next, "hiring").iter().any(|q| q["id"] == "x-watch")
+    };
+    assert!(!watch(&failed));
+    failed["hiring"][0]["unfit"] = json!(true);
+    assert!(watch(&failed));
+}
+
 #[test]
 fn a_newcomers_skills_go_into_the_profile_and_no_connection_is_told() {
     let mut person = json!({});

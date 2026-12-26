@@ -136,3 +136,19 @@ async fn after_a_revision_conflict_the_repeat_with_the_fresh_revision_reuses() {
     assert_eq!(out["department"]["id"], first["department"]["id"]);
     assert_eq!(read(&rig).departments.len(), 2);
 }
+
+#[test]
+fn a_head_who_is_gone_leaves_the_place_free() {
+    let crew = json!({
+        "members": [{ "id": "here" }, { "id": "left", "excluded": { "at": 1, "by": "captain" } }],
+        "hiring": [{ "person": { "id": "coming" } }, { "unfit": true, "person": { "id": "failed" } }],
+    });
+    for free in [None, Some("left"), Some("failed"), Some("dropped")] {
+        assert!(headless(&crew, free), "{free:?}");
+    }
+    for held in ["here", "coming"] {
+        assert!(!headless(&crew, Some(held)), "{held}");
+    }
+    // A crew that was not read takes the place from nobody.
+    assert!(!headless(&Value::Null, Some("here")));
+}

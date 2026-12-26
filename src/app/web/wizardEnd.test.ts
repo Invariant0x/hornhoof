@@ -114,6 +114,6 @@ describe("Skip and the first run (F54 stays: the officer opens with the scripted
 
 describe("the host passes who is gone to the connection", () => {
   it("linked() hands the gone ids to confirmSubscription", () => {
-    expect(previewSrc).toMatch(/confirmSubscription\(hiringTeam\.current, pending\.account, profileId, language, pending\.target, gone\)/);
+    expect(previewSrc).toMatch(/confirmSubscription\(withNewcomer\(crew, pending\), pending\.account, profileId, language, pending\.target, gone\)/);
   });
 });

@@ -11,7 +11,7 @@ import {
 
 // The introduction is pinned to the installation the captain is setting up.
 // Crew may explicitly choose another confirmed online machine on the same form.
-function Picker(props: ConnectionProps & { onSkip?: () => void }) {
+export default function Connect(props: ConnectionProps & { onSkip?: () => void }) {
   const { data, onSkip } = props;
   const local = localInstallation(data);
   const machines = onlineInstallations(data);
@@ -33,10 +33,6 @@ function Picker(props: ConnectionProps & { onSkip?: () => void }) {
   );
 }
 
-export default function Connect(props: ConnectionProps) {
-  return <Picker {...props} />;
-}
-
 export function FirstConnection({ skip, ...props }: ConnectionProps & { skip: () => void }) {
-  return <Picker {...props} onSkip={skip} />;
+  return <Connect {...props} onSkip={skip} />;
 }

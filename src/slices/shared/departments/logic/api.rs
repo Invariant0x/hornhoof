@@ -183,6 +183,7 @@ async fn create_one(
 /// does not answer.
 pub(super) fn planned(input: &Value) -> Option<Value> {
     let deps = Deps::production();
+    let crew = crew();
     for draft in input["departments"].as_array()? {
         let Ok(mut draft) = serde_json::from_value::<DepartmentDraft>(draft.clone()) else {
             continue;
@@ -192,9 +193,11 @@ pub(super) fn planned(input: &Value) -> Option<Value> {
         let lead = draft.lead_id.clone();
         let done = mutate(&deps, revision, |data| {
             let found = ensure_department(data, draft, (deps.clock)())?;
-            // A head hired into a department that has none.
+            // A head hired into a department that has none, or whose head is gone.
             let row = data.departments.iter_mut().find(|d| d.id == found.0.id);
-            if let Some(row) = row.filter(|d| d.lead_id.is_none() && lead.is_some()) {
+            if let Some(row) =
+                row.filter(|d| lead.is_some() && headless(&crew, d.lead_id.as_deref()))
+            {
                 row.lead_id = lead;
                 data.revision += 1;
             }
@@ -208,6 +211,24 @@ pub(super) fn planned(input: &Value) -> Option<Value> {
     Some(json!({}))
 }
 
+/// Whether nobody heads a department: no head is written, or the crew has them neither aboard nor on the way.
+/// A crew that was not read says nothing about anybody.
+fn headless(crew: &Value, lead: Option<&str>) -> bool {
+    let Some(lead) = lead else {
+        return true;
+    };
+    let rows = |key: &str| crew[key].as_array().into_iter().flatten();
+    let aboard = rows("members").any(|m| m["id"] == lead && m["excluded"].is_null());
+    let coming = rows("hiring").any(|q| q["person"]["id"] == lead && q["unfit"] != true);
+    crew["members"].is_array() && !aboard && !coming
+}
+
+fn crew() -> Value {
+    app_platform::documents::read_records(&[CREW])
+        .and_then(|records| records.values.get(CREW).cloned())
+        .unwrap_or(Value::Null)
+}
+
 /// The departments as stored, for the operations of other slices.
 fn stored() -> Option<DepartmentsStore> {
     let store = (Deps::production().store)().ok()?;
@@ -217,10 +238,7 @@ fn stored() -> Option<DepartmentsStore> {
 /// Operation `roster` (`contract/operations.json`): every department with its group, for inbox groups and telegram.
 pub(super) fn roster() -> Option<Value> {
     let data = stored()?;
-    let crew = app_platform::documents::read_records(&[CREW])
-        .and_then(|records| records.values.get(CREW).cloned())
-        .unwrap_or(Value::Null);
-    Some(roster_answer(&data, &crew))
+    Some(roster_answer(&data, &crew()))
 }
 
 /// The group conversations of the departments for outside services, in board order (the order of

@@ -173,6 +173,9 @@ test("F100: deleting takes every sign-in off its computer and leaves its agents 
   expect(next.members[1]!.machineId).toBeUndefined();
   expect(next.members[2]).toMatchObject({ subscriptionId: "s3" });
   expect(next.members[2]).not.toHaveProperty("homeSubscriptionId");
+  // Nobody will choose a model for who waited on it: the server counts such a hire as failed.
+  const hires = ["s1", "s3"].map((id) => ({ id: "h" + id, person: agent("New " + id, id), profileId: "p" }));
+  expect(withoutSubscriptions({ ...data, hiring: hires }, ["s1"]).hiring!.map((h) => h.unfit)).toEqual([true, undefined]);
   // A turn of the second is running: the first is gone, the second stays in the list.
   const busy = new Error("busy");
   remove.mockReset().mockResolvedValueOnce(undefined).mockRejectedValueOnce(busy);
