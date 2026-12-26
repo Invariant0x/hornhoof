@@ -84,11 +84,6 @@ pub(super) fn visible(
                 _ if made == Some(agent) => a.is_sent(),
                 Thread::Direct(of) => of == agent && a.is_sent(),
                 Thread::Meeting(scope) if scope.starts_with("task/") => a.is_sent(),
-                // Passed into a group and bound to no line there: for those who are in it now. Who is in a room is not
-                // known here, it is open to every agent as the lounge is.
-                Thread::Group(id) if a.key.is_none() => {
-                    a.is_sent() && super::rooms::in_group(&who, id, agent).unwrap_or(false)
-                }
                 _ => super::rooms::receives(&who, thread, a, agent).unwrap_or(false),
             }
         })

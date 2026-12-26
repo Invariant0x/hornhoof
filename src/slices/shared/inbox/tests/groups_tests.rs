@@ -1919,3 +1919,29 @@ async fn the_server_does_not_leave_while_an_answer_is_sent_out() {
         assert!(said.contains(" run") && !said.contains(":0 run"), "{said}");
     }
 }
+
+/// One turn answered two messages of a group: one line, and its file is passed on once.
+#[tokio::test]
+async fn an_answer_with_a_file_to_two_messages_is_one_line_with_one_file() {
+    static PASSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let h = Harness::custom("file-batch", |s| {
+        s.with_groups(Sources::fixed(vec![ops()], crew()))
+            .with_media(|_, _, _| {
+                let n = PASSED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(json!({ "id": format!("{n:032x}"), "size": 5, "type": "image/png", "name": "a.png" }))
+            })
+    });
+    for client in ["c-1", "c-2"] {
+        let (status, sent) = h.say("anna", "Show it", client).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{sent}");
+    }
+    let file = json!({ "id": "f".repeat(32), "size": 5, "type": "image/png", "name": "a.png" });
+    let line = app_platform::ports::incoming::line(&file).unwrap();
+    h.answer("mira", &format!("Here.\n{line}")).await;
+    let page = h.history("boris").await;
+    let lines = page["messages"].as_array().unwrap();
+    let said: Vec<_> = lines.iter().filter(|l| l["who"] == "agent").collect();
+    assert_eq!(said.len(), 1, "{page}");
+    assert_eq!(said[0]["replyTo"], lines[1]["id"], "it answers the last");
+    assert_eq!(PASSED.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

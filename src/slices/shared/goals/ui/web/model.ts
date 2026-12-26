@@ -14,6 +14,8 @@ export type Goal = Readonly<{
   tasks: readonly WorkItem[];
   members?: readonly Pick<Member, "id" | "name" | "kind">[];
   subgoals?: readonly Subgoal[];
+  /** The done tasks of each sub-goal that have left the board. */
+  past?: Readonly<Record<string, number>>;
   facts?: readonly Fact[];
 }>;
 export type GoalProps = {
@@ -68,6 +70,7 @@ export function summary(goal: Goal) {
     results,
     subgoals,
     tasks,
+    past: Object.values(goal.past ?? {}).reduce((sum, n) => sum + n, 0),
     facts: goal.facts ?? [],
   };
 }
@@ -84,14 +87,16 @@ export function reading(block: Block, data: Summary): Reading | undefined {
     return { value, unit, label, target: block.kind === "progress" ? target : undefined };
   }
   if (block.kind === "progress") {
-    if (source !== "tasks" || !data.tasks.length) return;
-    return { value: data.groups.done.length, target: data.tasks.length };
+    const target = data.tasks.length + data.past;
+    if (source !== "tasks" || !target) return;
+    return { value: data.groups.done.length + data.past, target };
   }
   if (source === "status") return;
   if (source === "owners") return { value: data.owners.size };
+  const left = source === "tasks" || source === "done" ? data.past : 0;
   if (source === "tasks" || source === "results" || source === "subgoals")
-    return { value: data[source].length };
-  return { value: data.groups[source].length };
+    return { value: data[source].length + left };
+  return { value: data.groups[source].length + left };
 }
 
 export function formatReading(metric: Reading, language: Language): string {

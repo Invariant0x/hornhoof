@@ -485,10 +485,13 @@ test("cancelled tasks are excluded from execution, workloads and progress counte
         { id: "g2", title: "Dropped", reason: "No longer needed" },
       ]}
       rows={rows}
+      past={{ g2: 4 }}
       open={() => {}}
     />,
   );
-  expect(goalsHtml).toContain("1 / 2");
+  // Four done tasks of the second have left the board: they count there and in the whole.
+  expect(goalsHtml).toContain("5 / 6");
+  expect(goalsHtml).toContain("4 / 4");
   expect(goalsHtml).toContain("1 / 1");
   expect(goalsHtml).toContain('data-finished="true"');
   expect(goalsHtml).toContain("Cancelled");

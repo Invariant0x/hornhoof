@@ -66,6 +66,10 @@ test("counts completed work, concurrent owners, output and the actual blocking r
   expect(data.results).toHaveLength(1);
   expect(reading(tasks, data)).toEqual({ value: 1, target: 4 });
   expect(reading(tasks, summary({ ...project, tasks: [] }))).toBeUndefined();
+  // The done tasks that have left the board are still counted.
+  const older = summary({ ...project, past: { "": 2, launch: 5 } });
+  expect(reading(tasks, older)).toEqual({ value: 8, target: 11 });
+  expect(reading({ ...tasks, kind: "metric", source: "done" }, older)).toEqual({ value: 8 });
 });
 
 test("a handed-off task is unfinished, shown under its own label and is not evidence of started work", () => {
