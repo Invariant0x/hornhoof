@@ -16,11 +16,15 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, Command},
     sync::mpsc,
+    task::JoinHandle,
     time::timeout,
 };
 
 const MISSING: &str = "Provider client unavailable";
 const SIGNIN: &str = "Sign-in was not confirmed";
+/// The provider did not take the code the person pasted.
+pub(super) const REFUSED: &str = "The provider did not take the code";
+const SLOW: &str = "The provider client did not answer";
 
 /// What a native TUI lane of Kimi or Antigravity runs: the CLI binary (Kimi: node and the script
 /// it runs) and the model and effort the request names. A task's OpenCode lane (the hook-up) runs the
@@ -166,14 +170,16 @@ async fn verified(kind: &str, home: &Path) -> Result<bool, String> {
         }));
     }
     let mut cmd = command(kind, home, home, false)?;
+    // A client of hundreds of megabytes starts in seconds on a busy computer, and an accepted sign-in is lost
+    // with a short limit here.
     let code = timeout(
-        Duration::from_secs(12),
+        super::lane::CLIENT_START,
         cmd.args(["login", "--status"])
             .stdout(Stdio::null())
             .status(),
     )
     .await
-    .map_err(|_| SIGNIN)?
+    .map_err(|_| SLOW)?
     .map_err(|_| SIGNIN)?;
     match code.code() {
         Some(0) => Ok(true),
@@ -222,19 +228,23 @@ fn site(kind: &str, raw: &str) -> bool {
 
 // Bounded line reader handles either stdout or stderr and continues to
 // drain after the initial challenge so a sign-in cannot block on a full pipe.
+// At the end it says whether the client told that the code was refused.
 async fn challenge(
     stream: impl AsyncRead + Unpin,
     kimi: bool,
     tx: mpsc::Sender<(String, Option<String>)>,
-) {
+) -> bool {
     let mut reader = BufReader::new(stream.take(128 * 1024));
     let mut line = String::new();
     let mut link = None;
     let mut sent = false;
+    let mut refused = false;
     while let Ok(n) = reader.read_line(&mut line).await {
         if n == 0 {
-            return;
+            break;
         }
+        // OAuth's own word for a code that is wrong, used or too old.
+        refused |= line.contains("invalid_grant");
         if !sent {
             let text = line.trim();
             if kimi {
@@ -255,10 +265,12 @@ async fn challenge(
         }
         line.clear();
     }
+    refused
 }
 
 pub(super) struct Login {
     child: Child,
+    said: [JoinHandle<bool>; 2],
     stage: Verified,
     kind: String,
 }
@@ -276,12 +288,14 @@ pub(super) async fn login(target: &Target) -> Result<(String, Option<String>, Lo
     }
     let mut child = cmd.stderr(Stdio::piped()).spawn().map_err(|_| MISSING)?;
     let (tx, mut rx) = mpsc::channel(2);
-    tokio::spawn(challenge(
-        child.stdout.take().ok_or(SIGNIN)?,
-        kimi,
-        tx.clone(),
-    ));
-    tokio::spawn(challenge(child.stderr.take().ok_or(SIGNIN)?, kimi, tx));
+    let said = [
+        tokio::spawn(challenge(
+            child.stdout.take().ok_or(SIGNIN)?,
+            kimi,
+            tx.clone(),
+        )),
+        tokio::spawn(challenge(child.stderr.take().ok_or(SIGNIN)?, kimi, tx)),
+    ];
     let (url, code) = timeout(Duration::from_secs(30), rx.recv())
         .await
         .map_err(|_| SIGNIN)?
@@ -291,6 +305,7 @@ pub(super) async fn login(target: &Target) -> Result<(String, Option<String>, Lo
         code,
         Login {
             child,
+            said,
             stage: Verified {
                 fresh,
                 target: target.home.clone(),
@@ -312,9 +327,17 @@ impl Login {
             stdin.write_all(b"\n").await.map_err(|_| SIGNIN)?;
             stdin.shutdown().await.map_err(|_| SIGNIN)?;
         }
-        if !self.child.wait().await.map_err(|_| SIGNIN)?.success()
-            || !verified(&self.kind, &self.stage.fresh.0.join("home")).await?
-        {
+        if !self.child.wait().await.map_err(|_| SIGNIN)?.success() {
+            for said in self.said {
+                // A process the client left behind may hold the pipe: the end is not waited for long.
+                if matches!(timeout(Duration::from_secs(2), said).await, Ok(Ok(true))) {
+                    return Err(REFUSED.into());
+                }
+            }
+            return Err(SIGNIN.into());
+        }
+        // Antigravity's own exit 0 is its word, as Codex's is; Kimi's check only looks for the file it leaves.
+        if self.kind == "kimi" && !verified(&self.kind, &self.stage.fresh.0.join("home")).await? {
             return Err(SIGNIN.into());
         }
         Ok(self.stage)

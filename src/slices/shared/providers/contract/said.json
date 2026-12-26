@@ -4,6 +4,8 @@
   "The message must not be empty.": { "ru": "Сообщение не должно быть пустым.", "pt-BR": "A mensagem não pode estar vazia." },
   "Invalid text in the history.": { "ru": "Некорректный текст в истории.", "pt-BR": "Texto inválido no histórico." },
   "The history must be an array.": { "ru": "История должна быть массивом.", "pt-BR": "O histórico deve ser uma lista." },
+  "The provider client did not answer": { "ru": "Клиент провайдера не ответил", "pt-BR": "O cliente do provedor não respondeu" },
+  "The provider did not take the code": { "ru": "Провайдер не принял код", "pt-BR": "O provedor não aceitou o código" },
   "This CLI takes no files: the letter with files was not sent": { "ru": "Этот CLI не получает файлы: письмо с файлами не отправлено", "pt-BR": "Esta CLI não recebe arquivos: a carta com arquivos não foi enviada" },
   "The profile is not for this work": { "ru": "Профиль не для этой работы", "pt-BR": "O perfil não serve para este trabalho" },
   "Claude Code CLI is unavailable": { "ru": "Claude Code CLI недоступен", "pt-BR": "A CLI do Claude Code está indisponível" },

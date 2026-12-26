@@ -42,7 +42,7 @@ export function canCreateProfile(base: string, catalog: Catalog | undefined): bo
 export type Waiting = { status: "waiting"; url: string; code: string };
 export type Ticket = { expectedProfile: string; attempt: string };
 export type ClaudePage = { status: "waiting"; method: "claude"|"antigravity"; url: string; submitted: boolean };
-export type Login = Waiting | { status: "connected" | "offline" | "failed" };
+export type Login = Waiting | { status: "connected" | "offline" } | { status: "failed"; reason?: "expired" | "refused" };
 export type Auth = Login | ClaudePage;
 
 /** The server's 409 while the CLI's own screen waits for its owner (contract 2/3b): passed on as it is. */

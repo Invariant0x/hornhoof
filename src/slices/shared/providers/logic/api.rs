@@ -593,8 +593,12 @@ async fn operate(state: Shared, mut value: Value, mut task: Operation, named: bo
         // before stays confirmed through a failed attempt, and a sign-in can end well and not be saved.
         let connected = expected.is_some_and(|id| profiles::confirmed(id).is_ok())
             && provider.login.connected(scope.as_ref());
-        let status = if connected { "connected" } else { "failed" };
-        return Json(json!({"status":status})).into_response();
+        return Json(if connected {
+            json!({"status":"connected"})
+        } else {
+            provider.login.failure(scope.as_ref())
+        })
+        .into_response();
     }
     let selected = if staged && (provider.login.pending() || matches!(task, Operation::Start)) {
         provider.draft.as_mut().expect("scoped draft").target()
@@ -692,7 +696,7 @@ async fn operate(state: Shared, mut value: Value, mut task: Operation, named: bo
                     if let Some(state) = weak.upgrade() {
                         let mut provider = state.auth.write().await;
                         if provider.login.deadline() == Some(deadline) {
-                            provider.login.cancel().await;
+                            provider.login.expire().await;
                             provider.discard(Some(&target.id));
                         }
                     }
