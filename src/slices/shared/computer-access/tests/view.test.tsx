@@ -21,6 +21,10 @@ test("the record says who ran which command and how it ended", () => {
     <LocaleProvider initial="ru"><Commands log={[{ at: 1, agent: "Лара", command: "uname -a", ended: "exit 0" }]} /></LocaleProvider>,
   );
   expect(html).toContain("<strong>Лара</strong><span>uname -a · exit 0</span>");
+  const gone = renderToStaticMarkup(
+    <LocaleProvider initial="ru"><Commands log={[{ at: 1, agent: "Лара", command: "sleep 9", ended: "the computer went away" }]} /></LocaleProvider>,
+  );
+  expect(gone).toContain("sleep 9 · компьютер пропал из сети");
 });
 
 test("a computer where no window came is told what to run", () => {

@@ -4,12 +4,14 @@ export { Typing } from "./Typing";
 export { useViewState } from "./viewState";
 export { useViewActions, viewActions, type ActionState, type Revisioned, type ViewRead } from "./viewActions";
 import { Children, createElement, isValidElement, useState, type ComponentPropsWithRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
-import { ChevronDown, ChevronRight, X } from "lucide-react";
+import { ChevronDown, ChevronRight, X, Check, Copy } from "lucide-react";
 import styles from "./controls.module.css";
 import dashed from "./dashed.module.css";
 import switches from "./switch.module.css";
+import commandBox from "./commandBox.module.css";
 import { useCopy } from "#locale";
 import { submitSecret } from "./secret";
+import { CopyButton } from "./CopyButton";
 import "./tokens.css";
 
 export { Card, FieldRow } from "./Card";
@@ -60,6 +62,38 @@ type FieldProps = { label: string; hint?: ReactNode; className?: string } & (
   | ({ multiline?: false } & Omit<InputHTMLAttributes<HTMLInputElement>, "className">)
   | ({ multiline: true } & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "className">)
 );
+/**
+ * A command to run elsewhere, with the button that copies it; without a `line`, what stands there meanwhile. With
+ * `onResult` the button copies by itself; without it, it sends the form it stands in and `copied` is the form's to say.
+ */
+export function CommandBox({ line, label, copyLabel, copied, onResult, busy, children }: {
+  line?: string;
+  label: string;
+  copyLabel: string;
+  copied?: boolean;
+  onResult?: (ok: boolean) => void;
+  busy?: boolean;
+  children?: ReactNode;
+}) {
+  return (
+    <div className={commandBox.command} aria-busy={busy}>
+      {line === undefined ? children : (
+        <>
+          <textarea readOnly spellCheck={false} rows={3} aria-label={label} className={commandBox.link} value={line}
+            onFocus={(e) => e.currentTarget.select()} />
+          {onResult ? (
+            <CopyButton value={line} variant="ghost" className={commandBox.copy} aria-label={copyLabel} title={copyLabel} onResult={onResult} />
+          ) : (
+            <Button type="submit" variant="ghost" className={commandBox.copy} aria-label={copyLabel} title={copyLabel}>
+              {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+            </Button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 /** A link that leads on as the main action: the primary button's look on an address. */
 export function ButtonLink({ className = "", ...props }: ComponentPropsWithRef<"a">) {
   return <CutFrame as="a" className={styles.button + " " + className} data-tone="primary" target="_blank" rel="noopener noreferrer" {...props} />;

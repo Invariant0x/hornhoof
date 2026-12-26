@@ -172,6 +172,12 @@ impl Room {
         Some(free.then(|| self.last_used().elapsed()))
     }
 
+    async fn ends_for(&self, why: &'static str) {
+        if let Some(place) = &self.live.lock().await.place {
+            place.ends_for(why);
+        }
+    }
+
     fn last_used(&self) -> Instant {
         *self.last.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -280,6 +286,7 @@ impl Room {
         }
         live.gateway = Some(gw.clone());
         live.session = Some(session.clone());
+        place.started(&self.agent);
         live.place = Some(place);
         live.client = Some(bin);
         Ok((gw, session))
@@ -594,6 +601,7 @@ impl super::capacity::Lines for ProfileRooms {
             let Some(room) = found else {
                 return false;
             };
+            room.ends_for("memory").await;
             room.stop().await;
             true
         })
@@ -1754,6 +1762,7 @@ async fn reap_entries(entries: Vec<Arc<ProfileRooms>>, now: Instant) {
             expired_rooms
         };
         for room in expired_rooms {
+            room.ends_for("idle").await;
             room.stop().await;
         }
     }

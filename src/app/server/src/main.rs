@@ -391,11 +391,12 @@ async fn run_server() -> io::Result<()> {
                 eprintln!("app-server {name}: the arguments are text");
                 std::process::exit(app_platform::owner_command::USAGE);
             };
-            let stdin = io::stdin();
+            // Not locked: a command may read its input in a thread of its own, which a lock held here would
+            // stop for ever.
             std::process::exit(app_platform::owner_command::run(
                 name,
                 &args,
-                &mut stdin.lock(),
+                &mut io::stdin(),
                 &mut io::stdout(),
             ));
         }
