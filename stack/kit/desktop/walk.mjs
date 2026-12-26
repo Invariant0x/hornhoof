@@ -192,15 +192,14 @@ async function walk() {
   const api = async (...words) => (await inShip("api.mjs", ...words)).text.trim();
   for (let i = 0; i < 90 && (await docker(["exec", "walk-ship", "node", "-e", 'fetch("http://127.0.0.1:8080/").then(()=>process.exit(0),()=>process.exit(1))'])).code !== 0; i += 1) await sleep(1000);
   await api("POST", "/api/shared/membership/setup", '{"name":"Stand","email":"stand@example.com"}');
-  const door = await api("POST", "/api/shared/machines/fleet/door", JSON.stringify({ enabled: true, bind: address, cidr: "172.16.0.0/12", port: 7443 }));
+  const door = await api("POST", "/api/shared/machines/fleet/door", JSON.stringify({ enabled: true, bind: address, cidr: `${address}/32`, port: 7443 }));
   const made = (await inShip("join.mjs")).text.trim();
   if (!point("the ship gives a join line", door.startsWith("200") && made.startsWith("{"), `${door}\n${made}`)) return;
   const { origin, server, code, fingerprint } = JSON.parse(made);
   const line = installerLine(SITE, ["join", origin, server, code, fingerprint, 50, 50], windows);
   const node = `node-${String(server).slice(0, 16)}`;
   r = windows
-    // As a person's own Windows PowerShell has it; every other run here has PowerShell 7 above it.
-    ? await run("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", line], { env: Object.fromEntries(Object.entries(ENV).filter(([key]) => key.toLowerCase() !== "psmodulepath")) })
+    ? await run("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", line], { env: ENV })
     : await run("bash", ["-c", line], { env: ENV });
   const fleet = async () => JSON.parse((await api("GET", "/api/shared/machines")).replace(/^200 /, "") || "{}").machines ?? [];
   await sleep(5000);
