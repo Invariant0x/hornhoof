@@ -21,7 +21,7 @@ use std::{
     future::Future,
     sync::{
         Arc, Mutex, RwLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
 };
 
@@ -48,7 +48,6 @@ pub(crate) struct Engine {
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     paused: Arc<dyn Fn() -> bool + Send + Sync>,
     status: Mutex<&'static str>,
-    told_not_ready: AtomicBool,
     /// Held through a whole topics setup, Telegram calls included, so two of them never
     /// interleave (K8).
     pub setup: tokio::sync::Mutex<()>,
@@ -107,7 +106,6 @@ impl Engine {
             clock: parts.clock,
             paused: parts.paused,
             status: Mutex::new("idle"),
-            told_not_ready: AtomicBool::new(false),
             setup: tokio::sync::Mutex::new(()),
             answered: Mutex::default(),
             paced: Mutex::default(),
@@ -137,10 +135,6 @@ impl Engine {
 
     pub(super) fn company(&self) -> Option<Arc<dyn Company>> {
         self.company.read().ok().and_then(|c| c.clone())
-    }
-
-    pub fn ready(&self) -> bool {
-        self.company().is_some()
     }
 
     pub fn status(&self) -> &'static str {
@@ -277,10 +271,6 @@ impl Engine {
             return;
         }
         let Some(company) = self.company() else {
-            if !self.told_not_ready.swap(true, Ordering::Relaxed) {
-                eprintln!("telegram: not ready, no port to the other slices yet");
-            }
-            self.send_ready().await;
             return;
         };
         let _ = self.change(|s| {
@@ -364,12 +354,7 @@ impl Engine {
     fn greet(&self, s: &mut State, item: &Incoming) {
         let captain = s
             .member_by_telegram(item.from_id)
-            .filter(|(_, l)| l.owner)
-            .map(|(member, _)| member.clone());
-        if let Some(link) = captain.as_ref().and_then(|m| s.links.get_mut(m)) {
-            link.lang.clone_from(&item.lang);
-        }
-        let captain = captain.is_some();
+            .is_some_and(|(_, l)| l.owner);
         let lang = self.persons_tongue(captain, &item.lang);
         let choose = captain && s.groups.values().all(|g| g.topics.is_empty());
         let key = if choose { "greeting_group" } else { "greeting" };
@@ -463,11 +448,7 @@ impl Engine {
                 });
             }
             Step::Wait => {
-                let _ = self.change(|s| {
-                    if let Some(i) = s.incoming.iter_mut().find(|i| i.update_id == update) {
-                        relay::postpone(&mut i.attempts, &mut i.next_at, now, None);
-                    }
-                });
+                let _ = self.change(|s| postpone_incoming(s, update, now));
             }
             Step::Letter {
                 principal,
@@ -556,11 +537,7 @@ impl Engine {
                 };
                 self.notice(s, item.from_id, &item.lang, key);
             }
-            relay::Taken::Later => {
-                if let Some(i) = s.incoming.iter_mut().find(|i| i.update_id == update) {
-                    relay::postpone(&mut i.attempts, &mut i.next_at, now, None);
-                }
-            }
+            relay::Taken::Later => postpone_incoming(s, update, now),
         });
     }
 
@@ -1251,15 +1228,21 @@ impl relay::Answers for Waiting<'_> {
         );
         let _ = self.engine.change(|s| {
             if reply == relay::Reply::Held {
+                // Said once for all that wait for this agent here.
+                let here =
+                    |a: &Awaiting| (a.chat_id, a.thread_id) == (item.chat_id, item.thread_id);
+                let said = |a: &Awaiting| a.told && a.agent_id == item.agent_id && here(a);
+                let known = s.awaiting.iter().any(said);
                 let mut waited = s.awaiting.iter_mut();
-                if let Some(a) = waited.find(|a| a.request_id == item.request_id && !a.told) {
-                    a.told = true;
-                    let link = s.links.get(&item.member_id);
-                    if let Some((owner, own)) = link.map(|l| (l.owner, l.lang.clone())) {
-                        let lang = self.engine.persons_tongue(owner, &own);
-                        self.engine
-                            .say(s, item.chat_id, item.thread_id, &lang, "limit");
-                    }
+                let Some(a) = waited.find(|a| a.request_id == item.request_id) else {
+                    return;
+                };
+                a.told = true;
+                let link = s.links.get(&item.member_id).filter(|_| !known);
+                if let Some((owner, own)) = link.map(|l| (l.owner, l.lang.clone())) {
+                    let lang = self.engine.persons_tongue(owner, &own);
+                    self.engine
+                        .say(s, item.chat_id, item.thread_id, &lang, "limit");
                 }
                 return;
             }
@@ -1277,6 +1260,13 @@ impl relay::Answers for Waiting<'_> {
                 s.outgoing.extend(items(item, &name, &role, &text));
             }
         });
+    }
+}
+
+/// The incoming message waits for its retry.
+fn postpone_incoming(s: &mut State, update: i64, now: u64) {
+    if let Some(i) = s.incoming.iter_mut().find(|i| i.update_id == update) {
+        relay::postpone(&mut i.attempts, &mut i.next_at, now, None);
     }
 }
 

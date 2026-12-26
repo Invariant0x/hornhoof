@@ -27,12 +27,10 @@ const owner = {
   me: "captain",
   nick: "mira",
   linked: false,
-  ready: true,
   status: "running",
   bot: { username: "hornbot" },
   admin: {
-    tokenStored: true,
-    people: { eve: { nick: "eve_a", linked: true } },
+    people: { eve: "eve_a" },
     groups: [{ chatId: "-100", title: "Eng", topics: 2, blocked: "topic_gone" }],
     lacking: null,
     stillInGroup: ["Eve"],
@@ -43,11 +41,11 @@ const owner = {
 test("the overview is checked before anything is shown", () => {
   const view = parseOverview(owner);
   expect(view).toMatchObject({ me: "captain", nick: "mira", linked: false });
-  expect(view.admin?.people.eve).toEqual({ nick: "eve_a", linked: true });
+  expect(view.admin?.people.eve).toBe("eve_a");
   expect(view.admin?.groups[0]).toMatchObject({ topics: 2, blocked: "topic_gone" });
   expect(view.admin?.stillInGroup).toEqual(["Eve"]);
-  expect(parseOverview({ ready: false, status: "idle", bot: null }).admin).toBeUndefined();
-  expect(() => parseOverview({ ready: "yes", status: "idle" })).toThrow();
+  expect(parseOverview({ status: "idle", bot: null }).admin).toBeUndefined();
+  expect(() => parseOverview({ bot: null })).toThrow();
 });
 
 test("machine codes become words in every language and unknown text is not shown", () => {

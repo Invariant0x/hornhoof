@@ -27,7 +27,7 @@ export function TelegramNick({ endpoint = ENDPOINT, member, paused = false }: Te
   const id = member ?? data.me;
   const mine = id === data.me;
   if (!mine && !data.admin) return null;
-  const saved = mine ? { nick: data.nick, linked: data.linked } : (data.admin?.people[id] ?? { nick: "", linked: false });
+  const saved = mine ? data.nick : (data.admin?.people[id] ?? "");
   const off = busy || paused;
   return (
     <CutFrame as="section" className={messengerStyles.card} aria-label="Telegram">
@@ -35,15 +35,15 @@ export function TelegramNick({ endpoint = ENDPOINT, member, paused = false }: Te
         className={s.nick}
         onSubmit={(event) => {
           event.preventDefault();
-          void run((a) => a.nick(id, typed ?? saved.nick)).then((done) => done !== null && setTyped(undefined));
+          void run((a) => a.nick(id, typed ?? saved)).then((done) => done !== null && setTyped(undefined));
         }}
       >
-        <Field label="Telegram" placeholder="@nick" disabled={off} value={typed ?? (saved.nick && `@${saved.nick}`)} onChange={(event) => setTyped(event.currentTarget.value)} />
+        <Field label="Telegram" placeholder="@nick" disabled={off} value={typed ?? (saved && `@${saved}`)} onChange={(event) => setTyped(event.currentTarget.value)} />
         <Button type="submit" disabled={off || typed === undefined}>
           {t.save}
         </Button>
       </form>
-      {saved.nick && data.bot && (
+      {saved && data.bot && (
         <a href={`https://t.me/${data.bot.username}?start=ship`} target="_blank" rel="noopener noreferrer">
           {t.openBot}
         </a>
@@ -69,7 +69,7 @@ function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean })
       heading={t.bot}
       off={off}
       connected={
-        bot && admin.tokenStored && data.status !== "token_revoked"
+        bot && data.status !== "token_revoked"
           ? { line: `@${bot.username}`, disconnect: t.disconnect, onDisconnect: () => void run((a) => a.disconnect()) }
           : null
       }
@@ -86,7 +86,6 @@ function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean })
       stuck={admin.stuck}
     >
       {data.status !== "running" && data.status !== "idle" && <p className={messengerStyles.warn}>{messengerError(t.errors, data.status)}</p>}
-      {!data.ready && <p className={messengerStyles.muted}>{t.notReady}</p>}
       {bot && admin.lacking && (
         <>
           <TelegramNick endpoint={endpoint} paused={paused} />

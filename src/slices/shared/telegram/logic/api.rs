@@ -34,6 +34,7 @@ use engine::{Engine, Parts};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     sync::{Arc, OnceLock, atomic::Ordering},
     time::Duration,
 };
@@ -135,7 +136,6 @@ async fn overview(State(engine): State<Arc<Engine>>, access: Option<Extension<Ac
         .read(|s| {
             let mut out = json!({
                 "me": me.id,
-                "ready": engine.ready(),
                 "status": engine.status(),
                 "bot": s.bot.as_ref().filter(|_| token).map(|b| json!({ "username": b.username })),
                 "nick": s.nicks.get(&me.id).map(|n| n.nick.as_str()).unwrap_or_default(),
@@ -145,13 +145,9 @@ async fn overview(State(engine): State<Arc<Engine>>, access: Option<Extension<Ac
                 return out;
             }
             out["admin"] = json!({
-                "tokenStored": token,
                 "lacking": engine.lacking.lock().ok().and_then(|l| *l),
                 "stillInGroup": engine.still_in.lock().map(|s| s.clone()).unwrap_or_default(),
-                "people": s.nicks.keys().chain(s.links.keys()).map(|m| (m.clone(), json!({
-                    "nick": s.nicks.get(m).map(|n| n.nick.as_str()).unwrap_or_default(),
-                    "linked": s.links.contains_key(m),
-                }))).collect::<serde_json::Map<_, _>>(),
+                "people": s.nicks.iter().map(|(m, n)| (m, &n.nick)).collect::<BTreeMap<_, _>>(),
                 "groups": s.groups.iter().map(|(chat, g)| json!({
                     "chatId": chat, "title": g.title, "topics": g.topics.len(), "blocked": g.blocked,
                 })).collect::<Vec<_>>(),

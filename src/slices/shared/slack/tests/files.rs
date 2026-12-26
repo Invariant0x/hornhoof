@@ -153,6 +153,32 @@ async fn a_file_without_words_goes_as_a_file_under_the_name_outside_a_thread_and
 }
 
 #[tokio::test]
+async fn a_limit_is_told_once_for_all_that_wait_in_one_place() {
+    let stand = stand();
+    let waits = |id: &str| Awaiting {
+        request_id: id.into(),
+        agent_id: "mira".into(),
+        member_id: "anna".into(),
+        channel: "D1".into(),
+        thread_ts: None,
+        told: false,
+    };
+    let _ = stand
+        .engine
+        .change(|s| s.awaiting.extend(["L1", "L2"].map(waits)));
+    let held = json!({ "deliveryState": "queued", "errorCode": "limit" });
+    inbox_says(&stand, 200, held);
+    // Slack takes one message at a time into a channel.
+    for _ in 0..3 {
+        stand.engine.work_once().await;
+        stand.advance(10_000);
+    }
+    assert_eq!(said(&stand).len(), 1);
+    let told = stand.engine.read(|s| s.awaiting.iter().all(|a| a.told));
+    assert!(told.unwrap_or(false));
+}
+
+#[tokio::test]
 async fn nothing_more_of_an_answer_goes_after_the_app_is_disconnected() {
     let stand = stand();
     let engine = stand.engine.clone();
