@@ -388,7 +388,7 @@ enum Viewer {
     Captain,
     /// Whoever sees the task reads its files (any signed-in member).
     Task,
-    /// A person in the talk with their own agent: their own files, and what the agent made.
+    /// A person in the talk with their own agent: their own files, and all that was sent there.
     Talk(String),
 }
 
@@ -643,11 +643,9 @@ async fn remove(
 fn shown(who: &Viewer, attachment: &Attachment) -> bool {
     match who {
         Viewer::Captain => true,
-        // A draft is still the owner's own: the task does not have it yet.
+        // A draft is still its own person's: the conversation does not have it yet.
         Viewer::Task => attachment.is_sent(),
-        Viewer::Talk(person) => {
-            attachment.by.as_ref() == Some(person) || attachment.is_sent() && made(attachment)
-        }
+        Viewer::Talk(person) => attachment.is_sent() || attachment.by.as_ref() == Some(person),
     }
 }
 

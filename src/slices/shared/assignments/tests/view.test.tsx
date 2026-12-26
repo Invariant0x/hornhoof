@@ -64,6 +64,8 @@ test("one subscription on two computers is one choice of the filter and takes th
   const index = directoryIndex(twice, items);
   const filters = { ...clean, subscription: "s" };
   expect(visibleRows(items, index, filters)).toHaveLength(1);
+  // A hundred done tasks left the board: the number stays and is found.
+  expect(visibleRows(items, index, { ...clean, query: "#101" }, "en", 100)[0]?.no).toBe("#101");
   expect(workloads([], index, filters).map((g) => g.id)).toContain("b");
 });
 test("assigning changes only the executors and adds no task", () => {
