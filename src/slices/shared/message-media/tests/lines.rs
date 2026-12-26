@@ -1,6 +1,6 @@
 //! An agent passes files itself: what it hands in from a task stays with the task, a colleague gets it only when it
 //! is passed on. Driven as a joined computer's line, in pieces.
-use super::super::{hand as handle_in, peers};
+use super::super::{export, hand as handle_in, peers};
 use super::of_machine;
 use app_core::access::Principal;
 use app_platform::{
@@ -170,6 +170,14 @@ fn a_file_passed_into_a_department_is_for_those_in_it() {
         handed["id"].as_str().unwrap().to_owned(),
         "group:dept-1".to_owned(),
     );
+    // A letter of the group names it, and the turn asks for its bytes.
+    let taken = |agent: &str| {
+        let who = app_platform::documents::crew_principal(agent, agent);
+        let input = json!({ "thread": format!("direct:{agent}"), "id": copy.0 });
+        export(&rig.store, &who, &input).unwrap()
+    };
+    assert_eq!(taken("zed")["name"], "plan.png", "{}", taken("zed"));
+    assert_eq!(taken("kai")["reason"], "not_yours");
     assert_eq!(seen(&rig, "zed", None), [copy], "a colleague takes it");
     assert_eq!(seen(&rig, "kai", None), [], "an outsider does not");
 }

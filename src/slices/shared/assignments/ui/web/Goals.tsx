@@ -66,7 +66,7 @@ export default function Goals({ goal, subgoals, rows, past = {}, onGoal, open, a
               <Pencil />
             </button>
           )}
-          <Progress rows={tasks} />
+          <Progress rows={tasks} past={past[node?.id ?? ""]} />
           {add && (
             <button
               type="button"

@@ -35,6 +35,11 @@ pub(super) const FACTS: Facts = Facts {
             Methods::Only(&[Method::GET]),
         )
         .who(Who::Member),
+        Route::new(
+            Sub::Pattern("/*/media/*/words"),
+            Methods::Only(&[Method::GET]),
+        )
+        .who(Who::Member),
         // A task's files, by the address as the browser writes it; the handler checks the rest.
         Route::new(
             Sub::Prefix("/meeting%3Atask%2F"),

@@ -74,12 +74,14 @@ export function goalOf<M>(purpose: Purpose, confirmed: boolean, members: M): {
   tasks: WorkItem[];
   members: M;
   subgoals?: Subgoal[];
+  past?: Record<string, number>;
 } {
   return {
     title: confirmed ? purpose.title : "",
     tasks: confirmed ? purpose.tasks : [],
     members,
     subgoals: confirmed ? purpose.subgoals : [],
+    past: confirmed ? purpose.past : undefined,
   };
 }
 

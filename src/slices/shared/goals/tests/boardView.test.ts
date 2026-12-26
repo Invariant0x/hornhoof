@@ -24,6 +24,7 @@ test("before confirmation the board and goal are empty", () => {
   expect(boardShown(purpose, true).label).toBe("L");
   expect(goalOf(purpose, false, ["m"])).toEqual({ title: "", tasks: [], members: ["m"], subgoals: [] });
   expect(goalOf(purpose, true, ["m"]).title).toBe("T");
+  expect(goalOf({ ...purpose, past: { g: 3 } }, true, ["m"]).past).toEqual({ g: 3 });
 });
 
 test("a board proposal depends on the officer's account only when it can show the mission display", () => {

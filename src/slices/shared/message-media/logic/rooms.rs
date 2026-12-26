@@ -324,6 +324,11 @@ pub(super) fn receives(
     a: &Attachment,
     agent: &str,
 ) -> Result<bool, OperationError> {
+    // Passed into a group and bound to no line there: for those who are in it now. Who is in a room is not
+    // known here, it is open to every agent as the lounge is.
+    if let (Thread::Group(id), None) = (thread, &a.key) {
+        return Ok(a.is_sent() && in_group(who, id, agent)?);
+    }
     let Some(seat) = a.confirmed.iter().find(|s| s.agent == agent) else {
         return Ok(false);
     };
