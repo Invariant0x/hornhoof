@@ -68,7 +68,15 @@ find_docker_bin() {
     printf '%s' "$DOCKER_APP/Contents/Resources/bin/docker"
     return 0
   fi
-  command -v docker 2>/dev/null || return 1
+  command -v docker 2>/dev/null && return 0
+  # Homebrew, which colima comes by, puts docker where the PATH set above does not look.
+  if [ "$OS_NAME" = "Darwin" ]; then
+    local bin
+    for bin in /usr/local/bin/docker /opt/homebrew/bin/docker; do
+      [ -x "$bin" ] && printf '%s' "$bin" && return 0
+    done
+  fi
+  return 1
 }
 
 read_launcher_sha() {
