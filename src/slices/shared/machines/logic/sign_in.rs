@@ -1,9 +1,9 @@
-//! F98: the owner moves a subscription's sign-in between computers of the fleet (`local` is the ship itself). The ship
+//! F98: a person moves their own subscription's sign-in between computers of the fleet (`local` is the ship itself). The ship
 //! only carries it: from the answer of one computer into the order to another, through memory, never into a record or a log.
 use super::{
     DataResult, Error, Result, Service, Shared, ask_newer, ask_node, policy, same_version,
 };
-use app_core::access::{Access, Delegated, Principal};
+use app_core::access::{Access, Delegated};
 use app_platform::work::written_machine;
 use axum::{Extension, Json, extract::State, http::StatusCode};
 use serde::Deserialize;
@@ -45,24 +45,18 @@ pub(super) struct Place {
     profile_id: String,
 }
 
-/// The captain, from their computer, a phone or the published address alike; no agent and no paired machine.
-fn the_captain(access: &Access, delegated: &Option<Extension<Delegated>>) -> Result<Principal> {
-    if delegated.is_some() {
-        return Err(Error::DENIED);
+/// The person of a computer; the ship's own is the captain's.
+fn person_of(dir: &Shared, machine: &str) -> Result<String> {
+    if machine == LOCAL {
+        return Ok(CAPTAIN.to_owned());
     }
-    app_platform::access::captain(Some(Extension(access.clone()))).map_err(|_| Error::DENIED)
+    dir.read(|book| book.fleet.machines.get(machine).map(|m| m.owner_id.clone()))?
+        .ok_or(Error::INVALID)
 }
 
-/// A subscription stands only on the computers of its own person: its owner by the record of the crew, or, for a
-/// sign-in the record does not have, the person of the computer it is on.
-fn of_one_person(dir: &Shared, from: &str, profile: &str, to: &str) -> Result<()> {
-    let person_of = |machine: &str| -> Result<String> {
-        if machine == LOCAL {
-            return Ok(CAPTAIN.to_owned());
-        }
-        dir.read(|book| book.fleet.machines.get(machine).map(|m| m.owner_id.clone()))?
-            .ok_or(Error::INVALID)
-    };
+/// A person carries their own subscription to their own computer, the captain too: whose it is says the record
+/// of the crew, or, for a sign-in the record does not have, the computer it is on.
+fn own_move(dir: &Shared, who: &str, from: &str, profile: &str, to: &str) -> Result<()> {
     let crew = dir.crew()?.read().ok_or(Error::STORAGE)?;
     let recorded = crew.subscriptions.iter().find(|s| {
         let at = written_machine(s, &Value::Null);
@@ -70,9 +64,9 @@ fn of_one_person(dir: &Shared, from: &str, profile: &str, to: &str) -> Result<()
     });
     let person = match recorded.and_then(|s| s["ownerId"].as_str()) {
         Some(owner) => owner.to_owned(),
-        None => person_of(from)?,
+        None => person_of(dir, from)?,
     };
-    if person_of(to)? != person {
+    if person != who || person_of(dir, to)? != who {
         return Err(Error::DENIED);
     }
     Ok(())
@@ -128,12 +122,12 @@ pub(super) async fn copy(
     delegated: Option<Extension<Delegated>>,
     Json(wanted): Json<Move>,
 ) -> DataResult {
-    let who = the_captain(&access, &delegated)?;
+    let who = super::fleet_api::person(&access, &delegated)?;
     if wanted.from == wanted.to || wanted.profile_id.is_empty() {
         return Err(Error::INVALID);
     }
     let dir = dir.ok_or(Error::STORAGE)?;
-    of_one_person(&dir, &wanted.from, &wanted.profile_id, &wanted.to)?;
+    own_move(&dir, &who.id, &wanted.from, &wanted.profile_id, &wanted.to)?;
     if wanted.to != LOCAL {
         answers_now(&dir, &wanted.to).await?;
     }
@@ -180,8 +174,17 @@ pub(super) async fn release(
     delegated: Option<Extension<Delegated>>,
     Json(wanted): Json<Release>,
 ) -> DataResult {
-    the_captain(&access, &delegated)?;
+    let who = super::fleet_api::person(&access, &delegated)?;
     let dir = dir.ok_or(Error::STORAGE)?;
+    // Taking a copy off is the captain's on any computer; another person's between two of their own.
+    if !who.owner {
+        let into = wanted.into.as_ref().map(|to| to.machine.as_str());
+        for machine in [Some(wanted.machine.as_str()), into].into_iter().flatten() {
+            if person_of(&dir, machine)? != who.id {
+                return Err(Error::DENIED);
+            }
+        }
+    }
     let left = (wanted.machine, wanted.profile_id);
     let into = wanted.into.map(|to| (to.machine, to.profile_id));
     dir.update(|book| {
@@ -319,43 +322,11 @@ pub(in super::super) async fn keep_releasing() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use app_core::access::Principal;
     use std::sync::Arc;
 
-    // Carrying a sign-in and taking a copy off are the captain's: a member who is not changes only their own record.
     #[tokio::test]
-    async fn a_member_who_is_not_the_captain_carries_no_sign_in_and_takes_none_off() {
-        let access = || {
-            Extension(Access {
-                user: Some(Principal {
-                    id: "guest".into(),
-                    name: "Guest".into(),
-                    email: String::new(),
-                    owner: false,
-                }),
-                external: false,
-                begin: Arc::new(|_| None),
-                end: Arc::new(String::new),
-            })
-        };
-        let wanted = Move {
-            from: LOCAL.into(),
-            to: "f".repeat(64),
-            profile_id: "p1".into(),
-            agent: None,
-        };
-        let carried = copy(State(None), access(), None, Json(wanted)).await;
-        assert_eq!(carried.err(), Some(Error::DENIED));
-        let taken = Release {
-            machine: LOCAL.into(),
-            profile_id: "p1".into(),
-            into: None,
-        };
-        let released = release(State(None), access(), None, Json(taken)).await;
-        assert_eq!(released.err(), Some(Error::DENIED));
-    }
-
-    #[tokio::test]
-    async fn the_captain_carries_a_sign_in_through_the_published_address_too() {
+    async fn a_move_is_asked_by_a_person_through_the_published_address_too() {
         let access = |owner| {
             Extension(Access {
                 user: Some(Principal {
@@ -369,17 +340,19 @@ mod tests {
                 end: Arc::new(String::new),
             })
         };
-        let release_as = |owner| {
+        let release_as = |owner, delegated| {
             let wanted = Release {
                 machine: LOCAL.into(),
                 profile_id: "p1".into(),
                 into: None,
             };
-            release(State(None), access(owner), None, Json(wanted))
+            release(State(None), access(owner), delegated, Json(wanted))
         };
         // Past the check there is no fleet here to work with.
-        assert_eq!(release_as(true).await.err(), Some(Error::STORAGE));
-        assert_eq!(release_as(false).await.err(), Some(Error::DENIED));
+        assert_eq!(release_as(true, None).await.err(), Some(Error::STORAGE));
+        assert_eq!(release_as(false, None).await.err(), Some(Error::STORAGE));
+        let agent = Some(Extension(Delegated));
+        assert_eq!(release_as(true, agent).await.err(), Some(Error::DENIED));
     }
 
     #[test]

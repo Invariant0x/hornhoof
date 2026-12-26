@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Plus } from "lucide-react";
 import type { Connection, Directory } from "@contract";
 import { displayName } from "./catalog";
-import { captain, onlineInstallations, standsOn } from "./connectionFlow";
+import { onlineInstallations, readerOf, standsOn } from "./connectionFlow";
 import { useCrewCopy } from "./crewCopy";
 import { machinesFor } from "./directory";
 import type { Entry } from "./entries";
@@ -13,11 +13,12 @@ import css from "./flow.module.css";
 export type AddTo = (record: Connection, computer: string) => void;
 
 /** F100: the «+» of a subscription's row: the computers of the project it is not on yet. */
-export function AddComputer({ data, entry, item, add }: {
+export function AddComputer({ data, entry, item, add, viewer }: {
   data: Directory;
   entry: Entry;
   item: Connection;
   add: AddTo;
+  viewer?: string;
 }) {
   const words = useCrewCopy();
   const [open, show] = useState(false);
@@ -30,7 +31,7 @@ export function AddComputer({ data, entry, item, add }: {
     .filter((pc) => source && !taken.includes(pc.id) && standsOn(data, item.ownerId, pc.id))
     .map((pc) => ({ id: pc.id, title: pc.name }));
   // F98: another person's sign-in is not carried, so their row has no «+».
-  if (item.ownerId !== captain(data)?.id) return null;
+  if (item.ownerId !== readerOf(data, viewer)) return null;
   return (
     <>
       <Button variant="ghost" className={css.add} aria-label={words.addComputer} title={words.addComputer} disabled={!targets.length}

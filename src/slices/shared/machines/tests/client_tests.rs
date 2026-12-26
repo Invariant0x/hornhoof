@@ -643,7 +643,7 @@ async fn a_joined_machine_serves_its_server_the_subscriptions_window_and_keeps_i
     let root = Fixture::new();
     let machine = joining_computer(&root, &server, &Kept::default());
     machine.set_port(node_port);
-    let code = code_for(&server, "alice");
+    let code = code_for(&server, "captain");
     let source = source_of(Some(line_for(&server, &code)), &reads());
     assert_eq!(
         client::begin(&machine, &source).await,

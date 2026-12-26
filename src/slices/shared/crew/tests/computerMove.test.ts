@@ -322,3 +322,29 @@ describe("one more computer for a subscription", () => {
     expect(onLive.mock.calls[0]![2]).toMatchObject({ group: "s1", ownerId: "captain", machineId: "tablet" });
   });
 });
+
+describe("who moves it", () => {
+  beforeEach(() => {
+    api.mockReset();
+    api.mockResolvedValue({ profileId: "p1" });
+  });
+  const by = async (viewer: string) => {
+    const data = record("Claude", ["mira"]);
+    data.members.push({ id: "vasya", name: "Vasya", kind: "human", role: "Member" });
+    data.subscriptions[0]!.ownerId = "vasya";
+    const say = vi.fn<(notice: string) => void>();
+    const io = {
+      latest: () => ({ data, change: async () => true, say, stay: vi.fn(), onLive: vi.fn(), viewer }),
+      words: crewCopyFor("en"), modelReset: "model reset", mark: () => {}, open: () => true,
+    };
+    await moveAgent(io, data.members[0]!, "tablet");
+    return say;
+  };
+
+  it("carries a person's subscription for that person and for nobody else", async () => {
+    expect(await by("captain")).toHaveBeenCalledWith(crewCopyFor("en").moveForeign);
+    expect(api).not.toHaveBeenCalled();
+    await by("vasya");
+    expect(asked()[0]).toBe("/api/shared/machines/sign-in");
+  });
+});

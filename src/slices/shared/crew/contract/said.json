@@ -1,4 +1,6 @@
 {
+  "The computers cannot be read": { "ru": "Не удалось прочитать список компьютеров", "pt-BR": "Não foi possível ler a lista de computadores" },
+  "The crew cannot be read": { "ru": "Не удалось прочитать команду", "pt-BR": "Não foi possível ler a equipe" },
   "Only the first officer coordinates the team": { "ru": "Координация команды — только у старпома", "pt-BR": "Só o imediato coordena a equipe" },
   "The first officer is removed only when a new one is named": { "ru": "Старпома исключают только вместе с назначением нового", "pt-BR": "O imediato só é removido junto com a nomeação de um novo" },
   "{} will become the first officer: choose that agent": { "ru": "Старпомом станет {}: выберите этого агента", "pt-BR": "{} passará a ser o imediato: escolha esse agente" },

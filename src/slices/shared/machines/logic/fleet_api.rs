@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 /// The person: signed in, and not an agent acting for them.
-fn person<'a>(
+pub(super) fn person<'a>(
     access: &'a Access,
     delegated: &Option<Extension<Delegated>>,
 ) -> Result<&'a Principal> {

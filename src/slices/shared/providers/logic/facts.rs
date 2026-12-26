@@ -96,6 +96,10 @@ pub(super) const FACTS: Facts = Facts {
             .who(Who::Owner)
             .closed()
             .pause(Pause::Hold),
+        // Everybody signed in sees the figures of every subscription; reading only.
+        Route::new(Sub::Exact("/rates"), Methods::Only(&[Method::GET])).who(Who::Member),
+        Route::new(Sub::Exact("/tokens"), Methods::Only(&[Method::GET])).who(Who::Member),
+        Route::new(Sub::Exact("/models"), Methods::Only(&[Method::GET])).who(Who::Member),
         Route::new(Sub::Prefix(""), Methods::Any)
             .who(Who::Owner)
             .closed(),

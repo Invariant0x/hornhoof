@@ -125,9 +125,12 @@ describe("U4: the terminal is a page of the host", () => {
 });
 
 describe("F45: signing in again from the console", () => {
-  const account = { id: "s", name: "Claude", provider: "Claude", ownerId: "0", enabled: true, profileId: "p", machineId: "local" };
+  const account = { id: "s", name: "Claude", provider: "Claude", ownerId: "captain", enabled: true, profileId: "p", machineId: "local" };
   const team = (more: object = {}) => ({
-    members: [{ id: "kai", name: "Kai", role: "Engineer", kind: "agent" as const, subscriptionId: "s" }],
+    members: [
+      { id: "captain", name: "Cap", role: "Captain", kind: "human" as const },
+      { id: "kai", name: "Kai", role: "Engineer", kind: "agent" as const, subscriptionId: "s" },
+    ],
     subscriptions: [{ ...account, ...more }],
     machines: [],
   });
@@ -136,7 +139,7 @@ describe("F45: signing in again from the console", () => {
     const signIn = vi.fn();
     signInFor(team(), "kai", true, signIn)?.();
     expect(signIn).toHaveBeenCalledWith(account);
-    expect(previewSrc).toMatch(/onSignIn=\{signInFor\(directory, terminalId, canLink, signInAgain\)\}/);
+    expect(previewSrc).toMatch(/onSignIn=\{signInFor\(directory, terminalId, canLink, signInAgain, server\?\.session\.user\?\.id\)\}/);
   });
 
   it("is offered for a subscription on another computer too", () => {
@@ -150,5 +153,7 @@ describe("F45: signing in again from the console", () => {
     expect(signInFor(team(), "kai", false, signIn)).toBeUndefined();
     expect(signInFor(team({ profileId: undefined }), "kai", true, signIn)).toBeUndefined();
     expect(signInFor(team(), "nobody", true, signIn)).toBeUndefined();
+    // Another person's subscription is signed in again by that person alone.
+    expect(signInFor(team({ ownerId: "vasya" }), "kai", true, signIn)).toBeUndefined();
   });
 });

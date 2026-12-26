@@ -51,7 +51,7 @@ pub(super) use sign_in::keep_releasing;
 mod transport;
 
 use app_core::{
-    access::{Access, Principal, Publication},
+    access::{Access, Delegated, Principal, Publication},
     activity, pause,
 };
 use app_platform::activity::Turn;
@@ -651,9 +651,32 @@ fn owner(access: &Access) -> Result<()> {
         .map(drop)
         .map_err(|_| Error::DENIED)
 }
-fn local(access: &Access, state: Service) -> Result<Shared> {
-    owner(access)?;
-    state.ok_or(Error::STORAGE)
+/// The providers of the computer `id`: the captain asks everything; a person asks their own computer, never a
+/// chat, and reads the figures of any computer's subscriptions.
+fn reach(
+    access: &Access,
+    delegated: &Option<Extension<Delegated>>,
+    state: Service,
+    id: &str,
+    path: &str,
+    figures: bool,
+) -> Result<Shared> {
+    if owner(access).is_ok() {
+        return state.ok_or(Error::STORAGE);
+    }
+    let person = fleet_api::person(access, delegated)?;
+    if path == "chat" {
+        return Err(Error::DENIED);
+    }
+    let dir = state.ok_or(Error::STORAGE)?;
+    let theirs = dir.read(|book| {
+        let machine = book.fleet.machines.get(id);
+        machine.is_some_and(|m| m.owner_id == person.id)
+    })?;
+    if !(figures || theirs) {
+        return Err(Error::DENIED);
+    }
+    Ok(dir)
 }
 
 impl Directory {
@@ -1048,10 +1071,12 @@ async fn proxy_get(
     State(dir): State<Service>,
     Extension(access): Extension<Access>,
     Path((id, path)): Path<(String, String)>,
+    delegated: Option<Extension<Delegated>>,
     headers: HeaderMap,
 ) -> DataResult {
-    let dir = local(&access, dir)?;
-    let body = if matches!(path.as_str(), "rates" | "tokens" | "models") {
+    let figures = matches!(path.as_str(), "rates" | "tokens" | "models");
+    let dir = reach(&access, &delegated, dir, &id, &path, figures)?;
+    let body = if figures {
         if headers.get_all("x-hornhoof-profile").iter().count() != 1 {
             return Err(Error::INVALID);
         }
@@ -1080,8 +1105,9 @@ async fn proxy_post(
     State(dir): State<Service>,
     Extension(access): Extension<Access>,
     Path((id, path)): Path<(String, String)>,
-    crew: Option<Extension<CrewSource>>,
-    (lane, files): (
+    delegated: Option<Extension<Delegated>>,
+    (crew, lane, files): (
+        Option<Extension<CrewSource>>,
         Option<Extension<fleet::LaneOf>>,
         Option<Extension<fleet::LetterFiles>>,
     ),
@@ -1102,7 +1128,18 @@ async fn proxy_post(
         judge: judge.map(|Extension(judge)| judge),
         officer: app_platform::documents::first_officer("shared/crew"),
     };
-    proxy(local(&access, dir)?, id, path, Some(body), crew, call).await
+    let dir = reach(&access, &delegated, dir, &id, &path, false)?;
+    // A sign-in or a key is put on a computer by its own person alone, the captain too.
+    if path.starts_with("login") || (path == "profiles" && body["action"] == "add") {
+        let who = access.user.as_ref().map(|user| user.id.as_str());
+        if dir.read(|book| {
+            let machine = book.fleet.machines.get(&id);
+            machine.is_some_and(|m| Some(m.owner_id.as_str()) != who)
+        })? {
+            return Err(Error::DENIED);
+        }
+    }
+    proxy(dir, id, path, Some(body), crew, call).await
 }
 /// Whether a person or the crew named a level: an empty one and "auto" are none.
 fn named(effort: &Value) -> bool {

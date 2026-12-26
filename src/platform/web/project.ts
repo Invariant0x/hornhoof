@@ -28,7 +28,7 @@ export type ProjectWiring<R> = {
   /** The records a participant may write (the owner writes all). */
   participantMay: readonly Key<R>[];
   /** The endpoint a single record is saved at. */
-  state: (key: Key<R>) => string;
+  state: (key: Key<R>, owner: boolean) => string;
   /** Whether saving this record must survive the page closing (`keepalive`). */
   keepalive: (key: Key<R>) => boolean;
 };
@@ -240,7 +240,7 @@ export class ProjectClient<R extends Record<string, unknown>> {
         } else {
           const id = keys[0]!;
           if (JSON.stringify(this.data.records[id]?.value) === JSON.stringify(values[id])) return true;
-          const res = await apiWrite<Saved>(this.wiring.state(id), {
+          const res = await apiWrite<Saved>(this.wiring.state(id, this.owner), {
             method: "PUT",
             body: JSON.stringify(changes[id]),
             signal: this.pending.signal,

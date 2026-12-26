@@ -8,6 +8,8 @@ export type ConnectionProps = LinkMode & {
   data: Directory;
   locked: boolean;
   cancel: () => void;
+  /** Who connects; none: the captain. */
+  viewer?: string;
 };
 /** `group` and `ownerId` come with a subscription that is already there, for one more of its computers. */
 type Draft = Pick<Connection, "provider" | "name" | "group"> & { ownerId?: string };
@@ -35,6 +37,15 @@ export function ownerFor(data: Directory, machine: Machine) {
     ? data.members.find((m) => m.kind === "human" && m.id === machine.ownerId)
     : captain(data);
 }
+/** Who reads the panel; none said: the captain. */
+export const readerOf = (data: Directory, viewer?: string) => viewer ?? captain(data)?.id;
+/** May `viewer` change what is `ownerId`'s? The captain changes everything, anybody else only their own. */
+export const mayChange = (data: Directory, viewer: string | undefined, ownerId?: string) => {
+  return readerOf(data, viewer) === captain(data)?.id || isOwn(data, viewer, ownerId);
+};
+/** A sign-in is its person's alone to make again, the captain too (the server refuses anybody else). */
+export const isOwn = (data: Directory, viewer: string | undefined, ownerId?: string) =>
+  (ownerId ?? captain(data)?.id) === readerOf(data, viewer);
 /** A subscription stands only on the computers of its own person (the server's rule, crew/logic/document.rs). */
 export function standsOn(data: Directory, owner: string | undefined, computer: string) {
   const machine = data.machines.find((m) => m.id === computer);

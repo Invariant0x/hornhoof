@@ -296,6 +296,8 @@ export type CrewPanelProps = Partial<Feature> & {
   onSignIn?: (account: Connection) => void;
   /** F100: takes the sign-in of a subscription's record off its computer; refused while a turn of it runs. */
   onDeleteSignIn?: (account: Connection) => Promise<unknown>;
+  /** Who reads the panel; none: the captain. Anybody else changes only their own subscriptions. */
+  viewer?: string;
   profiles?: Record<
     string,
     {

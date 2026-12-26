@@ -833,7 +833,9 @@ async fn a_machine_of_an_earlier_version_is_told_as_needing_the_update() {
     let asked = |path: &str, body: Value| {
         let url = format!("/{}/providers/{path}", w.id);
         let app = w.app.clone();
-        tokio::spawn(async move { send(&app, access(true, false), &url, Some(body)).await })
+        tokio::spawn(
+            async move { send(&app, person_access("alice", false), &url, Some(body)).await },
+        )
     };
     let attempt = json!({"expectedProfile":"prof-1","attempt":"a".repeat(32)});
     let call = asked("login", attempt);
@@ -953,7 +955,7 @@ async fn a_move_to_a_computer_that_does_not_answer_is_refused_as_offline_before_
     let wanted = json!({"from":w.other.identity.id,"to":w.id,"profileId":"p1"});
     let refused = sign_in::copy(
         axum::extract::State(Some(w.server.clone())),
-        Extension(access(true, false)),
+        Extension(person_access("alice", false)),
         None,
         axum::Json(serde_json::from_value(wanted).unwrap()),
     )
@@ -1223,7 +1225,7 @@ async fn a_sign_in_that_was_not_put_keeps_the_copy_that_was_to_be_taken_off() {
     let wanted = json!({"from": w.id, "to": other, "profileId": "p1"});
     let carried = sign_in::copy(
         axum::extract::State(Some(w.server.clone())),
-        Extension(access(true, false)),
+        Extension(person_access("alice", false)),
         None,
         axum::Json(serde_json::from_value(wanted).unwrap()),
     );
@@ -1470,4 +1472,76 @@ async fn a_letter_for_the_computers_own_profile_does_not_name_files_the_computer
         json!({"error": "no", "reason": "attachments_unsupported"})
     );
     assert_eq!(held(&work.server), (0, 0, 0));
+}
+
+async fn carry(w: &Work, who: Access, from: &str, to: &str) -> Option<Error> {
+    let wanted = json!({"from": from, "to": to, "profileId": "p1"});
+    sign_in::copy(
+        axum::extract::State(Some(w.server.clone())),
+        Extension(who),
+        None,
+        axum::Json(serde_json::from_value(wanted).unwrap()),
+    )
+    .await
+    .err()
+}
+
+/// A person's own computer is theirs to sign in on and to carry their sign-in between; another's is not, the
+/// captain carries only their own, and everybody reads the figures.
+#[tokio::test]
+async fn a_person_signs_in_and_moves_on_their_own_computers_only() {
+    let w = work(lane_of(Ok(Some(lane())))).await;
+    w.server
+        .set_call_wait(std::time::Duration::from_millis(300));
+    let other = w.other.identity.id.clone();
+    let alice = || person_access("alice", false);
+    let bob = || person_access("bob", false);
+    // Alice passes the check: only the silence of the computer stops the move.
+    assert_eq!(
+        carry(&w, alice(), &w.id, &other).await,
+        Some(Error::MACHINE_OFFLINE)
+    );
+    assert_eq!(
+        carry(&w, alice(), &w.id, "local").await,
+        Some(Error::DENIED)
+    );
+    assert_eq!(carry(&w, bob(), &w.id, &other).await, Some(Error::DENIED));
+    assert_eq!(
+        carry(&w, access(true, false), &w.id, &other).await,
+        Some(Error::DENIED)
+    );
+    let path = |of: &str| format!("/{}/providers/{of}", w.id);
+    let login = Some(json!({"provider": "claude"}));
+    let asked = |who: Access, of: &str, body: Option<Value>| {
+        let (app, path) = (w.app.clone(), path(of));
+        async move { send(&app, who, &path, body).await.0 }
+    };
+    assert_ne!(
+        asked(alice(), "login", login.clone()).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        asked(bob(), "login", login.clone()).await,
+        StatusCode::FORBIDDEN
+    );
+    // The captain runs any computer and reads it, but puts no sign-in or key on another person's.
+    let captain = || access(true, false);
+    let add = Some(json!({"action":"add","name":"N","kind":"api","key":"k"}));
+    assert_ne!(
+        asked(alice(), "profiles", add.clone()).await,
+        StatusCode::FORBIDDEN
+    );
+    for (of, body) in [("profiles", add), ("login", login)] {
+        assert_eq!(asked(captain(), of, body).await, StatusCode::FORBIDDEN);
+    }
+    assert_ne!(
+        asked(captain(), "profiles", None).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(asked(bob(), "profiles", None).await, StatusCode::FORBIDDEN);
+    assert_ne!(asked(bob(), "rates", None).await, StatusCode::FORBIDDEN);
+    assert_eq!(
+        asked(alice(), "chat", Some(chat_body())).await,
+        StatusCode::FORBIDDEN
+    );
 }

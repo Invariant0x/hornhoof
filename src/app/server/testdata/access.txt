@@ -454,8 +454,8 @@ local running member POST /api/shared/providersx -> 403
 local running member POST /api/shared/machines -> 403
 local running member POST /api/shared/machines/inbound -> 403
 local running member POST /api/shared/machines/inbound/x -> 403
-local running member POST /api/shared/machines/sign-in -> 403
-local running member POST /api/shared/machines/sign-in/release -> 403
+local running member POST /api/shared/machines/sign-in -> 200
+local running member POST /api/shared/machines/sign-in/release -> 200
 local running member POST /api/shared/machines/7 -> 403
 local running member POST /api/shared/machines/7/providers/chat -> 403
 local running member POST /api/shared/machines/7/providers/chat/x -> 403
@@ -1714,8 +1714,8 @@ local paused member POST /api/shared/providersx -> 403
 local paused member POST /api/shared/machines -> 403
 local paused member POST /api/shared/machines/inbound -> 403
 local paused member POST /api/shared/machines/inbound/x -> 403
-local paused member POST /api/shared/machines/sign-in -> 403
-local paused member POST /api/shared/machines/sign-in/release -> 403
+local paused member POST /api/shared/machines/sign-in -> 200
+local paused member POST /api/shared/machines/sign-in/release -> 200
 local paused member POST /api/shared/machines/7 -> 403
 local paused member POST /api/shared/machines/7/providers/chat -> 403
 local paused member POST /api/shared/machines/7/providers/chat/x -> 403
@@ -2974,8 +2974,8 @@ remote running member POST /api/shared/providersx -> 403
 remote running member POST /api/shared/machines -> 403
 remote running member POST /api/shared/machines/inbound -> 403
 remote running member POST /api/shared/machines/inbound/x -> 403
-remote running member POST /api/shared/machines/sign-in -> 403
-remote running member POST /api/shared/machines/sign-in/release -> 403
+remote running member POST /api/shared/machines/sign-in -> 200
+remote running member POST /api/shared/machines/sign-in/release -> 200
 remote running member POST /api/shared/machines/7 -> 403
 remote running member POST /api/shared/machines/7/providers/chat -> 403
 remote running member POST /api/shared/machines/7/providers/chat/x -> 403
@@ -4234,8 +4234,8 @@ remote paused member POST /api/shared/providersx -> 403
 remote paused member POST /api/shared/machines -> 403
 remote paused member POST /api/shared/machines/inbound -> 403
 remote paused member POST /api/shared/machines/inbound/x -> 403
-remote paused member POST /api/shared/machines/sign-in -> 403
-remote paused member POST /api/shared/machines/sign-in/release -> 403
+remote paused member POST /api/shared/machines/sign-in -> 200
+remote paused member POST /api/shared/machines/sign-in/release -> 200
 remote paused member POST /api/shared/machines/7 -> 403
 remote paused member POST /api/shared/machines/7/providers/chat -> 403
 remote paused member POST /api/shared/machines/7/providers/chat/x -> 403
