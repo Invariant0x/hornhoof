@@ -141,9 +141,8 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(gh release list -R Invariant0x/hornhoof --exclude-drafts --limit 30 --json tagName \
-            -q '[.[].tagName|select(startswith("v2."))]|max_by(ltrimstr("v")|split(".")|map(tonumber))')
-          sed -i "s/^version = \"[0-9.]*\"$/version = \"${version#v}\"/" Cargo.toml
+          version=$(bash stack/kit/desktop/version.sh)
+          sed -i "s/^version = \"[0-9.]*\"$/version = \"$version\"/" Cargo.toml
           docker run --rm -v "$PWD:/src" -w /src -e CARGO_TARGET_DIR=/tmp/target \
             -e CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc rust:1.92-slim-bookworm sh -c '
               apt-get update -qq && apt-get install -y -qq gcc-mingw-w64-x86-64 >/dev/null &&
@@ -179,11 +178,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(gh release list -R Invariant0x/hornhoof --exclude-drafts --limit 30 --json tagName \
-            -q '[.[].tagName|select(startswith("v2."))]|max_by(ltrimstr("v")|split(".")|map(tonumber))')
-          version=${version#v}
+          version=$(bash stack/kit/desktop/version.sh)
           sed -i "s/^version = \"[0-9.]*\"$/version = \"$version\"/" Cargo.toml
-          gh release download "v$version" -R Invariant0x/hornhoof -p "hornhoof-$version-windows-amd64.zip" -O release.zip
+          gh release download "v$version" -R "$GITHUB_REPOSITORY" -p "hornhoof-$version-windows-amd64.zip" -O release.zip
           bash stack/kit/desktop/kit.sh windows-amd64 release.zip hornhoof-launcher.exe channel
       - name: Docker in WSL2
         shell: pwsh
@@ -237,20 +234,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(gh release list -R Invariant0x/hornhoof --exclude-drafts --limit 30 --json tagName \
-            -q '[.[].tagName|select(startswith("v2."))]|max_by(ltrimstr("v")|split(".")|map(tonumber))')
-          version=${version#v}
+          version=$(bash stack/kit/desktop/version.sh)
           sed -i '' "s/^version = \"[0-9.]*\"$/version = \"$version\"/" Cargo.toml
           rustup toolchain install 1.92 --profile minimal
           rustup default 1.92
           cargo update -q --workspace
           cargo build --locked --release -p hornhoof-launcher
           codesign --force -s - --identifier app.hornhoof.launcher target/release/hornhoof-launcher
-          gh release download "v$version" -R Invariant0x/hornhoof -p "hornhoof-$version-macos-amd64.zip" -O release.zip
+          gh release download "v$version" -R "$GITHUB_REPOSITORY" -p "hornhoof-$version-macos-amd64.zip" -O release.zip
           bash stack/kit/desktop/kit.sh macos-amd64 release.zip target/release/hornhoof-launcher channel
       - name: Docker in colima
+        # Homebrew has no bottles for this Mac and builds lima from source, a quarter of an hour: the publishers' own
+        # files instead, each checked against the sum written here. docker goes where Homebrew would put it.
         run: |
-          brew install -q colima docker
+          cd "$RUNNER_TEMP"
+          curl -fsSLO https://github.com/lima-vm/lima/releases/download/v2.3.1/lima-2.3.1-Darwin-x86_64.tar.gz
+          curl -fsSLO https://github.com/abiosoft/colima/releases/download/v0.10.3/colima-Darwin-x86_64
+          curl -fsSLO https://download.docker.com/mac/static/stable/x86_64/docker-29.10.2.tgz
+          shasum -a 256 -c <<'SUMS'
+          56a2c9f6a78267d333ebd48da3e254898dc5dce81eb16757e8908404de909baf  lima-2.3.1-Darwin-x86_64.tar.gz
+          3082737fe8a98afda11cba7d9a20b6e56fe80c6153464beda04bec630758770b  colima-Darwin-x86_64
+          9c6e016313cca6e838e902a8506e3da2aed0ebcbe0f1d40ca483e65e5523a14d  docker-29.10.2.tgz
+          SUMS
+          sudo tar -xzf lima-2.3.1-Darwin-x86_64.tar.gz -C /usr/local
+          tar -xzf docker-29.10.2.tgz
+          sudo mkdir -p /usr/local/bin
+          sudo install -m 755 docker/docker /usr/local/bin/docker
+          sudo install -m 755 colima-Darwin-x86_64 /usr/local/bin/colima
           colima start --cpu 4 --memory 8 --disk 40
       - name: The walk
         run: |
