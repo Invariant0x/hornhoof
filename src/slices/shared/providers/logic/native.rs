@@ -170,8 +170,7 @@ async fn verified(kind: &str, home: &Path) -> Result<bool, String> {
         }));
     }
     let mut cmd = command(kind, home, home, false)?;
-    // A client of hundreds of megabytes starts in seconds on a busy computer, and an accepted sign-in is lost
-    // with a short limit here.
+    // A client of hundreds of megabytes starts in seconds on a busy computer.
     let code = timeout(
         super::lane::CLIENT_START,
         cmd.args(["login", "--status"])

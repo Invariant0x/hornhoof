@@ -335,6 +335,7 @@ impl Directory {
                 &data,
                 &[
                     "status",
+                    "reason",
                     "method",
                     "url",
                     "code",

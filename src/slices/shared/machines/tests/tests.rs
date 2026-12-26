@@ -169,6 +169,9 @@ fn providers() -> (Port, Arc<Mutex<Calls>>) {
                     assert_eq!(input["expectedProfile"], "main");
                     json!({"models":[{"id":"m1","name":"Model","efforts":["low","high"],"default":true,"secret":"never-export"},{"id":7}],"extra":"never-export"})
                 }
+                "login/check" if input["attempt"] == "refused-attempt-1" => {
+                    json!({"status":"failed","reason":"refused","extra":"never-export"})
+                }
                 "login" | "login/check" => json!({
                     "status":"waiting","code":"EXAMPLE",
                     "url":"https://auth.openai.com/codex/device","extra":"never-export"
@@ -2385,6 +2388,16 @@ async fn the_card_reads_what_an_agent_on_a_machine_of_the_fleet_runs_with() {
     let mut more = body;
     more["cols"] = json!(80);
     assert!(delegation::validate_for("session", &more, true).is_err());
+}
+
+#[tokio::test]
+async fn a_failed_sign_in_on_a_machine_of_the_fleet_says_why() {
+    let root = Fixture::new();
+    let source = root.source();
+    source.set_port(providers().0);
+    let body = json!({"expectedProfile":"main","attempt":"refused-attempt-1"});
+    let told = source.fleet_provider("server", "login/check", body).await;
+    assert_eq!(told, Ok(json!({"status":"failed","reason":"refused"})));
 }
 
 #[tokio::test]
