@@ -80,7 +80,7 @@ import { bridgeVoice, voiceTo } from "./bridgeVoice";
 import { loadChatOf } from "./officerChat";
 import { MemberTools } from "./MemberTools";
 import { teamDepartmentsOf, teamDirectoryOf } from "./teamMap";
-import { afterSignIn, newcomerOf, renewedProfile, repeatSignIn, withNewcomer, type Pending } from "./signInAgain";
+import { afterSignIn, endsFirstRun, newcomerOf, renewedProfile, repeatSignIn, withNewcomer, type Pending } from "./signInAgain";
 import { MessengerLinks } from "./services";
 import { TelegramNick } from "../../slices/shared/telegram/ui/web";
 import { TerminalPage, useSetupTerminal, signInFor, ownAccount } from "./TerminalPage";
@@ -118,6 +118,9 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const owner = !server || server.owner;
   const hosted = !!server;
   const canLink = !!server?.owner;
+  // An invited person signs in and moves their own subscriptions, and reads the figures of all.
+  const invited = !!server?.session.user && !server.owner;
+  const signsIn = canLink || invited;
   const artOnly = !server && sampleHash(location.hash);
   const [saved] = useState(() => server?.goal());
   const [settings, configure] = useState(() =>
@@ -168,7 +171,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   // F100: records already there that turn out to be of one account become one row. Nobody asked for this write, so it
   // is made of the stored crew and shown at once: what is changed meanwhile builds on it. During another write, and
   // after a refusal, the next reading tries again.
-  const rosterDirectory = useSignIns(useUsage(directory, canLink && panel === "crew", backend), canLink && panel === "crew", backend, (accountOf) => {
+  const rosterDirectory = useSignIns(useUsage(directory, signsIn && panel === "crew", backend), canLink && panel === "crew", backend, (accountOf) => {
     const crew = server?.crew();
     if (!crew || paused || !canLink || server!.busy) return;
     const subscriptions = joinedByAccount(crew.subscriptions, accountOf);
@@ -551,7 +554,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     if (panel !== "start") go("provider");
   }
   function signInAgain(account: Connection) {
-    const again = repeatSignIn(account, canLink);
+    const again = repeatSignIn(account, signsIn);
     if (!again) return;
     setPending(again);
     go("provider");
@@ -638,7 +641,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   async function connect(pending: Pending, profileId: string) {
     const crew = hiringTeam.current;
     const linked = confirmSubscription(withNewcomer(crew, pending), pending.account, profileId, language, pending.target, gone);
-    if (pending.embedded || linked.bind) return finish(queueNewMembers(crew, linked.directory), linked.bind);
+    if (endsFirstRun(pending, linked.bind, canLink)) return finish(queueNewMembers(crew, linked.directory), linked.bind);
     const written = updateTeam(linked.directory);
     setPending(undefined);
     setPanels(["crew"]);
@@ -1599,12 +1602,13 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                   repositoryConnected={repositoryConnected}
                   startAdding={shownPanel === "add"}
                   paused={paused}
-                  onChange={owner ? updateTeam : undefined}
+                  onChange={owner || invited ? updateTeam : undefined}
+                  viewer={server?.session.user?.id}
                   onInvite={owner ? () => go("invite") : undefined}
                   phonePanel={server?.session.user ? <Phones paused={paused} /> : undefined}
                   loadModels={canLink ? loadModels : undefined}
                   periodLabel={periodLabel}
-                  loadTokens={canLink ? loadTokens : undefined}
+                  loadTokens={signsIn ? loadTokens : undefined}
                   loadRuntime={canLink ? loadRuntime : undefined}
                   machineDetail={(id) => server?.session.user && (
                     <>
@@ -1630,10 +1634,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                       />
                     ) : undefined
                   }
-                  canLink={canLink}
-                  onLive={canLink ? live : undefined}
-                  onSignIn={canLink ? signInAgain : undefined}
-                  onDeleteSignIn={canLink && owner ? leaveProfile : undefined}
+                  canLink={signsIn}
+                  onLive={signsIn ? live : undefined}
+                  onSignIn={signsIn ? signInAgain : undefined}
+                  onDeleteSignIn={(canLink && owner) || invited ? leaveProfile : undefined}
                   onTerminal={owner ? (id) => openAgentTerminal(id, "profile") : undefined}
                   onChat={openAgentChat}
                   onExclude={owner && server ? exclusion.request : undefined}
@@ -1699,7 +1703,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
             onBack={() => terminalFrom === "chat" ? talk({ view: "talk", id: terminalId }) : back()}
             onConnect={() => setPanels(["crew"])}
             clients={clientUpdates}
-            onSignIn={signInFor(directory, terminalId, canLink, signInAgain)}
+            onSignIn={signInFor(directory, terminalId, canLink, signInAgain, server?.session.user?.id)}
           />
         </TerminalPage>
       )}

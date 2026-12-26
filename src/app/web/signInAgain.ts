@@ -27,3 +27,6 @@ export function afterSignIn(pending: Pending, close: () => void, connect: () => 
   if (pending.again) close();
   else connect();
 }
+
+/** A sign-in that seats the officer ends as the first run does, with a write of the whole project: the captain's alone. */
+export const endsFirstRun = (pending: Pending, bind: unknown, canLink: boolean) => pending.embedded || (!!bind && canLink);

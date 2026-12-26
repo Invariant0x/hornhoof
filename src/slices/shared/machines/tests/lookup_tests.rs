@@ -28,10 +28,13 @@ fn only_the_crew_asks_of_machines_and_no_service_account_is_let_in() {
         .collect::<Vec<_>>();
     asked.sort();
     assert_eq!(asked, ["fleet_machines", "holds_turn", "models", "usage"]);
-    // The usage and the models are the crew's, on behalf of a person, and the duty engineer (F73) reads the list; whether a
-    // computer runs a turn is the inbox's question; no service account is let into them.
+    // The usage and the models are the crew's, on behalf of a person; the duty engineer (F73) reads the list, and the
+    // crew does for a person's own computers; whether a computer runs a turn is the inbox's question; no service account is let into them.
     for (operation, callers) in [
-        ("fleet_machines", json!(["shared/operations"])),
+        (
+            "fleet_machines",
+            json!(["shared/operations", "shared/crew"]),
+        ),
         ("holds_turn", json!(["shared/inbox"])),
         ("models", json!(["shared/crew"])),
         ("usage", json!(["shared/crew"])),

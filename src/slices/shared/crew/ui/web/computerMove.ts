@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, apiCode } from "#api";
 import type { Connection, CrewPanelProps, Directory, Member } from "@contract";
 import { providerId, PROVIDER_NAMES, uid } from "./catalog";
-import { captain, submit } from "./connectionFlow";
+import { readerOf, submit } from "./connectionFlow";
 import { assignedTo, bindMember, connectionFor, machineFor, put, resetSettings } from "./directory";
 import { useCrewCopy, type CrewWords } from "./crewCopy";
 import { useCopy } from "#locale";
@@ -23,6 +23,8 @@ type Options = {
   stay: (notice: string) => void;
   onLive?: CrewPanelProps["onLive"];
   canLink?: boolean;
+  /** Whose subscriptions move: the reader's own; none: the captain. */
+  viewer?: string;
 };
 
 const fill = (text: string, name: string) => text.replace("{name}", name);
@@ -124,10 +126,10 @@ async function release(move: Move, data: Directory, left: Connection, now: Conne
   }
 }
 
-/** F98: whether the captain's record `sub` can leave its computer: nobody works on it, waits to be hired onto it or
+/** F98: whether the reader's record `sub` can leave its computer: nobody works on it, waits to be hired onto it or
  * returns to it from a reserve, and no reserve needs it there. */
-const deserted = (data: Directory, sub: Connection) =>
-  sub.ownerId === captain(data)?.id &&
+const deserted = (data: Directory, sub: Connection, viewer?: string) =>
+  sub.ownerId === readerOf(data, viewer) &&
   !assignedTo(data, sub.id).length &&
   !data.members.some((m) => m.homeSubscriptionId === sub.id) &&
   !data.hiring?.some((hire) => hire.person.subscriptionId === sub.id) &&
@@ -135,17 +137,17 @@ const deserted = (data: Directory, sub: Connection) =>
   !data.subscriptions.some((s) => s.reserveId === sub.id);
 
 /** F98: whether `sub` goes as a whole when the agent `id` leaves it. */
-const leaves = (data: Directory, sub: Connection, id: string) =>
-  deserted({ ...data, members: data.members.filter((m) => m.id !== id) }, sub);
+const leaves = (data: Directory, sub: Connection, id: string, viewer?: string) =>
+  deserted({ ...data, members: data.members.filter((m) => m.id !== id) }, sub, viewer);
 
 /** F100: the subscription is already where the agent goes: it is bound there, and nothing is carried. The record it
  * leaves empty goes with its sign-in. */
 async function rebind(move: Move, person: Member, sub: Connection, there: Connection, computer: string) {
-  const { data, change, stay } = move.latest();
+  const { data, change, stay, viewer } = move.latest();
   const members = put(data.members, bindMember(person, there, sub));
   // The one that works here goes only when a reading says that the one over there works.
   const works = there.limitsState === "waiting" || (!there.limitsState && !!there.limits);
-  const gone = works && deserted({ ...data, members }, sub);
+  const gone = works && deserted({ ...data, members }, sub, viewer);
   const bound = bind(move, data, person, sub, there, gone, computer);
   const next = gone
     ? {
@@ -166,7 +168,7 @@ async function settle(move: Move, memberId: string, from: Connection, to: string
   const person = data.members.find((m) => m.id === memberId);
   const sub = current(data, from);
   if (!person || !sub || person.subscriptionId !== sub.id) return;
-  const alone = leaves(data, sub, memberId);
+  const alone = leaves(data, sub, memberId, move.latest().viewer);
   const twin = data.subscriptions.find((s) => s.machineId === to && s.profileId === profileId);
   const own = { name: sub.name, provider: sub.provider, ownerId: sub.ownerId, enabled: sub.enabled };
   const found: Connection = twin
@@ -197,11 +199,12 @@ export async function moveAgent(move: Move, person: Member, to: string) {
   );
   if (there) return rebind(move, person, sub, there, computer);
   // F98: another person's subscription is not moved without them. Said before anything of the sign-in leaves.
-  if (sub.ownerId !== captain(data)?.id) return say(words.moveForeign);
+  const { viewer } = move.latest();
+  if (sub.ownerId !== readerOf(data, viewer)) return say(words.moveForeign);
   // Only a subscription that goes as a whole takes its reserve along, and the record wants both on one computer.
   const paired = !!sub.reserveId || data.subscriptions.some((s) => s.reserveId === sub.id);
   if (paired && assignedTo(data, sub.id).length === 1) return say(words.moveReserve);
-  if (ROTATES.includes(sub.provider) && !leaves(data, sub, person.id))
+  if (ROTATES.includes(sub.provider) && !leaves(data, sub, person.id, viewer))
     return signInThere(move, sub, to, computer, person.id);
   move.mark(person.id, { to, waiting: false });
   try {

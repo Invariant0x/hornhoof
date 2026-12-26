@@ -1,5 +1,7 @@
 #[path = "decisions.rs"]
 pub(super) mod decisions;
+#[path = "own.rs"]
+mod own;
 #[cfg(test)]
 use super::document;
 use app_core::access::{Access, Principal};
@@ -51,7 +53,7 @@ fn live() -> Ports {
 const KEY: &str = "shared/crew";
 
 pub(super) fn router() -> Router {
-    routes(live())
+    routes(live()).merge(own::router())
 }
 fn routes(ports: Ports) -> Router {
     Router::new()

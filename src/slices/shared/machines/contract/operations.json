@@ -43,9 +43,10 @@
   },
   "fleet_machines": {
     "callers": [
-      "shared/operations"
+      "shared/operations",
+      "shared/crew"
     ],
-    "caller": "the duty engineer (F73)",
+    "caller": "the duty engineer (F73); the crew, for the computers of a person who saves their own subscriptions",
     "input": {},
     "output": {
       "list of": "{id, name, owner, revoked}: every machine of the fleet, an ended one included"

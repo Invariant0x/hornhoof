@@ -36,9 +36,11 @@ type MoveProps = {
   carry?: (member: Member, id: string) => void;
   /** A target that this member is not offered at all. */
   fits?: (member: Member, id: string) => boolean;
+  /** Whether this member may be moved by the one who reads at all. */
+  may?: (member: Member) => boolean;
 };
 
-export function useTransfers({ data, field, targets, source, locked, change, say, carry, fits = () => true }: MoveProps) {
+export function useTransfers({ data, field, targets, source, locked, change, say, carry, fits = () => true, may = () => true }: MoveProps) {
   const words = useCrewCopy();
   const profile = useCopy(profileCopy);
   const [dragging, drag] = useState<string>();
@@ -51,10 +53,10 @@ export function useTransfers({ data, field, targets, source, locked, change, say
     drag(undefined);
     highlight(undefined);
   };
+  const still = (person: Member) => locked || person.kind !== "agent" || !may(person);
   function canMove(person: Member, id: string) {
     return (
-      person.kind === "agent" &&
-      !locked &&
+      !still(person) &&
       source(person) !== id &&
       fits(person, id) &&
       targets.some((target) => target.id === id && !target.disabled)
@@ -76,9 +78,9 @@ export function useTransfers({ data, field, targets, source, locked, change, say
       title: text,
       "aria-label": text,
       "aria-haspopup": "dialog" as const,
-      disabled: locked || person.kind !== "agent",
+      disabled: still(person),
       onClick: () => {
-        if (locked || person.kind !== "agent") return;
+        if (still(person)) return;
         // F98: the answer to the move before goes when the next one is begun.
         say?.("");
         open(person.id);
@@ -87,10 +89,10 @@ export function useTransfers({ data, field, targets, source, locked, change, say
   }
   function handle(person: Member) {
     return {
-      draggable: !locked && person.kind === "agent",
+      draggable: !still(person),
       "data-carry": dragging === person.id,
       onDragStart(event: DragEvent) {
-        if (locked || person.kind !== "agent") {
+        if (still(person)) {
           event.preventDefault();
           return;
         }

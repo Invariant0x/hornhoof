@@ -6,7 +6,7 @@ import { skillIds } from "./skills";
 import { ActionLine } from "./ActionLine";
 import { useCrewCopy, type CrewWords } from "./crewCopy";
 import { RemoveSubscription } from "./RemoveSubscription";
-import { canStart, linkIssue, availableConnections, operational } from "./connectionFlow";
+import { canStart, linkIssue, availableConnections, operational, mayChange, isOwn } from "./connectionFlow";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { saveNotice } from "./saveNotice";
 import { Tokens } from "./Tokens";
@@ -412,6 +412,7 @@ export default function View({
   canLink,
   onSignIn,
   onDeleteSignIn,
+  viewer,
   periodLabel,
   onTerminal,
   onChat,
@@ -471,6 +472,10 @@ export default function View({
   // Excluded members stay in the record (an old link still opens their card) but are not listed.
   const aboard: Item[] = tab === "members" ? rows : records;
   const locked = paused || !onChange;
+  // Who is not the captain sees everything and changes their own subscriptions only; `closed` is all the rest.
+  const guest = !mayChange(data, viewer);
+  const closed = locked || guest;
+  const shut = (item: Item) => locked || !mayChange(data, viewer, "provider" in item ? item.ownerId : undefined);
   const linkText = useCopy(connectionCopy);
   const issue = linkIssue({ onLive, canLink });
   const visibleProfiles = { ...profiles };
@@ -484,6 +489,7 @@ export default function View({
     tab === "members" && screen === "list" && !rows.some((m) => m.kind === "agent");
   const canAdd =
     !!onChange &&
+    (!guest || tab === "subscriptions") &&
     ((tab === "members" && !needConnection) || (tab !== "machines" && canStart({ onLive, canLink })));
   const addLabel = needConnection ? words.linkSubscription : tabs[tab].add;
   function addRecord() {
@@ -492,7 +498,7 @@ export default function View({
   }
   // Recommended to whoever may write the crew, once there is a crew to look after, one duty at a time.
   const vacancy =
-    tab === "members" && screen === "list" && !locked && !emptyCrew && !query.trim() ? openDuties({ ...data, members: rows, repositoryConnected })[0] : undefined;
+    tab === "members" && screen === "list" && !closed && !emptyCrew && !query.trim() ? openDuties({ ...data, members: rows, repositoryConnected })[0] : undefined;
   const filtered = aboard.filter(
     (i) =>
       matches(data, i, query) ||
@@ -521,7 +527,7 @@ export default function View({
     locked ? undefined : saves.report(write(next), { saved: message, refused: words.notSaved });
   const changeMoved = (next: Directory, message: string) =>
     saves.follow(write(next), { saved: message, refused: words.notSaved });
-  const computers = useComputerMove({ data, change: changeMoved, say: refuse, stay: (text) => lastAction(text, false, true), onLive, canLink });
+  const computers = useComputerMove({ data, change: changeMoved, say: refuse, stay: (text) => lastAction(text, false, true), onLive, canLink, viewer });
   const openCard = cardOf(tab, screen, selected);
   const otherCard = tab !== "members" && (screen === "detail" || screen === "edit") ? selected : undefined;
   const tree = screen === "list" || tab === "members"; // the members' tree stays beside an open card
@@ -695,7 +701,7 @@ export default function View({
                 {tab === "members" && onInvite && screen === "list" && (
                   <Button
                     className={styles.invite}
-                    disabled={locked}
+                    disabled={closed}
                     title={words.invite}
                     aria-label={words.invite}
                     onClick={onInvite}
@@ -740,6 +746,7 @@ export default function View({
                 {tree ? (
                   <Roster
                     {...{ confirmed, locked, change, departments, data, tab, go, machineResources, onSignIn }}
+                    viewer={viewer}
                     onAdd={canStart({ onLive, canLink }) && !locked ? computers.add : undefined}
                     say={refuse}
                     // F98: the captain moves agents from any way in, a phone and the published address too.
@@ -831,18 +838,19 @@ export default function View({
                     repositoryConnected={repositoryConnected}
                     data={data}
                     member={screen === "add" || !current || !("kind" in current) ? undefined : current}
-                    {...{ onLive, canLink, memberTools, personTools, memberLife, loadModels, loadRuntime, terminalOpen, locked, onTerminal, onChat, onExclude }}
+                    {...{ onLive, canLink, memberTools, personTools, memberLife, loadModels, loadRuntime, terminalOpen, onTerminal, onChat, onExclude }}
+                    locked={closed}
                     save={save}
                     cancel={back}
                   />
                 ) : choosing ? (
-                  <Connect onLive={onLive} canLink={canLink} data={data} locked={locked} cancel={back} />
+                  <Connect onLive={onLive} canLink={canLink} data={data} locked={locked} cancel={back} viewer={viewer} />
                 ) : editing && current && !("kind" in current) ? (
                   <Editor
                     key={tab + ":" + screen + ":" + selected}
                     data={data}
                     current={current}
-                    locked={locked}
+                    locked={shut(current)}
                     cancel={back}
                     save={save}
                   />
@@ -854,8 +862,8 @@ export default function View({
                     machineResources={machineResources}
                     loadTokens={loadTokens}
                     go={go}
-                    locked={locked}
-                    onSignIn={onSignIn}
+                    locked={shut(current)}
+                    onSignIn={"provider" in current && isOwn(data, viewer, current.ownerId) ? onSignIn : undefined}
                     onDeleteSignIn={onDeleteSignIn}
                     deleted={() => navigate("subscriptions")}
                     edit={() => navigate(tab, current.id, "edit")}

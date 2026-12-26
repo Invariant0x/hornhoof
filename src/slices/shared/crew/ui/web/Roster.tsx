@@ -42,7 +42,7 @@ import { localPhoto } from "./profile";
 import { ProviderMark } from "./ProviderMark";
 import { MachineCapacity, MachineSpec } from "./MachineCapacity";
 import { useTransfers, type Transfers } from "./Transfers";
-import { standsOn } from "./connectionFlow";
+import { isOwn, mayChange, standsOn } from "./connectionFlow";
 import { AddComputer, type AddTo } from "./AddComputer";
 import type { ComputerMove } from "./computerMove";
 import { capOf, capState, measured, primaryGroup } from "./cap";
@@ -422,7 +422,9 @@ export function ConnectionRow({
   onAdd,
   opened,
   toggle,
+  viewer,
 }: Pick<Listing<Connection>, "data" | "go"> & {
+  viewer?: string;
   /** F100: connects the subscription to one more computer; nothing where it cannot be done. */
   onAdd?: AddTo;
   entry: Entry;
@@ -461,7 +463,7 @@ export function ConnectionRow({
       lines={lines}
       opened={opened}
       toggle={toggle}
-      after={onAdd && <AddComputer data={data} entry={entry} item={item} add={onAdd} />}
+      after={onAdd && <AddComputer data={data} entry={entry} item={item} add={onAdd} viewer={viewer} />}
     >
       <Limits
         subscription={item}
@@ -543,6 +545,7 @@ export const groupings = (words: CrewWords) => ({
   machines: { all: words.allMachines, online: words.byStatus, platform: words.byPlatform },
 });
 type RosterProps = {
+  viewer?: string;
   machineResources?: CrewPanelProps["machineResources"];
   confirmed: readonly Connection[];
   data: Directory;
@@ -574,8 +577,11 @@ export default function Roster({
   onSignIn,
   onAdd,
   computers,
+  viewer,
 }: RosterProps) {
   const words = useCrewCopy();
+  // Who is not the captain changes their own subscriptions only.
+  const closed = locked || !mayChange(data, viewer);
   const { language } = useLocale();
   const [order, sort] = useState<Order>();
   const [opened, open] = useState("");
@@ -603,7 +609,7 @@ export default function Roster({
     data,
     change,
     say,
-    locked,
+    locked: closed,
     source: byDepartment ? department : (m) => m.subscriptionId ?? "",
     targets: byDepartment
       ? departmentList.map((id) => ({ id, title: id || words.noDepartment }))
@@ -636,6 +642,7 @@ export default function Roster({
       const sub = connectionFor(data, person);
       return !sub || standsOn(data, sub.ownerId, id);
     },
+    may: (person) => mayChange(data, viewer, connectionFor(data, person)?.ownerId),
     carry: (person, id) => void computers?.carry(person, id),
   });
   const unassigned =
@@ -683,7 +690,7 @@ export default function Roster({
   if (tab === "members" && !byDepartment) {
     return (
       <div className={css.roster} data-list="members" data-group="owner">
-        <Tree {...{ data, items, moves, locked, go, selected, searching, change }} />
+        <Tree {...{ data, items, moves, go, selected, searching, change }} locked={closed} />
         {moves.chooser}
       </div>
     );
@@ -724,7 +731,9 @@ export default function Roster({
                     entry={row}
                     data={data}
                     go={go}
-                    moves={moves} locked={locked} onSignIn={onSignIn} onAdd={onAdd}
+                    moves={moves} onAdd={onAdd} viewer={viewer}
+                    onSignIn={isOwn(data, viewer, row.records[0].ownerId) ? onSignIn : undefined}
+                    locked={locked || !mayChange(data, viewer, row.records[0].ownerId)}
                     opened={opened === row.id}
                     toggle={() => open(opened === row.id ? "" : row.id)}
                   />
@@ -746,11 +755,11 @@ export default function Roster({
             ) : (records as Member[]).map((item) => (
               <MemberCard
                 data={data}
-                moves={byDepartment && !locked && item.kind === "agent" ? moves : undefined}
+                moves={byDepartment && !closed && item.kind === "agent" ? moves : undefined}
                 key={item.id} selected={item.id === selected}
                 item={item}
                 go={go}
-                drop={locked ? undefined : (next) => change(next, words.saved)}
+                drop={closed ? undefined : (next) => change(next, words.saved)}
               />
             ))}
             {!records.length && <p className={css.vacant + " " + dashedFrame}>{words.noMembers}</p>}

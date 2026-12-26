@@ -1,10 +1,10 @@
 import { PlanPicker } from "./PlanPicker";
 import { PROVIDER_NAMES } from "./catalog";
 import {
-  captain,
   linkIssue,
   localInstallation,
   onlineInstallations,
+  readerOf,
   standsOn,
   submit,
   type ConnectionProps,
@@ -15,8 +15,9 @@ import {
 export default function Connect(props: ConnectionProps & { onSkip?: () => void }) {
   const { data, onSkip } = props;
   const local = localInstallation(data);
-  // Whoever signs in here is the captain: the new subscription goes to a computer of theirs.
-  const machines = onlineInstallations(data).filter((m) => standsOn(data, captain(data)?.id, m.id));
+  // The new subscription is the reader's own: it goes to a computer of theirs.
+  const viewer = readerOf(data, props.viewer);
+  const machines = onlineInstallations(data).filter((m) => standsOn(data, viewer, m.id));
   const initial = onSkip ? local : (machines.find((m) => m.id === local?.id) ?? machines[0]);
   const failure = linkIssue(props) ?? (!initial?.online ? "noInstallation" : undefined);
   return (

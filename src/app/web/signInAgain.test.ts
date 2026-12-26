@@ -1,7 +1,7 @@
 import type { Connection, Directory, Member } from "@contract";
 import { expect, test, vi } from "vitest";
 import { confirmSubscription, queueNewMembers } from "../../slices/shared/crew/ui/web";
-import { afterSignIn, newcomerOf, renewedProfile, repeatSignIn, withNewcomer, type Pending } from "./signInAgain";
+import { afterSignIn, endsFirstRun, newcomerOf, renewedProfile, repeatSignIn, withNewcomer, type Pending } from "./signInAgain";
 
 const account: Connection = {
   id: "s",
@@ -56,4 +56,21 @@ test("an agent whose subscription is connected from the hiring form waits for th
   expect(next.members.map((m) => m.id)).toEqual(["0", "mira"]);
   // One who is aboard is bound as they are.
   expect(newcomerOf(crew, crew, "mira")).toBeUndefined();
+});
+
+test("an invited person's connection never ends as the first run does", () => {
+  // The officer has no subscription, so this one would seat them.
+  const crew: Directory = {
+    members: [
+      { id: "member-1", kind: "human", name: "Vasya", role: "Member" },
+      { id: "mira", kind: "agent", name: "Mira", role: "First officer" },
+    ],
+    machines: [{ id: "tower", name: "Tower", platform: "Linux", online: true, ownerId: "member-1" }],
+    subscriptions: [],
+  };
+  const own = { ...fresh.account, ownerId: "member-1", machineId: "tower" };
+  const { bind } = confirmSubscription(crew, own, "p1", "en");
+  expect(bind).toBeTruthy();
+  expect(endsFirstRun(fresh, bind, false)).toBe(false);
+  expect(endsFirstRun(fresh, bind, true)).toBe(true);
 });

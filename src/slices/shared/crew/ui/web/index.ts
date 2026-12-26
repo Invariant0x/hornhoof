@@ -11,6 +11,7 @@ export { isConnectedAgent } from "./connected";
 export { useExclusion } from "./useExclusion";
 export { groupOf, joinedByAccount, sameSubscription } from "./entries";
 export { captainOf, renameCaptain, connectedAgent, dismissedIds, firstAgentId, goneIds, localMachine, namesById, OFFICER_ID, officerOf, PHONES, keepHidden, reachable, rosterOf, startingCrew } from "./aboard";
+export { isOwn } from "./connectionFlow";
 export { chatGate } from "./chatGate";
 export { ARCHITECT_SKILL, DUTIES, holdsSkill } from "./duties";
 export { capWait } from "./cap";

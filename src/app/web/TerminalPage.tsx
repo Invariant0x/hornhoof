@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { isOwn } from "../../slices/shared/crew/ui/web";
 import type { Connection, Directory } from "@contract";
 import { Window } from "#controls";
 
@@ -37,10 +38,10 @@ export function TerminalPage({ title, children }: { title: string; children: Rea
   );
 }
 
-/** "Sign in again" on the agent's console: for the owner (`canLink`), on whichever computer the subscription lives. */
-export function signInFor(directory: Directory, memberId: string, canLink: boolean, signIn: (account: Connection) => void) {
+/** "Sign in again" on the agent's console: for the owner (`canLink`), on their own subscription, on whichever computer it lives. */
+export function signInFor(directory: Directory, memberId: string, canLink: boolean, signIn: (account: Connection) => void, viewer?: string) {
   const account = accountOf(directory, memberId, canLink);
-  return account && (() => signIn(account));
+  return account && isOwn(directory, viewer, account.ownerId) ? () => signIn(account) : undefined;
 }
 
 /** The agent's subscription, when it lives on this computer: the versions of its client are told here only. */
