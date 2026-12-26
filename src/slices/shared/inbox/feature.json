@@ -1,0 +1,21 @@
+{
+  "id": "shared/inbox",
+  "screen": true,
+  "title": "Deliver messages to an agent in order",
+  "acceptance": [
+    "F93: an agent calls a colleague by @Name in group chat or writes directly; the reply returns only to the asker, thanks for a reply start no turn; without a name nobody wakes; «@все» wakes everyone, from a person or an agent speaking on its own, but not in its reply to a colleague; the chain breaks at the fifth step.",
+    "After email sign-in in an external browser the bridge and the communications centre show the finished messages of one's own dialogue, including the first greeting. Reading does not start the agent or reveal others' messages, system instructions or queue access.",
+    "Every agent has a permanent mailbox. Letters from the captain, colleagues and meetings keep source, recipient and unique identifier. Redelivery creates no duplicate.",
+    "A free agent gets the available batch at once. New messages wait until the recipient is free. Reading by a person and processing confirmation by the agent are tracked separately.",
+    "Profile change, pause, cancel and restart do not confirm an unprocessed letter. Resuming does not duplicate a finished reply.",
+    "A question about a decision goes to the direct lead or the first officer. A short clarification may go straight to another member. The hierarchy excludes cycles.",
+    "Instructions are distinguished by recipient and request identifier even if the text matches. Separate commands are not captured together with ordinary messages.",
+    "On re-entry only the owner's finished public lines with this employee are restored. Prompts, system actions and the JSON proposal are not mixed into history.",
+    "With the server running, letters to an active agent and saved instructions are delivered without an open browser. An empty box or pause does not start the agent.",
+    "A letter stays queued until the agent has dealt with it. Any failure returns it: a refusal before sending is retried after a minute, a lost turn after 5 minutes: one that did not reach the client, and any on a local model, every time after 5, one possibly sent on a subscription or paid key with doubling up to a day; letters wait behind it. Before a retry the turn's outcome is asked: a found answer closes the letter without a model call; if unknown, the agent gets the letter marked that it may have seen it. The screen shows only waiting letters, without buttons; in chat a waiting letter says in a few words why it waits: model did not answer, request larger than the model window, limit.",
+    "Switching to the reserve of one's subscription and back keeps the letter queue on the home binding. The turn runs on the agent's current profile. A manual move or reserve change removes this binding.",
+    "A turn refused at the subscription threshold leaves the letter queued and retries later by itself.",
+    "Every turn carries the agent's scene aboard when the world published one. A {\"action\":\"aboard\"} block leaves any answer before anybody reads it and reaches the world once; a broken one is dropped, the words stay. A letter of the world waits behind every other letter and is not sent again once its turn is lost; the letter and the plain words of its answer are shown nowhere, the answer's commands work as in any turn.",
+    "A reply with a plan reaches Telegram and Slack with the plan itself below the words: name and outcome, subgoals with tasks and roles, departments, in the card's order and words."
+  ]
+}

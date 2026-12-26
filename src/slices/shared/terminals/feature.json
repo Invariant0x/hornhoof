@@ -1,0 +1,11 @@
+{
+  "id": "shared/terminals",
+  "screen": true,
+  "title": "Full-screen agent terminal",
+  "acceptance": [
+    "The top icon by the portrait opens the chosen agent's session. A group chat does not open members' terminals at once.",
+    "With a connected channel the output of the assigned profile and computer is visible. Reconnecting creates no model request. Closing the window frees the channel.",
+    "An interactive session accepts input only with confirmed write rights. Without a channel, on assignment change or stop, access to operations closes. Secrets are not printed.",
+    "When the agent's subscription sign-in has ended, the terminal shows it as a separate state and text without closing console output. For a subscription of this computer the owner has a «Войти заново» button that signs into the same profile. Others do not see the button."
+  ]
+}

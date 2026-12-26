@@ -1,0 +1,15 @@
+{
+  "id": "shared/team-log",
+  "screen": true,
+  "title": "Call a meeting and keep a group chat",
+  "acceptance": [
+    "The captain invites one or several connected agents into the chat. One can address everyone, leads or a specific member, add and remove a colleague without losing earlier lines.",
+    "Each line has its time, days are separated by a day label («Сегодня», «Вчера», date) by the browser clock; a line with unknown time goes without one.",
+    "The chat shows avatars, authors, recipients and reply state. On a separate request any chosen member sums up. Free text triggers no forwarding. One extra reply on a structured request to the captain's message is allowed.",
+    "The host can start a discussion with a given roster and message or explicitly change the roster. Showing a saved request again does not call the subscription again.",
+    "Pause, sign-out and profile loss stop further calls. History is stored separately per task and for the common project, available to the captain. Returning to chat does not resend old requests.",
+    "The last 240 lines per meeting, up to 16 discussions and up to 4 MiB per owner are kept. Long replies are marked. System instructions and connection credentials do not enter the log.",
+    "In the group chat and summaries the captain's conversation language takes priority over the interface language. The system caption on the summarise button does not switch the language.",
+    "A person can write in «Курилка» and address a question by @Name. The direct chat on the bridge and in the communications centre shows one conversation and keeps typed text on refresh."
+  ]
+}

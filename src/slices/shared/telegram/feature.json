@@ -1,0 +1,10 @@
+{
+  "id": "shared/telegram",
+  "title": "Continue the team's direct and group conversations in Telegram",
+  "acceptance": [
+    "The bot recognises a person by the Telegram username in their card: the first message from it binds the numeric ID, which counts from then on; another username in the card removes the binding at once. A person writes their own username, the captain writes anyone's. Company, department and specific conversation powers apply; revocation is immediate.",
+    "The owner connects the bot and once creates a supergroup with topics themselves: the group's General topic becomes the crew lounge and the ship makes one topic per department and people's personal topics, without revealing private messages to others. Everyone the owner added to this group sees everything in it. An unsupported case gives a clear reason.",
+    "A message from any client and its reply reach one permitted conversation with the correct author and the regular queue exactly once, including update replay, pause, unavailable employee and restart. The token is absent from client, logs and reports."
+  ],
+  "screen": true
+}
