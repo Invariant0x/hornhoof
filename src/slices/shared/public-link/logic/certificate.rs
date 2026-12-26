@@ -96,7 +96,7 @@ pub async fn pass(vault: &Vault, authority: &impl Authority, host: &str) -> Resu
     let now = now();
     let mut due = name.after;
     if let Some(issued) = &name.issued
-        && public_tls::install(host, &issued.chain, &issued.key).is_some()
+        && public_tls::install(host, &issued.chain, &issued.key).is_ok()
     {
         due = due.max(issued.at + RENEW.as_secs());
     }
@@ -115,13 +115,15 @@ pub async fn pass(vault: &Vault, authority: &impl Authority, host: &str) -> Resu
     let account = record.account.clone().unwrap_or_default();
     match authority.order(&account, host).await {
         Ok((chain, key)) => {
-            let Some(sha) = public_tls::install(host, &chain, &key) else {
-                let why = "the certificate cannot be used".into();
-                let unusable = Refused {
-                    wait: UNUSABLE,
-                    why,
-                };
-                return put_off(vault, record, host, now, unusable);
+            let sha = match public_tls::install(host, &chain, &key) {
+                Ok(sha) => sha,
+                Err(error) => {
+                    let unusable = Refused {
+                        wait: UNUSABLE,
+                        why: format!("the certificate cannot be used, {error}"),
+                    };
+                    return put_off(vault, record, host, now, unusable);
+                }
             };
             let name = record.names.entry(host.to_owned()).or_default();
             name.issued = Some(Issued {
