@@ -1101,16 +1101,18 @@ async fn proxy_get(
     };
     proxy(dir, id, path, body, None, FleetCall::none()).await
 }
+/// What the server's own callers put beside a request to a computer.
+type Within = (
+    Option<Extension<CrewSource>>,
+    Option<Extension<fleet::LaneOf>>,
+    Option<Extension<fleet::LetterFiles>>,
+);
 async fn proxy_post(
     State(dir): State<Service>,
     Extension(access): Extension<Access>,
     Path((id, path)): Path<(String, String)>,
     delegated: Option<Extension<Delegated>>,
-    (crew, lane, files): (
-        Option<Extension<CrewSource>>,
-        Option<Extension<fleet::LaneOf>>,
-        Option<Extension<fleet::LetterFiles>>,
-    ),
+    (crew, lane, files): Within,
     judge: Option<Extension<caps::Judge>>,
     Json(body): Json<Value>,
 ) -> DataResult {

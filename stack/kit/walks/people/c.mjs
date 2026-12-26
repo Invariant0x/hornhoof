@@ -10,12 +10,11 @@ const fleet = async () => (await owner("GET", "/api/shared/machines")).value?.ma
 const node = (await fleet()).find((m) => m.ownerId === olga.id) ?? (await fleet())[0];
 const before = await records(owner);
 const human = before["shared/crew"].value.members.find((m) => m.id === olga.id) ?? { id: olga.id, name: "Olga", role: "Member", kind: "human" };
-const moved = { nils: "s-olga-ship", niko: "s-olga-node" };
+const moved = ["nils", "niko"];
 const set = await save(owner, "shared/crew", (v) => ({ ...v,
   machines: [...v.machines.filter((m) => m.id !== node?.id), { id: node?.id, name: "Olga's laptop", platform: "Linux", online: true, ownerId: olga.id }],
-  subscriptions: [...v.subscriptions, { id: "s-olga-ship", name: "Olga on the ship", provider: "Local model", ownerId: olga.id, machineId: "local", profileId: olgas, enabled: true },
-    { id: "s-olga-node", name: "Olga at home", provider: "Local model", ownerId: olga.id, machineId: node?.id, profileId: nodeProfile, enabled: true }],
-  members: [...v.members.filter((m) => m.id !== olga.id), human].map((m) => moved[m.id] ? { ...m, subscriptionId: moved[m.id], machineId: m.id === "niko" ? node?.id : "local" } : m) }));
+  subscriptions: [...v.subscriptions, { id: "s-olga-node", name: "Olga at home", provider: "Local model", ownerId: olga.id, machineId: node?.id, profileId: nodeProfile, enabled: true }],
+  members: [...v.members.filter((m) => m.id !== olga.id), human].map((m) => moved.includes(m.id) ? { ...m, subscriptionId: "s-olga-node", machineId: node?.id } : m) }));
 const tasked = await save(owner, "shared/assignments", (v) => ({ scope: "stand", subgoals: [], ...v, items: [...(v.items ?? []), { id: "t-olga", title: "Niko's task", detail: "Make a report", status: "done", code: false, ownerIds: ["niko"] }] }));
 const there = await turn(owner, nodeProfile, "niko", "t-olga", "WRITE-ON-COMPUTER", node?.id);
 point("an agent on the joined computer writes notes, kept by the ship", set.status === 200 && tasked.status === 200 && /PUT exit 0/.test(JSON.stringify(there.value)), see(set) + see(tasked) + see(there));
@@ -29,9 +28,8 @@ const out = async () => {
   const at = await member("GET", "/api/project");
   const signed = await owner("POST", "/api/shared/providers/profiles", { action: "delete", id: olgas });
   const revoked = await owner("POST", "/api/shared/machines/fleet/revoke", { machine: node.id });
-  const subs = ["s-olga-ship", "s-olga-node"];
-  const saved = await save(owner, "shared/crew", (v) => ({ ...v, subscriptions: v.subscriptions.filter((s) => !subs.includes(s.id)), machines: v.machines.filter((m) => m.id !== node.id),
-    members: v.members.map((m) => subs.includes(m.subscriptionId) ? { ...m, subscriptionId: undefined, machineId: undefined } : m) }));
+  const saved = await save(owner, "shared/crew", (v) => ({ ...v, subscriptions: v.subscriptions.filter((s) => s.id !== "s-olga-node"), machines: v.machines.filter((m) => m.id !== node.id),
+    members: v.members.map((m) => m.subscriptionId === "s-olga-node" ? { ...m, subscriptionId: undefined, machineId: undefined } : m) }));
   return { gone, at, signed, revoked, saved };
 };
 const first = await out();

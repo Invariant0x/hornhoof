@@ -388,6 +388,20 @@ async fn a_packet_is_admitted_once_without_writing_the_book_and_8192_of_a_machin
 }
 
 #[tokio::test]
+async fn a_hello_and_a_poll_that_change_nothing_kept_do_not_wait_for_the_disk() {
+    let (root, server) = fleet_server();
+    let app = fleet_app(&server, crew_source(&[]));
+    let (_a, machine, _) = enrolled(&server, &app, "alice").await;
+    let written = || root.own().stat("links.json").unwrap().modified;
+    assert_eq!(ask(&server, &machine, hello()).await.0, 200);
+    let before = written();
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    assert_eq!(ask(&server, &machine, hello()).await.0, 200);
+    assert_eq!(ask(&server, &machine, poll(None)).await.0, 200);
+    assert_eq!(written(), before);
+}
+
+#[tokio::test]
 async fn a_line_sends_a_big_request_and_takes_a_big_answer_and_a_full_window_is_waited_out() {
     let _pause_guard = app_platform::work::pause_test_guard().await;
     let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));

@@ -445,9 +445,15 @@ impl Directory {
         let mut current = self.book.lock().map_err(|_| Error::STORAGE)?;
         let mut next = current.clone();
         let result = op(&mut next)?;
-        self.store
-            .write_json(PATH, &next)
-            .map_err(|_| Error::STORAGE)?;
+        // A hello or a poll mostly changes only what is not kept (`serde(skip)`). The same book written again
+        // would make each of them wait for the disk under the lock all the others need: on a disk busy with a
+        // download that is minutes, and the ship takes its computers for gone.
+        let kept = |book: &Book| serde_json::to_vec(book).map_err(|_| Error::STORAGE);
+        if kept(&next)? != kept(&current)? {
+            self.store
+                .write_json(PATH, &next)
+                .map_err(|_| Error::STORAGE)?;
+        }
         *current = next;
         Ok(result)
     }
