@@ -37,6 +37,7 @@ fn the_open_tasks_of_agents_who_can_work_are_due_in_board_order() {
     ]);
     let told: Vec<_> = listed(&board)
         .iter()
+        .filter(|l| l["taskId"].is_string())
         .map(|l| {
             (
                 l["taskId"].clone(),
@@ -319,6 +320,58 @@ fn somebody_gone_is_one_letter_to_the_keeper_with_the_open_tasks() {
     assert_eq!(listed(&board), letters, "the same letter on every tick");
 }
 
+/// A task that names nobody, or only an agent without a subscription, would lie in the queue without a word.
+#[test]
+fn a_task_nobody_can_do_is_one_letter_to_the_keeper() {
+    let told = |board: &Value| -> Vec<String> {
+        let letters = listed(board);
+        let letters = letters.iter().filter(|l| l["agent"] == "mira");
+        letters
+            .map(|l| l["id"].to_string() + l["text"].as_str().unwrap())
+            .collect()
+    };
+    let mut none = task("t-1", "dev", "pending");
+    none["ownerIds"] = json!([]);
+    for lost in [none, task("t-1", "new", "active")] {
+        let mut board = board(vec![lost]);
+        let first = told(&board);
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert!(
+            first[0].contains("Nobody can do the task \"t-1\""),
+            "{first:?}"
+        );
+        board["items"][0]["priority"] = json!("high");
+        assert_eq!(told(&board), first, "the same letter on every tick");
+    }
+    let mut waits = task("t-2", "new", "pending");
+    waits["after"] = json!(["t-1"]);
+    let fine = board(vec![
+        task("t-1", "owner", "pending"),
+        waits,
+        task("t-3", "new", "done"),
+    ]);
+    assert!(
+        told(&fine).is_empty(),
+        "a person does one, the other waits, the last is closed"
+    );
+}
+
+/// The owner's button runs a task that has a result; nothing presses it again when the copy is not there.
+#[test]
+fn a_run_by_the_button_without_a_copy_stops_the_task_with_why() {
+    let mut row = task("t-1", "dev", "active");
+    row["output"] = json!({"agentId": "dev", "text": "Draft", "at": 5});
+    let start = board(vec![row]);
+    let why = no_copy("copy_silent");
+    let id = first_id(&start);
+    let next = turn(&start, "t-1", "dev", &id, End::NoCopy(why), 7).unwrap();
+    let row = &next["items"][0];
+    assert_eq!(
+        (&row["status"], &row["reason"]),
+        (&json!("blocked"), &json!(why))
+    );
+}
+
 /// The task manager aboard keeps the board: results and what happens to it are theirs, not the officer's.
 #[test]
 fn a_task_manager_gets_the_results_the_goals_and_the_time_they_set() {
@@ -569,13 +622,18 @@ fn a_wrong_name_is_told_and_a_task_with_a_result_runs_again() {
 #[test]
 fn a_late_answer_goes_to_the_keeper() {
     let mut now = board(vec![task("t-1", "qa", "pending")]);
-    now["items"][0]["left"] = json!(["dev"]);
+    let had = work_id(&now["items"][0]);
+    now["items"][0]["left"] = json!([{ "who": "dev", "letter": had }]);
+    // Whoever took the task over answered first: its letters are numbered anew, the one asked about is not.
+    now["items"][0]["output"] = json!({"agentId": "qa", "text": "Done", "at": 6});
+    assert_ne!(work_id(&now["items"][0]), had);
+    assert_eq!(left(&now, &crew(), &BTreeSet::new())[0]["id"], json!(had));
     let id = left(&now, &crew(), &BTreeSet::new())[0]["id"]
         .as_str()
         .unwrap()
         .to_owned();
     let next = turn(&now, "t-1", "dev", &id, End::Late(Some("Half done")), 7).unwrap();
-    assert!(next["items"][0]["output"].is_null());
+    assert_eq!(next["items"][0]["output"]["text"], "Done");
     assert_eq!(next["items"][0]["left"], json!([]));
     let told = listed(&next);
     assert!(

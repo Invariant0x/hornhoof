@@ -190,3 +190,15 @@ fn an_agent_not_the_officer_puts_tasks_and_closes_a_persons_on_their_word() {
             .any(|t| t["id"] == person["id"] && t["status"] == "done")
     );
 }
+
+/// A change names who does a task as an added one does: by id or by name.
+#[test]
+fn a_change_gives_a_task_to_somebody_by_name() {
+    super::super::super::ensure_catalog();
+    let reply =
+        r#"{"action":"tasks","change":[{"id":"a","status":"pending","ownerIds":["@anna","u1"]}]}"#;
+    let next = apply(reply, &board(), &crew(), &BTreeSet::new(), false, 7)
+        .0
+        .unwrap();
+    assert_eq!(next["items"][0]["ownerIds"], json!(["dev", "u1"]));
+}

@@ -34,7 +34,7 @@
     "output": {
       "tell": "without taskId: [{ taskId, agent, person, id, text }] to each person not yet told about a task that is theirs to do now","left": "without taskId: [{ taskId, agent, id }] of the letters of agents taken off their task","letters": "[{ agent, id, text, send: free | now | never, turn?: work, taskId?, taken?, also? }] in board order; free is sent only to an agent with no waiting letter","held": "without taskId: [{ agent, id }] of the letters of tasks that are blocked, cancelled or closed before their turn, to be taken back"
     },
-    "rule": "read only; this slice decides what is due and to whom, the caller only carries it. A task waits while one it follows (after) is neither done nor cancelled. also: the other assignees of a work letter; a letter found in one of their boxes is theirs. What happens to the board (a stopped task, somebody gone, the time the keeper set, new sub-goals for a task manager) gives one letter each to its keeper: the task manager, else the first officer"
+    "rule": "read only; this slice decides what is due and to whom, the caller only carries it. A task waits while one it follows (after) is neither done nor cancelled. also: the other assignees of a work letter; a letter found in one of their boxes is theirs. What happens to the board (a stopped task, a task nobody can do, somebody gone, the time the keeper set, new sub-goals for a task manager) gives one letter each to its keeper: the task manager, else the first officer"
   },
   "officer": {
     "callers": [

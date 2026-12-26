@@ -11,6 +11,7 @@ struct Ship {
     withdrawn: RefCell<Vec<Value>>,
     told: RefCell<Vec<Value>>,
     sent: RefCell<Vec<Value>>,
+    retold: RefCell<Vec<String>>,
     asked: RefCell<Vec<Value>>,
     /// Letters that lie in one agent\'s box only.
     held_by: BTreeMap<String, String>,
@@ -59,8 +60,10 @@ impl Calls for Ship {
                 {
                     return None;
                 }
-                // A letter already there is not put twice.
-                if !self.letters.borrow().contains_key(&id) {
+                // A letter already there is not put twice: it gets the new words.
+                if self.letters.borrow().contains_key(&id) {
+                    self.retold.borrow_mut().push(id.clone());
+                } else {
                     self.sent.borrow_mut().push(input);
                 }
                 self.letters
@@ -256,4 +259,14 @@ fn a_letter_put_to_another_assignee_is_not_doubled_and_its_answer_is_read() {
     ship.stands("a", json!({ "state": "completed", "text": "Report" }));
     tick(&ship, false);
     assert_eq!(ship.told.borrow().last().unwrap()["agent"], "qa");
+}
+
+/// The remark of the owner's button is in its letter only: the board's words do not go over it.
+#[test]
+fn the_waiting_letter_of_the_button_keeps_its_words() {
+    let ship = Ship::of(vec![letter("a", "dev", "never"), letter("b", "qa", "free")]);
+    ship.stands("a", json!({ "state": "waiting" }));
+    ship.stands("b", json!({ "state": "waiting" }));
+    tick(&ship, false);
+    assert_eq!(*ship.retold.borrow(), ["b"]);
 }
