@@ -58,7 +58,7 @@ function ActiveRow({
   );
 }
 
-export function Invitations({ session, externalLink, publicUrl }: MembershipProps) {
+export function Invitations({ session, externalLink, publicUrl, ensureAddress }: MembershipProps) {
   const t = useCopy(copy);
   const owner = session?.user?.owner === true;
   const members = session?.members.filter((member) => !member.owner) ?? [];
@@ -141,6 +141,8 @@ export function Invitations({ session, externalLink, publicUrl }: MembershipProp
     const form = event.currentTarget;
     const email = String(new FormData(form).get("email")).trim();
     void run(async () => {
+      // With no address to be had the link still works on this computer, and the warning under it says so.
+      await ensureAddress?.().catch(() => {});
       const result = await post<Issued>("invitations", { email });
       issue(result);
       show((current) => [result.invitation, ...current]);
@@ -210,7 +212,7 @@ export function Invitations({ session, externalLink, publicUrl }: MembershipProp
                     {t.create}
                   </Button>
                 </FieldRow>
-                {address.local && <p className={styles.warning}>{t.local}</p>}
+                {address.local && (issued || !ensureAddress) && <p className={styles.warning}>{t.local}</p>}
                 {issued && (
                   <div className={styles.result}>
                     <strong>{issued.invitation.login ? t.personal : t.invitation}</strong>

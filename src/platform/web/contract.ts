@@ -425,6 +425,8 @@ export type MembershipProps = Partial<Feature> & {
   mode?: "login" | "invite";
   publicUrl?: string;
   externalLink?: import("react").ReactNode;
+  /** Takes the outside address, if there is none, and waits until it opens. */
+  ensureAddress?: () => Promise<unknown>;
 };
 export type ProviderLinkProps = {
   endpoint?: string;

@@ -436,6 +436,8 @@ async fn run_server() -> io::Result<()> {
         })
         .transpose()?;
     let external = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, pub_port)).await?;
+    // Behind an administrator's own proxy the listener stays plain; otherwise TLS ends here.
+    let proxied = configured.is_some();
     let publication = Publication::new(external.local_addr()?.port(), configured);
     let base = app();
     let sessions = Sessions::persistent(storage::Store::try_configured()?);
@@ -447,7 +449,12 @@ async fn run_server() -> io::Result<()> {
             publication: publication.clone(),
             sessions: sessions.clone(),
         },
-    );
+    )
+    // The address's name is in the public certificate logs: no search engine is to list it.
+    .layer(security_header(
+        HeaderName::from_static("x-robots-tag"),
+        "noindex, nofollow",
+    ));
     let local = secured(
         base,
         Gate {
@@ -473,13 +480,24 @@ async fn run_server() -> io::Result<()> {
         let _ = gate.changed().await;
     };
     let run = async {
+        let outside = async {
+            if proxied {
+                axum::serve(external, public)
+                    .with_graceful_shutdown(stop(begin.clone()))
+                    .await
+            } else {
+                axum::serve(app_platform::public_tls::listen(external)?, public)
+                    .with_graceful_shutdown(stop(begin.clone()))
+                    .await
+            }
+        };
         let (local, remote) = tokio::join!(
             axum::serve(
                 listener,
                 local.into_make_service_with_connect_info::<SocketAddr>()
             )
             .with_graceful_shutdown(stop(begin.clone())),
-            axum::serve(external, public).with_graceful_shutdown(stop(begin)),
+            outside,
         );
         local.and(remote)
     };

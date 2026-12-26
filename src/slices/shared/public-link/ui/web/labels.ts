@@ -16,6 +16,8 @@ export const tr = labels({
     "Copie manualmente o endereço selecionado.",
   ],
   "Адрес скопирован": ["Address copied", "Endereço copiado"],
+  "Получить адрес": ["Get an address", "Obter um endereço"],
+  "Адрес ещё не открыт.": ["The address is not open yet.", "O endereço ainda não está aberto."],
   "Проверяем адрес…": ["Checking address…", "Verificando endereço…"],
   "Имя адреса": ["Address name", "Nome do endereço"],
   "Используйте латинские буквы, цифры и одиночные дефисы внутри имени.": [

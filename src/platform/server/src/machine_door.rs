@@ -159,7 +159,7 @@ fn fingerprint(key: &[u8]) -> Result<String, Refusal> {
 // rustls 0.23.49 has no non-deprecated ring provider (builder() and builder_with_protocol_versions are deprecated too); reqwest does
 // the same (client.rs:770); goes when the project moves to aws-lc-rs.
 #[allow(deprecated)]
-fn crypto() -> Arc<CryptoProvider> {
+pub(crate) fn crypto() -> Arc<CryptoProvider> {
     Arc::new(provider::default_provider())
 }
 
@@ -267,12 +267,12 @@ impl AsyncWrite for Counted {
 }
 
 /// The connections that have been through TLS, as the server of the router takes them.
-struct Incoming {
-    receive: mpsc::Receiver<(TlsStream<Counted>, SocketAddr)>,
-    local: SocketAddr,
+pub(crate) struct Incoming<T> {
+    pub(crate) receive: mpsc::Receiver<(T, SocketAddr)>,
+    pub(crate) local: SocketAddr,
 }
-impl Listener for Incoming {
-    type Io = TlsStream<Counted>;
+impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Listener for Incoming<T> {
+    type Io = T;
     type Addr = SocketAddr;
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
         match self.receive.recv().await {

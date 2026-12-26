@@ -25,6 +25,18 @@ async fn a_lost_connection_closes_the_address_and_restoring_does_not_register_ag
     assert_eq!(fake.registered.load(Ordering::Relaxed), 1);
 }
 
+#[tokio::test]
+async fn asking_whether_there_is_an_address_takes_none() {
+    let (_data, _publication, fake, app) = stand();
+    let owner = || access(false, true);
+    let before = call(&app, "GET", "/", Value::Null, owner()).await;
+    assert_eq!((before.0, &before.1["taken"]), (200, &json!(false)));
+    assert_eq!(fake.registered.load(Ordering::Relaxed), 0);
+    call(&app, "POST", "/restore", Value::Null, owner()).await;
+    let after = call(&app, "GET", "/", Value::Null, owner()).await;
+    assert_eq!(after.1["taken"], true);
+}
+
 /// Every action of the panel, as `(method, path, body)`.
 fn actions() -> [(&'static str, &'static str, Value); 2] {
     [
