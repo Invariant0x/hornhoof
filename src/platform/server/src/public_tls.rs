@@ -11,7 +11,7 @@ use axum::{
 };
 use instant_acme::{
     Account, AccountCredentials, AuthorizationStatus, BodyWrapper, BytesResponse, ChallengeType,
-    Error, HttpClient, Identifier, NewAccount, NewOrder, OrderStatus, RetryPolicy,
+    Error, HttpClient, Identifier, NewAccount, NewOrder, Order, OrderStatus, RetryPolicy,
 };
 use rustls::{
     ServerConfig,
@@ -22,6 +22,7 @@ use rustls::{
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
+    fmt::Display,
     future::Future,
     io,
     net::SocketAddr,
@@ -73,15 +74,18 @@ fn show(table: &Table, host: &str, certificate: CertifiedKey) {
 }
 
 /// Shows this certificate to whoever asks for `host`. Returns the SHA-256 of the certificate, in hex.
-pub fn install(host: &str, chain: &str, key: &str) -> Option<String> {
+pub fn install(host: &str, chain: &str, key: &str) -> Result<String, String> {
     let chain: Vec<_> = CertificateDer::pem_slice_iter(chain.as_bytes())
         .collect::<Result<_, _>>()
-        .ok()?;
-    let fingerprint = format!("{:x}", Sha256::digest(chain.first()?));
-    let key = PrivateKeyDer::from_pem_slice(key.as_bytes()).ok()?;
-    let certificate = CertifiedKey::from_der(chain, key, &crypto()).ok()?;
+        .map_err(|error| format!("its chain: {error}"))?;
+    let first = chain.first().ok_or("its chain is empty")?;
+    let fingerprint = format!("{:x}", Sha256::digest(first));
+    let key = PrivateKeyDer::from_pem_slice(key.as_bytes())
+        .map_err(|error| format!("its key: {error}"))?;
+    let certificate =
+        CertifiedKey::from_der(chain, key, &crypto()).map_err(|error| error.to_string())?;
     show(&SHOWN.issued, host, certificate);
-    Some(fingerprint)
+    Ok(fingerprint)
 }
 
 /// Whether there is a certificate for `host`.
@@ -182,11 +186,16 @@ fn carrier() -> Result<(Box<Carrier>, Told), Refused> {
     Ok((Box::new(carrier), told))
 }
 
-/// `Error::Other` is the request that got no answer; anything else is the authority's word.
+/// An `Error` of our own that says what failed and why.
+fn said(what: &str, why: impl Display) -> Error {
+    Error::Other(Box::new(io::Error::other(format!("{what}: {why}"))))
+}
+
+/// A request that got no answer is tried sooner than a refusal or a failure of our own.
 fn refused(error: &Error, told: Option<u64>) -> Refused {
     let wait = match (error, told) {
         (_, Some(seconds)) => Duration::from_secs(seconds).max(UNANSWERED),
-        (Error::Other(_), None) => UNANSWERED,
+        (Error::Other(cause), None) if cause.is::<reqwest::Error>() => UNANSWERED,
         _ => REFUSED,
     };
     Refused {
@@ -248,22 +257,41 @@ async fn ordered(
     }
     let patience = RetryPolicy::new().timeout(Duration::from_secs(90));
     if order.poll_ready(&patience).await? != OrderStatus::Ready {
-        return Err(Error::Str("the authority did not accept the proof"));
+        return Err(unaccepted(&mut order).await);
     }
     let key = order.finalize().await?;
     Ok((order.poll_certificate(&patience).await?, key))
 }
 
+/// Why the authority did not take the proof, in its words where it gave any.
+async fn unaccepted(order: &mut Order) -> Error {
+    const WHAT: &str = "the authority did not accept the proof";
+    let mut authorizations = order.authorizations();
+    while let Some(Ok(mut authorization)) = authorizations.next().await {
+        if let Ok(state) = authorization.refresh().await
+            && let Some(problem) = state.challenges.iter().find_map(|c| c.error.as_ref())
+        {
+            return said(WHAT, problem);
+        }
+    }
+    Error::Str(WHAT)
+}
+
 /// The self-signed certificate that proves the name is ours (RFC 8737).
 fn proof(host: &str, digest: &[u8]) -> Result<CertifiedKey, Error> {
-    let failed = |_| Error::Str("the proof certificate could not be made");
+    const WHAT: &str = "the proof certificate";
+    let failed = |error: rcgen::Error| said(WHAT, error);
     let mut params = rcgen::CertificateParams::new(vec![host.to_owned()]).map_err(failed)?;
     params.custom_extensions = vec![rcgen::CustomExtension::new_acme_identifier(digest)];
     let key = rcgen::KeyPair::generate().map_err(failed)?;
     let certificate = params.self_signed(&key).map_err(failed)?;
     let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(key.serialize_der()));
-    CertifiedKey::from_der(vec![certificate.der().clone()], key, &crypto())
-        .map_err(|_| Error::Str("the proof certificate could not be used"))
+    let key = crypto()
+        .key_provider
+        .load_private_key(key)
+        .map_err(|error| said(WHAT, error))?;
+    // Not `from_der`: it reads the certificate, and rustls refuses the critical extension that RFC 8737 demands.
+    Ok(CertifiedKey::new(vec![certificate.der().clone()], key))
 }
 
 #[cfg(test)]
