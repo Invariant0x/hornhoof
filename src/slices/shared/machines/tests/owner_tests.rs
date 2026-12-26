@@ -178,17 +178,15 @@ async fn join_in_the_fleet_this_installation_is_in_is_done_and_in_another_is_ref
         Ok(())
     })
     .unwrap();
-    let (code, _, err) = machines(&dir, "join", &[], &join_json(&print_of('a')));
-    assert_eq!(code, 0, "{err}");
-    assert_eq!(
-        joined_file(&root),
-        None,
-        "it has joined: nothing is kept for a second join"
-    );
     let (code, out, err) = machines(&dir, "join", &[], &join_json(&print_of('d')));
     assert_eq!((code, out.as_str()), (65, ""));
     assert!(!err.contains(CODE_43) && !err.is_empty());
     assert_eq!(joined_file(&root), None);
+    // Its own fleet: done, and the line waits for what the ship says of this computer.
+    let (code, out, err) = machines(&dir, "join", &[], &join_json(&print_of('a')));
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("already"));
+    assert!(joined_file(&root).is_some());
 }
 
 #[tokio::test]

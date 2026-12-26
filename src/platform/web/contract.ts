@@ -212,8 +212,6 @@ export type MachineResources = {
 };
 export type Machine = { id: string; name: string; platform: string; online: boolean; ownerId?: string };
 export type MachinesProps = Partial<Feature> & {
-  /** @deprecated Ignored. External access lives in project settings. */
-  publication?: import("react").ReactNode;
   local?: Machine;
   onChange?: (remotes: Machine[]) => void;
 };

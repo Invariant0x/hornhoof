@@ -117,7 +117,7 @@ pub struct Described {
 pub struct JoinSource {
     pub line: Arc<dyn Fn() -> Option<String> + Send + Sync>,
     pub machine: Arc<dyn Fn() -> Option<Described> + Send + Sync>,
-    /// The line has been used (the server took it or refused it, or it was not a line, or the installation is in the fleet): the host forgets it.
+    /// The line has been used (the server took it or refused it, or it was not a line): the host forgets it.
     pub used: Arc<dyn Fn() + Send + Sync>,
 }
 /// What the launcher sets for this computer: its name in the fleet, its cores and its memory (bytes), and the shares it gives.
@@ -219,11 +219,8 @@ pub enum Begun {
 /// What the journal is told never has the code: the reason is one of a few fixed phrases and the answer's own short word.
 pub async fn begin(dir: &Directory, source: &JoinSource) -> Begun {
     match dir.client() {
-        Ok(Some(_)) => {
-            // A line that was kept before the join is of no use now.
-            (source.used)();
-            return Begun::Already;
-        }
+        // A line kept meanwhile goes with the next round the ship takes: the ship may have put this computer out.
+        Ok(Some(_)) => return Begun::Already,
         Ok(None) => {}
         Err(_) => {
             dir.client_note("the book of this installation cannot be read");
@@ -457,6 +454,8 @@ impl Directory {
         self.ship_named
             .store(hello.data["version"].is_string(), Relaxed);
         taken(hello.status)?;
+        // In the fleet: a line kept since the join is of no use.
+        let _ = self.own.remove_file(JOIN_FILE);
         // F96: the machine follows the version its ship runs.
         if let Some(version) = hello.data["version"].as_str() {
             app_platform::ports::update::follow(version);
@@ -653,15 +652,17 @@ impl Directory {
             // F101: the ship gets back the unfinished work of its copies, from a computer with a captain of its
             // own too, which lets go after one try. What the ship put on a computer that was only its computer
             // goes: its sign-ins at once, a copy when its work has got through. F69: then it forgets that it
-            // joined, so that a new line joins it again; while anything is left it does not, and the ship's
-            // next answer asks once more.
+            // joined, so that a new line joins it again; while anything is left and no such line waits it does
+            // not, and the ship's next answer asks once more.
             let tasks = self.tasks();
             let captain = (tasks.captain)();
             let sent = self.farewell(client).await;
-            if captain || ((tasks.clear)(sent) && sent) {
+            let empty = !captain && (tasks.clear)(sent) && sent;
+            if captain || empty || self.own.exists(JOIN_FILE) {
                 let _ = self.update(|book| {
                     book.client = None;
-                    book.left = !captain;
+                    // Only an empty installation may be cleared away whole.
+                    book.left = empty;
                     Ok(())
                 });
             }

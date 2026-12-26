@@ -237,6 +237,11 @@ export default function View({ detailId, onChange, onResources, installerOrigin,
   const [warning, setWarning] = useState<Message>();
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => { left.current = true; };
+  }, []);
 
   const list = mine.data;
   useEffect(() => {
@@ -273,6 +278,8 @@ export default function View({ detailId, onChange, onResources, installerOrigin,
       // A command that was already copied stays good; one that a computer has used while the panel was closed does not come back.
       if (shown && lineFor(shown, cpu, ram, windows) && (await fleetCode()).expiresAt === shown.expiresAt) return setIssued(shown);
       await ensureAddress?.();
+      // The address may take a minute. A code issued for a screen already left would cancel the one on the new screen.
+      if (left.current) return;
       const current = await issueCode();
       setIssued(installerOrigin ? { ...current, installer: installerOrigin } : current);
     });
