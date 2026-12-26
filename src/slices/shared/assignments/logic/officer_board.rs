@@ -248,6 +248,8 @@ fn name_people(
     }
     for (key, word) in row.as_object_mut()? {
         let words = match (key.as_str(), word) {
+            // An empty word names nobody: the usual person answers for the task.
+            ("responsibleId", Value::String(word)) if word.trim().is_empty() => continue,
             ("ownerIds", Value::Array(words)) => words.as_mut_slice(),
             ("responsibleId", word) => std::slice::from_mut(word),
             _ => continue,
@@ -312,7 +314,9 @@ pub(super) fn apply(
             refused.push(format!("{title}: ownerIds names nobody of the team"));
             continue;
         };
-        if let (Some(word), None) = (&add.responsible, row.get("responsibleId")) {
+        if let (Some(word), None) = (&add.responsible, row.get("responsibleId"))
+            && !word.trim().is_empty()
+        {
             refused.push(format!("{title}: {word} is nobody of the team"));
         }
         row["id"] = json!(row_id(stamp, number));
