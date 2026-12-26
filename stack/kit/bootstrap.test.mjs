@@ -198,6 +198,8 @@ test("Windows install.ps1.in satisfies I1 structural, verification, and security
   assert.match(ps1, /'INSTANCE'/);
   assert.match(ps1, /ReparsePoint/);
   assert.match(ps1, /function Test-LocalAbsolutePath/);
+  // Its own modules, also when PowerShell 7 is above it; seen on GitHub's Windows (check/windows*).
+  assert.match(ps1, /PSEdition -eq 'Desktop'\) \{ \$env:PSModulePath = /);
   assert.match(ps1, /\^\[A-Za-z\]:\[\\\\\/\]/);
   assert.match(ps1, /function Assert-NotReparsePoint/);
   assert.match(ps1, /Get-Item -LiteralPath \$Path -Force -ErrorAction SilentlyContinue/);
