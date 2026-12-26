@@ -202,3 +202,35 @@ fn a_change_gives_a_task_to_somebody_by_name() {
         .unwrap();
     assert_eq!(next["items"][0]["ownerIds"], json!(["dev", "u1"]));
 }
+
+/// Somebody who cannot take a task is told as nobody of the team, not written down to be "no longer aboard".
+#[test]
+fn a_name_nobody_can_take_a_task_by_is_refused() {
+    super::super::super::ensure_catalog();
+    let mut crew = crew();
+    let new = json!({"id": "new", "name": "Vera", "kind": "agent"});
+    crew["members"].as_array_mut().unwrap().push(new);
+    let mut board = board();
+    board["items"][0]["status"] = json!("pending");
+    board["items"][0]["ownerIds"] = json!(["new"]);
+    let said = |change: Value| {
+        let reply = json!({"action": "tasks", "change": [change]}).to_string();
+        apply(&reply, &board, &crew, &BTreeSet::new(), false, 7)
+    };
+    for change in [
+        json!({"id": "a", "ownerIds": ["Vera"]}),
+        json!({"id": "a", "ownerIds": ["dev"], "responsible": "Vera"}),
+    ] {
+        let why = vec!["a: Vera is nobody of the team".to_owned()];
+        assert_eq!(said(change), (None, why));
+    }
+    // One who stands on the task already may stay beside another.
+    let (next, why) = said(json!({"id": "a", "ownerIds": ["new", "Anna"]}));
+    assert_eq!(why, Vec::<String>::new());
+    assert_eq!(next.unwrap()["items"][0]["ownerIds"], json!(["new", "dev"]));
+    // An added task is kept, and the usual person answers for it.
+    let add = r#"{"action":"tasks","add":[{"goalId":"data","title":"Sign","ownerIds":["Boris"],"responsible":"Vera"}]}"#;
+    let (next, why) = apply(add, &board, &crew, &BTreeSet::new(), false, 7);
+    assert_eq!(why, ["Sign: Vera is nobody of the team"]);
+    assert_eq!(next.unwrap()["items"][1].get("responsibleId"), None);
+}

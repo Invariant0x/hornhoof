@@ -641,6 +641,17 @@ fn a_late_answer_goes_to_the_keeper() {
             .any(|l| l["text"].as_str().unwrap().contains("answered: Half done")),
         "{told:?}"
     );
+    // Another taken off answers before the keeper read of the first: both are told.
+    let mut both = next.clone();
+    both["items"][0]["left"] = json!([{ "who": "qa", "letter": "wk-2" }]);
+    let both = turn(&both, "t-1", "qa", "wk-2", End::Late(Some("Mine")), 8).unwrap();
+    let told = json!(listed(&both)).to_string();
+    assert!(told.contains("answered: Half done"), "{told}");
+    assert!(told.contains("answered: Mine"), "{told}");
+    // A board of an earlier version kept one.
+    let mut earlier = next.clone();
+    earlier["items"][0]["late"] = json!({ "by": "dev", "said": "Half done" });
+    assert_eq!(listed(&earlier), listed(&next));
 }
 
 /// Who was told stands on the task, so no new keeper or emptied box tells them again.
