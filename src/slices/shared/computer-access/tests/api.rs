@@ -45,6 +45,18 @@ fn run(hub: &Hub, who: &Holder) -> Said {
     hub.ask(who, ask, "echo hi".into())
 }
 
+/// The page takes an empty answer only by its code: with 200 the card said "did not change" beside a switch that did.
+#[tokio::test]
+async fn a_flip_that_worked_says_that_nothing_follows() {
+    let said = Switch {
+        machine: HERE.into(),
+        on: true,
+        lang: "en".into(),
+    };
+    let status = flip(State(Arc::new(a_hub())), Json(said)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
 #[test]
 fn a_switch_works_after_the_yes_of_the_computer_and_ends_from_either_side() {
     let hub = a_hub();
