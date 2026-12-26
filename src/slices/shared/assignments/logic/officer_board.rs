@@ -253,6 +253,19 @@ pub(super) fn apply(
             let id = super::turns::named(crew, excluded, word).unwrap_or(word);
             row["responsibleId"] = json!(id);
         }
+        for word in row
+            .get_mut("ownerIds")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(id) = word
+                .as_str()
+                .and_then(|w| super::turns::named(crew, excluded, w))
+            {
+                *word = json!(id);
+            }
+        }
     }
     if let Some(hours) = answer.look_in_hours.filter(|h| *h > 0.0) {
         next["look"] = json!(stamp + (hours * 3_600_000.0) as u64);

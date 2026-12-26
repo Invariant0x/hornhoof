@@ -275,6 +275,11 @@ pub(super) fn first_officer(crew: &Value) -> Option<(String, String)> {
     Some((id.to_owned(), name.unwrap_or(id).to_owned()))
 }
 
+/// The number of the letter a task's work goes by now.
+pub(super) fn work_id(task: &Value) -> String {
+    turns::work_id(task)
+}
+
 /// The writer of what the server itself decides.
 fn tick() -> Principal {
     Principal {

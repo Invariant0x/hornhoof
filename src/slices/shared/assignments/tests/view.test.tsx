@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider } from "#locale";
-import View from "../ui/web/view";
+import View, { Panel } from "../ui/web/view";
 import Goals from "../ui/web/Goals";
 import Graph from "../ui/web/Graph";
 import { Due } from "../ui/web/TaskParts";
@@ -683,4 +683,26 @@ test("a long chain, each task after the two before it, is laid out at once", () 
   const chain = Array.from({ length: 60 }, (_, i) => node(`t${i}`, { after: [`t${i - 2}`, `t${i - 1}`] }));
   // One line to the task before and one more to the task before that.
   expect(graph(["g1"], chain).match(/<polygon/g)).toHaveLength(59 + 58);
+});
+
+test("only the captain names who answers for a task not added yet: the server takes it from nobody else", () => {
+  const mine = { ...task, ownerIds: ["a"] };
+  const card = (owner: boolean) =>
+    renderToStaticMarkup(
+      <Panel
+        item={mine}
+        today="2026-12-21"
+        subgoals={[]}
+        index={directoryIndex(team, [mine])}
+        draft
+        assignOnly={false}
+        canWrite
+        owner={owner}
+        viewer="a"
+        close={() => undefined}
+        save={() => undefined}
+        accept={() => undefined}
+      />,
+    ).includes("Answers for it");
+  expect([card(false), card(true)]).toEqual([false, true]);
 });

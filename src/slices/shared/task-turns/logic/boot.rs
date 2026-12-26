@@ -146,8 +146,9 @@ pub(super) fn tick(calls: &dyn Calls, paused: bool) {
             // Waiting, or the mailbox cannot be asked: the agent gets nothing new.
             waiting => {
                 busy.insert(agent);
-                // The mailbox takes the same letter once; one still waiting gets the task's new words.
-                if task && waiting == Some("waiting") && !paused {
+                // The mailbox takes the same letter once; one still waiting gets the task's new words. The one
+                // of the owner's button keeps its own: the remark is in it only.
+                if task && waiting == Some("waiting") && letter["send"] == "free" && !paused {
                     send(calls, letter);
                 }
                 if task && waiting.is_some() && letter["taken"] == false {

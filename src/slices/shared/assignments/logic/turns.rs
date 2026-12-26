@@ -247,12 +247,9 @@ fn letter_text(board: &Value, task: &Value, remark: Option<&str>) -> String {
     text
 }
 
-fn work_letter(board: &Value, task: &Value, agent: &str, remark: Option<&str>) -> Value {
-    let id = task["id"].as_str().unwrap_or_default();
-    // Given back by the first officer: the same result once more, with what to fix.
-    let notes = task["remark"].as_str();
-    let back = notes.is_some();
-    let remark = remark.or(notes);
+/// The number of the letter a task's work goes by now.
+pub(super) fn work_id(task: &Value) -> String {
+    let back = task["remark"].is_string();
     let turn = if back && helped(task) > 0 {
         format!("back\n{}\n{}", returns(task), helped(task))
     } else if back {
@@ -262,10 +259,19 @@ fn work_letter(board: &Value, task: &Value, agent: &str, remark: Option<&str>) -
     } else {
         "work".to_owned()
     };
+    let id = task["id"].as_str().unwrap_or_default();
+    letter_id(id, &turn, over(task), tries(task))
+}
+
+fn work_letter(board: &Value, task: &Value, agent: &str, remark: Option<&str>) -> Value {
+    // Given back by the first officer: the same result once more, with what to fix.
+    let notes = task["remark"].as_str();
+    let back = notes.is_some();
+    let remark = remark.or(notes);
     json!({
-        "taskId": id,
+        "taskId": task["id"],
         "agent": agent,
-        "id": letter_id(id, &turn, over(task), tries(task)),
+        "id": work_id(task),
         "text": letter_text(board, task, remark),
         // A task with a result is run again only when it is given back, or by the owner's button.
         "send": if (back || task["output"].is_null()) && !waits(board, task) { "free" } else { "never" },
@@ -349,6 +355,17 @@ fn gone(crew: &Value, id: &str, excluded: &BTreeSet<String>) -> bool {
     !present(crew, id, excluded) && hire(crew, id).is_none_or(|q| q["unfit"] == true)
 }
 
+/// Whether nobody named on an open task can do it, and no other letter says so: somebody gone has their own.
+fn nobody_does(task: &Value, crew: &Value, excluded: &BTreeSet<String>) -> bool {
+    let does = |who: &str| {
+        aboard(crew, who, excluded).is_some()
+            || hire(crew, who).is_some()
+            || gone(crew, who, excluded)
+            || rows(crew, "members").any(|m| m["id"] == who && m["kind"] == "human")
+    };
+    open(task) && !rows(task, "ownerIds").filter_map(Value::as_str).any(does)
+}
+
 /// What the keeper is told happened: a number of the letter, and a sentence.
 fn events(
     board: &Value,
@@ -381,6 +398,13 @@ fn events(
                     "{}, who is no longer on the task \"{title}\" ({id}), answered: {said}",
                     name(crew, by)
                 ),
+            ));
+        }
+        if nobody_does(task, crew, excluded) && !waits(board, task) {
+            let title = task["title"].as_str().unwrap_or_default();
+            events.push((
+                letter_id(id, &format!("nobody\n{}", task["ownerIds"]), 0, 0),
+                format!("Nobody can do the task \"{title}\" ({id}): it names no person and no agent with a subscription. Decide who takes it."),
             ));
         }
         if !matches!(status, Some("done" | "cancelled")) {
@@ -672,12 +696,11 @@ pub(super) fn left(board: &Value, crew: &Value, excluded: &BTreeSet<String>) -> 
     rows(board, "items")
         .flat_map(|task| {
             rows(task, "left")
-                .filter_map(Value::as_str)
-                .filter(|who| aboard(crew, who, excluded).is_some())
-                .map(|agent| {
-                    let letter = work_letter(board, task, agent, None);
-                    json!({ "taskId": task["id"], "agent": agent, "id": letter["id"] })
+                .filter(|gone| {
+                    let who = gone["who"].as_str();
+                    who.is_some_and(|who| aboard(crew, who, excluded).is_some())
                 })
+                .map(|gone| json!({ "taskId": task["id"], "agent": gone["who"], "id": gone["letter"] }))
         })
         .collect()
 }
@@ -705,10 +728,12 @@ fn failed(row: &mut Value, limit: u64) {
 }
 
 /// A copy that was not prepared is a failed turn. Every third one stops the task with why: put back by the
-/// owner, it has three tries again.
+/// owner, it has three tries again. A task with a result was run by the owner's button, which nothing
+/// presses again: it stops at once.
 fn not_copied(row: &mut Value, why: &str) {
     row["tries"] = json!(tries(row) + 1);
-    if tries(row).is_multiple_of(3) {
+    let by_button = row["output"].is_object() && row["remark"].is_null();
+    if by_button || tries(row).is_multiple_of(3) {
         row["status"] = json!("blocked");
         row["reason"] = json!(why);
     }
@@ -753,7 +778,7 @@ pub(super) fn turn(
         let rows = next["items"].as_array_mut()?;
         let row = rows.iter_mut().find(|row| row["id"] == task)?;
         let left = row["left"].as_array_mut()?;
-        let at = left.iter().position(|who| who == agent)?;
+        let at = left.iter().position(|gone| gone["who"] == agent)?;
         left.remove(at);
         if let Some(said) = said.filter(|said| !said.trim().is_empty()) {
             let said: String = said.chars().take(LATE).collect();

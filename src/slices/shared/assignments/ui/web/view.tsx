@@ -681,7 +681,8 @@ export function Panel({
                   )}
                 </>
               )}
-              {theirs && !assignOnly && (
+              {/* A new task has nobody who answers for it yet: the server takes the name from the captain only. */}
+              {(draft ? owner : theirs) && !assignOnly && (
                 <label>
                   {t.answers}
                   <Select

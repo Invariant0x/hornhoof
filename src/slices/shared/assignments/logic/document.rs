@@ -28,10 +28,10 @@ struct Task {
     /// F102: when the row last changed. Server's own.
     #[serde(default, rename = "since")]
     _since: Option<u64>,
-    /// F102: agents taken off the task whose letters are still to be asked about, and the last answer one
-    /// of them gave. Server's own.
+    /// F102: agents taken off the task (`who`) with the number of the `letter` they had then, still to be
+    /// asked about, and the last answer one of them gave. Server's own.
     #[serde(default, rename = "left")]
-    _left: Option<Vec<String>>,
+    _left: Option<Vec<Value>>,
     #[serde(default, rename = "late")]
     _late: Option<Value>,
     /// F102: the people told that the task is theirs. Server's own.
@@ -365,18 +365,19 @@ fn circles(old: &Value, value: &Value) -> bool {
         })
 }
 
-/// F102: whoever is taken off a task is remembered until their letter is asked about.
+/// F102: whoever is taken off a task is remembered with the letter they had, until it is asked about: the
+/// task's next letter has another number.
 fn note_left(was: &Value, row: &mut Value) {
     let listed = |row: &Value, key: &str| row[key].as_array().cloned().unwrap_or_default();
     let owners = listed(row, "ownerIds");
     let mut left = listed(row, "left");
-    left.extend(listed(was, "ownerIds"));
-    let mut seen = Vec::new();
-    left.retain(|who| {
-        let keep = !owners.contains(who) && !seen.contains(who);
-        seen.push(who.clone());
-        keep
-    });
+    let letter = super::operations::work_id(was);
+    for who in listed(was, "ownerIds") {
+        if !left.iter().any(|gone| gone["who"] == who) {
+            left.push(serde_json::json!({ "who": who, "letter": letter }));
+        }
+    }
+    left.retain(|gone| gone["who"].is_string() && !owners.contains(&gone["who"]));
     if let Some(fields) = row.as_object_mut() {
         if left.is_empty() {
             fields.remove("left");
@@ -1041,6 +1042,30 @@ mod tests {
         done["items"][0]["ownerIds"] = json!(["member", "anna"]);
         done["items"][0]["output"]["agentId"] = json!("member");
         assert!(save_with(&member, &theirs, done, || crew.clone()).is_err());
+    }
+
+    #[test]
+    fn whoever_is_taken_off_is_remembered_with_the_letter_they_had() {
+        let mut before = project();
+        before["items"][0]["ownerIds"] = json!(["anna"]);
+        let had = super::super::operations::work_id(&before["items"][0]);
+        let mut next = before.clone();
+        next["items"][0]["ownerIds"] = json!(["boris"]);
+        let mut now = save(&user(true), &before, next).unwrap().value;
+        let left = json!([{ "who": "anna", "letter": had }]);
+        assert_eq!(now["items"][0]["left"], left);
+        let old = now.clone();
+        now["items"][0]["output"] = json!({"agentId": "boris", "text": "Done", "at": 5});
+        let later = save(&user(true), &old, now).unwrap().value;
+        assert_eq!(later["items"][0]["left"], left);
+        let mut back = later.clone();
+        back["items"][0]["ownerIds"] = json!(["anna"]);
+        let back = save(&user(true), &later, back).unwrap().value;
+        assert_eq!(back["items"][0]["left"][0]["who"], "boris");
+        // A board of an earlier version named the agents alone.
+        let mut earlier = before.clone();
+        earlier["items"][0]["left"] = json!(["carl"]);
+        assert!(save(&user(true), &earlier, earlier.clone()).is_ok());
     }
 
     #[test]
