@@ -373,7 +373,7 @@ async fn diff(
     let active_id = active_id(&active);
     let before = match &active_id {
         Some(id) => match release::load(canon, id).map_err(fault).and_then(|(m, _)| {
-            release::rules(canon, &m).map_err(|_| {
+            release::rules(canon, &m).ok_or_else(|| {
                 refusal(
                     StatusCode::CONFLICT,
                     "release_tampered",
@@ -386,9 +386,8 @@ async fn diff(
         },
         None => None,
     };
-    let after = match release::rules(canon, &manifest) {
-        Ok(rules) => rules,
-        Err(_) => return fault(Fault::Tampered).reply(),
+    let Some(after) = release::rules(canon, &manifest) else {
+        return fault(Fault::Tampered).reply();
     };
     let change = release::compare(before.as_ref(), &after);
     let projects = active_id

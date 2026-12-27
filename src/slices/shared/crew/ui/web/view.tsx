@@ -253,7 +253,6 @@ function Usage({ data, item, change, locked, onSignIn }: UsageProps) {
         subscription={item}
         locked={locked}
         choose={(id) => {
-          if (locked) return;
           const { reserveId: _was, ...rest } = item;
           void save(id ? { ...rest, reserveId: id } : rest);
         }}
@@ -283,7 +282,6 @@ export function Detail({ data, item, go, edit, change, locked, machineResources,
       ? providerSubtitle(item, words.localModel)
       : <><MachineSpec resources={resources} fallback={item.platform} />{deviceOwner && " · " + deviceOwner.name}</>;
   function toggle() {
-    if (locked) return;
     if ("provider" in item)
       change(
         { ...data, subscriptions: put(data.subscriptions, { ...item, enabled: !item.enabled }) },
@@ -484,10 +482,7 @@ export default function View({
     (!guest || tab === "subscriptions") &&
     ((tab === "members" && !needConnection) || (tab !== "machines" && canStart({ onLive, canLink })));
   const addLabel = needConnection ? words.linkSubscription : tabs[tab].add;
-  function addRecord() {
-    if (!canAdd || locked) return;
-    navigate(needConnection ? "subscriptions" : tab, "", "add");
-  }
+  const addRecord = () => navigate(needConnection ? "subscriptions" : tab, "", "add");
   // Recommended to whoever may write the crew, once there is a crew to look after, one duty at a time.
   const vacancy =
     tab === "members" && screen === "list" && !closed && !emptyCrew && !query.trim() ? openDuties({ ...data, members: rows, repositoryConnected })[0] : undefined;

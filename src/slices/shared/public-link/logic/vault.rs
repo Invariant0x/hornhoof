@@ -121,9 +121,6 @@ impl Vault {
         let Some(value) = value.flatten() else {
             return Ok(None);
         };
-        if value.ciphertext.len() > 1 << 20 {
-            return Err(Failure::LOCKED);
-        }
         let encrypted = STANDARD
             .decode(value.ciphertext)
             .map_err(|_| Failure::LOCKED)?;
@@ -166,13 +163,8 @@ pub fn installation_key(granted: super::super::Access) -> Option<String> {
     }
     // Without HORNHOOF_PRIVATE_DIR the grant is not found: no key, as before.
     let private = granted.dir("private").ok()?;
-    match private.stat(KEY_FILE) {
-        Ok(meta) => {
-            if !meta.is_file() || meta.len > 80 {
-                return None;
-            }
-            return private.read_to_string(KEY_FILE).ok();
-        }
+    match private.read_to_string(KEY_FILE) {
+        Ok(key) => return Some(key),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => return None,
     }

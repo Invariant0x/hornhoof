@@ -88,7 +88,6 @@ async fn answers(w: &Work, data: Value) {
 async fn as_the_proxy(w: &Work, lanes: fleet::LaneOf, agent: &str, body: Value) -> DataResult {
     let through = FleetThrough {
         id: &w.id,
-        live: app_platform::work::Liveness::Online,
         path: "chat",
         agent: Some(agent),
         body: Some(body),

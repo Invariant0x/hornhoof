@@ -219,7 +219,7 @@ async fn send(
 fn profile_model_admission_keeps_credentials_and_local_destinations_in_their_own_modes() {
     let mut body = json!({"kind":"custom_api","protocol":"openai","baseUrl":"https://example.org/v1",
         "key":"test","name":"A","model":"text-model"});
-    assert!(delegation::validate_add(&body, false).is_ok());
+    assert!(delegation::validate_add(&body).is_ok());
     for url in [
         "http://example.org",
         "https://u:p@example.org",
@@ -232,37 +232,31 @@ fn profile_model_admission_keeps_credentials_and_local_destinations_in_their_own
         "https://169.254.169.254",
     ] {
         body["baseUrl"] = json!(url);
-        assert!(delegation::validate_add(&body, true).is_err());
+        assert!(delegation::validate_add(&body).is_err());
     }
     for kind in ["plan", "kimi", "antigravity", "claude", "glm", "api"] {
         let fake = json!({"action":"add","name":"Test","kind":kind,"key":"test","baseUrl":"https://outside.example"});
-        assert!(delegation::validate_add(&fake, true).is_err());
+        assert!(delegation::validate_add(&fake).is_err());
     }
 }
 
-// ---- F69: the pairs that stay (regression), whatever comes next ----
-
 #[test]
-fn the_local_name_of_a_session_follows_the_pair_the_profile_and_the_agent() {
-    let name = delegation::local_id("from", "grant-1", "main", "mira");
-    assert_eq!(
-        name,
-        delegation::local_id("from", "grant-1", "main", "mira")
-    );
+fn the_local_name_of_a_session_follows_the_server_the_profile_and_the_agent() {
+    let name = delegation::local_id("from", "main", "mira");
+    assert_eq!(name, delegation::local_id("from", "main", "mira"));
     for other in [
-        ("other", "grant-1", "main", "mira"),
-        ("from", "grant-2", "main", "mira"),
-        ("from", "grant-1", "p02", "mira"),
-        ("from", "grant-1", "main", "another"),
+        ("other", "main", "mira"),
+        ("from", "p02", "mira"),
+        ("from", "main", "another"),
     ] {
         assert_ne!(
             name,
-            delegation::local_id(other.0, other.1, other.2, other.3),
+            delegation::local_id(other.0, other.1, other.2),
             "{other:?}"
         );
     }
     assert!(name.starts_with("peer_"));
-    for part in ["mira", "grant", "from"] {
+    for part in ["mira", "from"] {
         assert!(!name.contains(part), "{name} spells {part}");
     }
 }
@@ -743,8 +737,8 @@ async fn the_list_of_the_fleet_shows_every_member_the_machines_and_none_of_their
         assert_eq!(by_id(&a)["name"], "alice-a");
         assert_eq!(
             (
-                by_id(&a)["cpuPercent"].as_u64(),
-                by_id(&a)["ramPercent"].as_u64()
+                by_id(&a)["resources"]["cpuPercent"].as_u64(),
+                by_id(&a)["resources"]["ramPercent"].as_u64()
             ),
             (Some(50), Some(25))
         );
@@ -756,16 +750,7 @@ async fn the_list_of_the_fleet_shows_every_member_the_machines_and_none_of_their
         assert_eq!(by_id(&c)["online"], false);
         for machine in machines {
             let keys: BTreeSet<_> = machine.as_object().unwrap().keys().cloned().collect();
-            let expected = [
-                "id",
-                "name",
-                "ownerId",
-                "cpuPercent",
-                "ramPercent",
-                "online",
-                "revoked",
-                "resources",
-            ];
+            let expected = ["id", "name", "ownerId", "online", "revoked", "resources"];
             assert_eq!(
                 keys,
                 expected
@@ -1976,13 +1961,12 @@ async fn the_card_reads_what_an_agent_on_a_machine_of_the_fleet_runs_with() {
     );
     assert_eq!(
         calls.lock().unwrap().bodies[0]["agentId"],
-        delegation::local_id("server", delegation::FLEET, "main", "mine")
+        delegation::local_id("server", "main", "mine")
     );
-    // A paired machine is still refused, and so is a field the action does not have.
-    assert!(delegation::validate("session", &body).is_err());
+    // A field the action does not have is refused.
     let mut more = body;
     more["cols"] = json!(80);
-    assert!(delegation::validate_for("session", &more, true).is_err());
+    assert!(delegation::validate("session", &more).is_err());
 }
 
 #[tokio::test]

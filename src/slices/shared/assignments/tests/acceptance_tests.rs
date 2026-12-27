@@ -161,7 +161,7 @@ fn acceptance_rejects_mismatched_output_and_invalid_shares() {
 }
 
 #[test]
-fn acceptance_stamps_authoritatively_is_immutable_and_blocks_duplicate_hash() {
+fn acceptance_stamps_authoritatively_and_is_immutable() {
     let owner = actor("owner-1", true);
     let stored = with_stored_output();
     let req = accept_task(
@@ -175,10 +175,7 @@ fn acceptance_stamps_authoritatively_is_immutable_and_blocks_duplicate_hash() {
     assert_eq!(acc["id"], "acc:4:ship:t1");
     assert_eq!(acc["acceptedBy"], "owner-1");
     assert!(acc["acceptedAt"].as_u64().unwrap() > 0);
-    assert_eq!(
-        acc["resultHash"],
-        acceptance::normalize_and_hash("drift ok")
-    );
+    assert!(acc.get("resultHash").is_none());
     assert_eq!(acc["difficulty"], 7);
     assert_eq!(acc["goalId"], "g1");
     assert_eq!(
@@ -204,23 +201,29 @@ fn acceptance_stamps_authoritatively_is_immutable_and_blocks_duplicate_hash() {
     edited["items"][0]["goalId"] = json!("g2");
     let after_edit = save(&owner, &accepted, edited).unwrap().value;
     assert_eq!(after_edit["items"][0]["acceptance"], *acc);
-
-    // Duplicate normalized resultHash on a second task cannot be accepted.
-    let mut with_t2 = after_edit.clone();
-    with_t2["items"].as_array_mut().unwrap().push(json!({
-        "id": "t2",
-        "title": "Dup",
-        "detail": "",
-        "ownerIds": ["b"],
-        "status": "active",
-        "output": {"text": "drift OK", "agentId": "b", "at": 1}
-    }));
-    let saved_t2 = save(&owner, &after_edit, with_t2).unwrap().value;
-    assert!(save(&owner, &saved_t2, accept_task(&saved_t2, 1, "b", json!([]))).is_err());
 }
 
 #[test]
-fn owner_can_delete_accepted_task_without_allowing_reacceptance_or_hash_reuse() {
+fn two_tasks_with_the_same_answer_are_both_accepted() {
+    let owner = actor("owner-1", true);
+    let mut two = base_board();
+    let mut second = two["items"][0].clone();
+    second["id"] = json!("t2");
+    two["items"].as_array_mut().unwrap().push(second);
+    for n in 0..2 {
+        two["items"][n]["output"] = json!({"text": "Done.", "agentId": "a", "at": 1});
+    }
+    let mut board = save(&owner, &Value::Null, two).unwrap().value;
+    for n in 0..2 {
+        let accepted = accept_task(&board, n, "a", json!([]));
+        board = save(&owner, &board, accepted).unwrap().value;
+    }
+    assert_eq!(board["items"][0]["acceptance"]["id"], "acc:4:ship:t1");
+    assert_eq!(board["items"][1]["acceptance"]["id"], "acc:4:ship:t2");
+}
+
+#[test]
+fn owner_can_delete_accepted_task_without_allowing_reacceptance() {
     let owner = actor("owner-1", true);
     let stored = with_stored_output();
     let accepted = save(&owner, &stored, accept_task(&stored, 0, "a", json!([])))
@@ -240,14 +243,10 @@ fn owner_can_delete_accepted_task_without_allowing_reacceptance_or_hash_reuse() 
     let after_del = save(&owner, &accepted, deleted).unwrap().value;
     assert!(after_del["items"].as_array().unwrap().is_empty());
     assert_eq!(after_del["retiredAcceptances"]["taskIds"], json!(["t1"]));
-    assert_eq!(
-        after_del["retiredAcceptances"]["resultHashes"],
-        json!([old_acc["resultHash"]])
-    );
 
     // Client clearing retiredAcceptances is ignored by the server.
     let mut wiped = after_del.clone();
-    wiped["retiredAcceptances"] = json!({"taskIds": [], "resultHashes": []});
+    wiped["retiredAcceptances"] = json!({"taskIds": []});
     let kept = save(&owner, &after_del, wiped).unwrap().value;
     assert_eq!(kept["retiredAcceptances"], after_del["retiredAcceptances"]);
 
@@ -269,27 +268,7 @@ fn owner_can_delete_accepted_task_without_allowing_reacceptance_or_hash_reuse() 
     copied["items"][0]["acceptance"] = old_acc;
     assert!(save(&owner, &saved_re, copied).is_err());
 
-    // Brand-new task ID reusing deleted deliverable text is also rejected.
-    let mut dup_hash = after_del.clone();
-    dup_hash["items"] = json!([{
-        "id": "t-dup",
-        "title": "Reused",
-        "detail": "",
-        "ownerIds": ["b"],
-        "status": "active",
-        "output": {"text": "DRIFT ok", "agentId": "b", "at": 1}
-    }]);
-    let saved_dup = save(&owner, &after_del, dup_hash).unwrap().value;
-    assert!(
-        save(
-            &owner,
-            &saved_dup,
-            accept_task(&saved_dup, 0, "b", json!([]))
-        )
-        .is_err()
-    );
-
-    // Brand-new task with fresh output succeeds and can be accepted (unblocks 500-item board cap).
+    // A new task is accepted, with the text of the deleted one too.
     let mut fresh = after_del.clone();
     fresh["items"] = json!([{
         "id": "t-new",
@@ -297,7 +276,7 @@ fn owner_can_delete_accepted_task_without_allowing_reacceptance_or_hash_reuse() 
         "detail": "",
         "ownerIds": ["b"],
         "status": "active",
-        "output": {"text": "Unique new deliverable", "agentId": "b", "at": 1}
+        "output": {"text": "Drift OK", "agentId": "b", "at": 1}
     }]);
     let saved_fresh = save(&owner, &after_del, fresh).unwrap().value;
     let accepted_fresh = save(
@@ -313,40 +292,29 @@ fn owner_can_delete_accepted_task_without_allowing_reacceptance_or_hash_reuse() 
     );
 }
 
-// A task that closed long ago leaves a full board by itself, and its result stays accepted.
+// A full board lets its longest closed task go by itself. An acceptance makes a task the newest, so here the others
+// are of a clock that ran ahead: the task leaves with the acceptance of the same save, and is not accepted again.
 #[test]
-fn a_result_is_not_accepted_again_after_its_task_left_a_full_board() {
+fn a_task_accepted_as_it_leaves_a_full_board_keeps_its_acceptance() {
     let owner = actor("owner-1", true);
-    let stored = with_stored_output();
-    let accepted = accept_task(&stored, 0, "a", json!([]));
-    let mut full = save(&owner, &stored, accepted).unwrap().value;
-    full["items"][0]["since"] = json!(1);
-    let closed = |n: u64| json!({"id": format!("n{n}"), "title": "Closed", "detail": "", "ownerIds": ["b"], "status": "done", "since": 1000 + n});
+    let mut full = with_stored_output();
+    full["items"][0]["status"] = json!("done");
+    let closed = |n: u64| json!({"id": format!("n{n}"), "title": "Closed", "detail": "", "ownerIds": ["b"], "status": "done", "since": 9_000_000_000_000_u64 + n});
     let rows = full["items"].as_array_mut().unwrap();
     rows.extend((0..300).map(closed));
-    let left = save(&owner, &full, full.clone()).unwrap().value;
-    assert!(
-        left["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|row| row["id"] != "t1")
-    );
+    let left = save(&owner, &full, accept_task(&full, 0, "a", json!([]))).unwrap();
+    let (_, gone) = left.aside.unwrap();
+    assert_eq!(gone[0]["acceptance"]["id"], "acc:4:ship:t1");
 
-    let mut again = left.clone();
-    let index = left["items"].as_array().unwrap().len();
-    again["items"].as_array_mut().unwrap().push(json!({
-        "id": "t2",
-        "title": "Dup",
-        "detail": "",
-        "ownerIds": ["b"],
-        "status": "active",
-        "output": {"text": "drift ok", "agentId": "b", "at": 1}
-    }));
-    let again = save(&owner, &left, again).unwrap().value;
+    let mut again = left.value.clone();
+    let index = again["items"].as_array().unwrap().len();
+    let mut task = base_board()["items"][0].clone();
+    task["output"] = json!({"text": "Again", "agentId": "a", "at": 1});
+    again["items"].as_array_mut().unwrap().push(task);
+    let again = save(&owner, &left.value, again).unwrap().value;
     assert_eq!(
-        save(&owner, &again, accept_task(&again, index, "b", json!([]))).err(),
-        Some("This result is already accepted in another task")
+        save(&owner, &again, accept_task(&again, index, "a", json!([]))).err(),
+        Some("A result of this task was already accepted")
     );
 }
 
@@ -491,12 +459,18 @@ fn a_task_of_an_earlier_version_keeps_its_fields_and_is_accepted_as_any_other() 
     assert!(accepted["items"][0]["acceptance"]["id"].is_string());
 
     let mut old = accepted.clone();
+    old["retiredAcceptances"] = json!({"taskIds": ["gone"], "resultHashes": ["h"]});
+    old["items"][0]["acceptance"]["resultHash"] = json!("h");
     old["items"][0]["acceptance"]["review"] = json!({"reviewerId": "r"});
     old["items"][0]["acceptance"]["acceptedWithoutReview"] = json!({"reason": "urgent"});
     let kept = save(&boss, &old, old.clone()).unwrap().value;
     assert_eq!(
         kept["items"][0]["acceptance"],
         old["items"][0]["acceptance"]
+    );
+    assert_eq!(
+        kept["retiredAcceptances"],
+        json!({"taskIds": ["gone", "t1"]})
     );
     let mut changed = old.clone();
     changed["items"][0]["acceptance"]["acceptedWithoutReview"]["reason"] = json!("other");

@@ -314,14 +314,6 @@ async fn a_large_history_does_not_stop_the_hand_in() {
     assert_eq!(same.outcome, "taken");
 }
 
-/// Only a turn on a task hands in.
-#[test]
-fn only_the_executors_work_turn_hands_in() {
-    assert!(due(&json!({ "taskId": "t1", "taskTurn": "work" })));
-    assert!(due(&json!({ "taskId": "t1" })), "work is the default turn");
-    assert!(!due(&json!({ "message": "hello" })));
-}
-
 /// The commit handed in is the one the bundle names for the task's branch, named once.
 #[test]
 fn the_bundle_names_the_tasks_branch_once() {

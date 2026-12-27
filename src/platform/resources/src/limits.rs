@@ -41,17 +41,9 @@ impl Limits {
         if host.memory < MIN_MEMORY {
             return Err("Docker needs at least 64 MiB of memory.".to_string());
         }
-        let hundredths = u64::from(host.cpus)
-            .checked_mul(u64::from(self.cpu_pct))
-            .ok_or_else(|| "CPU limit calculation overflowed.".to_string())?;
-        let mem = u128::from(host.memory)
-            .checked_mul(u128::from(self.ram_pct))
-            .ok_or_else(|| "Memory limit calculation overflowed.".to_string())?
-            / 100;
-        let mem = u64::try_from(mem)
-            .map_err(|_| "Memory limit calculation overflowed.".to_string())?
-            .max(MIN_MEMORY);
-        let mem = mem.to_string();
+        let hundredths = u64::from(host.cpus) * u64::from(self.cpu_pct);
+        let mem = u128::from(host.memory) * u128::from(self.ram_pct) / 100;
+        let mem = mem.max(u128::from(MIN_MEMORY)).to_string();
         Ok(vec![
             "--cpus".to_string(),
             format!("{}.{:02}", hundredths / 100, hundredths % 100),

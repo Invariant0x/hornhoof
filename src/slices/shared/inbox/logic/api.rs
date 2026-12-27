@@ -56,7 +56,6 @@ const MAX_AGENT_LEN: usize = 64;
 const MAX_SOURCE_LEN: usize = 64;
 const MAX_SCOPE_LEN: usize = 128;
 const MAX_BINDING_FIELD_LEN: usize = 128;
-const MAX_HOLDER_LEN: usize = 64;
 const MAX_REASON_LEN: usize = 300;
 /// The private instruction stored until delivery.
 const MAX_INSTRUCTION_BYTES: usize = 32 * 1024;
@@ -493,10 +492,6 @@ fn new_claim_id() -> Result<String, Failure> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-fn schema_version() -> u32 {
-    1
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Binding {
@@ -886,8 +881,6 @@ struct ConversationTurn {
 struct MailboxFile {
     #[serde(default)]
     memory: memory::Memory,
-    #[serde(default = "schema_version")]
-    version: u32,
     #[serde(default, alias = "v2State")]
     entries: Value,
     #[serde(default)]
@@ -915,7 +908,6 @@ impl Default for MailboxFile {
     fn default() -> Self {
         Self {
             memory: memory::Memory::default(),
-            version: schema_version(),
             entries: Value::Null,
             meta: BTreeMap::new(),
             lease: None,
@@ -1518,8 +1510,6 @@ struct SendBody {
 struct ClaimBody {
     binding: Binding,
     #[serde(default)]
-    holder: Option<String>,
-    #[serde(default)]
     prefer_server: bool,
 }
 
@@ -1560,6 +1550,7 @@ struct PageQuery {
     scope: Option<String>,
 }
 
+/// A slice with a screen answers at its root: the catalog's check asks it.
 async fn ready() -> Json<Value> {
     Json(json!({ "ready": true }))
 }
@@ -1950,13 +1941,12 @@ async fn claim(
     Path(recipient): Path<String>,
     Json(body): Json<ClaimBody>,
 ) -> Result<Json<Value>, Failure> {
-    let holder = body.holder.as_deref().unwrap_or("tab");
     let mode = if body.prefer_server {
         ClaimMode::PreferServer
     } else {
         ClaimMode::Client
     };
-    match claim_inner(&state, &recipient, body.binding, holder, mode).await? {
+    match claim_inner(&state, &recipient, body.binding, mode).await? {
         None => Ok(Json(json!({
             "claimed": false,
             "status": "open",
@@ -2133,7 +2123,6 @@ async fn claim_inner(
     state: &InboxState,
     recipient: &str,
     binding: Binding,
-    holder: &str,
     mode: ClaimMode,
 ) -> Result<Option<ClaimedBatch>, Failure> {
     if !valid_agent_id(recipient) {
@@ -2152,11 +2141,16 @@ async fn claim_inner(
     if (state.leaving)() {
         return Ok(None);
     }
-    let holder = sanitize_label(holder, MAX_HOLDER_LEN, "tab");
     let seat = match mode {
         ClaimMode::Worker(of) => Some(of),
         _ => None,
     };
+    let holder = if seat.is_some() {
+        off_tab::HOLDER
+    } else {
+        "tab"
+    }
+    .to_owned();
 
     state.refuse_excluded(recipient)?;
     let _guard = state.locks.lock(recipient).await?;
@@ -2867,20 +2861,13 @@ async fn settle_complete(
         asking = format!("{text}\n{adds}");
         text = asking.trim();
     }
-    // What drew no card or what the board did not take goes back to the officer, once: not from the letter
-    // that told it. A plan is told in the captain's own talk, so the repaired one is shown there.
-    let again = !leased.iter().any(|id| {
+    // What was not taken goes back once. That letter is the machinery's own and hidden: a block alone
+    // answers it, and the talk gets no line.
+    let repair = leased.iter().any(|id| {
         doc.meta
             .get(id)
             .is_some_and(|m| m.request_id.starts_with(REPAIR))
     });
-    // That letter is the machinery's own and hidden: a block alone answers it, and the talk gets no line.
-    let repair = !leased.is_empty()
-        && leased.iter().all(|id| {
-            doc.meta
-                .get(id)
-                .is_some_and(|m| m.request_id.starts_with(REPAIR))
-        });
     // A head or the officer says where a department works.
     let named = groups::name_repositories(state, recipient, officer, member, text).await;
     let (unnamed, no_text);
@@ -2991,7 +2978,7 @@ async fn settle_complete(
     // The captain's talk carries word of a block; with none, and of the board alone, it is a letter of the board.
     let captain = captain.filter(|_| !unread.is_empty());
     let unread: Vec<String> = unread.into_iter().chain(board).collect();
-    let unread = (again && !unread.is_empty()).then(|| unread.join(" "));
+    let unread = (!repair && !unread.is_empty()).then(|| unread.join(" "));
     let told = format!("{REPAIR}{}", lease.claim_id);
     state.save_doc(recipient, doc).await?;
     decided(recipient, acts);

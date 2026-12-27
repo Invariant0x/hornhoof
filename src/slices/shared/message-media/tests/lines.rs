@@ -109,6 +109,29 @@ fn the_work_is_the_teams_and_anothers_talk_is_not() {
 }
 
 #[test]
+fn a_file_passed_again_is_the_one_already_there() {
+    let rig = rig("again");
+    let own = put(&rig, "mira", None);
+    let pass = |file: &str| {
+        let input = json!({ "agent": "mira", "file": file, "thread": "meeting:task/t1" });
+        handle_in(&rig.store, &input).unwrap()
+    };
+    let first = pass(&own);
+    assert_eq!(first["outcome"], "handed");
+    assert_eq!(pass(&own), first);
+    // By its name it is found on the task itself.
+    assert_eq!(pass(first["name"].as_str().unwrap()), first);
+    let on = seen(&rig, "lev", None);
+    assert_eq!(
+        on,
+        [(
+            first["id"].as_str().unwrap().to_owned(),
+            "meeting:task/t1".to_owned()
+        )]
+    );
+}
+
+#[test]
 fn a_piece_out_of_order_keeps_nothing() {
     let rig = rig("pieces");
     let file = json!({ "do": "put", "name": "plan.png", "from": 5, "data": "AAAA", "done": true });

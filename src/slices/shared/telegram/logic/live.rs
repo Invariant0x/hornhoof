@@ -23,7 +23,7 @@ impl Files {
         let state = Store::configured().for_slice(SLICE_ID).map_err(|_| ())?;
         // The platform reads where the private folder is (A1, resources.json); the slice never sees the variable.
         // Not configured or not granted means no private storage, as before: the token simply cannot be stored.
-        // It is the folder `Store::open_private_slice` used, so a token saved before is read as it was.
+        // It is the folder the earlier versions used, so a token saved before is read as it was.
         let secret = resources().dir(SECRET_DIR).ok();
         Ok(Self { state, secret })
     }

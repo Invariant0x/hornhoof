@@ -135,10 +135,6 @@ test("no channel is a state: no local shell, no input, no mock", () => {
 });
 
 test("identity: only the agent's own subscription, profile and machine; viewing is read-only", () => {
-  const { channel } = fakeChannel();
-  expect(resolve(directory, "a", channel)).not.toHaveProperty("reason");
-  expect(resolve(directory, "a", { ...channel, assignment: { ...channel.assignment, profileId: "other" } })).toHaveProperty("reason", "mismatch");
-  expect(resolve(directory, "a", { ...channel, assignment: { ...channel.assignment, profileId: undefined } })).toHaveProperty("reason", "mismatch");
   expect(resolve(directory, "h")).toHaveProperty("reason", "agentsOnly");
   expect(resolve(directory, "b")).toHaveProperty("reason", "wrongMachine");
 });

@@ -84,20 +84,18 @@ pub(super) fn answer_of(agent: &str, task: &str, answer: &Value) -> Result<Ready
 
 fn reason_of(reason: &Value) -> &'static str {
     // The refusals of path_of and open_copy.
-    const KNOWN: [&str; 14] = [
+    const KNOWN: [&str; 12] = [
         "forbidden",
         "no_task",
         "no_copy",
         "removed",
         "unsafe_path",
         "storage",
-        "copies_unavailable",
         "copy_key",
         "copy_not_found",
         "copy_branch",
         "copy_silent",
         "invalid_url",
-        "too_large",
         "busy",
     ];
     KNOWN
@@ -186,7 +184,7 @@ pub(super) fn new_token() -> String {
     use rand_core::{OsRng, RngCore};
     let mut bytes = [0u8; 16];
     OsRng.fill_bytes(&mut bytes);
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    app_platform::ports::linking::hex(&bytes)
 }
 
 fn refusal(error: OperationError) -> &'static str {

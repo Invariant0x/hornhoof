@@ -2,11 +2,11 @@
 //! bound to, with no place to fall back to. For an agent with another machine named for them a local turn is
 //! refused here, an opened terminal starts no CLI and takes no keys; the move to that machine is the machines'
 //! (F69). The rule of "where an agent runs" is the platform's
-//! (`run_allowed`), not copied: this file puts the crew document of this installation to it, and for an agent it
+//! (`machine_of_member`), not copied: this file puts the crew document of this installation to it, and for an agent it
 //! binds to none looks whether a machine is named all the same.
 use app_platform::{
     documents::CrewSnapshot,
-    work::{Liveness, MachineOfMember, Refusal, run_allowed},
+    work::{MachineOfMember, machine_of_member},
 };
 use serde_json::Value;
 
@@ -25,13 +25,10 @@ pub(super) fn bound_elsewhere(crew: &Value, agent: &str) -> bool {
         subscriptions: list("subscriptions"),
         locale: None,
     };
-    // This installation is always online and a paired machine's liveness is not the question here.
-    match run_allowed(&snapshot, agent, &MachineOfMember::Local, |_| {
-        Liveness::Offline
-    }) {
-        Err(Refusal::Foreign) => true,
-        Err(Refusal::Unbound) => names_a_machine(&snapshot, agent),
-        _ => false,
+    match machine_of_member(&snapshot, agent) {
+        MachineOfMember::Local => false,
+        MachineOfMember::Machine(_) => true,
+        MachineOfMember::Unbound => names_a_machine(&snapshot, agent),
     }
 }
 

@@ -3,7 +3,6 @@
 use super::{
     Error, Result,
     adb::{Adb, Binding, PNG_LIMIT},
-    session::PauseGate,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rand_core::{OsRng, RngCore};
@@ -121,13 +120,7 @@ fn photo_error(err: Error) -> Error {
 impl Adb {
     // A photo is copied only when the owner explicitly opens an image draft.
     // No phone file picker or arbitrary content URI is accepted by the server.
-    async fn attach(
-        &self,
-        binding: &Binding,
-        bytes: &[u8],
-        pause: &PauseGate,
-        pause_epoch: u64,
-    ) -> Result<u64> {
+    async fn attach(&self, binding: &Binding, bytes: &[u8]) -> Result<u64> {
         let mut random = [0_u8; 16];
         OsRng.fill_bytes(&mut random);
         let name = format!("Hornhoof-{:032x}.jpg", u128::from_be_bytes(random));
@@ -139,22 +132,10 @@ impl Adb {
         let select = format!(
             "content query --user {user} --uri {IMAGES} --projection _id --where \"_display_name='{name}'\""
         );
-        if pause.paused_since(pause_epoch) {
-            return Err(Error::Gone);
-        }
         self.verify(binding).await?;
-        if pause.paused_since(pause_epoch) {
-            return Err(Error::Gone);
-        }
         self.shell(t, &insert, &[]).await.map_err(photo_error)?;
-        if pause.paused_since(pause_epoch) {
-            return Err(Error::Gone);
-        }
         let id = row_id(&self.shell(t, &select, &[]).await.map_err(photo_error)?)?;
         self.verify(binding).await?;
-        if pause.paused_since(pause_epoch) {
-            return Err(Error::Gone);
-        }
         self.shell(
             t,
             &format!("content write --user {user} --uri {IMAGES}/{id}"),
@@ -168,14 +149,8 @@ impl Adb {
             format!("content query --user {user} --uri {IMAGES}/{id} --projection _size");
         let expected = format!("Row: 0 _size={}", bytes.len());
         for delay in [0, 120, 350] {
-            if pause.paused_since(pause_epoch) {
-                return Err(Error::Gone);
-            }
             if delay != 0 {
                 tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
-                if pause.paused_since(pause_epoch) {
-                    return Err(Error::Gone);
-                }
                 self.verify(binding).await?;
             }
             let check = self.shell(t, &metadata, &[]).await.map_err(photo_error)?;
@@ -188,13 +163,7 @@ impl Adb {
 
     /// The command of an operation and what it is fed, sent to the phone. Who the phone is was asked when the screen
     /// was opened.
-    pub async fn act(
-        &self,
-        binding: &Binding,
-        operation: Operation,
-        pause: &PauseGate,
-        pause_epoch: u64,
-    ) -> Result<()> {
+    pub async fn act(&self, binding: &Binding, operation: Operation) -> Result<()> {
         let mut input = Vec::new();
         let mut opens = false;
         let command = match operation {
@@ -214,23 +183,17 @@ impl Adb {
                 if !(1..=TEXT_MOST).contains(&text.len()) {
                     return Err(Error::Text);
                 }
-                if pause.paused_since(pause_epoch) {
-                    return Err(Error::Gone);
-                }
                 self.type_text(binding.device.transport, &text).await?;
                 return Ok(());
             }
             Operation::Draft { text, photo } => {
                 opens = true;
-                let (command, body) = self.draft(binding, text, photo, pause, pause_epoch).await?;
+                let (command, body) = self.draft(binding, text, photo).await?;
                 input = body;
                 command
             }
             _ => return Err(Error::Invalid),
         };
-        if pause.paused_since(pause_epoch) {
-            return Err(Error::Gone);
-        }
         let result = self.shell(binding.device.transport, &command, &input).await;
         if opens {
             match result {
@@ -251,8 +214,6 @@ impl Adb {
         binding: &Binding,
         text: String,
         photo: Option<String>,
-        pause: &PauseGate,
-        pause_epoch: u64,
     ) -> Result<(String, Vec<u8>)> {
         if (text.trim().is_empty() && photo.is_none())
             || text.encode_utf16().count() > 3000
@@ -264,7 +225,7 @@ impl Adb {
         }
         let command = if let Some(photo) = photo {
             let bytes = decode_photo(&photo)?;
-            let id = self.attach(binding, &bytes, pause, pause_epoch).await?;
+            let id = self.attach(binding, &bytes).await?;
             format!(
                 "{SHARE} -t image/jpeg -d {IMAGES}/{id} --grant-read-uri-permission --eu android.intent.extra.STREAM {IMAGES}/{id}"
             )

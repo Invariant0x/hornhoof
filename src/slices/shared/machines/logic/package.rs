@@ -1,7 +1,7 @@
 //! F69 step 4C.4: what an agent made on a machine comes up to the server as a package (a Git bundle of the task's branch), in chunks, by
 //! `Package{session, token, offset, data, done}`: the same gate as Fetch (the call given to this machine, its agent its own, its token). The first
 //! chunk opens the session's slot in task-copies (`open_kept_slot`), the chunks are written in order, the last one (`done` = the head commit
-//! of the branch in the bundle) is followed by `keep_session` and `accept_kept` for the agent of the call. What task-copies does is behind
+//! of the branch in the bundle) is followed by `accept_kept` for the agent of the call. What task-copies does is behind
 //! `Keeper`; the application's asks the operations as the slice's service account, the tests give their own. Nothing is made up: a keeper that
 //! is not connected is 503 `copies-not-connected`.
 use super::{
@@ -44,17 +44,15 @@ pub trait Slot: Send + Sync {
 }
 /// The steps of a package in task-copies, as the slice's service account (`who`); `slot` is the id of the session's slot (32 lowercase hex).
 pub trait Keeper: Send + Sync {
-    /// `open_kept_slot(task, slot)`: the folder to write `task-<task>.bundle` in; a second writer is refused.
+    /// `open_kept_slot(task, slot)`: the folder to write `task-<task>.bundle` in, empty whatever a try before this one left.
     fn open(
         &self,
         who: &Principal,
         task: &str,
         slot: &str,
     ) -> std::result::Result<Arc<dyn Slot>, CopiesError>;
-    /// `keep_session(task, slot)`: the closed slot becomes a kept bundle; whatever its end, the slot is let go.
-    fn keep(&self, who: &Principal, task: &str, slot: &str)
-    -> std::result::Result<(), CopiesError>;
-    /// `accept_kept(task, slot, agent, commit)`: the kept bundle goes into the task's branch at `commit`.
+    /// `accept_kept(task, slot, agent, commit)`: the bundle of the slot goes into the task's branch at `commit`; whatever its end, the
+    /// slot goes.
     fn accept(
         &self,
         who: &Principal,
@@ -88,9 +86,6 @@ impl Keeper for Absent {
     ) -> std::result::Result<Arc<dyn Slot>, CopiesError> {
         Err(CopiesError::NotConnected)
     }
-    fn keep(&self, _: &Principal, _: &str, _: &str) -> std::result::Result<(), CopiesError> {
-        Err(CopiesError::NotConnected)
-    }
     fn accept(
         &self,
         _: &Principal,
@@ -103,8 +98,8 @@ impl Keeper for Absent {
     }
 }
 
-/// task-copies as it is: the operations `open_kept_slot`, `keep_session` and `accept_kept`, asked as the slice's service account. A slice or an
-/// operation that is not there, or a caller it does not let in, is `NotConnected`; one of its refusals comes with its own word.
+/// task-copies as it is: the operations `open_kept_slot` and `accept_kept`, asked as the slice's service account. A slice or an operation
+/// that is not there, or a caller it does not let in, is `NotConnected`; one of its refusals comes with its own word.
 pub(super) struct TaskCopies;
 /// What the writer thread of a slot is told.
 enum Part {
@@ -209,24 +204,6 @@ impl Keeper for TaskCopies {
             sent: Mutex::new(0),
         }))
     }
-    fn keep(
-        &self,
-        who: &Principal,
-        task: &str,
-        slot: &str,
-    ) -> std::result::Result<(), CopiesError> {
-        let told = app_platform::operations::call(
-            COPIES,
-            who,
-            "keep_session",
-            json!({"taskId": task, "sessionId": slot}),
-            super::super::resources(),
-        )
-        .map_err(of_operation)?;
-        (told["outcome"] == "kept")
-            .then_some(())
-            .ok_or(CopiesError::NotConnected)
-    }
     fn accept(
         &self,
         who: &Principal,
@@ -257,7 +234,6 @@ impl Keeper for TaskCopies {
 
 /// A package that is being received: of a call that lives, its slot open.
 pub(super) struct Package {
-    pub task: String,
     pub slot: Arc<dyn Slot>,
     pub written: u64,
     pub done: bool,
@@ -281,7 +257,7 @@ fn is_commit(text: &str) -> bool {
 }
 
 impl Directory {
-    /// One chunk of the package of the call `session`: `{offset}` of the next; the last (`done`) is kept and accepted and answers
+    /// One chunk of the package of the call `session`: `{offset}` of the next; the last (`done`) is accepted and answers
     /// `{done: true, outcome}`. The checks come first and nothing is written for a chunk that fails them; no lock is held while task-copies works.
     pub(super) async fn package(
         &self,
@@ -386,31 +362,21 @@ impl Directory {
                 let opened = {
                     let (keeper, who, task, slot_name) =
                         (keeper.clone(), who.clone(), task.clone(), slot_name.clone());
-                    tokio::task::spawn_blocking(move || {
-                        // The slot may have opened after the link of a try before this one broke: it is let go.
-                        let _ = keeper.keep(&who, &task, &slot_name);
-                        keeper.open(&who, &task, &slot_name)
-                    })
-                    .await
-                    .map_err(|_| Error::COPIES_NOT_CONNECTED)?
-                    .map_err(Error::of_copies)?
+                    tokio::task::spawn_blocking(move || keeper.open(&who, &task, &slot_name))
+                        .await
+                        .map_err(|_| Error::COPIES_NOT_CONNECTED)?
+                        .map_err(Error::of_copies)?
                 };
                 // The call may have ended while the slot was opening: it is held only when it still lives, the check and the insert one step
-                // under the lock that the end of a call takes after it has finished the call; else the slot is let go at once.
+                // under the lock that the end of a call takes after it has finished the call.
                 let mut packages = self.packages.lock().map_err(|_| Error::STORAGE)?;
-                if let Err(refused) = ask(self) {
-                    drop(packages);
-                    drop(opened);
-                    self.let_go(&task, session);
-                    return Err(refused);
-                }
+                ask(self)?;
                 if packages.contains_key(session) {
                     return Err(Error::OUT_OF_ORDER);
                 }
                 packages.insert(
                     session.to_owned(),
                     Package {
-                        task: task.clone(),
                         slot: opened.clone(),
                         written: 0,
                         done: false,
@@ -441,23 +407,20 @@ impl Directory {
             .await
         };
         if !matches!(written, Ok(Ok(()))) {
-            // The package cannot go on: it is let go, and the slot with it.
+            // The package cannot go on: it is let go.
             let _ = self
                 .packages
                 .lock()
                 .map_err(|_| Error::STORAGE)?
                 .remove(session);
-            drop(slot);
-            self.let_go(&task, session);
             return Err(Error::STORAGE);
         }
         let Some(commit) = done else {
             return Ok(json!({"offset": end}));
         };
-        // The end: kept, then taken for the agent of the call. Whatever the end says, the package is over (its slot is let go by keep_session).
+        // The end: taken for the agent of the call. Whatever the end says, the package is over.
         let commit = commit.to_owned();
         let outcome = tokio::task::spawn_blocking(move || {
-            keeper.keep(&who, &task, &slot_name)?;
             if left {
                 keeper.accept_left(&who, &task, &slot_name, &agent, &commit)
             } else {
@@ -472,38 +435,11 @@ impl Directory {
             Outcome::Unchanged => "unchanged",
         }}))
     }
-    /// Lets the slot of a session go through `keep_session`, as task-copies has it (whatever the end of it, the slot is let go; what it says
-    /// is not an error here, `no_bundle` included), off the thread that asks.
-    fn let_go(&self, task: &str, session: &str) {
-        let (keeper, who, task, slot) = (
-            self.keeper(),
-            service_account(),
-            task.to_owned(),
-            slot_id(session),
-        );
-        let keep = move || {
-            let _ = keeper.keep(&who, &task, &slot);
-        };
-        match tokio::runtime::Handle::try_current() {
-            Ok(runtime) => {
-                runtime.spawn_blocking(keep);
-            }
-            Err(_) => keep(),
-        }
-    }
-    /// The call of this session is over: its export is let go, and so is its package if it is not complete.
+    /// The call of this session is over: its export and its package are let go (a package that is not complete leaves no file).
     pub(super) fn release_session(&self, session: &str) {
         self.release_export(session);
-        let held = self
-            .packages
-            .lock()
-            .ok()
-            .and_then(|mut packages| packages.remove(session));
-        if let Some(package) = held.filter(|package| !package.done) {
-            // The slot goes first: while the server holds it, the writer waits on its sender, and keep_session would clean the slot under it.
-            let task = package.task.clone();
-            drop(package);
-            self.let_go(&task, session);
+        if let Ok(mut packages) = self.packages.lock() {
+            packages.remove(session);
         }
     }
 }

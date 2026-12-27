@@ -6,6 +6,7 @@ use super::super::profiles::Target;
 use super::Dir;
 use super::endpoint::{Endpoint, HostMode, Kind, Protocol, host_mode, normalize_for};
 use super::filters::{ARCHIVE, Secret, agent_id, runtime_profile_id, wipe};
+pub(in super::super) use app_platform::ports::linking::hex;
 use rand_core::{OsRng, RngCore};
 use ring::hkdf;
 use serde::Deserialize;
@@ -25,10 +26,6 @@ const OVERHEAD: usize = MAGIC.len() + 12 + 16;
 
 fn bad() -> io::Error {
     io::Error::other("private storage unavailable")
-}
-
-pub(in super::super) fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 fn digest(b: &[u8]) -> String {

@@ -390,7 +390,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     directory,
     owner,
     server,
-    newRequestId: (id) => stableRequestId("exclude", id, nextTurnKey(), id),
     excluded: (id) => {
       if (panel === "terminal" && terminalId === id) back();
     },
@@ -1644,7 +1643,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       {panel === "terminal" && (
         <TerminalPage title={t.terminal}>
           <Terminal
-            placement="page"
             channel={liveTerminal}
             onState={setup.onState}
             memberId={terminalId}

@@ -1,6 +1,6 @@
 //! F09: 10-level server-side XP progression driven strictly by verified public
 //! `shared/assignments` acceptance records. Configurable `10 * difficulty` scale,
-//! idempotent across task/acceptance/result keys, dampened against splitting with no 0-XP lock.
+//! idempotent across task and acceptance keys, dampened against splitting with no 0-XP lock.
 
 use super::{
     Person, State,
@@ -23,8 +23,6 @@ pub struct Ledger {
     pub careers: BTreeMap<String, Career>,
     #[serde(default)]
     pub awarded_tasks: BTreeSet<String>,
-    #[serde(default)]
-    pub awarded_results: BTreeSet<String>,
     #[serde(default)]
     pub awarded_goals: BTreeSet<String>,
     #[serde(default)]
@@ -292,12 +290,6 @@ fn award_single_task(
     if st.ledger.awarded_tasks.contains(&task_key) || st.ledger.awarded_tasks.contains(&acc_key) {
         return false;
     }
-    let result_key = format!("{scope_len}:{}:res:{}", board.scope, acc.result_hash);
-    if st.ledger.awarded_results.contains(&result_key) {
-        st.ledger.awarded_tasks.insert(task_key);
-        st.ledger.awarded_tasks.insert(acc_key);
-        return true;
-    }
     if !acc
         .contributions
         .iter()
@@ -307,7 +299,6 @@ fn award_single_task(
     }
     st.ledger.awarded_tasks.insert(task_key.clone());
     st.ledger.awarded_tasks.insert(acc_key);
-    st.ledger.awarded_results.insert(result_key);
     let eff_diff = acc
         .difficulty
         .unwrap_or(scale.default_difficulty)

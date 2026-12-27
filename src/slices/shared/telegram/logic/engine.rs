@@ -43,7 +43,7 @@ pub(crate) struct Engine {
     keep: Arc<dyn Keep>,
     state: relay::Journal<State>,
     bots: Bots,
-    directory: Arc<dyn Directory>,
+    pub(super) directory: Arc<dyn Directory>,
     receive: Receive,
     carry: Carry,
     company: RwLock<Option<Arc<dyn Company>>>,
@@ -204,10 +204,6 @@ impl Engine {
     /// in since, of another bot or of the same.
     pub(super) fn still_connected(&self, token: &str) -> bool {
         self.keep.token().as_deref() == Some(token)
-    }
-
-    pub(super) fn may_reach(&self, member: &str, agent: &str) -> Option<bool> {
-        self.directory.may_reach(member, agent)
     }
 
     pub fn api_for(&self, token: &str) -> Arc<dyn BotApi> {
@@ -1252,10 +1248,6 @@ impl Engine {
             .locale()
             .or_else(captains)
             .unwrap_or_default()
-    }
-
-    pub(super) fn directory_agents(&self) -> Option<Vec<Agent>> {
-        self.directory.agents()
     }
 
     pub(super) fn agent(&self, id: &str) -> Option<Agent> {

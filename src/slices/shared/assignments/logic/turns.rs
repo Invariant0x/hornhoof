@@ -89,8 +89,7 @@ pub(super) fn open(task: &Value) -> bool {
 /// `over`, short enough for the mailbox.
 fn letter_id(task: &str, turn: &str, over: u64, tries: u64) -> String {
     let digest = Sha256::digest(format!("{task}\n{turn}\n{over}\n{tries}"));
-    let hex: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
-    format!("wk-{hex}")
+    format!("wk-{}", app_platform::ports::linking::hex(&digest[..16]))
 }
 
 /// A task waits while one it follows is neither done nor dropped.

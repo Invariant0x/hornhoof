@@ -418,13 +418,9 @@ impl Engine {
         };
         let result = bring(self).await;
         // A walk broken off does not know what is lacking.
-        if self.goes_on(bot_id) {
-            self.note_lacking(result);
-        }
-    }
-
-    pub(super) fn note_lacking(&self, result: Result<(), &'static str>) {
-        if let Ok(mut lacking) = self.lacking.lock() {
+        if self.goes_on(bot_id)
+            && let Ok(mut lacking) = self.lacking.lock()
+        {
             *lacking = result.err();
         }
     }
@@ -445,7 +441,7 @@ impl Engine {
         if !relay::own_due(&self.heard_at, self.now()) {
             return;
         }
-        let Some(agents) = self.directory_agents() else {
+        let Some(agents) = self.directory.agents() else {
             return;
         };
         for (member, link) in links {
@@ -468,7 +464,7 @@ impl Engine {
                 let Some(thread) = link.topics.get(&agent.id).copied() else {
                     continue;
                 };
-                if self.may_reach(&member, &agent.id) != Some(true) {
+                if self.directory.may_reach(&member, &agent.id) != Some(true) {
                     continue;
                 }
                 if !self.goes_on(bot_id) || !self.still_connected(&token) {

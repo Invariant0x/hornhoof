@@ -9,13 +9,13 @@ use tokio::time::timeout;
 
 use super::session;
 
-const INIT: &str =
+pub(super) const INIT: &str =
     r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"hornhoof","version":"2"}}}"#;
 const READ: &str = r#"{"id":2,"method":"account/rateLimits/read"}"#;
 const MAX_LINE: u64 = 1 << 20;
 const WAIT: Duration = Duration::from_secs(40);
 
-async fn line(r: &mut BufReader<ChildStdout>) -> Option<Value> {
+pub(super) async fn line(r: &mut BufReader<ChildStdout>) -> Option<Value> {
     let mut s = String::new();
     match (&mut *r).take(MAX_LINE).read_line(&mut s).await {
         Ok(n) if n > 0 => serde_json::from_str(&s).ok(),
@@ -23,7 +23,7 @@ async fn line(r: &mut BufReader<ChildStdout>) -> Option<Value> {
     }
 }
 
-async fn send(w: &mut ChildStdin, msg: &str) -> Option<()> {
+pub(super) async fn send(w: &mut ChildStdin, msg: &str) -> Option<()> {
     w.write_all(format!("{msg}\n").as_bytes()).await.ok()
 }
 

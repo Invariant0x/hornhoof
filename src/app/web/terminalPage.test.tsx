@@ -6,7 +6,7 @@ import pageSrc from "./TerminalPage.tsx?raw";
 import { TerminalPage, keepEscape, quietOutside, setupTerminal, signInFor } from "./TerminalPage";
 
 // Owner (U4/F66): "Open terminal" from the chat, the crew card and the Bridge leads to a terminal page under
-// the host's common header (placement="page"), not a dialog over the whole app.
+// the host's common header, not a dialog over the whole app.
 const pageAt = previewSrc.indexOf("<TerminalPage");
 const panelAt = previewSrc.indexOf("{shownPanel && shownPanel !== \"chat\" && !showGuide && (");
 
@@ -21,7 +21,7 @@ describe("U4: the terminal is a page of the host", () => {
     );
     expect(html).toContain('aria-label="Терминал"');
     expect(html).not.toContain("<dialog");
-    expect(previewSrc.slice(pageAt, previewSrc.indexOf("</TerminalPage>", pageAt))).toMatch(/<Terminal\s[^>]*placement="page"/);
+    expect(previewSrc.slice(pageAt, previewSrc.indexOf("</TerminalPage>", pageAt))).toMatch(/<Terminal\s/);
   });
 
   it("leaves Escape to the console: the screens under the page never see it", () => {

@@ -1,2 +1,1 @@
-export { default } from "./view";
-export { useCompanyClock } from "./view";
+export { useCompanyClock } from "./useCompanyClock";

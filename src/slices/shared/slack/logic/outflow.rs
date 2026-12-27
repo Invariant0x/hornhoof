@@ -164,7 +164,7 @@ impl Engine {
             if let Ok(Some(conversation)) = bound
                 && let Err(error) = admit(self, api, &started, &item.channel, &conversation).await
             {
-                if error.permanent() && !error.rate_limited() {
+                if error.permanent() {
                     return self.send_failed(app, &item, &error, now);
                 }
                 return self.wait(&id, now, error.retry_after);
@@ -476,7 +476,7 @@ impl Engine {
             }
             return;
         }
-        if current && (error.channel_gone() || (error.permanent() && !error.rate_limited())) {
+        if current && error.permanent() {
             let code = error.error.as_deref().unwrap_or_default();
             let _ = self.change(|s| {
                 s.outgoing.retain(|o| o.id != id);

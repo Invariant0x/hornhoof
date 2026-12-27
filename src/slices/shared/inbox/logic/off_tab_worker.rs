@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::groups::LOUNGE;
-use super::off_tab::{self, HOLDER, OffTabRuntime, Seat};
+use super::off_tab::{self, OffTabRuntime, Seat};
 use super::{
     Binding, ClaimMode, ClaimedBatch, DeliveryKind, InboxState, Letter, LetterMeta, claim_inner,
     complete_inner, fail_inner, give_up, keep_hand_in, public_history_for,
@@ -195,10 +195,7 @@ pub(super) fn batch_request_id(request_ids: &[&str]) -> String {
     }
     let mut ids = request_ids.to_vec();
     ids.sort_unstable();
-    let hex: String = Sha256::digest(ids.join("\n").as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let hex = app_platform::ports::linking::hex(&Sha256::digest(ids.join("\n").as_bytes()));
     let mut out = format!("batch-{hex}");
     out.truncate(MAX_REQUEST_ID_LEN);
     out
@@ -389,8 +386,7 @@ async fn process_agent(
     if state.off_tab.too_early(&seat, state.now(), &stamp) {
         return;
     }
-    let Ok(Some(batch)) =
-        claim_inner(&state, &agent_id, current, HOLDER, ClaimMode::Worker(of)).await
+    let Ok(Some(batch)) = claim_inner(&state, &agent_id, current, ClaimMode::Worker(of)).await
     else {
         return;
     };

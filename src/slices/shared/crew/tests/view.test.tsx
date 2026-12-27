@@ -723,38 +723,25 @@ test("excluded members are not listed or counted, but their record keeps every f
   });
 });
 
-test("the host command posts the member and a request id to the server route", async () => {
-  const fetchMock = vi.fn(
-    async () =>
-      new Response(
-        JSON.stringify({
-          memberId: "ada",
-          excluded: { at: 1, by: "c" },
-          already: false,
-        }),
-        { status: 200 },
-      ),
-  );
+test("the host command posts the member to the server route", async () => {
+  const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
   vi.stubGlobal("fetch", fetchMock);
   const { exclude } = await import("../ui/web/client");
-  await expect(exclude("ada", "req-1")).resolves.toBeUndefined();
+  await expect(exclude("ada")).resolves.toBeUndefined();
   const [path, init] = fetchMock.mock.calls[0] as unknown as [
     string,
     RequestInit,
   ];
   expect(path).toBe("/api/shared/crew/exclude");
   expect(init.method).toBe("POST");
-  expect(JSON.parse(String(init.body))).toEqual({
-    memberId: "ada",
-    requestId: "req-1",
-  });
+  expect(JSON.parse(String(init.body))).toEqual({ memberId: "ada" });
   fetchMock.mockResolvedValueOnce(
     new Response(
       JSON.stringify({ error: "Only the owner can remove from the crew" }),
       { status: 403 },
     ),
   );
-  await expect(exclude("ada", "req-2")).rejects.toThrow(
+  await expect(exclude("ada")).rejects.toThrow(
     "Only the owner can remove from the crew",
   );
   vi.unstubAllGlobals();

@@ -119,13 +119,6 @@ impl Room {
     }
 }
 
-fn mark(commit: &str, at: u64) -> Mark {
-    Mark {
-        commit: commit.to_owned(),
-        at,
-    }
-}
-
 /// The server stopped in the middle of removals: the clone that was being looked at is back with its work, the
 /// one let go is deleted and recorded, deleted before the stop or after it, so its task takes a copy again.
 #[tokio::test]
@@ -180,26 +173,6 @@ async fn the_copy_left_alone_the_longest_goes_first() {
     let size = room.size("t2");
     assert_eq!(room.make(1).await, size);
     assert!(room.here("t1") && !room.here("t2") && room.here("t3"));
-}
-
-#[tokio::test]
-async fn the_age_is_the_latest_of_preparing_merge_and_send() {
-    for step in ["integrated", "sent"] {
-        let room = Room::new(&format!("room-age-{step}"), &[("t1", 100), ("t2", 200)]);
-        let head = room.rig.world.mirror_ref("refs/heads/task-t1");
-        room.change("t1", |e| match step {
-            "integrated" => {
-                e.integrated = Some(mark(&head, 500));
-                e.sent = Some(mark(&head, 50));
-            }
-            _ => {
-                e.integrated = Some(mark(&head, 50));
-                e.sent = Some(mark(&head, 500));
-            }
-        });
-        room.make(1).await;
-        assert!(room.here("t1") && !room.here("t2"), "{step}");
-    }
 }
 
 #[tokio::test]
@@ -381,17 +354,13 @@ async fn a_task_off_the_board_whose_work_is_all_in_the_base_gives_up_its_copy() 
 
 #[tokio::test]
 async fn a_task_off_the_board_keeps_a_copy_with_work_kept_nowhere_else() {
-    for work in ["ahead", "uncommitted", "unsent"] {
+    for work in ["ahead", "uncommitted"] {
         let room = Room::pair(&format!("room-unlisted-{work}"));
         match work {
             "ahead" => {
                 room.hands_in("t1", "work.txt");
             }
-            "uncommitted" => write(&room.copy("t1").join("notes.txt"), "not handed in\n"),
-            _ => {
-                let head = room.rig.world.mirror_ref("refs/heads/task-t1");
-                room.change("t1", |e| e.integrated = Some(mark(&head, 100)));
-            }
+            _ => write(&room.copy("t1").join("notes.txt"), "not handed in\n"),
         }
         *room.board.lock().unwrap() = Some(board_of(&[("t2", "done")]));
         room.only_the_other_goes().await;
@@ -421,42 +390,7 @@ async fn a_pause_is_asked_before_each_copy() {
     assert!(!room.here("t1") && room.here("t2"));
 }
 
-// ── 3: what is in the base here and not yet in the repository ────────────────────────────────────────────────
-
-#[tokio::test]
-async fn a_copy_integrated_and_not_sent_stays() {
-    let room = Room::pair("room-not-sent");
-    let head = room.rig.world.mirror_ref("refs/heads/task-t1");
-    room.change("t1", |e| e.integrated = Some(mark(&head, 100)));
-    room.change("t2", |e| {
-        e.integrated = Some(mark(&head, 200));
-        e.sent = Some(mark(&head, 200));
-    });
-    room.only_the_other_goes().await;
-}
-
 // ── 4: a machine's work that is kept and not taken ───────────────────────────────────────────────────────────
-
-#[tokio::test]
-async fn a_task_with_a_kept_bundle_keeps_its_copy() {
-    let room = Room::pair("room-kept");
-    let kept = room
-        .rig
-        .world
-        .place
-        .root()
-        .join("kept/t1")
-        .join("0".repeat(32));
-    write(&kept.join("task-t1.bundle"), "a bundle\n");
-    room.only_the_other_goes().await;
-}
-
-#[tokio::test]
-async fn a_task_whose_kept_bundles_cannot_be_read_keeps_its_copy() {
-    let room = Room::pair("room-kept-unread");
-    write(&room.rig.world.place.root().join("kept/t1"), "no folder\n");
-    room.only_the_other_goes().await;
-}
 
 // ── 6: the repository the task is given now ──────────────────────────────────────────────────────────────────
 
@@ -678,9 +612,9 @@ fn a_record_written_before_the_reason_of_removal_is_read() {
     assert!(json!(record).get("removedWhy").is_none());
 }
 
-/// A record of an earlier version with its check, merge and send: read, and what holds the copy is kept.
+/// A record of an earlier version with its check, merge and send is still read.
 #[test]
-fn a_record_with_the_steps_of_an_earlier_version_is_read_and_keeps_its_marks() {
+fn a_record_with_the_steps_of_an_earlier_version_is_read() {
     let old = json!({
         "taskId": "t1", "departmentId": "dept-1", "repositoryId": "repo-1", "url": "u",
         "base": "main", "folder": "shop", "branch": "task-t1", "preparedAt": 1,
@@ -691,9 +625,7 @@ fn a_record_with_the_steps_of_an_earlier_version_is_read_and_keeps_its_marks() {
         "executors": ["mira"], "sent": { "commit": "c", "at": 5 },
     });
     let record: Entry = serde_json::from_value(old).unwrap();
-    let written = json!(record);
-    assert_eq!(written["integrated"], json!({ "commit": "c", "at": 3 }));
-    assert_eq!(written["sent"], json!({ "commit": "c", "at": 5 }));
+    assert_eq!((record.branch.as_str(), record.prepared_at), ("task-t1", 1));
 }
 
 // ── The task's branch in the repository lets an unfinished task's copy go ──────────────────────────────────────

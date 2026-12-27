@@ -69,7 +69,7 @@ pub fn no_line() -> Response {
 fn token() -> Option<String> {
     let mut bytes = [0u8; 32];
     OsRng.try_fill_bytes(&mut bytes).ok()?;
-    Some(bytes.iter().map(|b| format!("{b:02x}")).collect())
+    Some(crate::ports::linking::hex(&bytes))
 }
 
 /// Serves `app` on a port of this computer only, on the runtime this is called in, and gives its address.

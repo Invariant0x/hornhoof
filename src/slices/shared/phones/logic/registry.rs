@@ -238,7 +238,7 @@ fn read(store: &SliceStore) -> Result<Book> {
 fn random_id() -> String {
     let mut bytes = [0_u8; 16];
     OsRng.fill_bytes(&mut bytes);
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    app_platform::ports::linking::hex(&bytes)
 }
 
 /// The phone `adb` lists as connected under this id of the client, as the registry will keep it: its serial and its

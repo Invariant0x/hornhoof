@@ -93,7 +93,7 @@ impl SliceStore {
     /// Removes a binary file or a record of this slice. `Ok(false)` when there was none.
     pub fn remove(&self, rel: &str) -> Result<bool, StoreError> {
         if self.check_blob(rel).is_err() {
-            super::validate_slice_path(&self.owner, rel, self.private)?;
+            super::validate_slice_path(&self.owner, rel)?;
         }
         self.store.remove_file(rel)
     }
@@ -167,9 +167,6 @@ impl SliceStore {
                 ),
             )
         };
-        if self.private {
-            return Err(denied("a private store has no folders"));
-        }
         let parts = validate_rel(rel).map_err(|e| denied(&e.to_string()))?;
         if parts[0] != slice_storage_prefix(&self.owner)
             || RESERVED_TOP_DIRS.contains(&parts[0].as_str())
@@ -186,9 +183,6 @@ impl SliceStore {
                 self.owner.as_str()
             ))
         };
-        if self.private {
-            return Err(denied("a private store takes only .json records"));
-        }
         let parts = validate_rel(rel).map_err(|e| denied(&e.to_string()))?;
         let prefix = slice_storage_prefix(&self.owner);
         if parts.len() < 2 || parts[0] != prefix || RESERVED_TOP_DIRS.contains(&parts[0].as_str()) {
@@ -409,14 +403,6 @@ mod tests {
             s2.list("message-media/direct-mira").is_err(),
             "a link on the way is refused"
         );
-    }
-
-    #[test]
-    fn a_private_slice_has_no_folders_to_list() {
-        let t = tmp("list-private");
-        let mut private = slice(&t.0, 1024 * 1024);
-        private.private = true;
-        assert!(private.list("message-media").is_err());
     }
 
     #[test]

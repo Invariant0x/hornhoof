@@ -320,10 +320,6 @@ pub(super) fn exact_loopback_addrs(port: u16) -> [SocketAddr; 2] {
 }
 
 /// Resolves the host once, keeps only permitted addresses and pins them in the client.
-pub(super) async fn client(e: &Endpoint, local: bool) -> Result<Client, Invalid> {
-    client_for(e, local, host_mode()).await
-}
-
 pub(super) async fn client_for(
     e: &Endpoint,
     local: bool,
@@ -331,12 +327,7 @@ pub(super) async fn client_for(
 ) -> Result<Client, Invalid> {
     let raw = e.base_url.trim();
     let url = Url::parse(raw).map_err(|_| Invalid::Address)?;
-    if !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || !(url.scheme() == "https" || (local && url.scheme() == "http"))
-    {
+    if !(url.scheme() == "https" || (local && url.scheme() == "http")) {
         return Err(Invalid::Address);
     }
     let port = url.port_or_known_default().ok_or(Invalid::Address)?;

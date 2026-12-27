@@ -262,9 +262,12 @@ fn the_size_of_the_docker_is_in_the_run_with_a_door_and_without() {
 
 // ---------- 4 and 5. a refusal or no change leaves the container ----------
 
-/// Runs one look at the decision. Gives what came of it, the wants the container was made with and the doors
+/// Runs one look at the decision. Gives why it was declined, the wants the container was made with and the doors
 /// that were tried on the host.
-fn look(d: &Fake, probe: impl Fn(&Door) -> Result<(), String>) -> (Outcome, Vec<Want>, usize) {
+fn look(
+    d: &Fake,
+    probe: impl Fn(&Door) -> Result<(), String>,
+) -> (Option<String>, Vec<Want>, usize) {
     let tried = Mutex::new(0usize);
     let mut made = Vec::new();
     let outcome = sync(
@@ -289,7 +292,7 @@ const OPEN: &str = r#"{"door":{"addr":"10.0.0.5","port":47100}}"#;
 fn a_decision_that_is_new_and_allowed_makes_the_container_once() {
     let d = Fake::new("Ubuntu", "", (0, OPEN));
     let (outcome, made, tried) = look(&d, |_| Ok(()));
-    assert_eq!(outcome, Outcome::Applied);
+    assert_eq!(outcome, None);
     assert_eq!(made, [Want::Open(door("10.0.0.5", 47100))]);
     assert_eq!(tried, 1);
 }
@@ -303,10 +306,7 @@ fn a_door_that_is_refused_does_not_make_the_container_again() {
     ] {
         let d = Fake::new("Ubuntu", "", (0, said));
         let (outcome, made, tried) = look(&d, |_| Ok(()));
-        assert!(
-            matches!(outcome, Outcome::Declined(_)),
-            "{said}: {outcome:?}"
-        );
+        assert!(outcome.is_some(), "{said}");
         assert!(made.is_empty(), "{said}");
         assert_eq!(
             tried, 0,
@@ -320,7 +320,7 @@ fn a_port_that_is_busy_or_an_address_that_is_not_here_leaves_the_container_as_it
     let d = Fake::new("Ubuntu", "", (0, OPEN));
     let busy = refusal(&door("10.0.0.5", 47100), ErrorKind::AddrInUse);
     let (outcome, made, _) = look(&d, |_| Err(busy.clone()));
-    assert_eq!(outcome, Outcome::Declined(busy));
+    assert_eq!(outcome, Some(busy));
     assert!(made.is_empty());
     for call in d.calls() {
         assert!(
@@ -337,20 +337,17 @@ fn a_port_that_is_busy_or_an_address_that_is_not_here_leaves_the_container_as_it
 fn a_decision_that_is_what_the_container_has_makes_nothing_and_asks_nothing() {
     let same = Fake::new("Ubuntu", ENV_WITH_DOOR, (0, OPEN));
     let (outcome, made, tried) = look(&same, |_| Err("must not be asked".into()));
-    assert_eq!(
-        (outcome, made.is_empty(), tried),
-        (Outcome::Unchanged, true, 0)
-    );
+    assert_eq!((outcome, made.is_empty(), tried), (None, true, 0));
     let closed = Fake::new("Ubuntu", "", (0, r#"{"door":null}"#));
     let (outcome, made, _) = look(&closed, |_| Ok(()));
-    assert_eq!((outcome, made.is_empty()), (Outcome::Unchanged, true));
+    assert_eq!((outcome, made.is_empty()), (None, true));
 }
 
 #[test]
 fn a_door_that_the_owner_closed_is_closed_in_the_container() {
     let d = Fake::new("Ubuntu", ENV_WITH_DOOR, (0, r#"{"door":null}"#));
     let (outcome, made, _) = look(&d, |_| Ok(()));
-    assert_eq!((outcome, made), (Outcome::Applied, vec![Want::Close]));
+    assert_eq!((outcome, made), (None, vec![Want::Close]));
 }
 
 #[test]
@@ -358,9 +355,7 @@ fn no_answer_that_can_be_read_leaves_the_container_with_one_line_about_it() {
     for said in [(69, ""), (1, OPEN), (0, "garbage"), (0, "")] {
         let d = Fake::new("Ubuntu", ENV_WITH_DOOR, said);
         let (outcome, made, _) = look(&d, |_| Ok(()));
-        let Outcome::Declined(line) = outcome else {
-            panic!("{said:?}: {outcome:?}");
-        };
+        let line = outcome.unwrap();
         assert!(!line.contains('\n') && !line.is_empty(), "{said:?}");
         assert!(made.is_empty(), "{said:?}");
     }

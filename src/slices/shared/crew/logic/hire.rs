@@ -756,11 +756,8 @@ fn hirable(crew: &Value) -> Vec<Value> {
 }
 
 /// What stands for the officer from turn to turn: the plan's order and how to order a hire.
-fn instruction(crew: &Value) -> String {
+fn instruction() -> String {
     let order = PLAN_ORDER.trim().to_owned();
-    if hirable(crew).is_empty() {
-        return order;
-    }
     let duties: Vec<Value> = serde_json::from_str::<Vec<Value>>(DUTIES)
         .unwrap_or_default()
         .iter()
@@ -837,9 +834,7 @@ fn step_on(
                 .ok_or(OperationError::Invalid("asker"))?;
             Ok(json!({ "note": members_word(&crew, asker) }))
         }
-        Some("instruction") => {
-            Ok(json!({ "instructions": instruction(&crew), "news": news(&crew) }))
-        }
+        Some("instruction") => Ok(json!({ "instructions": instruction(), "news": news(&crew) })),
         // What people read in place of a block: the chat and a messenger show the same words.
         Some("said") => {
             let asker = input["asker"].as_str();
@@ -1092,9 +1087,13 @@ fn chosen(pending: &Value, models: &[Value], answer: &str) -> Option<Value> {
     (compiled.encode_utf16().count() <= MAX_AGENT_PROMPT).then_some(person)
 }
 
-/// The crew after the officer's choice for the hire at `pending`.
+/// The crew after the officer's choice for the hire at `pending`, as it waits now: its manager or department may have
+/// changed while the models were asked for.
 fn choose(crew: &Value, pending: &Value, models: &[Value], answer: &str) -> Option<Value> {
-    match chosen(pending, models, answer) {
+    let queued = list(crew, "hiring")
+        .iter()
+        .find(|q| q["id"] == pending["id"])?;
+    match chosen(queued, models, answer) {
         Some(person) => approve(crew, pending, &person),
         // Nothing is substituted: the reason stays at the hire and the officer is not asked again.
         None => {

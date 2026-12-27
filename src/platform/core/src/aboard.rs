@@ -1,9 +1,9 @@
 //! Process-wide list of the people who belong to the installed project.
 //!
 //! Only `shared/membership` publishes it, after it reads or writes its own
-//! accounts. World workers (for example the crew life simulation) read it to
-//! know which human members are aboard without importing membership or
-//! reading its private records. Emails, login links and sessions never enter
+//! accounts. World workers (for example the crew life simulation) and the fleet
+//! read it to know which human members are aboard without importing membership
+//! or reading its private records. Emails, login links and sessions never enter
 //! this list: only stable ids, display names and the owner flag.
 
 use std::sync::RwLock;

@@ -45,7 +45,6 @@ function useScreen(paused: boolean, draft: string | undefined, onChange: () => v
   const epoch = useRef(0);
   const request = useRef<AbortController | null>(null);
   const session = useRef("");
-  const previousDraft = useRef(draft);
   const close = useCallback(() => {
     epoch.current++;
     request.current?.abort();
@@ -65,8 +64,7 @@ function useScreen(paused: boolean, draft: string | undefined, onChange: () => v
   );
 
   useEffect(() => {
-    if (paused || previousDraft.current !== draft) end();
-    previousDraft.current = draft;
+    if (paused) end();
     const hide = () => {
       if (document.hidden) end();
     };
@@ -78,7 +76,7 @@ function useScreen(paused: boolean, draft: string | undefined, onChange: () => v
       window.removeEventListener("pagehide", reset);
       close();
     };
-  }, [paused, close, end, draft]);
+  }, [paused, close, end]);
 
   async function choose(phone: Registered) {
     const device = phone.screen;
@@ -91,11 +89,7 @@ function useScreen(paused: boolean, draft: string | undefined, onChange: () => v
     setFailure(undefined);
     try {
       const linked = await open(device, !!draft?.trim(), ctrl.signal);
-      if (version !== epoch.current || linked.device.id !== device || document.hidden) {
-        void stop(linked.session);
-        if (version === epoch.current) end("changed");
-        return;
-      }
+      if (version !== epoch.current) return void stop(linked.session);
       session.current = linked.session;
       setSelected({ ...linked, name: phone.name });
     } catch (error) {
@@ -155,7 +149,6 @@ export default function Phones({ paused = false, draft }: PhoneProps) {
           {!shelf.read && <Notice error={!!shelf.unread}>{t[shelf.unread ?? "waiting"]}</Notice>}
           <Shelf
             {...shelf}
-            off={paused}
             opening={opening}
             onOpen={(phone) => void choose(phone)}
             onPair={() => setAdding(true)}

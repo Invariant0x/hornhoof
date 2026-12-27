@@ -211,7 +211,7 @@ export function createRouteHistory(win: RouteWindow, onPlace: (place: Place) => 
       const onDeck = (at: Place) => at.screen === "home" || at.screen === "bridge";
       replace ||= onDeck(current) && onDeck(place);
       // The Bridge's chat is no step of its own: a terminal opened from it first puts it under itself.
-      if (place.screen === "terminal" && place.from === "bridge" && (current.screen === "home" || current.screen === "bridge"))
+      if (place.screen === "terminal" && place.from === "bridge" && onDeck(current))
         write({ screen: "bridge", id: place.id }, true);
       const previous = steps.get(step - 1);
       if (!replace && previous && samePlace(previous, place)) {

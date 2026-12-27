@@ -304,19 +304,18 @@ impl State {
         self.nicks.insert(member.to_owned(), nick);
     }
 
-    /// The first word from a nick written in a card binds its numeric id; from then on the id counts. `true`
-    /// when a binding was made.
-    pub fn bind(&mut self, username: &str, telegram_id: i64, now: u64) -> bool {
+    /// The first word from a nick written in a card binds its numeric id; from then on the id counts.
+    pub fn bind(&mut self, username: &str, telegram_id: i64, now: u64) {
         let username = username.to_lowercase();
         if username.is_empty() || self.member_by_telegram(telegram_id).is_some() {
-            return false;
+            return;
         }
         let Some((member, nick)) = self
             .nicks
             .iter()
             .find(|(m, n)| n.nick == username && !self.links.contains_key(*m))
         else {
-            return false;
+            return;
         };
         let link = Link {
             telegram_id,
@@ -329,16 +328,14 @@ impl State {
             out: false,
         };
         self.links.insert(member.clone(), link);
-        true
     }
 
     /// Unlinking or revoking is immediate: what still waits for this person is dropped (A4).
-    pub fn unlink(&mut self, member: &str) -> bool {
-        let gone = self.links.remove(member).is_some();
+    pub fn unlink(&mut self, member: &str) {
+        self.links.remove(member);
         self.outgoing
             .retain(|o| o.member_id.as_deref() != Some(member));
         self.awaiting.retain(|a| a.member_id != member);
-        gone
     }
 
     pub fn member_by_telegram(&self, telegram_id: i64) -> Option<(&String, &Link)> {

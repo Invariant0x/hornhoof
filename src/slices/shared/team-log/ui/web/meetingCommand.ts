@@ -1,5 +1,5 @@
 import type { Directory } from "@contract";
-import { clip, MAX_PARTICIPANTS, participants, plain, type MeetingAction } from "./meeting";
+import { clip, MAX_PARTICIPANTS, participants, plain } from "./meeting";
 
 const MAX_RAW = 4000;
 const MAX_COMMAND_RAW = 16000;
@@ -13,29 +13,20 @@ const KEYS = {
   decision: ["action", "text"],
 } as const;
 
-// Each variant maps onto an existing prop: MeetingAction, initialIds,
-// initialMessage or DirectedReply. Granting rights and decisions live elsewhere.
 export type Command =
   | { kind: "text"; text: string }
-  | { kind: "invite"; action: Omit<MeetingAction, "id"> }
-  | { kind: "gather"; props: { initialIds: readonly string[] } }
-  | { kind: "ask"; props: { initialMessage: string } }
-  | { kind: "direct"; reply: { text: string; recipientId: string } }
+  | { kind: "invite"; agentIds: string[] }
+  | { kind: "gather"; initialIds: string[] }
+  | { kind: "ask"; text: string }
+  | { kind: "direct"; text: string; recipientId: string }
   /** A question for a decision: who gets it is the inbox's route, never a name in its text. */
   | { kind: "decision"; text: string };
-export type Rejection = "empty" | "too_long" | "capacity" | "unknown_action" | "invalid";
-export type Parsed = { ok: true; command: Command } | { ok: false; reason: Rejection };
 
-const ok = (command: Command): Parsed => ({ ok: true, command });
-const no = (reason: Rejection): Parsed => ({ ok: false, reason });
-
-function ids(value: unknown, known: Set<string>, self?: string): string[] | "capacity" | undefined {
-  if (!Array.isArray(value) || !value.length) return;
+function ids(value: unknown, known: Set<string>, self?: string): string[] | undefined {
+  if (!Array.isArray(value) || !value.length || value.length > MAX_PARTICIPANTS) return;
   if (!value.every((v) => typeof v === "string" && known.has(v) && v !== self)) return;
   const out = [...new Set(value as string[])];
-  if (out.length !== value.length) return;
-  if (out.length > MAX_PARTICIPANTS) return "capacity";
-  return out;
+  return out.length === value.length ? out : undefined;
 }
 
 function say(value: unknown) {
@@ -51,12 +42,10 @@ export function parseMeetingCommand(
   directory: Directory,
   senderId?: string,
   leaderIds?: readonly string[],
-): Parsed {
-  if (typeof raw !== "string") return no("invalid");
+): Command | undefined {
   const text = plain(raw);
-  if (!text) return no("empty");
-  if (text.length > (text[0] === "{" ? MAX_COMMAND_RAW : MAX_RAW)) return no("too_long");
-  let data: unknown;
+  if (!text || text.length > (text[0] === "{" ? MAX_COMMAND_RAW : MAX_RAW)) return;
+  let data: Record<string, unknown> | undefined;
   if (text[0] === "{") {
     try {
       data = JSON.parse(text);
@@ -64,48 +53,35 @@ export function parseMeetingCommand(
       data = undefined;
     }
   }
-  if (!data || typeof data !== "object" || Array.isArray(data) || !("action" in data))
-    return text.length > MAX_RAW ? no("too_long") : ok({ kind: "text", text });
-  const o = data as Record<string, unknown>;
-  const type = o.action;
-  if (typeof type !== "string" || !Object.hasOwn(KEYS, type)) return no("unknown_action");
+  if (!data || !("action" in data)) return text.length > MAX_RAW ? undefined : { kind: "text", text };
+  const type = data.action;
+  if (typeof type !== "string" || !Object.hasOwn(KEYS, type)) return;
   const allowed: readonly string[] = KEYS[type as keyof typeof KEYS];
-  if (Object.keys(o).some((k) => !allowed.includes(k))) return no("invalid");
+  if (Object.keys(data).some((k) => !allowed.includes(k))) return;
   const eligible = participants({ directory, leaderIds }).filter((p) => p.route);
   const known = new Set(eligible.map((p) => p.id));
+  const said = say(data.text);
   switch (type) {
     case "invite": {
-      const agentIds = ids(o.ids, known, senderId);
-      if (agentIds === "capacity") return no("capacity");
-      return agentIds ? ok({ kind: "invite", action: { type: "invite", agentIds } }) : no("invalid");
+      const agentIds = ids(data.ids, known, senderId);
+      return agentIds && { kind: "invite", agentIds };
     }
     case "gather": {
-      const pool =
-        o.to === "all" ? eligible : o.to === "leaders" ? eligible.filter((p) => p.lead) : undefined;
-      if (pool) {
-        if (!pool.length) return no("invalid");
-        if (pool.length > MAX_PARTICIPANTS) return no("capacity");
-        return ok({ kind: "gather", props: { initialIds: pool.map((p) => p.id) } });
-      }
-      const initialIds = ids(o.to, known);
-      if (initialIds === "capacity") return no("capacity");
-      return initialIds?.length ? ok({ kind: "gather", props: { initialIds } }) : no("invalid");
-    }
-    case "ask": {
-      const initialMessage = say(o.text);
-      return initialMessage ? ok({ kind: "ask", props: { initialMessage } }) : no("invalid");
+      const { to } = data;
+      const pool = to === "all" ? eligible : to === "leaders" ? eligible.filter((p) => p.lead) : undefined;
+      const initialIds = ids(pool ? pool.map((p) => p.id) : to, known);
+      return initialIds && { kind: "gather", initialIds };
     }
     case "direct": {
-      const t = say(o.text);
-      const to = typeof o.to === "string" && known.has(o.to) && o.to !== senderId ? o.to : undefined;
-      return t && to ? ok({ kind: "direct", reply: { text: t, recipientId: to } }) : no("invalid");
+      const { to } = data;
+      return said && typeof to === "string" && known.has(to) && to !== senderId
+        ? { kind: "direct", text: said, recipientId: to }
+        : undefined;
     }
-    case "decision": {
-      const t = say(o.text);
-      return t ? ok({ kind: "decision", text: t }) : no("invalid");
-    }
+    case "ask":
+    case "decision":
+      return said ? { kind: type, text: said } : undefined;
   }
-  return no("unknown_action");
 }
 
 const TOOLS_INTRO =

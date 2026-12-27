@@ -20,7 +20,7 @@ use tokio::{
 };
 
 const TTL: Duration = Duration::from_secs(30);
-/// While the video goes: how often the pause and a revocation are looked at, and the size of the screen.
+/// How often the pause is looked at while a command or the video goes, and the size of the screen.
 const TICK: Duration = Duration::from_millis(200);
 const ROTATION: Duration = Duration::from_secs(2);
 /// The encoder writes a picture at once; silence this long means the last one is whole. Longer than a gap of Wi-Fi.
@@ -195,6 +195,13 @@ impl Lease {
         false
     }
 
+    /// Returns when the project is paused.
+    async fn paused(&self, pause: &PauseGate) {
+        while !pause.paused_since(self.pause_epoch) {
+            sleep(TICK).await;
+        }
+    }
+
     async fn run<T>(
         &self,
         expires: Instant,
@@ -202,17 +209,17 @@ impl Lease {
         work: impl Future<Output = Result<T>>,
     ) -> Result<T> {
         let mut stop = self.cancel.subscribe();
-        if *stop.borrow() || Instant::now() >= expires || pause.paused_since(self.pause_epoch) {
+        if Instant::now() >= expires || self.is_revoked(pause) {
             self.revoke();
             return Err(Error::Gone);
         }
         let result = tokio::select! {
             biased;
             _=stop.changed()=>Err(Error::Gone),
+            _=self.paused(pause)=>Err(Error::Gone),
             result=timeout_at(expires,work)=>result.unwrap_or(Err(Error::Gone)),
         };
-        if *stop.borrow() || pause.paused_since(self.pause_epoch) {
-            self.revoke();
+        if self.is_revoked(pause) {
             return Err(Error::Gone);
         }
         // A command that was not answered in time ends nothing: the person goes on.
@@ -253,8 +260,7 @@ impl Bridge {
     }
     /// The lending asks the bridge, through one question, whether a phone of this computer is there.
     pub fn connect(&self) {
-        self.lending
-            .watch_links(Arc::new(presence::Latest::of(self)));
+        self.lending.watch_links(presence::Latest::of(self));
     }
 
     #[cfg(test)]
@@ -489,9 +495,8 @@ impl Bridge {
         if matches!(op, Operation::Draft { .. }) && !state.draft {
             return Err(Error::Denied);
         }
-        let work = self.adb.act(&binding, op, &self.pause, lease.pause_epoch);
         lease
-            .run(state.expires, &self.pause, work)
+            .run(state.expires, &self.pause, self.adb.act(&binding, op))
             .await
             .map_err(|err| self.failed(&lease, err))?;
         state.expires = Instant::now() + TTL;

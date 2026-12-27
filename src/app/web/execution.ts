@@ -28,7 +28,7 @@ export function useExecution(context: Context) {
     agentContext,
     officer: officerOf,
     skillLibrary: context.skillLibrary,
-    messages: { paused: t.paused, cancelled: t.cancelled, failed: t.failed, unavailable: t.unavailable },
+    messages: { paused: t.paused, cancelled: t.cancelled, unavailable: t.unavailable },
   });
   return { ...execution, run: runTask };
 }

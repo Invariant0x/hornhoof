@@ -1,6 +1,8 @@
 //! Native Rust process boundaries for the official Kimi 2.10 and Antigravity CLIs.
 //! No legacy bridge, no custom IPC, and no diagnostics leave this module.
 use super::{
+    client_api::node,
+    clients::Client,
     profiles::Target,
     session::{grant_of, private_dir},
     staging::{Scratch, Verified},
@@ -36,16 +38,16 @@ pub(super) fn lane_spec(cli: super::lane::Cli, body: &Value) -> Result<super::la
     let (model, chosen_effort) = super::lane::assignment::choice(body);
     let (bin, lead, effort) = match cli {
         Cli::Kimi => (
-            binary("HORNHOOF_NODE_BIN", "/usr/local/bin/node")?,
+            there(node())?,
             vec![
-                binary("HORNHOOF_KIMI_JS", "/opt/hornhoof/kimi/main.mjs")?
+                there(Client::Kimi.installed())?
                     .to_string_lossy()
                     .into_owned(),
             ],
             None,
         ),
         Cli::Antigravity => (
-            binary("HORNHOOF_ANTIGRAVITY_BIN", "/usr/local/bin/antigravity")?,
+            there(Client::Antigravity.installed())?,
             vec![],
             chosen_effort,
         ),
@@ -73,20 +75,7 @@ pub(super) fn handles(kind: &str) -> bool {
     matches!(kind, "kimi" | "antigravity")
 }
 
-fn binary(key: &str, default: &str) -> Result<PathBuf, String> {
-    let path = super::super::resources()
-        .env_path(key)
-        .ok()
-        .flatten()
-        .or_else(|| {
-            let client = match key {
-                "HORNHOOF_KIMI_JS" => super::clients::Client::Kimi,
-                "HORNHOOF_ANTIGRAVITY_BIN" => super::clients::Client::Antigravity,
-                _ => return None,
-            };
-            super::clients::downloaded(client)
-        })
-        .unwrap_or_else(|| default.into());
+fn there(path: PathBuf) -> Result<PathBuf, String> {
     if path.is_absolute() && path.is_file() {
         Ok(path)
     } else {
@@ -113,17 +102,14 @@ fn command(kind: &str, home: &Path, work: &Path, chat: bool) -> Result<Command, 
     }
     let mut cmd = match kind {
         "kimi" => {
-            let mut node = Command::new(binary("HORNHOOF_NODE_BIN", "/usr/local/bin/node")?);
+            let mut node = Command::new(there(node())?);
             if chat {
                 node.args(["--input-type=module", "-e", KIMI_STDIN]);
             }
-            node.arg(binary("HORNHOOF_KIMI_JS", "/opt/hornhoof/kimi/main.mjs")?);
+            node.arg(there(Client::Kimi.installed())?);
             node
         }
-        "antigravity" => Command::new(binary(
-            "HORNHOOF_ANTIGRAVITY_BIN",
-            "/usr/local/bin/antigravity",
-        )?),
+        "antigravity" => Command::new(there(Client::Antigravity.installed())?),
         _ => return Err(MISSING.into()),
     };
     cmd.env_clear()

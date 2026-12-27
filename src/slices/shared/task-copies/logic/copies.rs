@@ -10,7 +10,7 @@
 use super::super::{Dir, Kind, Lent, Lock};
 use super::git::{Reach, Run, Transports, git, git_copy, git_mirror, git_mirror_keyed};
 use app_core::git_ref::valid_branch;
-use app_platform::storage::CACHE_TAG;
+use app_platform::{ports::linking::hex, storage::CACHE_TAG};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::{self, Read};
@@ -29,7 +29,7 @@ pub(super) mod accept;
 mod adopt;
 #[path = "copies_clone.rs"]
 mod clone;
-// F66 D: a session's work kept, and the task's branch exported, in folders of the slice's own.
+// F66 D: a session's work as it comes in, and the task's branch exported, in folders of the slice's own.
 #[path = "copies_kept.rs"]
 mod kept;
 pub(super) use kept::hex_id;
@@ -660,12 +660,7 @@ impl Place {
         let config = mirror_rel.join("config");
         let unread = || refuse("storage", "the mirror's config cannot be read");
         match self.root.read(&config) {
-            Ok(bytes) => Ok(Some(
-                Sha256::digest(bytes)
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect(),
-            )),
+            Ok(bytes) => Ok(Some(hex(&Sha256::digest(bytes)))),
             Err(_) => match self.root.stat(&config) {
                 Ok(found) if !found.is_file() => Ok(None),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),

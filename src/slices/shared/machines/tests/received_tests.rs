@@ -106,7 +106,7 @@ async fn a_task_on_the_computers_own_subscription_takes_its_package_and_hands_th
 
     // Work the ship does not take costs no answer: it says so, and the copy stays.
     let refused = Err(copies::CopiesError::Rejected("out-of-order"));
-    let (full, _) = keeper_with(Ok(()), Ok(()), refused);
+    let (full, _) = keeper_with(Ok(()), refused);
     af.server.set_keeper(Arc::new(full));
     let (status, told) = ask().await.unwrap();
     let hand_in = json!({"outcome": "refused", "reason": "out_of_order"});

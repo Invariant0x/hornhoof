@@ -6,7 +6,6 @@ import { ApiError } from "#api";
 import { LocaleProvider } from "#locale";
 import {
   createCompanyClockController,
-  formatClock,
   parseBroadcastPayload,
   parseControlSnapshot,
   type BroadcastPayload,
@@ -17,7 +16,7 @@ import {
   type HostEvents,
   type SyncBus,
 } from "../ui/web/clock";
-import { ClockDialog, PauseDialog, useCompanyClock } from "../ui/web/view";
+import { ClockDialog, PauseDialog, useCompanyClock } from "../ui/web/useCompanyClock";
 
 class FakeTimers {
   private nextId = 1;
@@ -554,7 +553,7 @@ describe("company clock controller behavior", () => {
     ctrl.dispose();
   });
 
-  it("validates snapshots, broadcasts, and formats clock", () => {
+  it("validates snapshots and broadcasts", () => {
     expect(
       parseControlSnapshot({
         paused: false,
@@ -565,7 +564,6 @@ describe("company clock controller behavior", () => {
     ).toBe(12300);
     expect(() => parseControlSnapshot({ paused: "no" })).toThrow();
     expect(parseBroadcastPayload({ paused: true })).toBeNull();
-    expect(formatClock(3661)).toBe("01:01:01");
   });
 });
 

@@ -246,7 +246,7 @@ pub(super) async fn reply(
 ) -> Result<String, String> {
     // F46 v2: the CLI gets the assigned effort (V1 `effortFor`), the one a card shows as `setting`;
     // the orchestrator's role level is `xhigh`, fitted to what the model takes.
-    let choice = lane::assignment::request_choice(&body);
+    let choice = lane::assignment::choice(&body);
     let officer = app_platform::documents::first_officer("shared/crew");
     let role = lane::assignment::role_of(&turn.agent, officer.as_deref());
     let body = lane::assignment::fit_request(&target.kind, &target.id, body, role);
@@ -398,8 +398,10 @@ pub(super) async fn reply(
                 });
             }
         };
-        // What the CLI reported (Claude's journal, Antigravity's status line) is kept.
+        // What the CLI reported (Claude's journal, Antigravity's status line) is kept, under the choice of this
+        // turn: a terminal opened later on the same line has nothing new to keep.
         let facts = line.actual().await;
+        line.newly_reported(&facts);
         lane::facts_cache::observe(&target.id, &turn.agent, &choice, &facts);
         answer
     } else {

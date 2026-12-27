@@ -93,7 +93,8 @@ fn pin_talk(store: &SliceStore, input: &Value) -> Result<Value, OperationError> 
 }
 
 /// `{agent, file, thread}`: the file the agent names (by id or name, of those it may see) as a file of another
-/// conversation, the same bytes, there for good: a letter or a task names it next.
+/// conversation, the same bytes, there for good: a letter or a task names it next. Passed again, it is the one
+/// already there.
 pub(super) fn hand(store: &SliceStore, input: &Value) -> Result<Value, OperationError> {
     let word = |key: &'static str| input[key].as_str().ok_or(OperationError::Invalid(key));
     let (agent, wanted) = (word("agent")?, word("file")?);
@@ -101,23 +102,40 @@ pub(super) fn hand(store: &SliceStore, input: &Value) -> Result<Value, Operation
     let Some((from, found)) = lines::named(store, agent, None, wanted) else {
         return Ok(refused("media_not_found", None));
     };
-    let mut copy = refer(
-        store,
-        &from,
-        &found,
-        &thread,
-        super::api::now_ms(),
-        Some(PASSED),
-    )
-    .map_err(|_| OperationError::Internal)?;
-    if let Some(person) = input["person"].as_str() {
-        copy.to = Some(person.to_owned());
-        store
-            .write_json(&paths(&thread, &copy.id).1, &copy)
+    let person = input["person"].as_str();
+    let original = found.original(&from);
+    let there = super::api::store::records(store)
+        .into_iter()
+        .find(|(of, a)| {
+            *of == thread
+                && a.is_sent()
+                && a.key.is_none()
+                && a.to.as_deref() == person
+                && a.original(of) == original
+        });
+    let passed = match there {
+        Some((_, a)) => a,
+        None => {
+            let mut copy = refer(
+                store,
+                &from,
+                &found,
+                &thread,
+                super::api::now_ms(),
+                Some(PASSED),
+            )
             .map_err(|_| OperationError::Internal)?;
-    }
+            if let Some(person) = person {
+                copy.to = Some(person.to_owned());
+                store
+                    .write_json(&paths(&thread, &copy.id).1, &copy)
+                    .map_err(|_| OperationError::Internal)?;
+            }
+            copy
+        }
+    };
     Ok(
-        json!({ "outcome": "handed", "id": copy.id, "name": copy.name, "type": copy.mime, "size": copy.size }),
+        json!({ "outcome": "handed", "id": passed.id, "name": passed.name, "type": passed.mime, "size": passed.size }),
     )
 }
 
@@ -151,10 +169,7 @@ fn made(store: &SliceStore, input: &Value) -> Result<Value, OperationError> {
         }
         let bytes = whole(store, &a, &of)?;
         let size = bytes.len() as u64;
-        let sha256: String = Sha256::digest(&bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let sha256 = app_platform::ports::linking::hex(&Sha256::digest(&bytes));
         let data = (size <= most).then(|| STANDARD.encode(&bytes));
         files.push(json!({ "name": a.name, "size": size, "sha256": sha256, "data": data }));
     }

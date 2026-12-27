@@ -208,7 +208,7 @@ pub(super) fn allow_hiring<T>(write: impl FnOnce() -> T) -> T {
 
 /// A stale tab saves the whole directory without `excluded`: the server keeps what it has (merge).
 /// Setting it anywhere but the exclusion route, changing it, or dropping an excluded member is refused.
-fn keep_exclusions(user: &Principal, old: &Value, value: &mut Value) -> Result<(), &'static str> {
+fn keep_exclusions(old: &Value, value: &mut Value) -> Result<(), &'static str> {
     let allowed = EXCLUDING.get();
     let before: HashMap<&str, &Value> = old["members"]
         .as_array()
@@ -240,16 +240,10 @@ fn keep_exclusions(user: &Principal, old: &Value, value: &mut Value) -> Result<(
             (Some(_), Some(_)) => {
                 return Err("An ordinary save cannot lift or change an exclusion");
             }
-            (None, None) => {}
-            (None, Some(now)) => {
-                let shape = now.is_object()
-                    && now.as_object().is_some_and(|o| o.len() == 2)
-                    && now["at"].as_u64().is_some_and(|n| n > 0)
-                    && identifier(&now["by"]).is_some();
-                if !allowed || !shape || member["kind"] != "agent" || id == user.id {
-                    return Err("Removing from the crew takes a separate command of the owner");
-                }
+            (None, Some(_)) if !allowed => {
+                return Err("Removing from the crew takes a separate command of the owner");
             }
+            (None, _) => {}
         }
     }
     if before.keys().any(|id| !seen.contains(*id)) {
@@ -260,11 +254,6 @@ fn keep_exclusions(user: &Principal, old: &Value, value: &mut Value) -> Result<(
 
 /// The machine of this installation, as a subscription names it.
 const LOCAL: &str = "local";
-
-/// A machine of the fleet is named by 64 characters of lower case hex (what `work` reads as a machine).
-pub(super) fn is_machine_id(id: &str) -> bool {
-    id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
 
 /// The ids of the subscriptions of a record that are on `local`.
 fn local_subscriptions(doc: &Value) -> HashSet<&str> {
@@ -302,7 +291,9 @@ pub(super) fn unpin(crew: &mut Value) {
                 .as_str()
                 .is_some_and(|id| local.contains(id));
         if here
-            && member["machineId"].as_str().is_some_and(is_machine_id)
+            && member["machineId"]
+                .as_str()
+                .is_some_and(app_platform::work::is_hex64)
             && let Some(row) = member.as_object_mut()
         {
             row.remove("machineId");
@@ -340,7 +331,7 @@ pub(super) fn save(
             }
         }
     }
-    keep_exclusions(user, old, &mut value)?;
+    keep_exclusions(old, &mut value)?;
     group::spread(old, &mut value);
     // A person's identity comes from the signed-in profile. Clean a historical
     // human assignment only if it was already present in that old record.
@@ -601,7 +592,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn owner() -> Principal {
+    pub(super) fn owner() -> Principal {
         Principal {
             id: "captain".into(),
             name: "Captain".into(),
@@ -609,7 +600,7 @@ mod tests {
             owner: true,
         }
     }
-    fn directory() -> Value {
+    pub(super) fn directory() -> Value {
         json!({
             "members":[
                 {"id":"captain","name":"Captain","role":"Owner","kind":"human"},

@@ -11,7 +11,6 @@ use std::time::Duration;
 use tokio::process::Command;
 use tokio::time::timeout;
 
-const DEFAULT_BIN: &str = "/usr/local/bin/codex";
 /// The first start of the program after an update reads all of it from disk: 25 seconds was too short for that on
 /// a loaded computer, and the sign-in answered that the provider is unavailable.
 const CLI_TIMEOUT: Duration = Duration::from_secs(90);
@@ -76,14 +75,8 @@ fn rig_of(path: &Path) -> Option<(Dir, PathBuf)> {
     Some((rigs, rel))
 }
 
-/// `HORNHOOF_CODEX_BIN` when the host grants and sets it, else the installed place.
 pub(super) fn codex_bin() -> PathBuf {
-    super::super::resources()
-        .env_path("HORNHOOF_CODEX_BIN")
-        .ok()
-        .flatten()
-        .or_else(|| super::clients::downloaded(super::clients::Client::Codex))
-        .unwrap_or_else(|| PathBuf::from(DEFAULT_BIN))
+    super::clients::Client::Codex.installed()
 }
 
 pub(super) fn codex_bin_path() -> Result<PathBuf, String> {

@@ -1,5 +1,5 @@
 //! F45 step 10 (K4, F69 §4): an agent the crew binds to another machine does not run here. The local turn asks
-//! the platform's rule (`run_allowed`) before the profile is looked at, the lane started or a model called; the
+//! the platform's rule (`machine_of_member`) before the profile is looked at, the lane started or a model called; the
 //! move to that machine is F69's. An agent the crew does not bind is refused too when a machine is named for it:
 //! there is no machine to fall back to. With none named, an agent the crew does not know, or no agent, as before.
 use super::*;

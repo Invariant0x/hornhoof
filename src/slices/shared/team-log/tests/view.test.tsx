@@ -270,26 +270,24 @@ test("a line that was written though the answer was lost is not written again", 
   engine.dispose();
 });
 
-test("targets all, leaders or specific agents; the 16 cap is gone and 150/151 is reported, never sliced", () => {
+test("targets all, leaders or specific agents; more than a meeting takes are refused, never sliced", () => {
   for (const n of [16, 17, MAX_PARTICIPANTS]) {
     const d = department(n, undefined, 4);
-    const ok = (initialIds: string[]) => ({ ok: true, command: { kind: "gather", props: { initialIds } } });
+    const ok = (initialIds: string[]) => ({ kind: "gather", initialIds });
     expect(parseMeetingCommand('{"action":"gather","to":"all"}', d.directory)).toEqual(ok(d.ids));
     expect(parseMeetingCommand('{"action":"gather","to":"leaders"}', d.directory)).toEqual(ok(d.leaders));
     const some = d.ids.slice(1, 4);
     expect(parseMeetingCommand(JSON.stringify({ action: "gather", to: some }), d.directory)).toEqual(ok(some));
   }
   const over = department(MAX_PARTICIPANTS + 1);
-  const capacity = { ok: false, reason: "capacity" };
-  expect(parseMeetingCommand('{"action":"gather","to":"all"}', over.directory)).toEqual(capacity);
-  expect(parseMeetingCommand(JSON.stringify({ action: "invite", ids: over.ids }), over.directory)).toEqual(capacity);
+  expect(parseMeetingCommand('{"action":"gather","to":"all"}', over.directory)).toBeUndefined();
+  expect(parseMeetingCommand(JSON.stringify({ action: "invite", ids: over.ids }), over.directory)).toBeUndefined();
   const d = department(17);
   d.directory.subscriptions[0]!.enabled = false;
-  const invalid = { ok: false, reason: "invalid" };
-  expect(parseMeetingCommand(JSON.stringify({ action: "gather", to: [d.ids[0]] }), d.directory)).toEqual(invalid);
+  expect(parseMeetingCommand(JSON.stringify({ action: "gather", to: [d.ids[0]] }), d.directory)).toBeUndefined();
   expect(
     parseMeetingCommand(JSON.stringify({ action: "invite", ids: [d.ids[1], d.ids[1]] }), d.directory),
-  ).toEqual(invalid);
+  ).toBeUndefined();
 });
 
 test("burst: one profile is strictly sequential, at most 4 others run together, exclusion and reload cost nothing", async () => {

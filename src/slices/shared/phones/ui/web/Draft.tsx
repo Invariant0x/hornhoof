@@ -1,6 +1,6 @@
 // Task-only Android handoff. A browser-selected file becomes a local JPEG;
 // an Android share intent is submitted only after a separate review.
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { ImagePlus, Share2, X } from "lucide-react";
 import { Button, Notice, Field } from "#controls";
 import { useCopy } from "#locale";
@@ -59,30 +59,19 @@ export function Draft({
   const [failed, fail] = useState(false);
   const [review, check] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
-  const mounted = useRef(true);
-  const attachSeq = useRef(0);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      attachSeq.current++;
-    };
-  }, []);
   const t = useCopy(copy);
   const blocked = disabled || loading;
   const valid = (!!text.trim() || !!photo) && text.length <= 3000 && !hasDisallowedControl(text);
   async function attach(file: File) {
-    const seq = ++attachSeq.current;
     setLoading(true);
     fail(false);
     setPhoto(undefined);
     try {
-      const encoded = await jpeg(file);
-      if (mounted.current && attachSeq.current === seq) setPhoto(encoded);
+      setPhoto(await jpeg(file));
     } catch {
-      if (mounted.current && attachSeq.current === seq) fail(true);
+      fail(true);
     } finally {
-      if (mounted.current && attachSeq.current === seq) setLoading(false);
+      setLoading(false);
     }
   }
   return (

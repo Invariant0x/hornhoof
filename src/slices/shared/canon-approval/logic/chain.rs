@@ -68,15 +68,6 @@ impl Chain {
             line_sha256: hash.clone(),
         })
     }
-
-    /// Whether the line the anchor names is still in the chain at its number, unchanged.
-    pub fn holds(&self, anchor: &Anchor) -> bool {
-        anchor
-            .seq
-            .checked_sub(1)
-            .and_then(|i| self.hashes.get(i as usize))
-            .is_some_and(|hash| *hash == anchor.line_sha256)
-    }
 }
 
 fn broken(line: usize, reason: impl Into<String>) -> Broken {
@@ -217,7 +208,7 @@ pub fn verified(canon: &Dir) -> Result<Chain, Broken> {
                 code: "history_truncated",
             });
         };
-        if !chain.holds(&anchor) {
+        if chain.anchor(anchor.seq).as_ref() != Some(&anchor) {
             return Err(Broken {
                 line: anchor.seq as usize,
                 reason: format!(

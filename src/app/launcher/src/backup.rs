@@ -62,7 +62,7 @@ impl SafetySnapshot {
     }
 }
 
-fn now_unix() -> u64 {
+pub(crate) fn now_unix() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -167,14 +167,6 @@ pub(crate) fn existing_backup_root_in(
         return Ok(None);
     }
     Ok(Some(root))
-}
-
-pub fn default_backup_root(instance: &str) -> crate::Result<PathBuf> {
-    let base = crate::host_os::app_data_dir()?;
-    if let Some(root) = existing_backup_root_in(&base, instance)? {
-        return Ok(root);
-    }
-    Ok(base.join("backups").join(instance))
 }
 
 fn ensure_backup_root_in(base: &Path, instance: &str) -> crate::Result<PathBuf> {
@@ -383,7 +375,7 @@ fn import_volume(d: &dyn Docker, image_id: &str, volume: &str, src: &Path) -> cr
 }
 
 /// Create a verified backup of the selected instance's owned volumes into `target_dir`.
-/// Callers should stop the container first for a consistent snapshot.
+/// Callers have seen that the data volume is there, and should stop the container first for a consistent snapshot.
 pub fn create_in_dir(
     d: &dyn Docker,
     image_id: &str,
@@ -393,12 +385,6 @@ pub fn create_in_dir(
     let data_volume = format!("{instance}-data");
     let private_volume = format!("{instance}-data-private");
 
-    let has_data = docker::owned(d, "volume", &data_volume)?;
-    if !has_data {
-        return Err(format!(
-            "Data volume {data_volume} does not exist. Nothing to back up."
-        ));
-    }
     let has_private = docker::owned(d, "volume", &private_volume)?;
 
     validate_target_dir(target_dir)?;
@@ -451,11 +437,6 @@ fn create_private_safety_in_dir(
     target_dir: &Path,
 ) -> crate::Result<()> {
     let private_volume = format!("{instance}-data-private");
-    if !docker::owned(d, "volume", &private_volume)? {
-        return Err(format!(
-            "Private volume {private_volume} does not exist. Nothing to snapshot."
-        ));
-    }
     create_private_dir(target_dir)?;
     let private_path = target_dir.join(PRIVATE_ARCHIVE);
     let (private_sha256, private_bytes) =
@@ -635,11 +616,7 @@ fn restore_private_safety(
         PRIVATE_SAFETY_MANIFEST,
         "private",
     )?;
-    let private_volume = format!("{instance}-data-private");
-    if !docker::owned(d, "volume", &private_volume)? {
-        docker::exec(d, &["volume", "create", "--label", LABEL, &private_volume])?;
-    }
-    import_volume(d, image_id, &private_volume, &priv_path)
+    import_volume(d, image_id, &format!("{instance}-data-private"), &priv_path)
 }
 
 pub fn restore_safety_snapshot(
@@ -740,46 +717,33 @@ where
 {
     // Verify base, backups, and backups/<instance> are NOT symlinks BEFORE any read_dir / pruning.
     let root = ensure_backup_root_in(base, instance)?;
-    let match_prefix = format!("{prefix}-");
     // Pre-update snapshots are pruned here, the old ones BEFORE the new one is written, so the peak stays at
     // KEEP_AUTO_BACKUPS. Pre-restore ones only after a restore has succeeded: the tries cut off before it must
     // not push out the first good copy.
     let prunes = prefix == "pre-update";
     if prunes {
-        let before = KEEP_AUTO_BACKUPS.saturating_sub(1);
-        prune_auto_backups(&root, &match_prefix, before, &[]);
+        prune_auto_backups(&root, "pre-update-", KEEP_AUTO_BACKUPS - 1, &[]);
     }
     let dir = allocate_in_root(&root, prefix)?;
     if let Err(e) = write_snapshot(&dir) {
         let _ = fs::remove_dir_all(&dir);
         return Err(e);
     }
-    if prunes {
-        prune_auto_backups(&root, &match_prefix, KEEP_AUTO_BACKUPS, &[]);
-    } else {
+    if !prunes {
         let _ = fs::write(dir.join(UNFINISHED), "");
     }
     Ok(dir)
 }
 
-pub fn create_auto_pre_update(
+/// A backup of both volumes before an update or a restore; `prefix` is "pre-update" or "pre-restore".
+pub fn create_auto_snapshot(
     d: &dyn Docker,
     image_id: &str,
     instance: &str,
+    prefix: &str,
 ) -> crate::Result<PathBuf> {
     let base = crate::host_os::app_data_dir()?;
-    create_auto_snapshot_in(&base, instance, "pre-update", |dir| {
-        create_in_dir(d, image_id, instance, dir).map(|_| ())
-    })
-}
-
-pub fn create_auto_pre_restore(
-    d: &dyn Docker,
-    image_id: &str,
-    instance: &str,
-) -> crate::Result<PathBuf> {
-    let base = crate::host_os::app_data_dir()?;
-    create_auto_snapshot_in(&base, instance, "pre-restore", |dir| {
+    create_auto_snapshot_in(&base, instance, prefix, |dir| {
         create_in_dir(d, image_id, instance, dir).map(|_| ())
     })
 }

@@ -1,14 +1,10 @@
 //! The rule that binds an agent and names its machine, through the functions of the platform that ask it.
 use app_platform::{
     documents,
-    work::{
-        Dispatch, Liveness, MachineOfMember, Refusal, machine_of_member, run_allowed,
-        testing::TempStore, written_machine,
-    },
+    work::{Dispatch, MachineOfMember, machine_of_member, testing::TempStore, written_machine},
 };
 use axum::Router;
 use serde_json::{Value, json};
-use std::cell::Cell;
 
 /// The rule is asked through the catalog of the application.
 fn catalog() {
@@ -274,110 +270,6 @@ fn work_binds_the_agents_the_contract_binds_to_the_machine_it_names() {
     }
 }
 
-fn crew_on(machine: Option<String>) -> documents::CrewSnapshot {
-    crew_of(&one(
-        member("agent-t", "sub-t", machine.map(Value::from)),
-        subscription("sub-t", None),
-    ))
-}
-fn live_of(calls: &Cell<usize>, state: Liveness) -> impl Fn(&str) -> Liveness + '_ {
-    move |_| {
-        calls.set(calls.get() + 1);
-        state
-    }
-}
-
-#[test]
-fn a_run_starts_on_the_machine_of_the_agent_and_nowhere_else() {
-    let (x, y, z) = (hex('a'), hex('b'), hex('c'));
-    let calls = Cell::new(0);
-    // The crew document as the crew slice keeps it: the agent and its subscription belong to `p1`, whose machines are X and Z;
-    // Y is `p2`'s. The rule does not look at who owns a machine: a second machine of the same person is not the agent's.
-    let tmp = TempStore::new();
-    let mut owned = subscription("sub-t", None);
-    owned["ownerId"] = json!("p1");
-    tmp.write_crew(json!({
-        "members": [member("agent-t", "sub-t", Some(json!(x)))],
-        "subscriptions": [owned],
-        "machines": [
-            {"id": x, "ownerId": "p1"},
-            {"id": z, "ownerId": "p1"},
-            {"id": y, "ownerId": "p2"}
-        ]
-    }));
-    let on_x = documents::crew_snapshot(&tmp.store).unwrap().unwrap();
-    let run = |crew: &documents::CrewSnapshot, here: MachineOfMember| {
-        run_allowed(crew, "agent-t", &here, live_of(&calls, Liveness::Online))
-    };
-    assert_eq!(run(&on_x, MachineOfMember::Machine(x.clone())), Ok(()));
-    assert_eq!(calls.get(), 1, "the machine is asked once");
-    // Another machine, a second one of the same person, this installation, nowhere: all foreign; nobody is asked.
-    for here in [
-        MachineOfMember::Machine(y.clone()),
-        MachineOfMember::Machine(z.clone()),
-        MachineOfMember::Local,
-        MachineOfMember::Unbound,
-    ] {
-        calls.set(0);
-        assert_eq!(run(&on_x, here.clone()), Err(Refusal::Foreign), "{here:?}");
-        assert_eq!(calls.get(), 0, "{here:?}");
-    }
-    // An agent of this installation runs here, always, without asking; not on a machine.
-    calls.set(0);
-    let local = crew_on(None);
-    assert_eq!(run(&local, MachineOfMember::Local), Ok(()));
-    assert_eq!(
-        run(&local, MachineOfMember::Machine(x)),
-        Err(Refusal::Foreign)
-    );
-    assert_eq!(calls.get(), 0);
-}
-
-#[test]
-fn a_machine_that_is_offline_or_revoked_takes_no_run() {
-    let x = hex('a');
-    let crew = crew_on(Some(x.clone()));
-    let asked = Cell::new(0);
-    let here = MachineOfMember::Machine(x.clone());
-    for (state, refusal) in [
-        (Liveness::Offline, Refusal::Offline),
-        (Liveness::Revoked, Refusal::Revoked),
-    ] {
-        let live = |id: &str| {
-            assert_eq!(id, x);
-            asked.set(asked.get() + 1);
-            state
-        };
-        assert_eq!(run_allowed(&crew, "agent-t", &here, live), Err(refusal));
-    }
-    assert_eq!(asked.get(), 2);
-    assert_eq!(
-        run_allowed(&crew, "agent-t", &here, |_| Liveness::Online),
-        Ok(())
-    );
-}
-
-#[test]
-fn an_agent_that_is_not_bound_has_no_run_anywhere_and_nobody_is_asked() {
-    let calls = Cell::new(0);
-    let x = hex('a');
-    let unbound = crew_of(&one(
-        member("agent-t", "sub-t", Some(json!("not-a-machine"))),
-        subscription("sub-t", None),
-    ));
-    for here in [
-        MachineOfMember::Local,
-        MachineOfMember::Machine(x.clone()),
-        MachineOfMember::Unbound,
-    ] {
-        for (crew, id) in [(&unbound, "agent-t"), (&crew_on(Some(x.clone())), "nobody")] {
-            let result = run_allowed(crew, id, &here, live_of(&calls, Liveness::Online));
-            assert_eq!(result, Err(Refusal::Unbound), "{here:?} {id}");
-        }
-    }
-    assert_eq!(calls.get(), 0);
-}
-
 fn person(id: &str, kind: Option<&str>) -> Value {
     let mut value = json!({"id":id,"name":"Captain","role":"Owner","subscriptionId":"sub-t"});
     if let Some(kind) = kind {
@@ -424,24 +316,6 @@ fn a_member_that_is_not_an_agent_is_unbound_like_one_that_is_not_there() {
         machine_of_member(&crew(Vec::new()), "human-1"),
         MachineOfMember::Unbound
     );
-}
-
-#[test]
-fn nothing_runs_for_a_member_that_is_not_an_agent_and_nobody_is_asked() {
-    let calls = Cell::new(0);
-    let crew = crew_of(&json!({
-        "members": [person("human-1", Some("human")), member("agent-t", "sub-t", Some(json!(hex('a'))))],
-        "subscriptions": [subscription("sub-t", None)]
-    }));
-    for here in [
-        MachineOfMember::Local,
-        MachineOfMember::Machine(hex('a')),
-        MachineOfMember::Unbound,
-    ] {
-        let result = run_allowed(&crew, "human-1", &here, live_of(&calls, Liveness::Online));
-        assert_eq!(result, Err(Refusal::Unbound), "{here:?}");
-    }
-    assert_eq!(calls.get(), 0);
 }
 
 #[test]

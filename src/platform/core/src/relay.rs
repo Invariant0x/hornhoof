@@ -315,7 +315,9 @@ pub async fn answers_once(a: &impl Answers) {
             Reply::Wait if letter.held => Reply::Held,
             said => said,
         };
-        a.settle(&item, said);
+        if said != Reply::Wait {
+            a.settle(&item, said);
+        }
     }
 }
 

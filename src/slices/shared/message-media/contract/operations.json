@@ -144,10 +144,10 @@
     },
     "output": {
       "outcome": "handed | refused",
-      "id": "when handed: the new record, then size, name and type",
+      "id": "when handed: its record there, then size, name and type",
       "reason": "when refused: media_not_found"
     },
-    "rule": "only a sent file the agent may see: what it made, its own talk, the crew's, a group or a meeting where it receives it. The new record shows the same bytes and is there for good"
+    "rule": "only a sent file the agent may see: what it made, its own talk, the crew's, a group or a meeting where it receives it. Its record there shows the same bytes and is there for good; passed again, it is the one already there"
   },
   "pin": {
     "callers": ["shared/plan-start"],

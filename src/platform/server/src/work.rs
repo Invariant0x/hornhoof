@@ -736,7 +736,7 @@ pub fn is_hex64(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -783,25 +783,6 @@ pub enum MachineOfMember {
     Unbound,
 }
 
-/// How the slice that knows the machines sees one of them now; the platform reads no slice's files.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Liveness {
-    Online,
-    Offline,
-    Revoked,
-}
-
-/// Why a run does not start.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Refusal {
-    /// The agent is not bound, so it has no machine at all.
-    Unbound,
-    /// The agent is bound to another machine than the one the run would start on.
-    Foreign,
-    Offline,
-    Revoked,
-}
-
 /// The machine of the agent `member_id` in this crew document.
 pub fn machine_of_member(crew: &documents::CrewSnapshot, member_id: &str) -> MachineOfMember {
     let Some(member) = crew
@@ -831,31 +812,6 @@ pub fn written_machine(subscription: &Value, member: &Value) -> Option<String> {
         .filter_map(|row| row["machineId"].as_str().map(str::trim))
         .find(|machine| !machine.is_empty())
         .map(str::to_owned)
-}
-
-/// May a run of this agent start on `here`? Only on its own machine, and only while that machine is online. `live` is not
-/// asked for an agent that is not bound, nor for a machine that is not the agent's, nor for this installation (always online).
-pub fn run_allowed(
-    crew: &documents::CrewSnapshot,
-    member_id: &str,
-    here: &MachineOfMember,
-    live: impl Fn(&str) -> Liveness,
-) -> Result<(), Refusal> {
-    let own = machine_of_member(crew, member_id);
-    if own == MachineOfMember::Unbound {
-        return Err(Refusal::Unbound);
-    }
-    if own != *here {
-        return Err(Refusal::Foreign);
-    }
-    match &own {
-        MachineOfMember::Machine(id) => match live(id) {
-            Liveness::Online => Ok(()),
-            Liveness::Offline => Err(Refusal::Offline),
-            Liveness::Revoked => Err(Refusal::Revoked),
-        },
-        _ => Ok(()),
-    }
 }
 
 fn model_of(value: Option<&Value>) -> Option<String> {

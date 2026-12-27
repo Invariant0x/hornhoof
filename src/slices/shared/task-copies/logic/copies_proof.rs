@@ -679,11 +679,7 @@ fn index_entries(bytes: &[u8]) -> Option<BTreeMap<Vec<u8>, Staged>> {
     let mut at = 12;
     for _ in 0..count {
         let mode = word(at + 24)?;
-        let oid: String = bytes
-            .get(at + 40..at + 60)?
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let oid = app_platform::ports::linking::hex(bytes.get(at + 40..at + 60)?);
         let flags = half(at + 60)?;
         let mut name_at = at + 62;
         if flags & 0x4000 != 0 {

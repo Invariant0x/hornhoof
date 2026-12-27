@@ -25,6 +25,5 @@
   "The identifier does not match": { "ru": "Идентификатор введён неверно", "pt-BR": "O identificador digitado está errado" },
   "The approval record cannot be read": { "ru": "Запись подтверждения не читается", "pt-BR": "O registro da confirmação não pode ser lido" },
   "The release is already approved": { "ru": "Выпуск уже утверждён", "pt-BR": "A versão já foi aprovada" },
-  "Could not save the decline": { "ru": "Не удалось записать отклонение", "pt-BR": "Não foi possível salvar a recusa" },
-  "{}: a link inside a release is not allowed": { "ru": "{}: ссылки внутри выпуска запрещены", "pt-BR": "{}: links não são permitidos dentro de uma versão" }
+  "Could not save the decline": { "ru": "Не удалось записать отклонение", "pt-BR": "Não foi possível salvar a recusa" }
 }

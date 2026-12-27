@@ -71,10 +71,6 @@ fn endpoint(raw: &str, local: bool) -> Result<()> {
         || raw.chars().any(char::is_whitespace)
         || raw.contains(['\\', '@', '?', '#'])
         || !(url.scheme() == "https" || local && url.scheme() == "http")
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
         || url.port() == Some(0)
     {
         return Err(Error::INVALID);
@@ -126,16 +122,13 @@ fn endpoint(raw: &str, local: bool) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn validate_add(body: &Value, allow_local: bool) -> Result<()> {
+pub(super) fn validate_add(body: &Value) -> Result<()> {
     let kind = field(body, "kind")?;
     let name = field(body, "name")?;
     if !provider(kind) || !bounded(name, 40) || name.chars().any(char::is_control) {
         return Err(Error::INVALID);
     }
     let local = kind == "local_model";
-    if local && !allow_local {
-        return Err(Error::DENIED);
-    }
     let dynamic = local || kind == "custom_api";
     if matches!(kind, "plan" | "claude" | "kimi" | "antigravity") {
         return permitted(&["action", "name", "kind"], body);
@@ -193,15 +186,8 @@ fn model_effort(body: &Value) -> Result<()> {
 /// The most one call of keystrokes carries, as providers takes it.
 const INPUT_MAX: usize = 4096;
 
-// Existing chat clients may omit agentId. Their fallback is still isolated
-// from the installation's own standalone profile and from every other grant.
-#[cfg(test)]
+/// Whether this may go to a machine of the fleet, and be run there.
 pub(super) fn validate(path: &str, body: &Value) -> Result<()> {
-    validate_for(path, body, false)
-}
-/// `validate`, for a call that goes to a machine of the fleet when `on_machine`: the work turn of a task is lent there (the machine fetches the
-/// task's copy), and nowhere else.
-pub(super) fn validate_for(path: &str, body: &Value, on_machine: bool) -> Result<()> {
     match path {
         "chat" => {
             permitted(&chat_fields(), body)?;
@@ -245,7 +231,7 @@ pub(super) fn validate_for(path: &str, body: &Value, on_machine: bool) -> Result
             {
                 return Err(Error::INVALID);
             }
-            // A letter's request id (F73): the lender keys its replay by (profile, pair's alias, id).
+            // A letter's request id (F73): the machine keys its replay by (profile, its name for the agent, id).
             if let Some(id) = body.get("requestId")
                 && !id.as_str().is_some_and(|s| {
                     !s.is_empty()
@@ -255,7 +241,7 @@ pub(super) fn validate_for(path: &str, body: &Value, on_machine: bool) -> Result
             {
                 return Err(Error::INVALID);
             }
-            // A task of the borrower's board (F91): the same shape providers accepts, and only with the agent
+            // A task of the ship's board (F91): the same shape providers accepts, and only with the agent
             // who takes the turn; that it is the work, only with the task.
             if let Some(task) = body.get("taskId")
                 && !(task.as_str().is_some_and(|s| {
@@ -273,12 +259,7 @@ pub(super) fn validate_for(path: &str, body: &Value, on_machine: bool) -> Result
             if body.get("line").is_some_and(|line| line != "crew") {
                 return Err(Error::INVALID);
             }
-            // Real development is never lent: a turn on a task would run on the other computer without the
-            // task's copy, an ordinary chat posing as development.
-            if !on_machine && body.get("taskId").is_some() {
-                return Err(Error::TASK_WORK);
-            }
-            // The reply schema (F72): the lender validates its depth and shape; only an object of the lender's own
+            // The reply schema (F72): providers validates its depth and shape; only an object of its own
             // size limit (providers/reply_schema.rs MAX_SCHEMA_BYTES) passes here.
             if let Some(schema) = body.get("responseSchema")
                 && (!schema.is_object() || schema.to_string().len() > 8192)
@@ -293,13 +274,11 @@ pub(super) fn validate_for(path: &str, body: &Value, on_machine: bool) -> Result
                 "read" => &["connection", "cursor"],
                 "resize" => &["connection", "cols", "rows"],
                 "detach" => &["connection"],
-                // Keystrokes go only to a machine of the fleet: the ship's owner types into their own
-                // agent there as at home. A paired machine never types.
-                "input" if on_machine => &["connection", "seq", "data", "paste", "atThreshold"],
-                // F73: the ship's duty engineer, on its own machine of the fleet only. F46: the card reads
-                // what its agent there runs with.
-                "screen" | "facts" if on_machine => &[],
-                "press" if on_machine => &["data", "atThreshold"],
+                // The ship's owner types into their own agent there as at home.
+                "input" => &["connection", "seq", "data", "paste", "atThreshold"],
+                // F73: the ship's duty engineer. F46: the card reads what its agent there runs with.
+                "screen" | "facts" => &[],
+                "press" => &["data", "atThreshold"],
                 _ => return Err(Error::DENIED),
             };
             permitted(
@@ -344,32 +323,6 @@ pub(super) fn validate_for(path: &str, body: &Value, on_machine: bool) -> Result
     Ok(())
 }
 
-/// The body of a peer without its `runtime`: provider turns are taken for a machine of the fleet only by that field (and only from the
-/// client of a machine at home), so a peer's is never passed on, and is not a reason to refuse what is otherwise a request.
-pub(super) fn without_runtime(mut body: Value) -> Value {
-    if let Some(fields) = body.as_object_mut() {
-        fields.remove("runtime");
-    }
-    body
-}
-
-/// The body a lent chat or session runs with on the lender: its own alias for the agent, and no task.
-/// A task id names a task of the borrower's board; on the lender the same name is a local task, or another
-/// team's, and its copy is a folder the borrower was never given. A lent turn is an ordinary one, never a turn
-/// in a task's copy, and leaves no fact on a task of the lender.
-pub(super) fn lent_body(body: &Value, alias: &str) -> Value {
-    let mut private = body.clone();
-    private["agentId"] = json!(alias);
-    if let Some(fields) = private.as_object_mut() {
-        fields.remove("taskId");
-        fields.remove("taskTurn");
-    }
-    private
-}
-
-/// The grant under which a machine of the fleet runs what its server asks on its own profiles.
-pub(super) const FLEET: &str = "fleet";
-
 /// The agent's subscription, when the crew has it enabled.
 pub(super) fn subscription_of<'a>(
     crew: &'a app_platform::documents::CrewSnapshot,
@@ -385,8 +338,9 @@ pub(super) fn subscription_of<'a>(
         .find(|s| s["enabled"] == true && s["id"].as_str().map(str::trim) == Some(assigned))
 }
 
-pub(super) fn local_id(from: &str, grant: &str, profile: &str, agent: &str) -> String {
-    let key = serde_json::to_vec(&("machine/1/session", from, grant, profile, agent))
+/// The name under which a machine of the fleet runs an agent of the server `from` on a profile of its own.
+pub(super) fn local_id(from: &str, profile: &str, agent: &str) -> String {
+    let key = serde_json::to_vec(&("machine/1/session", from, "fleet", profile, agent))
         .expect("string tuple");
     format!("peer_{}", digest(&key))
 }
@@ -401,7 +355,7 @@ pub(super) fn session_response(raw: &Value, request: &Value, alias: &str) -> Res
     {
         return Err(Error::DENIED);
     }
-    let mut out = json!({"profileId":profile,"agentId":agent,"kind":kind,"busy":raw["busy"]==true,"write":false});
+    let mut out = json!({"profileId":profile,"agentId":agent,"kind":kind,"busy":raw["busy"]==true,"write":raw["write"]==true});
     if let Some(opaque) = raw.get("connection") {
         let s = opaque
             .as_str()
@@ -503,17 +457,11 @@ mod tests {
 
     #[test]
     fn a_task_and_its_turn_are_checked_as_providers_checks_them() {
-        assert!(
-            validate_for("chat", &client_chat(), true).is_ok(),
-            "a work turn"
-        );
+        assert!(validate("chat", &client_chat()).is_ok(), "a work turn");
         let mut no_task = client_chat();
         no_task.as_object_mut().unwrap().remove("taskId");
         no_task.as_object_mut().unwrap().remove("taskTurn");
-        assert!(
-            validate_for("chat", &no_task, true).is_ok(),
-            "a chat names no task"
-        );
+        assert!(validate("chat", &no_task).is_ok(), "a chat names no task");
         for (key, bad) in [
             ("taskId", json!("")),
             ("taskId", json!("t".repeat(101))),
@@ -527,75 +475,28 @@ mod tests {
         ] {
             let mut body = client_chat();
             body[key] = bad.clone();
-            assert!(validate_for("chat", &body, true).is_err(), "{key} {bad}");
+            assert!(validate("chat", &body).is_err(), "{key} {bad}");
         }
         let mut long = client_chat();
         long["taskId"] = json!("t".repeat(100));
-        assert!(validate_for("chat", &long, true).is_ok());
+        assert!(validate("chat", &long).is_ok());
         let mut without_agent = client_chat();
         without_agent.as_object_mut().unwrap().remove("agentId");
         assert!(
-            validate_for("chat", &without_agent, true).is_err(),
+            validate("chat", &without_agent).is_err(),
             "a task only with its agent"
         );
         let mut turn_alone = client_chat();
         turn_alone.as_object_mut().unwrap().remove("taskId");
         assert!(
-            validate_for("chat", &turn_alone, true).is_err(),
+            validate("chat", &turn_alone).is_err(),
             "a turn only with its task"
         );
     }
 
     #[test]
-    fn the_work_on_a_task_is_not_lent_to_another_computer() {
-        for work in [json!("work"), Value::Null] {
-            let mut body = client_chat();
-            if work.is_null() {
-                body.as_object_mut().unwrap().remove("taskTurn");
-            } else {
-                body["taskTurn"] = work.clone();
-            }
-            let refused = validate("chat", &body).expect_err("work on a task stays at home");
-            assert_eq!(
-                (refused.0, refused.1),
-                (Error::TASK_WORK.0, Error::TASK_WORK.1),
-                "{work}"
-            );
-        }
-        // An unknown turn is still invalid, not lent and not taken for work.
-        let mut unknown = client_chat();
-        unknown["taskTurn"] = json!("execute");
-        assert_eq!(validate("chat", &unknown).unwrap_err().1, Error::INVALID.1);
-    }
-
-    #[test]
-    fn a_lent_turn_never_names_a_task_on_the_lender() {
-        {
-            let body = client_chat();
-            let lent = lent_body(&body, "peer_abc");
-            assert!(
-                lent.get("taskId").is_none(),
-                "no local task of the same name"
-            );
-            assert!(lent.get("taskTurn").is_none(), "no turn in a task's copy");
-            assert_eq!(lent["agentId"], "peer_abc", "the lender's own alias");
-            let mut rest = body.clone();
-            let rest = rest.as_object_mut().unwrap();
-            rest.remove("taskId");
-            rest.remove("taskTurn");
-            rest.insert("agentId".into(), json!("peer_abc"));
-            assert_eq!(lent, Value::Object(rest.clone()), "everything else as sent");
-        }
-        let session = json!({"action":"attach","expectedProfile":"main","agentId":"mira"});
-        assert_eq!(
-            lent_body(&session, "peer_abc"),
-            json!({"action":"attach","expectedProfile":"main","agentId":"peer_abc"})
-        );
-    }
-
-    #[test]
     fn the_chat_body_with_every_contract_field_passes() {
-        assert!(validate_for("chat", &client_chat(), true).is_ok());
+        assert!(validate("chat", &client_chat()).is_ok());
         // client_chat() names exactly the fields of the shared contract: a field added there must get a sample here.
         let body = client_chat();
         let mut sample: Vec<&str> = body
@@ -626,16 +527,16 @@ mod tests {
         ] {
             let mut body = client_chat();
             body[key] = bad.clone();
-            assert!(validate_for("chat", &body, true).is_err(), "{key} {bad}");
+            assert!(validate("chat", &body).is_err(), "{key} {bad}");
         }
         let mut ok = client_chat();
         ok["message"] = json!("Экипаж и навыки. ".repeat(6_000));
         ok["requestId"] = json!("x".repeat(80));
-        assert!(validate_for("chat", &ok, true).is_ok());
+        assert!(validate("chat", &ok).is_ok());
     }
 
     #[test]
-    fn a_terminals_request_names_its_connection_and_only_the_fleet_types() {
+    fn a_terminals_request_names_its_connection() {
         let mut read =
             json!({"action":"read","expectedProfile":"main","agentId":"mira","cursor":0});
         assert!(validate("session", &read).is_err());
@@ -647,18 +548,11 @@ mod tests {
             json!({"action":"input","expectedProfile":"main","agentId":"mira","data":"x"});
         input["connection"] = json!("a");
         input["seq"] = json!(1);
-        assert!(
-            validate("session", &input).is_err(),
-            "a paired machine never types"
-        );
-        assert!(
-            validate_for("session", &input, true).is_ok(),
-            "the fleet does"
-        );
+        assert!(validate("session", &input).is_ok());
     }
 
     #[test]
-    fn the_mirrors_answer_reaches_the_pair_with_its_connection_state_and_size_and_no_write() {
+    fn the_mirrors_answer_reaches_the_ship_with_its_connection_state_and_size() {
         let req = json!({"action":"read","expectedProfile":"main","agentId":"mira","connection":"c1","cursor":0});
         let raw = json!({"profileId":"main","agentId":"x","kind":"claude","state":"live","connection":"c1",
             "cols":100,"rows":30,"historyLines":12,"busy":false,"write":true,"cursor":4,"data":"hi","model":"sonnet","effort":"high","secret":"no"});
@@ -670,10 +564,7 @@ mod tests {
             (Some(100), Some(30))
         );
         assert_eq!(out["agentId"], "mira");
-        assert_eq!(
-            out["write"], false,
-            "the view itself grants nothing: a machine of the fleet adds its own word"
-        );
+        assert_eq!(out["write"], true);
         assert!(out.get("secret").is_none());
         // Another connection than the one asked about is refused.
         let mut other = raw.clone();

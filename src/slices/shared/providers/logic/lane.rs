@@ -511,7 +511,7 @@ pub(super) async fn trial(
         trial: Some(env),
         ..Lanes::default()
     };
-    let started = NativeLane::start(&target.id, "trial", target, spec, (None, false), &lanes);
+    let started = NativeLane::start("trial", target, spec, (None, false), &lanes);
     let lane = tokio::time::timeout(patience, started).await.ok()?.ok()?;
     let reply = tokio::time::timeout(patience, lane.ask(text)).await;
     lane.stop().await;
@@ -652,7 +652,7 @@ pub(super) fn uuid() -> String {
     OsRng.fill_bytes(&mut b);
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
-    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    let h = app_platform::ports::linking::hex(&b);
     format!(
         "{}-{}-{}-{}-{}",
         &h[..8],
@@ -733,10 +733,7 @@ fn short(profile: &str, agent: &str, cli: Cli) -> String {
 /// 12 hex digits of the SHA-256 of `bytes`.
 fn short_hex(bytes: &[u8]) -> String {
     use ring::digest::{SHA256, digest};
-    digest(&SHA256, bytes).as_ref()[..6]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    app_platform::ports::linking::hex(&digest(&SHA256, bytes).as_ref()[..6])
 }
 
 impl PaneTarget for NativeLane {
@@ -1137,7 +1134,6 @@ impl NativeLane {
     /// tmux server left on that socket (an earlier run of this server) is closed first, so the
     /// lane is always exactly one process with one session id.
     async fn start(
-        profile: &str,
         agent: &str,
         target: &Target,
         spec: Spec,
@@ -1152,7 +1148,7 @@ impl NativeLane {
         // The lane's folder (its socket) and its empty work folder: private, made below the root step by step.
         let name = task.as_ref().map(|t| t.task.as_str());
         let rel = lane_dir(
-            profile,
+            &target.id,
             agent,
             spec.cli,
             name.or(crew.then_some(console::CREW)),
@@ -1160,7 +1156,7 @@ impl NativeLane {
         private_in(&root, &rel)?;
         let sockets = root.sub(&rel).map_err(|_| PREPARE.to_owned())?;
         // The talk and the crew's line work at one desk: the folder of the talk's.
-        let desk = lane_dir(profile, agent, spec.cli, name).join("work");
+        let desk = lane_dir(&target.id, agent, spec.cli, name).join("work");
         private_in(&root, &desk)?;
         let work_dir = root.sub(&desk).map_err(|_| PREPARE.to_owned())?;
         let (home_dir, home_rel) = grant_of(&target.home).ok_or(PREPARE)?;
@@ -1168,7 +1164,10 @@ impl NativeLane {
         let mut gateway = None;
         let own = temp_dir(&rel)?;
         match spec.cli {
-            Cli::Claude => prepare_claude_config(&home_dir, &home_rel, work_dir.path())?,
+            Cli::Claude => {
+                let works_in = task.as_ref().map_or(work_dir.path(), |t| t.dir.path());
+                prepare_claude_config(&home_dir, &home_rel, works_in)?;
+            }
             Cli::Kimi => {}
             Cli::Antigravity => {}
             // F07/F66: OpenCode runs only in a task's lent copy. Its own folder beside the socket and its
@@ -1193,9 +1192,6 @@ impl NativeLane {
         let home = target.home.clone();
         if spec.cli == Cli::Antigravity {
             prepare_antigravity_home(&home_dir, &home_rel)?;
-        }
-        if let (Cli::Claude, Some(t)) = (spec.cli, &task) {
-            prepare_claude_config(&home_dir, &home_rel, t.dir.path())?;
         }
         let task_copies = task.as_ref().map(|t| LaneTask {
             task: t.task.clone(),
@@ -1508,7 +1504,7 @@ impl NativeLane {
                     .find(|p| self.home_dir.stat(p).is_ok_and(|m| m.is_file()))?
             }
             // These CLIs name their own session: it is the new journal that holds our message.
-            Cli::Kimi => self.locate("sessions", Some("wire.jsonl"))?,
+            Cli::Kimi => self.locate()?,
             Cli::Antigravity => {
                 let path = self.agy_locate()?;
                 self.remember_agy(&path);
@@ -1521,12 +1517,12 @@ impl NativeLane {
         Some(found)
     }
 
-    /// A `.jsonl` file under `root` written since the lane started that holds the message being
+    /// The `wire.jsonl` under `sessions` written since the lane started that holds the message being
     /// asked (its first line, as JSON text).
-    fn locate(&self, root: &str, name: Option<&str>) -> Option<PathBuf> {
+    fn locate(&self) -> Option<PathBuf> {
         let needle = self.needle.lock().ok()?.clone()?;
         let home = &self.home_dir;
-        let mut stack = vec![(self.home_rel.join(root), 0u8)];
+        let mut stack = vec![(self.home_rel.join("sessions"), 0u8)];
         while let Some((dir, depth)) = stack.pop() {
             for entry in home.list(&dir).ok()? {
                 let path = dir.join(&entry.name);
@@ -1534,8 +1530,7 @@ impl NativeLane {
                 if meta.kind == Kind::Dir && depth < 8 {
                     stack.push((path, depth + 1));
                 } else if meta.is_file()
-                    && path.extension().is_some_and(|e| e == "jsonl")
-                    && name.is_none_or(|n| path.file_name().is_some_and(|f| f == n))
+                    && entry.name == "wire.jsonl"
                     && meta.modified.is_some_and(|m| m >= self.since)
                     && meta.len < CAP as u64
                     && home
@@ -2737,13 +2732,7 @@ impl Lanes {
             }
             self.map.lock().await.remove(&key);
             self.mark(key.clone(), End::Stopped);
-            if fit {
-                // It ended by itself (the CLI exited or its session is gone): not an idle end. Its mark
-                // goes with it (H2b: its own token, never this turn's).
-                existing.end_mark().await;
-            } else {
-                existing.stop().await;
-            }
+            existing.stop().await;
         }
         // F94: a downloaded client is checked again before each new lane.
         let program = match spec.cli {
@@ -2768,7 +2757,7 @@ impl Lanes {
             return Err(BUSY.into());
         };
         let crew = line == Some(console::CREW);
-        match NativeLane::start(&target.id, agent, target, spec, (task, crew), self).await {
+        match NativeLane::start(agent, target, spec, (task, crew), self).await {
             Ok(lane) => {
                 place.started(agent);
                 *lane.place.lock().unwrap_or_else(|e| e.into_inner()) = Some(place);
@@ -2816,21 +2805,18 @@ impl Lanes {
             let found = map.get(&key).cloned();
             (key, found)
         };
-        if let Some(lane) = found {
-            if lane.alive().await {
-                return Status::Live(lane);
+        let dead = match found {
+            Some(lane) if lane.alive().await => return Status::Live(lane),
+            // Only the dead lane itself ends; one a newer request replaced stays.
+            Some(lane) => {
+                self.end_where("ended by itself", |_, l| std::ptr::eq(l, lane.as_ref()))
+                    .await;
+                Some(End::Stopped)
             }
-            // Only the dead lane itself is removed; one a newer request replaced stays.
-            let mut map = self.map.lock().await;
-            if map.get(&key).is_some_and(|l| Arc::ptr_eq(l, &lane)) {
-                map.remove(&key);
-                self.mark(key.clone(), End::Stopped);
-            }
-        }
-        match self.ended.lock().ok().and_then(|m| m.get(&key).copied()) {
-            Some(end) => Status::Ended(end),
-            None => Status::None,
-        }
+            None => None,
+        };
+        let ended = self.ended.lock().ok().and_then(|m| m.get(&key).copied());
+        ended.or(dead).map_or(Status::None, Status::Ended)
     }
 
     /// Ends lanes nobody has used for a long time, except those with a reply running or an open terminal, and

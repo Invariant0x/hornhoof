@@ -2,20 +2,19 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::BufReader;
 use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout};
 
+use super::rates::{INIT, line, send};
 use super::{claude, native, profiles::Target, session, staging};
 
 const DEVICE_URL: &str = "https://auth.openai.com/codex/device";
-const INIT: &str =
-    r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"hornhoof","version":"2"}}}"#;
 const START: &str =
     r#"{"id":2,"method":"account/login/start","params":{"type":"chatgptDeviceCode"}}"#;
-const MAX_LINE: u64 = 1 << 20;
+const DEAF: &str = "Codex is not accepting commands";
 const START_WAIT: Duration = Duration::from_secs(30);
 const EXPIRED: &str = "Sign-in expired";
 /// The word the page is told for it.
@@ -64,11 +63,13 @@ enum Verified {
     Profile(staging::Verified),
 }
 
+type Task = JoinHandle<Result<Verified, String>>;
+
 struct Pending {
     url: String,
     step: Step,
     ticket: Ticket,
-    task: JoinHandle<Result<Verified, String>>,
+    task: Task,
     until: Instant,
     kind: String,
 }
@@ -88,18 +89,9 @@ pub(super) struct Login {
     failed: Option<(Ticket, Option<&'static str>)>,
 }
 
-async fn line(r: &mut BufReader<ChildStdout>) -> Option<Value> {
-    let mut s = String::new();
-    match (&mut *r).take(MAX_LINE).read_line(&mut s).await {
-        Ok(n) if n > 0 => serde_json::from_str(&s).ok(),
-        _ => None,
-    }
-}
-
-async fn send(w: &mut ChildStdin, msg: &str) -> Result<(), String> {
-    w.write_all(format!("{msg}\n").as_bytes())
-        .await
-        .map_err(|_| "Codex is not accepting commands".to_string())
+/// The end of a sign-in is waited for no longer than it lasts.
+fn ending(end: impl Future<Output = Result<Verified, String>> + Send + 'static) -> Task {
+    tokio::spawn(async move { timeout(EXPIRY, end).await.map_err(|_| EXPIRED)? })
 }
 
 pub(super) fn code_ok(code: &str) -> bool {
@@ -110,7 +102,7 @@ async fn handshake(
     w: &mut ChildStdin,
     r: &mut BufReader<ChildStdout>,
 ) -> Result<(String, String, String), String> {
-    send(w, INIT).await?;
+    send(w, INIT).await.ok_or(DEAF)?;
     loop {
         let m = line(r).await.ok_or("Codex exited before giving a code")?;
         if m.get("error").is_some_and(|e| !e.is_null()) {
@@ -118,8 +110,8 @@ async fn handshake(
         }
         match m["id"].as_i64() {
             Some(1) => {
-                send(w, r#"{"method":"initialized"}"#).await?;
-                send(w, START).await?;
+                send(w, r#"{"method":"initialized"}"#).await.ok_or(DEAF)?;
+                send(w, START).await.ok_or(DEAF)?;
             }
             Some(2) => {
                 let res = &m["result"];
@@ -215,23 +207,11 @@ impl Login {
     ) -> Result<Value, String> {
         self.cancel().await;
         let ticket = ticket.ok_or("Open the connection form")?;
-        let pending = if target.kind == "claude" {
+        let (url, step, task) = if target.kind == "claude" {
             let (url, login) = claude::Client::installed().login(&target.home).await?;
             let (tx, rx) = mpsc::channel(1);
-            let task = tokio::spawn(async move {
-                timeout(EXPIRY, login.finish(rx))
-                    .await
-                    .map_err(|_| EXPIRED)?
-                    .map(Verified::Profile)
-            });
-            Pending {
-                url,
-                step: Step::Browser("claude", Some(tx)),
-                ticket,
-                task,
-                until: Instant::now() + EXPIRY,
-                kind: target.kind.clone(),
-            }
+            let task = ending(async move { login.finish(rx).await.map(Verified::Profile) });
+            (url, Step::Browser("claude", Some(tx)), task)
         } else if native::handles(&target.kind) {
             let (url, code, login) = native::login(target).await?;
             let (step, channel) = if let Some(code) = code {
@@ -240,35 +220,29 @@ impl Login {
                 let (tx, rx) = mpsc::channel(1);
                 (Step::Browser("antigravity", Some(tx)), Some(rx))
             };
-            let task = tokio::spawn(async move {
-                timeout(EXPIRY, login.finish(channel))
-                    .await
-                    .map_err(|_| EXPIRED)?
-                    .map(Verified::Profile)
-            });
-            Pending {
-                url,
-                step,
-                ticket,
-                task,
-                until: Instant::now() + EXPIRY,
-                kind: target.kind.clone(),
-            }
+            let task = ending(async move { login.finish(channel).await.map(Verified::Profile) });
+            (url, step, task)
         } else if target.kind == "plan" {
-            device(target, ticket).await?
+            device(target).await?
         } else {
             return Err("Choose a new API profile".into());
         };
-        self.pending = Some(pending);
+        self.pending = Some(Pending {
+            url,
+            step,
+            ticket,
+            task,
+            until: Instant::now() + EXPIRY,
+            kind: target.kind.clone(),
+        });
         Ok(self.waiting())
     }
 
-    pub fn confirm(&mut self, code: String) -> Result<Value, String> {
-        let Some(p) = &mut self.pending else {
-            return Err("The sign-in is already finished".into());
-        };
+    /// Hands the code of the browser to the sign-in that waits for it; `None` when it does not fit.
+    pub fn confirm(&mut self, code: String) -> Option<()> {
+        let p = self.pending.as_mut()?;
         let Step::Browser(method, tx) = &mut p.step else {
-            return Err("No code is expected".into());
+            return None;
         };
         let valid = if *method == "antigravity" {
             (4..=2048).contains(&code.len())
@@ -279,13 +253,9 @@ impl Login {
             claude::confirmation(&code)
         };
         if Instant::now() >= p.until || !valid {
-            return Err("Check the sign-in code".into());
+            return None;
         }
-        tx.take()
-            .ok_or("The code is already sent")?
-            .try_send(code)
-            .map_err(|_| "The sign-in is already finished")?;
-        Ok(self.waiting())
+        tx.take()?.try_send(code).ok()
     }
 
     pub async fn poll(
@@ -337,7 +307,7 @@ impl Login {
     }
 }
 
-async fn device(target: &Target, ticket: Ticket) -> Result<Pending, String> {
+async fn device(target: &Target) -> Result<(String, Step, Task), String> {
     let mut cmd = session::cli(target)?;
     cmd.args(session::APP_SERVER)
         .stdin(Stdio::piped())
@@ -351,35 +321,23 @@ async fn device(target: &Target, ticket: Ticket) -> Result<Pending, String> {
     let (id, url, code) = timeout(START_WAIT, handshake(&mut w, &mut r))
         .await
         .map_err(|_| "Codex gave no code in 30 seconds")??;
-    let task = tokio::spawn(async move {
-        timeout(EXPIRY, async move {
-            let mut ok = false;
-            while let Some(m) = line(&mut r).await {
-                if m["method"] == "account/login/completed" && m["params"]["loginId"] == id.as_str()
-                {
-                    ok = m["params"]["success"] == true;
-                    break;
-                }
+    let task = ending(async move {
+        let mut ok = false;
+        while let Some(m) = line(&mut r).await {
+            if m["method"] == "account/login/completed" && m["params"]["loginId"] == id.as_str() {
+                ok = m["params"]["success"] == true;
+                break;
             }
-            drop(w);
-            let _ = timeout(Duration::from_secs(5), child.wait()).await;
-            if ok {
-                Ok(Verified::Codex)
-            } else {
-                Err("The sign-in was not completed".into())
-            }
-        })
-        .await
-        .map_err(|_| EXPIRED)?
+        }
+        drop(w);
+        let _ = timeout(Duration::from_secs(5), child.wait()).await;
+        if ok {
+            Ok(Verified::Codex)
+        } else {
+            Err("The sign-in was not completed".into())
+        }
     });
-    Ok(Pending {
-        url,
-        step: Step::Device(code),
-        ticket,
-        task,
-        until: Instant::now() + EXPIRY,
-        kind: target.kind.clone(),
-    })
+    Ok((url, Step::Device(code), task))
 }
 
 #[cfg(test)]
@@ -407,12 +365,12 @@ mod tests {
         assert!(state.matches(scope.as_ref()));
         assert!(!state.matches(other.as_ref()));
         assert!(!state.matches(None));
-        assert!(state.confirm("local-code".into()).is_ok());
-        assert!(state.confirm("another-code".into()).is_err());
+        assert!(state.confirm("local-code".into()).is_some());
+        assert!(state.confirm("another-code".into()).is_none());
         assert_eq!(rx.try_recv().unwrap(), "local-code");
         state.cancel().await;
         assert!(!state.pending());
-        assert!(state.confirm("too-late".into()).is_err());
+        assert!(state.confirm("too-late".into()).is_none());
     }
 }
 

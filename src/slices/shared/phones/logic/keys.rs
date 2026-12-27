@@ -48,5 +48,5 @@ fn fingerprint(key: &[u8; 32], maker: &str, serial: &str) -> Result<String> {
     }
     let message = format!("{}\n{serial}", maker.to_ascii_lowercase());
     let tag = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, key), message.as_bytes());
-    Ok(tag.as_ref().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(app_platform::ports::linking::hex(tag.as_ref()))
 }

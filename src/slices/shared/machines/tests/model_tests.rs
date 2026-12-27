@@ -414,9 +414,7 @@ async fn the_ships_vault_answers_a_machine_for_an_agent_the_crew_binds_to_it_wit
     .await;
     assert_eq!(asked.lock().unwrap().pop().unwrap()["notes"], "mine");
     // The line of a subscription of that computer goes by the computer's name for the agent; the log is told the server's.
-    let there = |agent: &str| {
-        delegation::local_id(&w.server.identity.id, delegation::FLEET, "prof-1", agent)
-    };
+    let there = |agent: &str| delegation::local_id(&w.server.identity.id, "prof-1", agent);
     asked.lock().unwrap().clear();
     assert_eq!(
         ask(&w.server, &w.machine, wanted(&there("a1"))).await.0,

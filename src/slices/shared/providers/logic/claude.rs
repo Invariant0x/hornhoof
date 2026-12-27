@@ -53,13 +53,9 @@ pub(super) struct Client {
 
 impl Client {
     pub(super) fn installed() -> Self {
-        let binary = super::super::resources()
-            .env_path("HORNHOOF_CLAUDE_BIN")
-            .ok()
-            .flatten()
-            .or_else(|| super::clients::downloaded(super::clients::Client::Claude))
-            .unwrap_or_else(|| PathBuf::from("/usr/local/bin/claude"));
-        Self { binary }
+        Self {
+            binary: super::clients::Client::Claude.installed(),
+        }
     }
 
     pub(super) fn binary(&self) -> &Path {

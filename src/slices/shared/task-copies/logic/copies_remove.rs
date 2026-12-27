@@ -43,8 +43,7 @@ impl Place {
     /// are neither in the base nor in the repository, or anything in the agent's clone the mirror does not hold (proven
     /// by reading it as data, `proof`). A copy made by an earlier version is never removed by the server
     /// (`copy_outdated`): the owner moves its work over and removes it by hand. Other copies and the
-    /// mirror are untouched. What is on its way in and out goes with the copy (`drop_passing`); its kept
-    /// bundles stay.
+    /// mirror are untouched. What is on its way in and out goes with the copy (`drop_passing`).
     /// `between` is run on the clone moved aside between the two passes of its proof.
     pub(in super::super) fn remove_as(
         &self,
@@ -108,9 +107,8 @@ impl Place {
         Ok(removed)
     }
 
-    /// The record's marks are not taken: the mirror's own record of the repository must hold the
-    /// task's `head` (a task opened again keeps the earlier send's mark; a merge may be in no record), else
-    /// `copy_has_work`. A branch that is gone is left to the proof of the clone.
+    /// The mirror's own record of the repository must hold the task's `head`, else `copy_has_work`. A branch
+    /// that is gone is left to the proof of the clone.
     fn require_in_repository(
         &self,
         target: &Target,

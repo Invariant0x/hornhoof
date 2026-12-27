@@ -509,7 +509,7 @@ async fn handle_of(
 /// reported (`cli`), else what it reported before under the member's current choice
 /// (`cli-cached`), else the assignment (`setting`): the live line's own, or with no live line the
 /// member's choice fitted by `effortFor`. "Auto" with nothing reported has no field. No viewer, no
-/// slot, nothing started; what the live line's CLI reported (`cli` only) is kept, as after an answer.
+/// slot, nothing started and nothing kept: the choice may be newer than the line that still runs.
 async fn facts_of(state: &Shared, t: &Target, agent: &str) -> Value {
     let (member, officer) = member_of(state, agent).await;
     let choice = lane::assignment::choice(&member);
@@ -521,16 +521,6 @@ async fn facts_of(state: &Shared, t: &Target, agent: &str) -> Value {
     .ok()
     .flatten();
     let live = live_facts(state, t, agent).await;
-    // Antigravity's status line is on screen from the start, before any answer: what an open
-    // terminal showed is still told (`cli-cached`) once the line has ended. `observe` keeps only
-    // values with source `cli`, never a setting.
-    if let Some(f) = live.clone() {
-        let (profile, agent, choice) = (t.id.clone(), agent.to_owned(), choice.clone());
-        let _ = tokio::task::spawn_blocking(move || {
-            lane::facts_cache::observe(&profile, &agent, &choice, &f)
-        })
-        .await;
-    }
     let setting = match &live {
         // The live line runs with what it was started with: its own setting.
         Some(f) => (
@@ -693,11 +683,16 @@ async fn open_lane(
         }
     };
     if codex::takes_copy(&t.kind) {
-        return state
+        state
             .codex
             .open_lane(t, agent, model, effort)
             .await
-            .map_err(failed);
+            .map_err(failed)?;
+        // Codex names its model as it starts, before any answer.
+        if let Some(facts) = state.codex.actual(&t.id, agent) {
+            keep_reported(state, &t.id, agent, &facts).await;
+        }
+        return Ok(());
     }
     state
         .runtime

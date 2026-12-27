@@ -1,7 +1,6 @@
 //! Bookkeeping of the work a profile does for an employee: which (user, assistant) pairs a lane
 //! has already answered, and whether a turn is running. It holds no screen: the terminal
 //! mirror shows the CLI's own TUI (`mirror.rs`), never a tape written here.
-use super::runtime;
 use ring::digest::{SHA256, digest};
 use std::{
     collections::{HashMap, VecDeque},
@@ -43,10 +42,6 @@ pub(super) fn shown_line<'a>(lines: &[(Option<&'a str>, bool)], tasks: bool) -> 
 }
 type Lane = Arc<Mutex<Session>>;
 type Failure = axum::http::StatusCode;
-
-pub(super) fn agent_id(id: &str) -> bool {
-    runtime::filters::agent_id(id)
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Kind {
@@ -129,7 +124,6 @@ impl Hub {
                 return Err(Failure::CONFLICT);
             }
             session.busy = true;
-            session.pending_user = None;
         }
         Ok(Turn {
             lane,

@@ -372,7 +372,7 @@ async fn storage_failure_rolls_back_the_reservation_and_no_url_survives_exit() {
 
 #[test]
 fn the_client_settings_live_in_a_private_directory_and_leftovers_are_swept() {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::os::unix::fs::PermissionsExt;
     let parent = super::super::resources().temp("link-run").unwrap();
     let run_dir = tunnel::run_in(&parent).unwrap();
     let run = run_dir.path().to_path_buf();
@@ -394,8 +394,7 @@ fn the_client_settings_live_in_a_private_directory_and_leftovers_are_swept() {
     fs::write(&stale, "key").unwrap();
     fs::write(run.join("keep.toml"), "x").unwrap();
     fs::create_dir(run.join("hh-link-dir.toml")).unwrap();
-    let owner = fs::metadata(&run).unwrap().uid();
-    tunnel::sweep(&run_dir, owner);
+    tunnel::sweep(&run_dir);
     assert!(!stale.exists());
     assert!(
         !file.path().exists(),
@@ -403,10 +402,6 @@ fn the_client_settings_live_in_a_private_directory_and_leftovers_are_swept() {
     );
     assert!(run.join("keep.toml").exists());
     assert!(run.join("hh-link-dir.toml").is_dir());
-    // Files of another user are never touched.
-    fs::write(&stale, "key").unwrap();
-    tunnel::sweep(&run_dir, owner.wrapping_add(1));
-    assert!(stale.exists());
 }
 
 #[cfg(debug_assertions)]

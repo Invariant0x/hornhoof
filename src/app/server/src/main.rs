@@ -18,7 +18,6 @@ use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 
 #[allow(dead_code)] // A single-feature build may omit every writable document.
 mod frontend;
-mod owner_commands;
 mod system_owner;
 use app_core::access::Publication;
 use app_platform::{
@@ -374,31 +373,23 @@ async fn run_server() -> io::Result<()> {
     // Any other first argument is an owner command of the installation, whatever slice declares it: the
     // platform answers 69 for a name nobody declares and 64 for a subcommand not listed, and the server never
     // starts for it. An argument that is not text is a mistake of the caller, not a panic.
-    let first = env::args_os().nth(1);
-    match owner_commands::start_of(first.as_deref()) {
-        owner_commands::Start::Server | owner_commands::Start::Host => {}
-        owner_commands::Start::NotText => {
-            eprintln!("app-server: the command is text");
-            std::process::exit(app_platform::owner_command::USAGE);
-        }
-        owner_commands::Start::Owner(name) => {
-            let Some(args) = env::args_os()
-                .skip(2)
-                .map(|arg| arg.into_string().ok())
-                .collect::<Option<Vec<String>>>()
-            else {
-                eprintln!("app-server {name}: the arguments are text");
-                std::process::exit(app_platform::owner_command::USAGE);
-            };
-            // Not locked: a command may read its input in a thread of its own, which a lock held here would
-            // stop for ever.
-            std::process::exit(app_platform::owner_command::run(
-                name,
-                &args,
-                &mut io::stdin(),
-                &mut io::stdout(),
-            ));
-        }
+    let said = env::args_os()
+        .skip(1)
+        .map(|arg| arg.into_string().ok())
+        .collect::<Option<Vec<String>>>();
+    let Some(said) = said else {
+        eprintln!("app-server: the command and its arguments are text");
+        std::process::exit(app_platform::owner_command::USAGE);
+    };
+    if let Some((name, args)) = said.split_first() {
+        // Not locked: a command may read its input in a thread of its own, which a lock held here would
+        // stop for ever.
+        std::process::exit(app_platform::owner_command::run(
+            name,
+            args,
+            &mut io::stdin(),
+            &mut io::stdout(),
+        ));
     }
     update::watch_trial();
     let _exclusive_project = storage::Store::try_configured()?.claim_server()?;
@@ -546,6 +537,8 @@ mod approval_tests;
 mod dispatch_tests;
 #[cfg(test)]
 mod groups_tests;
+#[cfg(test)]
+mod owner_command_tests;
 #[cfg(test)]
 mod owners_tests;
 #[cfg(test)]

@@ -47,6 +47,7 @@ use std::{
 };
 use store::{Checkpoints, Location, Roots, Store};
 use tokio::{
+    process::Child,
     sync::{Mutex, watch},
     time::timeout,
 };
@@ -99,10 +100,21 @@ pub(super) fn opencode_bin() -> Result<PathBuf, StatusCode> {
 }
 
 /// Resolves when the flag is set or its sender is gone.
-async fn fired(rx: &mut watch::Receiver<bool>) {
+pub(super) async fn fired(rx: &mut watch::Receiver<bool>) {
     loop {
         if *rx.borrow_and_update() || rx.changed().await.is_err() {
             return;
+        }
+    }
+}
+
+pub(super) fn reap_child_sync(child: &mut Child, wait: Duration) {
+    let deadline = Instant::now() + wait;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => return,
+            Ok(None) if Instant::now() >= deadline => return,
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
         }
     }
 }
@@ -1383,7 +1395,7 @@ impl Runtime {
         if let Some(ref handler) = self.mock_upstream {
             return Ok(responses::Upstream::Mock(responses_mock(handler.clone())));
         }
-        let client = endpoint::client(ep, false)
+        let client = endpoint::client_for(ep, false, self.mode())
             .await
             .map_err(|_| StatusCode::BAD_GATEWAY)?;
         Ok(responses::Upstream::Http(client))

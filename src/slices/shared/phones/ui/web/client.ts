@@ -1,7 +1,7 @@
 // Adapted from Hornhoof V1 packages/protocol/src/phones.ts. No shell,
 // arbitrary endpoint, package, URL, account or credentials belong here.
 import { api, ApiError, bounded } from "#api";
-export type Opened = { session: string; device: { id: string } };
+export type Opened = { session: string };
 export type Point = { x: number; y: number };
 export type Operation =
   | ({ kind: "tap" } & Point)

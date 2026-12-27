@@ -202,10 +202,9 @@ fn each_letter_is_settled_once_by_what_the_person_and_the_inbox_say() {
             (2, Reply::Send("Done.".into())),
             (3, Reply::Done),
             (4, Reply::Done),
-            (7, Reply::Wait),
             (8, Reply::Held),
         ],
-        "5 waits for the company and 6 for the inbox: neither is settled"
+        "5 waits for the company, 6 and 7 for the inbox: none is settled"
     );
 }
 

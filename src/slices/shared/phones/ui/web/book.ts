@@ -17,7 +17,6 @@ export type Shelved = {
   unread?: Problem;
   onLend: (id: string, lending: boolean) => void;
   onAdd: (found: Offered) => void;
-  reread: () => void;
 };
 
 export function useShelf(off: boolean, attempt: number, reread: () => void): Shelved {
@@ -63,6 +62,5 @@ export function useShelf(off: boolean, attempt: number, reread: () => void): She
     unread,
     onLend: useCallback((id, lending) => void run(id, () => lend(id, lending)), [run]),
     onAdd: useCallback((found) => void run(found.ref, () => add(found.ref, found.model || "Android")), [run]),
-    reread,
   };
 }

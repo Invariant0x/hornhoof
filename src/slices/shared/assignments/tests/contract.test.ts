@@ -19,7 +19,6 @@ const stored = {
     id: "acc:4:site:t1",
     acceptedBy: "owner",
     acceptedAt: 1700000000002,
-    resultHash: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     outputAgentId: "a",
     outputAt: 1700000000001,
     difficulty: 7,

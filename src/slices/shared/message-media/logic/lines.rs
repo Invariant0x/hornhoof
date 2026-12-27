@@ -137,14 +137,6 @@ fn piece(
     Some((a.id, bytes, size))
 }
 
-fn holds(store: &SliceStore, blob: &str, bytes: &[u8]) -> bool {
-    let Ok(Some((mut file, size))) = store.open_blob(blob) else {
-        return false;
-    };
-    let mut there = Vec::new();
-    size == bytes.len() as u64 && file.read_to_end(&mut there).is_ok() && there == bytes
-}
-
 /// A file the agent made: of its task when the line has one, else of its own talk.
 fn keep(
     store: &SliceStore,
@@ -167,7 +159,7 @@ fn keep(
         *of == thread
             && a.name == name
             && a.size == bytes.len() as u64
-            && blob_of(a, of).is_some_and(|blob| holds(store, &blob, bytes))
+            && super::whole(store, a, of).is_ok_and(|there| there == bytes)
     });
     if let Some((_, a)) = same {
         return Ok(json!({ "id": a.id, "name": a.name }));

@@ -29,7 +29,7 @@ export type ExecutionPorts = {
   officer: (directory: Directory) => Member | undefined;
   /** Optional bounded project skill library labels (display names only, never internal IDs). */
   skillLibrary?: () => readonly { label: string }[];
-  messages: { paused: string; cancelled: string; failed: string; unavailable: string };
+  messages: { paused: string; cancelled: string; unavailable: string };
 };
 
 const notices = {
@@ -61,14 +61,13 @@ export function useTaskExecution<P extends ExecPurpose>(context: Context<P>, por
   const live = useRef(context);
   live.current = context;
   const inflight = useRef(new Set<AbortController>());
+  // A pause and leaving the page stop what is asked.
   useEffect(() => {
     const active = inflight.current;
-    const stop = () => {
+    return () => {
       for (const request of active) request.abort();
       active.clear();
     };
-    if (context.paused) stop();
-    return stop;
   }, [context.paused]);
   async function call(
     account: Connection,

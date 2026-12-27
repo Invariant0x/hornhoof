@@ -132,16 +132,18 @@ impl Engine {
                 .await
                 .inspect_err(|_| self.cut_at(dialogs.len()))?;
         }
-        let seen = seen(self).await?;
-        for (id, conversation) in bound {
-            let Some(place) = due() else { continue };
-            let department = Some((conversation.as_str(), &seen));
-            let read = self
-                .read_channel(api, &id, department, &[], &mut look)
-                .await;
-            total += self
-                .settled(started, Some(&id), read)
-                .inspect_err(|_| self.cut_at(place))?;
+        if !bound.is_empty() {
+            let seen = seen(self).await?;
+            for (id, conversation) in bound {
+                let Some(place) = due() else { continue };
+                let department = Some((conversation.as_str(), &seen));
+                let read = self
+                    .read_channel(api, &id, department, &[], &mut look)
+                    .await;
+                total += self
+                    .settled(started, Some(&id), read)
+                    .inspect_err(|_| self.cut_at(place))?;
+            }
         }
         self.cut_at(0);
         total += self.reactions(api, started, bot).await?;
@@ -204,12 +206,7 @@ impl Engine {
         if e.app_refused() || e.rate_limited() {
             return Err(e);
         }
-        if let (Some(id), Some(code)) = (
-            bound,
-            e.error
-                .as_ref()
-                .filter(|_| e.channel_gone() || e.permanent()),
-        ) {
+        if let (Some(id), Some(code)) = (bound, e.error.as_ref().filter(|_| e.permanent())) {
             let _ = self.change_on(started, |s| s.block(id, code));
         }
         Ok(0)

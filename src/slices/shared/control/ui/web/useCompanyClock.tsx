@@ -7,12 +7,10 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import type { Feature } from "@contract";
-import { Badge, Button, CutFrame, Modal, Notice } from "#controls";
+import { Button, CutFrame, Modal, Notice } from "#controls";
 import { useCopy, type Copy } from "#locale";
 import {
   createCompanyClockController,
-  formatClock,
   type ClockError,
   type ClockViewState,
   type CompanyClockController,
@@ -46,11 +44,6 @@ type ControlCopy = {
   resumeTitle: string;
   close: string;
   retry: string;
-  statusPaused: string;
-  statusRunning: string;
-  pauseAction: string;
-  resumeAction: string;
-  clockLabel: string;
 };
 
 const copy: Copy<ControlCopy> = {
@@ -70,11 +63,6 @@ const copy: Copy<ControlCopy> = {
     resumeTitle: "Resume work",
     close: "Close",
     retry: "Try again",
-    statusPaused: "Paused",
-    statusRunning: "Running",
-    pauseAction: "Pause",
-    resumeAction: "Resume",
-    clockLabel: "Ship clock",
   },
   ru: {
     title: "Приостановить всю работу на корабле?",
@@ -92,11 +80,6 @@ const copy: Copy<ControlCopy> = {
     resumeTitle: "Продолжить работу",
     close: "Закрыть",
     retry: "Повторить",
-    statusPaused: "На паузе",
-    statusRunning: "В работе",
-    pauseAction: "Остановить",
-    resumeAction: "Продолжить",
-    clockLabel: "Время корабля",
   },
   "pt-BR": {
     title: "Pausar todo o trabalho da nave?",
@@ -114,11 +97,6 @@ const copy: Copy<ControlCopy> = {
     resumeTitle: "Retomar trabalho",
     close: "Fechar",
     retry: "Tentar novamente",
-    statusPaused: "Pausado",
-    statusRunning: "Em andamento",
-    pauseAction: "Pausar",
-    resumeAction: "Retomar",
-    clockLabel: "Relógio da nave",
   },
 };
 
@@ -316,31 +294,4 @@ export function useCompanyClock({ hosted, owner, initialElapsed, started }: Comp
   );
 
   return { paused, canControl, useSeconds, request, dialog };
-}
-
-export default function View(_props: Feature) {
-  const t = useCopy(copy);
-  const { paused, canControl, useSeconds, request, dialog } = useCompanyClock({
-    hosted: true,
-    owner: true,
-    initialElapsed: 0,
-  });
-  const seconds = useSeconds();
-  return (
-    <>
-      <CutFrame as="section" className={styles.panel} aria-label={t.clockLabel}>
-        <Badge>{paused ? t.statusPaused : t.statusRunning}</Badge>
-        <span className={styles.clock}>{formatClock(seconds)}</span>
-        {canControl && (
-          <Button
-            variant={paused ? "primary" : "danger"}
-            onClick={() => request(!paused)}
-          >
-            {paused ? t.resumeAction : t.pauseAction}
-          </Button>
-        )}
-      </CutFrame>
-      {dialog}
-    </>
-  );
 }

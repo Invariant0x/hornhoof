@@ -161,10 +161,7 @@ impl Service {
                 let persisted = match storage.write(&state) {
                     Ok(()) => true,
                     Err(error) => {
-                        eprintln!(
-                            "Company clock: the birth record was not saved ({:?})",
-                            error.code()
-                        );
+                        eprintln!("Company clock: the birth record was not saved ({error})");
                         false
                     }
                 };
@@ -238,8 +235,7 @@ impl Service {
                 Ok(()) => true,
                 Err(error) => {
                     eprintln!(
-                        "Company clock: the pause was not saved ({:?}); work will continue after a restart",
-                        error.code()
+                        "Company clock: the pause was not saved ({error}); work will continue after a restart"
                     );
                     false
                 }

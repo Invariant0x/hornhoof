@@ -25,13 +25,11 @@ const words: Copy<Words> = {
  * into its dictionary and writes only what it says differently.
  */
 export function messengerWords(service: string) {
-  const confirm = (verb: string) => (name: string, id: string | number) => `${verb} ${service} ${name} / id ${id}`;
   return {
     en: {
       loading: "Loading…",
       inSettings: "Link your own account in your settings.",
       tokenHint: "Stored only in the private folder of this computer. Never shown again.",
-      confirm: confirm("Confirm"),
       unlink: "Unlink",
       repeat: `Move to ${service}`,
       repeated: "Moved. New groups and agents are added by themselves.",
@@ -44,7 +42,6 @@ export function messengerWords(service: string) {
       loading: "Загрузка…",
       inSettings: "Свой аккаунт привязывается в настройках.",
       tokenHint: "Хранится только в закрытой папке этого компьютера. Больше не показывается.",
-      confirm: confirm("Подтвердить"),
       unlink: "Отвязать",
       repeat: `Перенести в ${service}`,
       repeated: "Перенесено. Новые группы и агенты добавятся сами.",
@@ -57,7 +54,6 @@ export function messengerWords(service: string) {
       loading: "Carregando…",
       inSettings: "Vincule a sua conta nas suas configurações.",
       tokenHint: "Guardado só na pasta privada deste computador. Não é mostrado de novo.",
-      confirm: confirm("Confirmar"),
       unlink: "Desvincular",
       repeat: `Mover para o ${service}`,
       repeated: "Movido. Novos grupos e agentes são adicionados sozinhos.",

@@ -78,6 +78,7 @@ test("readTasks clears invalid difficulty and readiness criteria while preservin
     id: "acc:4:site:t1",
     acceptedBy: "owner",
     acceptedAt: 100,
+    // Written by an earlier version: what was accepted goes back to the server as it came.
     resultHash: "abc",
     outputAgentId: "a",
     outputAt: 90,

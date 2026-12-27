@@ -514,7 +514,7 @@ export function Panel({
   // The words of a task in work or closed are no reason of waiting.
   const waits = !item.reason || cause === index.waits(item) || (item.status !== "active" && item.status !== "done" && item.status !== "cancelled");
   const theirs = owner || (!!viewer && viewer === answers);
-  const canAccept = canAcceptTask(item, { owner: theirs, locked: assignOnly, draft, canWrite });
+  const canAccept = canAcceptTask(item, { owner: theirs, canWrite });
   const [words, setWords] = useState("");
   const people = [...index.people.values()];
   const goalTitle = subgoals.find((g) => g.id === item.goalId)?.title;
@@ -779,7 +779,7 @@ export function Panel({
                   <Person person={index.people.get(answers)} index={index} />
                 </>
               )}
-              {finish && canWrite && !draft && !!viewer && item.ownerIds.includes(viewer) && (!item.output || item.output.agentId === viewer) && (item.status === "pending" || item.status === "active") && (
+              {finish && canWrite && !!viewer && item.ownerIds.includes(viewer) && (!item.output || item.output.agentId === viewer) && (item.status === "pending" || item.status === "active") && (
                 <form
                   className={s.form}
                   onSubmit={(e) => {
@@ -799,21 +799,15 @@ export function Panel({
               <TaskRun
                 item={item}
                 index={index}
-                run={assignOnly || draft ? undefined : run}
-                onMeeting={draft ? undefined : onMeeting}
-                onSendToPhone={draft ? undefined : onSendToPhone}
+                run={run}
+                onMeeting={onMeeting}
+                onSendToPhone={onSendToPhone}
                 paused={paused}
                 runningTask={runningTask}
                 failure={failure}
               />
-              {!draft && <TaskFiles key={item.id} taskId={item.id} changed={item.output?.at} canAttach={!!canAttach && canWrite} />}
-              {!draft && (
-                <HandInStatus
-                  item={item}
-                  retry={handIn}
-                  locked={!!paused || runningTask === item.id || !canWrite}
-                />
-              )}
+              <TaskFiles key={item.id} taskId={item.id} changed={item.output?.at} canAttach={!!canAttach && canWrite} />
+              <HandInStatus item={item} retry={handIn} locked={!!paused || runningTask === item.id || !canWrite} />
             </div>
             {error && (
               <p role="alert" className={s.issue}>
@@ -833,7 +827,7 @@ export function Panel({
                   }}
                 >
                   <Pencil />
-                  {assignOnly ? t.assign : t.edit}
+                  {t.edit}
                 </Button>
                 {canAccept && (
                   <AcceptControls
@@ -935,7 +929,6 @@ export default function View({
   async function request(agentId: string, remark?: string): Promise<boolean> {
     if (
       !chosen ||
-      selected?.draft ||
       !onRun ||
       paused ||
       requesting.current ||
@@ -969,12 +962,9 @@ export default function View({
     };
     return writeForm(latest, draft, !!assignOnly, done, statusSeen);
   };
-  const ownerCanAccept = owner === true;
   const accept = (target: WorkItem, contributions?: readonly TaskContribution[]) => {
-    const theirs = ownerCanAccept || (!!viewer && viewer === responsible(target, index));
-    if (!canWrite || !theirs || !selected || target.id === running) return;
     // An acceptance closes the panel; a refusal is the host's to show (it puts its list back).
-    void write(acceptItem(items, target, contributions));
+    void write?.(acceptItem(items, target, contributions));
     select(null);
   };
   function add(goalId?: string) {
@@ -1200,7 +1190,7 @@ export default function View({
           today={today}
           subgoals={subgoals}
           canWrite={canWrite && running !== chosen.id}
-          owner={ownerCanAccept}
+          owner={owner === true}
           viewer={viewer}
           finish={(words) => {
             const output = { text: words, agentId: viewer!, at: Date.now() };

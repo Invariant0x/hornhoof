@@ -16,6 +16,7 @@ use super::{
     profiles::Target,
     runtime::{
         filters::Redactor,
+        fired, reap_child_sync,
         terminal::{self, PaneTarget},
     },
     session,
@@ -184,25 +185,6 @@ fn peer_ok(peer: std::io::Result<u32>, uid: u32) -> bool {
     peer.is_ok_and(|peer| peer == uid)
 }
 
-async fn fired(rx: &mut watch::Receiver<bool>) {
-    loop {
-        if *rx.borrow_and_update() || rx.changed().await.is_err() {
-            return;
-        }
-    }
-}
-
-fn reap_child_sync(child: &mut Child, wait: Duration) {
-    let deadline = Instant::now() + wait;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) | Err(_) => return,
-            Ok(None) if Instant::now() >= deadline => return,
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-        }
-    }
-}
-
 /// Full mode: the container is the border, so every line has the shell, the network and search, and asks nothing.
 const SANDBOX: &str = "danger-full-access";
 
@@ -215,15 +197,6 @@ const SETTINGS: [&str; 7] = [
     "otel.exporter=\"none\"",
     "otel.log_user_prompt=false",
 ];
-
-fn thread_config() -> Value {
-    json!({
-        "cli_auth_credentials_store": "file",
-        "sandbox_mode": SANDBOX,
-        "approval_policy": "never",
-        "web_search": "live"
-    })
-}
 
 fn turn_policy() -> Value {
     json!({"type": "dangerFullAccess"})
@@ -982,9 +955,6 @@ impl Server {
                     },
                     incoming = ws.next() => match incoming {
                         Some(Ok(Message::Text(txt))) => {
-                            if txt.len() > MAX_WS_FRAME {
-                                break;
-                            }
                             let Ok(v) = serde_json::from_str::<Value>(txt.as_str()) else {
                                 continue;
                             };
@@ -1104,7 +1074,7 @@ impl Server {
     ) -> Result<Self, String> {
         let server = &mut self;
         let work_dir = server.work_dir.clone();
-        let mut cfg = thread_config();
+        let mut cfg = json!({});
         if let Some(effort) = prefs.effort.as_deref() {
             cfg["model_reasoning_effort"] = json!(effort);
         }
@@ -2954,6 +2924,9 @@ mod tests {
         assert_eq!(again["state"], "live", "{again}");
         assert_eq!(count(&["thread-"]), threads + 1);
         assert_eq!(app.codex.lane_count(), 1);
+        // The model Codex named as it started is kept for the card, with no answer and no card asking.
+        let kept = super::super::lane::facts_cache::kept("main", "mira", &(None, None));
+        assert_eq!(kept.unwrap().model.as_deref(), Some("gpt-5-codex"));
     }
 
     /// MEDIA to the first officer on Codex, in a lane and a profile of its own (its own sandbox):

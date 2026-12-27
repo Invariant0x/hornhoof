@@ -162,17 +162,30 @@ async fn story() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["groups"], json!([lounge]), "{body}");
 
-    // The owner creates a department with the agent and one person. The slice's own root is the endpoint itself,
-    // without a trailing slash: a nested `/` route matches only that (axum 0.8), as the departments client calls it.
+    // A department with the agent and one person, as an earlier version stored it, is the one of its name in a
+    // plan. The slice's own root is the endpoint itself, without a trailing slash: a nested `/` route matches only
+    // that (axum 0.8), as the departments client calls it.
+    app_platform::storage::Store::configured()
+        .for_slice(DEPARTMENTS)
+        .unwrap()
+        .write_json(
+            "state/departments.json",
+            &json!({ "revision": 1, "nextSeq": 1, "departments": [{ "id": "dept-1-1", "name": "Навигация",
+                "purpose": "", "personIds": ["p-1"], "createdAt": 1, "updatedAt": 1 }] }),
+        )
+        .unwrap();
+    let plan = app_platform::operations::call(
+        DEPARTMENTS,
+        &owner().user.unwrap(),
+        "plan",
+        json!({ "departments": [{ "name": "навигация", "purpose": "Course" }] }),
+        super::resource_grants::grant("shared/plan-start"),
+    );
+    assert_eq!(plan, Ok(json!({})));
     let (status, state) = call(&app, owner(), "GET", &departments, None).await;
     assert_eq!(status, StatusCode::OK, "{state}");
-    let draft = json!({
-        "expectedRevision": state["revision"],
-        "department": { "name": "Навигация", "personIds": ["p-1"] },
-    });
-    let (status, created) = call(&app, owner(), "POST", &departments, Some(draft)).await;
-    assert_eq!(status, StatusCode::CREATED, "{created}");
-    let id = created["department"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(state["departments"].as_array().unwrap().len(), 1, "{state}");
+    let id = state["departments"][0]["id"].as_str().unwrap().to_owned();
 
     // Its person sees the group, with the agent the roster names, and reads its (empty) history.
     let (status, body) = call(

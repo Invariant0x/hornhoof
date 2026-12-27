@@ -1,17 +1,9 @@
 //! The role of an agent. An agent whose role is blank is not bound (`seat.rs`), so no write of the crew makes one.
-use super::*;
+use super::{tests::owner, *};
 use serde_json::json;
 
 const WORD: &str = "Give the member a role";
 
-fn owner() -> Principal {
-    Principal {
-        id: "captain".into(),
-        name: "Captain".into(),
-        email: String::new(),
-        owner: true,
-    }
-}
 /// A crew of the owner and one agent with this role.
 fn crew(role: &str) -> Value {
     json!({

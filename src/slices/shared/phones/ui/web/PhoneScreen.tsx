@@ -102,11 +102,9 @@ export function PhoneScreen({ phone, onEnd, draft }: Props) {
     const controller = new AbortController();
     const signal = controller.signal;
     let pictureUrl = "";
-    let stopped = false;
-    const ended = () => stopped || signal.aborted || document.hidden;
+    const ended = () => signal.aborted || document.hidden;
     const terminate = (reason?: Problem) => {
-      if (stopped) return;
-      stopped = true;
+      if (signal.aborted) return;
       controller.abort();
       onEnd(reason);
     };

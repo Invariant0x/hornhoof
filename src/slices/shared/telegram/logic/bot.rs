@@ -95,30 +95,6 @@ fn client() -> reqwest::ClientBuilder {
         .no_proxy()
 }
 
-/// A bot whose client could not be built: every call is "no answer", and nothing is sent.
-struct Unreachable;
-
-impl BotApi for Unreachable {
-    fn call<'a>(&'a self, _method: &'static str, _params: Value) -> Reply<'a> {
-        Box::pin(async { Err(BotError::unreachable()) })
-    }
-
-    fn upload<'a>(
-        &'a self,
-        _method: &'static str,
-        _field: &'static str,
-        _params: Value,
-        _name: &'a str,
-        _bytes: &'a [u8],
-    ) -> Reply<'a> {
-        Box::pin(async { Err(BotError::unreachable()) })
-    }
-
-    fn download<'a>(&'a self, _path: &'a str) -> Bytes<'a> {
-        Box::pin(async { Err(BotError::unreachable()) })
-    }
-}
-
 fn bots(base: String, client: reqwest::Client) -> Bots {
     Arc::new(move |token: &str| {
         Arc::new(Live {
@@ -134,12 +110,9 @@ pub(crate) fn live_client() -> Option<reqwest::Client> {
     client().build().ok()
 }
 
-pub(crate) fn live() -> Bots {
-    match live_client() {
-        Some(client) => bots(API.to_owned(), client),
-        // Not `Client::default()`: that one would take the proxy from the environment again.
-        None => Arc::new(|_: &str| Arc::new(Unreachable) as Arc<dyn BotApi>),
-    }
+/// `None` when its client cannot be built: Telegram is not there then.
+pub(crate) fn live() -> Option<Bots> {
+    Some(bots(API.to_owned(), live_client()?))
 }
 
 /// The same client against a fake Bot API on this machine (tests only).

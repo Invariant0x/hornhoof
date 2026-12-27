@@ -55,20 +55,3 @@
   gap: var(--ui-space-10);
   margin-top: var(--ui-space-4);
 }
-
-.panel {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ui-space-12);
-  padding: var(--ui-space-10) var(--ui-space-12);
-  color: var(--ui-text);
-  font:
-    var(--ui-medium) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
-}
-
-.clock {
-  font:
-    var(--ui-bold) var(--ui-size-large)/var(--ui-leading-title) var(--ui-display);
-  font-variant-numeric: tabular-nums;
-  color: var(--ui-text);
-}

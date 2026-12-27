@@ -1,10 +1,9 @@
 //! F07 -> F09: how hard a task is, what it has to meet and the acceptance of its result. The server writes an
-//! acceptance and nothing changes it. A result is accepted once, also after its task has left the board.
+//! acceptance and nothing changes it. A task is accepted once, also after it has left the board.
 
-use super::{core, row_of, rows};
+use super::{core, rows};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Deserialize)]
@@ -29,28 +28,18 @@ pub(super) struct Acceptance {
     _accepted_by: Option<Value>,
     #[serde(default, rename = "acceptedAt")]
     _accepted_at: Option<Value>,
-    #[serde(default, rename = "resultHash")]
-    _result_hash: Option<Value>,
     #[serde(default, rename = "difficulty")]
     _difficulty: Option<Value>,
     #[serde(default, rename = "goalId")]
     _goal_id: Option<Value>,
-    /// Both written by earlier versions (an acceptance on a review, or by hand without one): a stored
-    /// acceptance with them is read and saved as it is; a new one never takes them.
+    /// Written by earlier versions (the hash of the result, an acceptance on a review, or by hand without
+    /// one): a stored acceptance with them is read and saved as it is; a new one never takes them.
+    #[serde(default, rename = "resultHash")]
+    _result_hash: Option<Value>,
     #[serde(default, rename = "acceptedWithoutReview")]
     _without_review: Option<Value>,
     #[serde(default, rename = "review")]
     _review: Option<Value>,
-}
-
-/// The SHA-256 of the words of a result in lowercase, whatever is between them.
-pub(super) fn normalize_and_hash(text: &str) -> String {
-    let words: Vec<String> = text
-        .split_whitespace()
-        .map(|word| word.chars().flat_map(char::to_lowercase).collect())
-        .collect();
-    let digest = Sha256::digest(words.join(" "));
-    digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn validate_difficulty(raw: &Value) -> Result<(), &'static str> {
@@ -120,11 +109,8 @@ fn validate_contributions(
 
 /// One save of the board: what was accepted before it and what it accepts.
 pub(super) struct BoardPass {
-    /// The accepted tasks that left the board, and their results.
-    retired_task_ids: BTreeSet<String>,
-    retired_hashes: BTreeSet<String>,
-    /// Every result accepted so far.
-    seen_hashes: BTreeSet<String>,
+    /// Every task accepted so far, also of those that left the board.
+    accepted: BTreeSet<String>,
     stamped: BTreeMap<String, Value>,
 }
 
@@ -140,26 +126,16 @@ pub(super) struct StampInput<'a> {
     pub asked: Option<&'a Acceptance>,
 }
 
-/// The hash of the result a task was accepted with.
-fn accepted(task: &Value) -> Option<String> {
-    task["acceptance"]["resultHash"].as_str().map(str::to_owned)
-}
-
 impl BoardPass {
     pub(super) fn begin(old: &Value) -> Self {
-        let kept = |key: &str| -> BTreeSet<String> {
-            let kept = old["retiredAcceptances"][key].as_array();
-            let kept = kept.into_iter().flatten().filter_map(Value::as_str);
-            kept.map(str::to_owned).collect()
-        };
-        let retired_hashes = kept("resultHashes");
+        let before = old["retiredAcceptances"]["taskIds"].as_array();
+        let here = rows(old).filter(|row| row.get("acceptance").is_some());
+        let ids = before
+            .into_iter()
+            .flatten()
+            .chain(here.map(|row| &row["id"]));
         Self {
-            retired_task_ids: kept("taskIds"),
-            seen_hashes: rows(old)
-                .filter_map(accepted)
-                .chain(retired_hashes.iter().cloned())
-                .collect(),
-            retired_hashes,
+            accepted: ids.filter_map(Value::as_str).map(str::to_owned).collect(),
             stamped: BTreeMap::new(),
         }
     }
@@ -181,33 +157,28 @@ impl BoardPass {
         let asked = input
             .asked
             .ok_or("Check the format of the acceptance confirmation")?;
-        let id = row["id"].as_str().unwrap_or_default();
-        if self.retired_task_ids.contains(id) {
-            return Err("A result of this task was already accepted");
-        }
         if !input.may_accept {
             return Err("Only the captain or the one who answers for the task accepts the result");
         }
         if row["status"] != "done" {
             return Err("To be accepted, the task must have the status “Done”");
         }
-        let Some((Some(text), Some(author))) = core(was) else {
+        let Some((Some(_), Some(author))) = core(was) else {
             return Err("Only a result saved beforehand can be accepted");
         };
         let at = &was["output"]["at"];
         if core(row) != core(was) || asked.output_agent_id != author || *at != asked.output_at {
             return Err("The confirmation does not match the saved result");
         }
-        let hash = normalize_and_hash(text);
-        if !self.seen_hashes.insert(hash.clone()) {
-            return Err("This result is already accepted in another task");
+        let id = row["id"].as_str().unwrap_or_default();
+        if !self.accepted.insert(id.to_owned()) {
+            return Err("A result of this task was already accepted");
         }
         let contributions = validate_contributions(&asked.contributions, &row["ownerIds"], author)?;
         let mut stamped = json!({
             "id": format!("acc:{}:{}:{id}", input.scope.len(), input.scope),
             "acceptedBy": input.acting_id,
             "acceptedAt": input.stamp,
-            "resultHash": hash,
             "outputAgentId": author,
             "outputAt": at,
             "contributions": contributions,
@@ -221,27 +192,18 @@ impl BoardPass {
         Ok(())
     }
 
-    /// Puts the new acceptances on the board and remembers those of the tasks of `old` that are not there any more.
-    pub(super) fn apply(mut self, old: &Value, value: &mut Value) {
+    /// Puts the new acceptances on the board, and beside them every task accepted so far: it may leave the board.
+    pub(super) fn apply(mut self, value: &mut Value) {
         for row in value["items"].as_array_mut().into_iter().flatten() {
             if let Some(acceptance) = row["id"].as_str().and_then(|id| self.stamped.remove(id)) {
                 row["acceptance"] = acceptance;
             }
         }
-        for gone in rows(old).filter(|row| row_of(value, &row["id"]).is_null()) {
-            if let (Some(id), Some(hash)) = (gone["id"].as_str(), accepted(gone)) {
-                self.retired_task_ids.insert(id.to_owned());
-                self.retired_hashes.insert(hash);
-            }
-        }
         if let Some(board) = value.as_object_mut() {
             board.remove("retiredAcceptances");
-            if !self.retired_task_ids.is_empty() {
-                let retired = json!({
-                    "taskIds": self.retired_task_ids,
-                    "resultHashes": self.retired_hashes,
-                });
-                board.insert("retiredAcceptances".into(), retired);
+            if !self.accepted.is_empty() {
+                let accepted = json!({ "taskIds": self.accepted });
+                board.insert("retiredAcceptances".into(), accepted);
             }
         }
     }

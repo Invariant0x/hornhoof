@@ -76,12 +76,7 @@ fn start(cache: &Arc<LimitsCache>, cli: &Cli, profile: &str) -> tokio::task::Joi
 }
 
 fn cache(hand: &Hand) -> Arc<LimitsCache> {
-    Arc::new(LimitsCache::new(
-        TTL,
-        PARALLEL,
-        hand.clock(),
-        Arc::new(|| None),
-    ))
+    Arc::new(LimitsCache::new(hand.clock(), Arc::new(|| None)))
 }
 
 #[tokio::test]
@@ -197,7 +192,7 @@ async fn the_last_figures_are_answered_at_once_after_a_restart_and_outlive_a_fai
     let server = |hand: &Hand| {
         let kept = kept.clone();
         let disk: Disk = Arc::new(move || kept.try_clone().ok());
-        LimitsCache::new(TTL, PARALLEL, hand.clock(), disk)
+        LimitsCache::new(hand.clock(), disk)
     };
     let hand = Hand::default();
     let first = server(&hand);
@@ -249,7 +244,7 @@ async fn figures_of_the_account_before_a_forget_are_not_kept() {
 #[tokio::test]
 async fn figures_told_with_an_answer_are_a_fresh_read() {
     let hand = Hand::default();
-    let cache = LimitsCache::new(TTL, PARALLEL, hand.clock(), Arc::new(|| None));
+    let cache = LimitsCache::new(hand.clock(), Arc::new(|| None));
     let told = json!({"available":true,"windows":[{"minutes":10080,"percent":37.0,"reset":9}]});
     cache.answered("p", told.clone()).await;
     hand.advance(CLAUDE_TTL - Duration::from_secs(1));
@@ -272,7 +267,7 @@ async fn figures_told_with_an_answer_are_a_fresh_read() {
 async fn a_figure_nobody_measured_for_an_hour_is_asked_again() {
     const MINUTE: Duration = Duration::from_secs(60);
     let hand = Hand::default();
-    let cache = LimitsCache::new(TTL, PARALLEL, hand.clock(), Arc::new(|| None));
+    let cache = LimitsCache::new(hand.clock(), Arc::new(|| None));
     let asked = std::cell::Cell::new(0);
     let reset = chrono::Utc::now().timestamp() + 7 * 86_400;
     let figures = |percent: u32| json!({"available":true,"windows":[{"minutes":10080,"percent":percent,"reset":reset}]});

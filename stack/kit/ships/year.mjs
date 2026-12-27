@@ -40,11 +40,6 @@ async function seed() {
   const goals = ["Sales", "Site", "Production", "Support"];
   await patch("shared/goals", (old) => ({ ...old, name: "Coffee", title: "Sell our coffee online", result: "The first paid order is delivered", confirmed: true, board: { v: 1, label: "Summary", glyph: "overview", blocks: [] } }));
   await patch("shared/assignments", (old) => ({ ...old, scope: old.scope ?? "initial", subgoals: goals.map((title, i) => ({ id: `g${i}`, title, reason: "The goal of the voyage" })), items: [] }));
-  let revision = 0;
-  for (let i = 0; i < 4; i++) {
-    const made = await call("POST", "/api/shared/departments", { expectedRevision: revision, department: { name: goals[i], purpose: goals[i], agentIds: ids.filter((_, n) => n % 4 === i), personIds: [] } });
-    revision = made.json.revision ?? revision;
-  }
 }
 /** A letter of the captain's. What got no answer is sent again under its own id, as a page does. */
 async function send(agent, token = `L#${++serial}`, more = "") {

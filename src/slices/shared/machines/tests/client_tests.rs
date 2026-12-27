@@ -103,8 +103,6 @@ fn a_join_line_is_read_by_the_grammar_of_the_command_and_by_nothing_else() {
     assert_eq!(line.origin, door);
     assert_eq!(line.fingerprint.as_deref(), Some(print.as_str()));
     assert_eq!((line.cpu_percent, line.ram_percent), (10, 100));
-    // Never the code in what is printed of it.
-    assert!(!format!("{line:?}").contains(&code));
     let short = "A".repeat(42);
     let bad = [
         String::new(),

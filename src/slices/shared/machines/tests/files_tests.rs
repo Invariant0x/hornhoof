@@ -64,7 +64,6 @@ async fn a_letter_the_machine_could_not_be_sent_is_runtime_not_ready_and_nothing
     let w = work(lanes.clone()).await;
     let through = FleetThrough {
         id: &w.id,
-        live: app_platform::work::Liveness::Online,
         path: "chat",
         agent: Some("a1"),
         body: Some(json!({"agentId": "a1"})),

@@ -25,7 +25,6 @@
   "Tasks cannot wait for each other": { "ru": "Задачи не могут ждать друг друга по кругу", "pt-BR": "As tarefas não podem esperar umas pelas outras" },
   "Only the captain or the one who answers for the task names another": { "ru": "Назначить другого ответственного может капитан или нынешний ответственный", "pt-BR": "Só o capitão ou quem responde pela tarefa nomeia outro" },
   "To be accepted, the task must have the status “Done”": { "ru": "Для приёмки статус задачи должен быть «Готово»", "pt-BR": "Para o aceite, o status da tarefa deve ser “Concluído”" },
-  "This result is already accepted in another task": { "ru": "Этот результат уже принят в другой задаче", "pt-BR": "Este resultado já foi aceito em outra tarefa" },
   "Check the hand-in details": { "ru": "Проверьте сведения о сдаче работы", "pt-BR": "Verifique os dados da entrega" },
   "Check the format of tasks and subgoals": { "ru": "Проверьте формат задач и подцелей", "pt-BR": "Verifique o formato das tarefas e submetas" },
   "Check the list of tasks and subgoals": { "ru": "Проверьте список задач и подцелей", "pt-BR": "Verifique a lista de tarefas e submetas" },

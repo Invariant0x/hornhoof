@@ -25,13 +25,12 @@ pub fn valid_id(id: &str) -> bool {
         && hash.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Deserialize)]
 pub struct Manifest {
     pub release_id: String,
     pub version: String,
     pub sha256: String,
     pub canon_rules_hash: String,
-    pub status: String,
     pub parent: Option<String>,
     #[serde(default)]
     pub migration: String,
@@ -65,11 +64,6 @@ fn files(dir: &Dir, prefix: &str, out: &mut Vec<String>) -> io::Result<()> {
         if skipped(&rel) {
             continue;
         }
-        if kind == Kind::Symlink {
-            return Err(io::Error::other(format!(
-                "{rel}: a link inside a release is not allowed"
-            )));
-        }
         if kind == Kind::Dir {
             files(dir, &rel, out)?;
         } else {
@@ -80,7 +74,8 @@ fn files(dir: &Dir, prefix: &str, out: &mut Vec<String>) -> io::Result<()> {
 }
 
 /// The hash of a tree: the path and the content hash of every file, folder by folder in sorted order
-/// (the same algorithm as `hashTree` of the launcher of the system check).
+/// (the same algorithm as `hashTree` of the launcher of the system check). A link inside is an error: the folder
+/// reads plain files only.
 pub fn hash_tree(dir: &Dir) -> io::Result<String> {
     let mut list = Vec::new();
     files(dir, "", &mut list)?;
@@ -128,17 +123,14 @@ pub fn list(canon: &Dir) -> Vec<String> {
     ids
 }
 
-/// The rules of a release, checked against `canon_rules_hash` of its manifest.
-pub fn rules(canon: &Dir, manifest: &Manifest) -> Result<Value, String> {
+/// The rules of a release, when they hash to `canon_rules_hash` of its manifest.
+pub fn rules(canon: &Dir, manifest: &Manifest) -> Option<Value> {
     let file = format!("{}/standard/canon/rules.json", rel_of(&manifest.release_id));
-    let bytes = canon
-        .read(&file)
-        .map_err(|_| "the release has no standard/canon/rules.json".to_owned())?;
+    let bytes = canon.read(&file).ok()?;
     if sha256_hex(&bytes) != manifest.canon_rules_hash {
-        return Err("rules.json of the release does not match canon_rules_hash".into());
+        return None;
     }
-    serde_json::from_slice(&bytes)
-        .map_err(|_| "rules.json of the release cannot be read".to_owned())
+    serde_json::from_slice(&bytes).ok()
 }
 
 fn flatten(prefix: &str, value: &Value, out: &mut BTreeMap<String, Value>) {

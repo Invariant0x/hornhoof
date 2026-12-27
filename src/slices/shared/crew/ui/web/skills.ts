@@ -6,7 +6,6 @@ import { fold, profileInstructions } from "./profiles";
 
 type Custom = NonNullable<Member["customSkills"]>[number];
 export type Skill = Custom & { group: string; search: string };
-export type SkillLibraryEntry = { id: string; label: string; source: "catalog" | "project"; instruction?: string };
 export const maxCustomSkills = 24;
 export const maxAgentPrompt = 12000;
 const PRIVILEGED_SKILL_IDS = new Set([
@@ -28,14 +27,10 @@ for (const row of catalog)
 export function resolveCatalogSkillId(raw: string): string | undefined {
   return aliases.get(fold(raw));
 }
-export function skillLibraryOptions(language: Language): SkillLibraryEntry[] {
+export function skillLibraryOptions(language: Language) {
   return catalog
     .filter((row) => !isPrivilegedSkillId(row.id))
-    .map((row) => ({
-      id: row.id,
-      label: row[language][0] ?? row.en[0]!,
-      source: "catalog" as const,
-    }));
+    .map((row) => ({ label: row[language][0] ?? row.en[0]! }));
 }
 
 export function reservedSkillName(member: Member, label: string) {

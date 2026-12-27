@@ -9,8 +9,6 @@ export type FleetMachine = {
   id: string;
   name: string;
   ownerId: string;
-  cpuPercent: number;
-  ramPercent: number;
   online: boolean;
   revoked: boolean;
 };

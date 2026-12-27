@@ -31,8 +31,8 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::{Component, Path, PathBuf};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -83,18 +83,6 @@ pub const DEFAULT_QUOTA_BYTES: u64 = 20 * 1024 * 1024 * 1024;
 /// Upper bound for `APP_DATA_QUOTA_BYTES` (4096 GiB).
 pub const MAX_QUOTA_BYTES: u64 = 4096 * 1024 * 1024 * 1024;
 
-/// Stable machine-readable error classification for storage failures.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StoreErrorCode {
-    QuotaExceeded,
-    InvalidPath,
-    SymlinkForbidden,
-    OwnershipDenied,
-    CorruptData,
-    NotAFile,
-    Io,
-}
-
 #[derive(Debug)]
 pub enum StoreError {
     Quota,
@@ -105,28 +93,6 @@ pub enum StoreError {
 impl StoreError {
     pub fn is_quota(&self) -> bool {
         matches!(self, StoreError::Quota)
-    }
-
-    pub fn code(&self) -> StoreErrorCode {
-        match self {
-            StoreError::Quota => StoreErrorCode::QuotaExceeded,
-            StoreError::OwnershipDenied(_) => StoreErrorCode::OwnershipDenied,
-            StoreError::Io(e) if is_space_error(e) => StoreErrorCode::QuotaExceeded,
-            StoreError::Io(e) => match e.kind() {
-                ErrorKind::InvalidInput => StoreErrorCode::InvalidPath,
-                ErrorKind::PermissionDenied => StoreErrorCode::SymlinkForbidden,
-                ErrorKind::InvalidData => StoreErrorCode::CorruptData,
-                ErrorKind::IsADirectory | ErrorKind::NotADirectory => StoreErrorCode::NotAFile,
-                _ => {
-                    let msg = e.to_string();
-                    if msg.contains("is not a data file") || msg.contains("is not a folder") {
-                        StoreErrorCode::NotAFile
-                    } else {
-                        StoreErrorCode::Io
-                    }
-                }
-            },
-        }
     }
 }
 
@@ -380,49 +346,6 @@ impl Store {
         Ok(SliceStore {
             store: self.clone(),
             owner: owner_id,
-            private: false,
-        })
-    }
-
-    /// Opens a slice's dedicated private directory (`<private_root>/<prefix>`).
-    /// Refuses symlinks and rejects any symmetric overlap between `private_root`
-    /// (or `<private_root>/<prefix>`) and any known `APP_DATA_DIR`.
-    pub fn open_private_slice(
-        owner: &str,
-        private_root: &Path,
-        quota_bytes: u64,
-    ) -> Result<SliceStore, StoreError> {
-        let owner_id = parse_owner(owner)?;
-        if private_root.as_os_str().is_empty() {
-            return Err(StoreError::OwnershipDenied(
-                "the private folder of the slice is not set".into(),
-            ));
-        }
-        let prefix = slice_storage_prefix(&owner_id);
-        if RESERVED_TOP_DIRS.contains(&prefix.as_str()) {
-            return Err(StoreError::OwnershipDenied(format!(
-                "reserved storage prefix '{prefix}'"
-            )));
-        }
-        let target = private_root.join(&prefix);
-        if let Ok(meta) = fs::symlink_metadata(private_root)
-            && meta.file_type().is_symlink()
-        {
-            return Err(StoreError::Io(symlink_error(
-                &private_root.to_string_lossy(),
-            )));
-        }
-        check_private_paths_disjoint_from_data_roots(private_root, &target)?;
-        let parent = Store::new(private_root.to_path_buf(), quota_bytes);
-        parent.ensure_root().map_err(StoreError::Io)?;
-        let store = Store::new(target, quota_bytes);
-        store.ensure_root().map_err(StoreError::Io)?;
-        fs::set_permissions(&store.dir, fs::Permissions::from_mode(0o700))
-            .map_err(StoreError::Io)?;
-        Ok(SliceStore {
-            store,
-            owner: owner_id,
-            private: true,
         })
     }
 
@@ -604,6 +527,7 @@ impl Store {
 /// by the disk alone, and a folder made earlier takes a write though `root` does not.
 #[cfg(any(test, feature = "test-support"))]
 pub fn disk_takes(root: &Path, takes: bool) {
+    use std::os::unix::fs::PermissionsExt;
     let state = root.join("state");
     fs::create_dir_all(&state).expect("the folder of the records");
     let mode = fs::Permissions::from_mode(if takes { 0o700 } else { 0o500 });
@@ -620,7 +544,6 @@ pub fn disk_takes(root: &Path, takes: bool) {
 pub struct SliceStore {
     store: Store,
     owner: FeatureId,
-    private: bool,
 }
 
 impl SliceStore {
@@ -630,10 +553,6 @@ impl SliceStore {
 
     pub fn wait_is_over(&self) {
         self.store.wait_is_over();
-    }
-
-    pub fn owner(&self) -> &FeatureId {
-        &self.owner
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -656,17 +575,16 @@ impl SliceStore {
 
     /// See [`FileStamp`].
     pub fn stamp(&self, rel: &str) -> io::Result<Option<FileStamp>> {
-        validate_slice_path(&self.owner, rel, self.private)
+        validate_slice_path(&self.owner, rel)
             .map_err(|error| io::Error::new(ErrorKind::PermissionDenied, error.to_string()))?;
         self.store.stamp(rel)
     }
 
     pub fn read_json<T: DeserializeOwned>(&self, rel: &str) -> io::Result<Option<T>> {
-        validate_slice_path(&self.owner, rel, self.private)
+        validate_slice_path(&self.owner, rel)
             .map_err(|error| io::Error::new(ErrorKind::PermissionDenied, error.to_string()))?;
         let value = self.store.read_json(rel)?;
         if value.is_none()
-            && !self.private
             && let Some(legacy) = crate::catalog::legacy_state(self.owner.as_str())
             && rel == format!("state/{}.json", self.owner.storage_prefix())
         {
@@ -677,14 +595,11 @@ impl SliceStore {
 
     /// The owner of the clock projects a duration for this same installation.
     pub fn company_elapsed_ms(&self, now: u64, paused: bool) -> Option<u64> {
-        if self.private {
-            return None;
-        }
         crate::catalog::get().elapsed_ms(self, now, paused)
     }
 
     pub fn write_json<T: Serialize>(&self, rel: &str, value: &T) -> Result<(), StoreError> {
-        validate_slice_path(&self.owner, rel, self.private)?;
+        validate_slice_path(&self.owner, rel)?;
         self.store.write_json(rel, value)
     }
 }
@@ -742,7 +657,7 @@ fn is_json_leaf(name: &str) -> bool {
         .is_some_and(|stem| !stem.is_empty() && !stem.starts_with('.'))
 }
 
-fn validate_slice_path(owner: &FeatureId, rel: &str, private: bool) -> Result<(), StoreError> {
+fn validate_slice_path(owner: &FeatureId, rel: &str) -> Result<(), StoreError> {
     let parts = validate_rel(rel).map_err(|e| {
         StoreError::OwnershipDenied(format!(
             "slice '{}' has no access to '{rel}': {e}",
@@ -752,15 +667,6 @@ fn validate_slice_path(owner: &FeatureId, rel: &str, private: bool) -> Result<()
     if is_platform_service_path(&parts) {
         return Err(StoreError::OwnershipDenied(format!(
             "slice '{}' has no access to the platform's own path '{rel}'",
-            owner.as_str()
-        )));
-    }
-    if private {
-        if parts.len() == 1 && is_json_leaf(&parts[0]) {
-            return Ok(());
-        }
-        return Err(StoreError::OwnershipDenied(format!(
-            "the private store of slice '{}' takes only flat .json files, got '{rel}'",
             owner.as_str()
         )));
     }
@@ -789,26 +695,6 @@ fn known_data_roots() -> Vec<PathBuf> {
         roots.push(active);
     }
     roots
-}
-
-fn roots_overlap(a: &Path, b: &Path) -> bool {
-    let ak = coord::normalize_root_key(a);
-    let bk = coord::normalize_root_key(b);
-    ak == bk || ak.starts_with(&bk) || bk.starts_with(&ak)
-}
-
-fn check_private_paths_disjoint_from_data_roots(
-    private_root: &Path,
-    target: &Path,
-) -> Result<(), StoreError> {
-    for data_root in known_data_roots() {
-        if roots_overlap(private_root, &data_root) || roots_overlap(target, &data_root) {
-            return Err(StoreError::OwnershipDenied(
-                "the private folder of a slice cannot overlap APP_DATA_DIR".into(),
-            ));
-        }
-    }
-    Ok(())
 }
 
 /// Lowers (never raises) the logical headroom to the physical free space that
@@ -907,11 +793,6 @@ fn validate_rel(rel: &str) -> io::Result<Vec<String>> {
         }
         if seg.chars().any(|c| c.is_control()) {
             return Err(invalid("control characters are not allowed"));
-        }
-        let mut comps = Path::new(seg).components();
-        match (comps.next(), comps.next()) {
-            (Some(Component::Normal(_)), None) => {}
-            _ => return Err(invalid("invalid path element")),
         }
         parts.push(seg.to_string());
     }

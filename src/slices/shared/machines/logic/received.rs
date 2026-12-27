@@ -117,16 +117,9 @@ fn providers(op: &str, input: Value) -> Result<Value, OperationError> {
     )
 }
 
-/// Only membership's own no is a no: a question it did not answer takes nothing from anybody.
+/// The people membership told of last. Before it has told of anybody nothing is taken from anybody.
 pub(super) fn belongs(person: &str) -> bool {
-    app_platform::operations::call(
-        "shared/membership",
-        &service_account(),
-        "person",
-        json!({ "id": person }),
-        super::super::resources(),
-    )
-    .map_or(true, |person| person["active"] != false)
+    app_core::aboard::people().is_none_or(|people| people.iter().any(|one| one.id == person))
 }
 
 /// The session and the token of an order that carries a task's package.
