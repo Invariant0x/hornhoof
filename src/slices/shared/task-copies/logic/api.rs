@@ -223,6 +223,60 @@ pub(super) async fn follow_ship() {
     }
 }
 
+/// Sends the tasks' branches that are still to be sent, once a minute; after one was refused, in ten, so a bad
+/// key is not asked for again and again. Its own loop: what is held back here holds no adoption.
+pub(super) async fn follow_unsent() {
+    let mut wait = 60;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+        wait = 60;
+        if !app_core::pause::is_paused()
+            && tokio::task::spawn_blocking(push_unsent)
+                .await
+                .unwrap_or(true)
+        {
+            wait = 600;
+        }
+    }
+}
+
+/// A task's branch that did not reach its repository when its work or result was kept: no later turn may come
+/// for it, so it is sent until the repository holds it, told apart by the refs alone. Why it does not go stands
+/// with the repository, and is taken back once no branch is refused, whoever sent it. `true` when one did not go.
+fn push_unsent() -> bool {
+    let Ok((store, place, _)) = configured_step() else {
+        return false;
+    };
+    let Ok(data) = load(&store) else {
+        return false;
+    };
+    let mut failed = false;
+    let mut said: BTreeMap<&str, (&Target, Option<String>)> = BTreeMap::new();
+    // While an address is being taken up, the adoption sends every branch and says why one does not go.
+    let named = data
+        .copies
+        .values()
+        .filter(|e| !e.target.is_own() && !place.pending(&e.target));
+    for entry in named {
+        let url = entry.target.url.as_str();
+        match place.try_push_task(&entry.target) {
+            Ok(_) => {
+                said.entry(url).or_insert((&entry.target, None));
+            }
+            Err(refused) => {
+                failed = true;
+                if refused.code == "push" {
+                    said.insert(url, (&entry.target, Some(refused.message)));
+                }
+            }
+        }
+    }
+    for (target, refused) in said.into_values() {
+        target::told_task(target, refused.as_deref());
+    }
+    failed
+}
+
 fn adopted(
     store: &SliceStore,
     place: &Place,

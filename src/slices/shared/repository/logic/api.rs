@@ -19,7 +19,7 @@ const MAX_REFS: usize = 4 << 20;
 /// The account of the key, beside the record: an earlier version reads the record as it always did.
 const AUTHOR: &str = "repository/author.json";
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
     url: String,
@@ -422,20 +422,28 @@ pub(super) fn pushed(said: &Value) -> Option<()> {
         return Some(());
     };
     let note = |record: &mut Record| {
-        record.aside = said["aside"].as_str().map(str::to_owned);
+        if let Some(aside) = said.get("aside") {
+            record.aside = aside.as_str().map(str::to_owned);
+        }
         record.refused = said["refused"].as_str().map(str::to_owned);
     };
     let ship = store.read_json::<Record>(RECORD).ok()?;
     if let Some(mut record) = ship.filter(|record| record.url == url) {
+        let was = record.clone();
         note(&mut record);
-        return store.write_json(RECORD, &record).ok();
+        return if record == was {
+            Some(())
+        } else {
+            store.write_json(RECORD, &record).ok()
+        };
     }
     let _one = NAMING.blocking_lock();
     let mut all = departments(&store)?;
-    if !all.values().any(|r| r.url == url) {
+    let was = all.clone();
+    all.values_mut().filter(|r| r.url == url).for_each(note);
+    if all == was {
         return Some(());
     }
-    all.values_mut().filter(|r| r.url == url).for_each(note);
     store.write_json(DEPARTMENTS, &all).ok()
 }
 

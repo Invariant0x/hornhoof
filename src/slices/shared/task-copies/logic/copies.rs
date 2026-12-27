@@ -936,8 +936,8 @@ impl Place {
     }
 
     /// The task's branch to the repository's remote under its own name, when it has commits the base has
-    /// not: never forced, never the base. Whatever keeps it from going (no right to push, a remote branch
-    /// that went elsewhere, no network) is nobody's error: the work stays here and the next turn tries again.
+    /// not: never forced, never the base. What keeps it from going (no right to push, a remote branch that went
+    /// elsewhere, no network) stops nobody: the work stays here and `follow_unsent` sends it again.
     pub(super) fn push_task(&self, target: &Target) {
         let _ = self.try_push_task(target);
     }
@@ -964,24 +964,36 @@ impl Place {
             .unwrap_or(false)
     }
 
-    fn try_push_task(&self, target: &Target) -> Result<(), Refusal> {
-        let status = self.status(target)?;
+    /// [`Place::push_task`], told: `Ok(true)` when the branch went now, the code `push` when the repository
+    /// would not take it.
+    pub(super) fn try_push_task(&self, target: &Target) -> Result<bool, Refusal> {
+        if target.is_own() || target.branch() == target.base {
+            return Ok(false);
+        }
+        self.check_target(target)?;
+        self.take_mirror(target)?;
         let mirror = self.mirror(target)?;
         let branch = target.branch();
-        if target.is_own()
-            || branch == target.base
-            || status.tip.is_empty()
-            || self.is_ancestor(&mirror, &status.tip, &status.base_head)?
-            || self.on_remote(target, &mirror, &status.tip)?
+        // Asked first: it is all that is asked of a task whose branch is there already.
+        let tip = self.commit_of(&mirror, &format!("refs/heads/{branch}"))?;
+        let Some(tip) = tip else {
+            return Ok(false);
+        };
+        if self.on_remote(target, &mirror, &tip)?
+            || self.is_ancestor(&mirror, &tip, &self.status(target)?.base_head)?
         {
-            return Ok(());
+            return Ok(false);
         }
         let url = self.must(&mirror, &["remote", "get-url", "origin"])?;
-        if url == target.url && self.url_ok(&url) {
-            let spec = format!("refs/heads/{branch}:refs/heads/{branch}");
-            self.remote(&mirror, target, &["push", "--porcelain", "origin", &spec])?;
+        if url != target.url || !self.url_ok(&url) {
+            return Ok(false);
         }
-        Ok(())
+        let spec = format!("refs/heads/{branch}:refs/heads/{branch}");
+        let sent = self.remote(&mirror, target, &["push", "--porcelain", "origin", &spec])?;
+        if !sent.ok() {
+            return Err(refuse("push", first_line(&sent.err)));
+        }
+        Ok(true)
     }
 
     /// Whether the repository holds `head` under the branch's own name, by the mirror's record of it; the

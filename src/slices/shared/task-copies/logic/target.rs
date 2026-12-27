@@ -88,11 +88,20 @@ pub(super) fn told(target: &Target, sent: Result<bool, &str>) {
         Ok(apart) => (apart.then(|| format!("hornhoof-{}", target.base)), None),
         Err(why) => (None, Some(why)),
     };
+    pushed(json!({ "url": target.url, "aside": aside, "refused": refused }));
+}
+
+/// A task's branch went, or why it did not: where the ship's own base went is left as it stands.
+pub(super) fn told_task(target: &Target, refused: Option<&str>) {
+    pushed(json!({ "url": target.url, "refused": refused }));
+}
+
+fn pushed(said: Value) {
     let _ = app_platform::operations::call(
         REPOSITORY,
         &service(),
         "pushed",
-        json!({ "url": target.url, "aside": aside, "refused": refused }),
+        said,
         super::super::resources(),
     );
 }
