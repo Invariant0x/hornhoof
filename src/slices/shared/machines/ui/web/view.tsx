@@ -28,6 +28,8 @@ type Message = keyof typeof copy.en;
 type Issued = Awaited<ReturnType<typeof issueCode>>;
 type Props = MachinesProps & {
   detailId?: string;
+  /** The computer has been put out. */
+  onRevoked?: (machine: string) => unknown;
   onResources?: OnResources;
   installerOrigin?: string;
   ensureAddress?: () => Promise<unknown>;
@@ -219,7 +221,7 @@ function MachineCard(props: {
   );
 }
 
-export default function View({ detailId, onChange, onResources, installerOrigin, ensureAddress }: Props) {
+export default function View({ detailId, onChange, onRevoked, onResources, installerOrigin, ensureAddress }: Props) {
   const t = useCopy(copy);
   const [adding, setAdding] = useState(false);
   const mine = useFleet();
@@ -311,7 +313,7 @@ export default function View({ detailId, onChange, onResources, installerOrigin,
   if (detailId) {
     const machine = list?.machines.find((m) => m.id === detailId);
     if (!machine && !(alert && !list)) return null;
-    const revoke = () => void run(() => revokeMachine(detailId).finally(mine.refresh));
+    const revoke = () => void run(() => revokeMachine(detailId).then(async () => void (await onRevoked?.(detailId))).finally(mine.refresh));
     return (
       <section className={css.panel}>
         {machine && <MachineCard machine={machine} busy={busy} revoke={revoke} />}
