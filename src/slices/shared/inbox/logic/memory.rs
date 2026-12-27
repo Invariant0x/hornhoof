@@ -284,6 +284,21 @@ pub(super) fn project(agent: &str, goal: &Value, tasks: &Value, now: Option<&str
     json!({"project":pick(&goal["name"],120),"goal":pick(&goal["title"],400),"assignments":work})
 }
 
+/// The task a meeting is held on, as its card tells it.
+pub(super) fn discussed(id: &str, tasks: &Value, crew: &Value, files: &Value) -> Option<Value> {
+    let mut items = tasks["items"].as_array()?.iter();
+    let task = items.find(|t| t["id"] == id)?;
+    let pick = |v: &Value| excerpt(v.as_str().unwrap_or_default(), 4_000);
+    let name = |id: &Value| app_platform::documents::member_name(crew, id.as_str()?);
+    let owners = task["ownerIds"].as_array().into_iter().flatten();
+    Some(json!({
+        "id": id, "title": pick(&task["title"]), "detail": pick(&task["detail"]), "status": task["status"],
+        "success": pick(&task["acceptanceCriteria"]), "reason": pick(&task["reason"]),
+        "owners": owners.filter_map(name).collect::<Vec<_>>(),
+        "result": pick(&task["output"]["text"]), "resultBy": name(&task["output"]["agentId"]), "files": files,
+    }))
+}
+
 /// Whether the task is neither done nor cancelled.
 fn open(task: &Value) -> bool {
     !matches!(task["status"].as_str(), Some("done" | "cancelled"))
