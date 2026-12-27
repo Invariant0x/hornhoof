@@ -19,6 +19,8 @@ mod pins_tests;
 mod port;
 #[path = "reminders.rs"]
 mod reminders;
+#[path = "turn_start.rs"]
+pub(super) mod turn_start;
 pub(super) use port::operation;
 #[path = "read.rs"]
 mod read;

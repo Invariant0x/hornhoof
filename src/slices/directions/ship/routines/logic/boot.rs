@@ -9,6 +9,7 @@ use app_core::{living, pause};
 const KEYS: [&str; 4] = ["shared/crew", "shared/assignments", "shared/goals", DECOR];
 
 pub(super) fn start(_worker: app_platform::work::Dispatch) {
+    app_core::crew_words::lay("aboard.md", &super::api::model::scene::aboard());
     let shared = service::shared();
     tokio::spawn(async move {
         let Ok(wake) = shared.lock().map(|s| s.watch.wake.clone()) else {

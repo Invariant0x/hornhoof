@@ -21,6 +21,8 @@ mod listener;
 #[path = "owner_cli.rs"]
 mod owner_cli;
 
+pub(super) use listener::HOW;
+
 use hub::{Ask, Book, HERE, Holder, Hub, Said, refused};
 
 pub(super) const OWNER_COMMAND: app_platform::facts::OwnerCommand = owner_cli::COMMAND;
@@ -101,7 +103,10 @@ fn told() -> Option<String> {
     if with.is_empty() {
         return None;
     }
-    Some(format!("{} {}", listener::HOW, with.join(", ")))
+    Some(format!(
+        "computers.md: you have full access, as their person, to computers of the project: {}.",
+        with.join(", ")
+    ))
 }
 
 #[derive(Deserialize)]

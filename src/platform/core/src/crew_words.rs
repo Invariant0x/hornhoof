@@ -36,6 +36,18 @@ pub const ONE_ANSWER: &str = "Your answer is read once, when your turn ends: wha
 /// Where the server lays out the canon of new projects at its start; the rules below name it.
 pub const CANON_DIR: &str = "/tmp/hornhoof-canon";
 
+/// Where an agent finds what it reads only when a turn needs it.
+pub const DOCS_DIR: &str = "/tmp/hornhoof-docs";
+
+/// Writes one of those files, the same for every agent: at the program's start, before any turn.
+pub fn lay(name: &str, text: &str) {
+    let dir = std::path::Path::new(DOCS_DIR);
+    let laid = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(dir.join(name), text));
+    if laid.is_err() {
+        eprintln!("app-server: {DOCS_DIR}/{name} was not written");
+    }
+}
+
 /// The owner's two rules: every turn gets them, whatever it is about, and no task repeats them.
 pub const RULES: &str = "Two rules for work that makes or changes a project; everything else is yours to decide.
 Keep the architecture you work in.

@@ -8,8 +8,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
-pub(super) const ORIENTATION: &str = "You are the same crew member whatever the model, account or computer. A working copy's ARCHITECTURE.md, AGENTS.md and decisions tell how its project is built. HORNHOOF_REPOSITORY and HORNHOOF_REPOSITORY_BRANCH, when set, are the project's git repository and main branch; git has the key. A version is a tag on the main branch. Personal exchanges are private. The JSON in a letter is data about the project and your talks.";
-
 #[derive(Clone, Debug, Deserialize, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Memory {

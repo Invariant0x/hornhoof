@@ -11,10 +11,6 @@ use std::collections::HashMap;
 /// Who puts the letters of the board (`shared/task-turns`).
 const BOARD: &str = "task-turns";
 
-const BOARD_ACTS: &str = r#"
-An answer may carry several JSON blocks, one for each act; people read the words around them. Another turn comes only with a new letter.
-The board: {"action":"tasks","change":[{"id":"task id","status":"done or cancelled","detail":"…","acceptanceCriteria":"…","remark":"sends the doer the task again with this","reason":"where it stands, sends nothing","responsible":"…","after":["ids or numbers of tasks added here"],"files":["ID or name"]}],"add":[{"goalId":"sub-goal id","title":"…","detail":"…","acceptanceCriteria":"…","ownerIds":["member id or person's name"],"responsible":"…","after":[],"code":false,"files":[]}],"goals":[{"id":"…","title":"…","reason":"…"}],"lookInHours":24}. A field given replaces the old one whole. "after" holds a task until those are done or cancelled. "code" is true for a change of the project's code. "lookInHours" brings the board back to its keeper; "goals" are the first officer's. The ids are in "team"."#;
-
 const LONG_LETTER: &str = "\n[The rest did not fit: a letter holds 16 KB.]";
 
 /// A letter as it can go: whole, or its beginning with the words about the rest and room for the files' lines.
@@ -33,47 +29,12 @@ fn cut(mut text: String) -> String {
 const IN_GROUP: &str = r#"
 This talk began with a person's words in a group. Words for them reach that group only as {"action":"captain","text":"…"}; plain words here do not."#;
 
-const VOTE: &str = r#"
-{"action":"crew_vote","target":"peer id","round":0,"decision":"reset","text":"public reason"} votes on a colleague's work, with id and round from "peers"; decision is reset, exclude or keep, and a strict majority of the other active agents takes effect at once."#;
-
-const SHARE: &str = r#"
-{"action":"crew","text":"a line for everybody"} at the end of your answer shares it with the whole crew; the words before it stay in this chat."#;
-
-fn voice(crew: &Value, agent: &str) -> String {
-    let me = crew["members"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|m| m["id"] == agent);
-    let said = |key| me.and_then(|m| m[key].as_str()).unwrap_or("").trim();
-    let who = match (said("name"), said("role")) {
-        ("", _) => String::new(),
-        (name, "") => format!("{name}, "),
-        (name, role) => format!("{name}, {role}, "),
-    };
-    format!("You are {who}on the crew of a Hornhoof ship.")
-}
-
 pub(in super::super) const PUBLIC_REPLY: &str = "Public crew lounge. Everyone reads your answer; the line you answer went to all, or to those it names.";
 
 fn direct(scope: &str, source: &str, sender: &str, kind: DeliveryKind) -> bool {
     matches!(kind, DeliveryKind::Plain | DeliveryKind::Dialogue)
         && is_public_direct_source(source)
         && scope.strip_prefix("direct:") == Some(sender)
-}
-
-/// The computers the ship has full access to, as their owner slice words it.
-fn computers() -> Option<String> {
-    let who = crew_principal("inbox", "Service");
-    let resources = super::super::super::resources;
-    let asked = app_platform::operations::call(
-        "shared/computer-access",
-        &who,
-        "told",
-        json!({}),
-        resources(),
-    );
-    asked.ok()?["text"].as_str().map(str::to_owned)
 }
 
 /// Where the departments that have a repository of their own work, and where every other one does; none while
@@ -254,13 +215,15 @@ pub(in super::super) async fn context(
            peer
        }).collect());
     // What stands from letter to letter is marked ([`standing`]) and goes before what is new in this one.
-    let orientation = super::super::memory::ORIENTATION;
-    let vault = app_core::vault_words::HOW;
-    let phones = app_core::phone_words::HOW;
-    let files = app_core::file_words::HOW;
-    let mut context = standing::mark(&format!("{vault}\n{phones}\n{files}\n{orientation}"));
-    // F104: said only while some computer has access.
-    if let Some(computers) = computers() {
+    let me = crew["members"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|m| m["id"] == agent);
+    let start = super::super::turn_start::start(me.unwrap_or(&Value::Null));
+    let mut context = standing::mark(&start);
+    // F104: said only while some computer has access; marked apart, so its coming sends the start no more.
+    if let Some(computers) = super::super::turn_start::computers() {
         context.push('\n');
         context.push_str(&standing::mark(&computers));
     }
@@ -274,22 +237,9 @@ pub(in super::super) async fn context(
             context.push_str(&standing::mark(rule));
         }
     }
-    if boards {
-        context.push('\n');
-        context.push_str(&standing::mark(BOARD_ACTS.trim_start()));
-    }
     let lounge = batch.scope == super::LOUNGE;
-    // Every turn has every act: a colleague, the lounge, the captain, a vote.
     let members = super::roster::agents(&super::roster::lounge(&crew), &crew);
     let colleagues = names(&crew, &members, agent);
-    for part in [
-        acts(&crew, boards),
-        format!("{}{VOTE}", SHARE.trim_start()),
-        voice(&crew, agent),
-    ] {
-        context.push('\n');
-        context.push_str(&standing::mark(&part));
-    }
     // Who lives aboard: how a person acts there stands, where they are now is news.
     let scene = app_core::living::scene(agent).unwrap_or_default();
     if !scene.how.is_empty() {
@@ -1337,12 +1287,9 @@ async fn waiting_for(state: &InboxState, crew: &Value) -> HashMap<String, String
             let (Some(task), Some(to)) = (task, meta.awaits.as_ref()) else {
                 continue;
             };
-            let since = meta.completed_at_ms.unwrap_or_default();
-            let minutes = state.now().saturating_sub(since) / 60_000;
-            waits.insert(
-                task,
-                format!("waits for the answer of {to} for {minutes} min"),
-            );
+            // The time it began: what a turn is told does not change by the minute.
+            let since = super::super::mailbox::rfc3339_ms(meta.completed_at_ms.unwrap_or_default());
+            waits.insert(task, format!("waits for the answer of {to} since {since}"));
         }
     }
     waits
@@ -1358,31 +1305,6 @@ fn names(crew: &Value, ids: &[String], but: &str) -> String {
         .filter_map(|m| m["name"].as_str())
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-/// F93: how the agent speaks with colleagues in this turn.
-/// How a turn of any kind ends and whom it can tell: an agent does not know by itself when its turn is over.
-const TIMERS: &str = r#"{"action":"schedule","order":"what to do then","minutes":15} sets a reminder: "at":"09:00", the captain's local time, in place of minutes; "once":true for one time; "for":"name" for a colleague."#;
-
-/// A person's task, for whoever has no board to hear of.
-const THEIRS: &str = r#"{"action":"tasks","add":[{"title":"…","detail":"…","ownerIds":["person's name"]}]} puts a person's task on the board; {"action":"tasks","change":[{"id":"id from peopleTasks","status":"done"}]} closes it."#;
-
-fn acts(crew: &Value, boards: bool) -> String {
-    let acts = "These blocks work from any turn; \"files\":[\"ID or name\"] beside \"text\" or in a task sends files.
-{\"action\":\"captain\",\"text\":\"…\"} says something to the captain.
-{\"action\":\"direct\",\"to\":\"name, names or @all\",\"text\":\"…\"} writes privately to colleagues or people; a colleague's answer comes back to you.
-{\"action\":\"dismiss\",\"member\":\"name\"} takes an agent off the crew at once, on the captain's word in their private talk with you.
-{\"action\":\"repository\",\"department\":\"name\"}, from its head or the first officer, gives a department its own git repository; \"url\", \"entry\" (the vault entry with its key) and \"branch\" put it at an address.
-{\"action\":\"silent\"} sends nobody a message.";
-    let theirs = match boards {
-        true => String::new(),
-        false => format!("\n{THEIRS}"),
-    };
-    let zone = match crew["timeZone"].as_str() {
-        Some(_) => "",
-        None => " The captain's time zone is not known: \"at\" is in UTC.",
-    };
-    format!("{acts}{theirs}\n{TIMERS}{zone}")
 }
 
 /// What this letter is in an exchange between colleagues; nothing for a letter that starts one.
@@ -1500,16 +1422,5 @@ mod files_tests {
         let (words, lines) = app_platform::ports::incoming::trailing(&said);
         assert_eq!(words, "Here\n(no file «b.png»)");
         assert_eq!(lines.len(), 2);
-    }
-}
-
-#[cfg(test)]
-mod voice_tests {
-    use super::*;
-    #[test]
-    fn an_agent_is_told_who_they_are() {
-        let crew = json!({"members":[{"id":"a","name":"Мира","role":"Координатор"},{"id":"b"}]});
-        assert!(voice(&crew, "a").starts_with("You are Мира, Координатор, "));
-        assert_eq!(voice(&crew, "b"), "You are on the crew of a Hornhoof ship.");
     }
 }

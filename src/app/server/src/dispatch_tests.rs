@@ -258,3 +258,30 @@ async fn a_turn_compiles_the_selected_skills_of_the_crew_as_they_are_now() {
         assert!(msg.ends_with("Draft a weekly schedule"));
     }
 }
+
+/// The server's background turn brings the start in its context: no compiler of a slice writes it again.
+#[tokio::test]
+async fn a_background_turn_is_told_its_start_once() {
+    let _guard = pause_test_guard().await;
+    install_catalog();
+    let tmp = TempStore::new();
+    tmp.write_crew(sample_crew(true));
+    let (router, captured) = capture();
+    let dispatch = Dispatch::for_test(router, tmp.store.clone());
+    let worker = dispatch.staff().unwrap()[0].clone();
+    dispatch
+        .deliver(
+            &worker.id,
+            &worker.binding,
+            "Check status",
+            &[],
+            "r1",
+            "Read when needed",
+            app_platform::work::Line::Talk,
+        )
+        .await
+        .unwrap();
+    let message = captured.lock().unwrap()[0]["message"].clone();
+    let message = message.as_str().unwrap();
+    assert_eq!(message.matches("Read when needed").count(), 1, "{message}");
+}

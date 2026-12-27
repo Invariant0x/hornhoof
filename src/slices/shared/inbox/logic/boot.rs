@@ -8,6 +8,7 @@ use super::api::{off_tab_worker, shared};
 const TICK: Duration = Duration::from_secs(2);
 
 pub(super) fn start(worker: app_platform::work::Dispatch) {
+    super::api::turn_start::lay_files();
     tokio::spawn(async move {
         let runner: Arc<dyn off_tab_worker::OffTabRunner> =
             Arc::new(off_tab_worker::DispatchRunner::new(worker));

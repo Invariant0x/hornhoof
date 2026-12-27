@@ -7,6 +7,7 @@ pub(super) fn start(_worker: app_platform::work::Dispatch) {
     app_platform::ports::crew::give(super::operations::join);
     until_read(Duration::from_secs(5), super::api::publish_stored);
     super::document::reserve::start();
+    app_core::crew_words::lay("officer.md", &super::api::hire::instruction());
 }
 
 /// A record that was not read does not say that nobody is excluded: it is read until it once was.
