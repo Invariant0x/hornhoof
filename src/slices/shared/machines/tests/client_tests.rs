@@ -827,37 +827,11 @@ async fn a_joined_machine_serves_its_server_the_subscriptions_window_and_keeps_i
     assert_eq!(host_calls.lock().unwrap().rates, 0);
 }
 
-/// The order a machine has in hand is named until it is over, and its task goes with the word to stop it. A reply the server did
-/// not get is sent again until the server has answered.
+/// The order a machine has in hand is named until it is over, and its task goes with the word to stop it.
 #[tokio::test]
-async fn a_turn_in_hand_is_named_and_broken_off_and_a_lost_reply_is_sent_again() {
-    let (_root, server) = fleet_server();
+async fn a_turn_in_hand_is_named_and_broken_off() {
     let root = Fixture::new();
-    let replies = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let (to, seen) = (server.clone(), replies.clone());
-    let machine = Directory::open(
-        &root.own(),
-        Arc::new(move |origin, wire, _| {
-            let (server, seen) = (to.clone(), seen.clone());
-            Box::pin(async move {
-                let (_, packet) = wire.verify::<Value>(REQUEST, None).unwrap();
-                if packet["command"]["op"] == "reply"
-                    && seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0
-                {
-                    return Err(Error::UNREACHABLE);
-                }
-                server.receive(&origin, wire).await
-            })
-        }),
-    )
-    .unwrap();
-    machine.set_neighbour(Arc::new(|_, _| None));
-    let code = code_for(&server, "alice");
-    let line = client::JoinLine::parse(&line_for(&server, &code)).unwrap();
-    let joined = machine
-        .join_fleet(&line, "Desk", host_of_computer())
-        .await
-        .unwrap();
+    let machine = lone_computer(&root, counted_https(&Default::default()));
 
     struct Gone(Arc<std::sync::atomic::AtomicBool>);
     impl Drop for Gone {
@@ -883,11 +857,53 @@ async fn a_turn_in_hand_is_named_and_broken_off_and_a_lost_reply_is_sent_again()
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     assert!(gone.load(std::sync::atomic::Ordering::SeqCst));
     assert!(machine.holds().is_empty());
+}
 
+/// A reply goes in one packet: a line of 64 KiB a second has the time for one of almost 4 MiB, and one that was lost is sent again
+/// until the server has answered. A small one is waited for no longer than any command.
+#[tokio::test(start_paused = true)]
+async fn a_big_reply_passes_a_slow_line_and_a_lost_one_is_sent_again() {
+    let (_root, server) = fleet_server();
+    let root = Fixture::new();
+    let terms = Arc::new(Mutex::new(Vec::new()));
+    let (to, seen) = (server.clone(), terms.clone());
+    let machine = lone_computer(
+        &root,
+        Arc::new(move |origin, wire, within| {
+            let (server, seen) = (to.clone(), seen.clone());
+            Box::pin(async move {
+                let (_, packet) = wire.verify::<Value>(REQUEST, None).unwrap();
+                if packet["command"]["op"] == "reply" {
+                    let lost = {
+                        let mut seen = seen.lock().unwrap();
+                        seen.push(within);
+                        seen.len() == 1
+                    };
+                    if lost || within < wire.data.len() as u64 / (64 * 1024) {
+                        return Err(Error::UNREACHABLE);
+                    }
+                }
+                server.receive(&origin, wire).await
+            })
+        }),
+    );
+    let line = line_for(&server, &code_for(&server, "alice"));
+    let joined = machine
+        .join_fleet(
+            &client::JoinLine::parse(&line).unwrap(),
+            "Desk",
+            host_of_computer(),
+        )
+        .await
+        .unwrap();
     // The server does not know this order: once it has said so there is nothing to send again.
-    let sent = machine.deliver(&joined, "o-1", "ok", json!({})).await;
+    let big = json!({"status": 200, "body": {"reply": "a".repeat(4_000_000)}});
+    let sent = soon(machine.deliver(&joined, "o-1", "ok", big)).await;
     assert_eq!(sent, Err(Error::DENIED));
-    assert_eq!(replies.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert_eq!(terms.lock().unwrap().len(), 2);
+    let sent = machine.deliver(&joined, "o-2", "ok", json!({})).await;
+    assert_eq!(sent, Err(Error::DENIED));
+    assert_eq!(terms.lock().unwrap()[2..], [8]);
 }
 
 /// F96: a computer removed in the interface and given a new line is connected as new.

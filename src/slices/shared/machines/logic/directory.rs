@@ -55,8 +55,6 @@ pub struct Directory {
     pub(super) exports: Mutex<super::copies::Exports>,
     /// The port of this installation to the other slices (`worker.port()`), for the calls this machine does; none until the boot gives it.
     port: Mutex<Option<app_platform::ports::Port>>,
-    /// The copies of tasks this machine works in.
-    workspace: Mutex<Arc<dyn super::machine::Workspace>>,
     /// What task-copies does with a package, and the packages being received now, by session.
     keeper: Mutex<Arc<dyn super::package::Keeper>>,
     tasks: Mutex<super::received::Tasks>,
@@ -158,7 +156,6 @@ impl Directory {
             bundles: Mutex::new(super::task_copies_source()),
             exports: Mutex::new(Default::default()),
             port: Mutex::new(None),
-            workspace: Mutex::new(Arc::new(super::machine::NoWorkspace)),
             keeper: Mutex::new(super::task_copies_keeper()),
             tasks: Mutex::new(Default::default()),
             neighbour: Mutex::new(super::neighbour::phones_slice()),
@@ -208,18 +205,6 @@ impl Directory {
         if let Ok(mut held) = self.port.lock() {
             *held = Some(port);
         }
-    }
-    /// The copies of tasks this machine works in.
-    pub(super) fn workspace(&self) -> Arc<dyn super::machine::Workspace> {
-        self.workspace
-            .lock()
-            .map(|workspace| workspace.clone())
-            .unwrap_or_else(|_| Arc::new(super::machine::NoWorkspace))
-    }
-    /// For tests, and for the host when it has a workspace to give.
-    #[cfg(test)]
-    pub(super) fn set_workspace(&self, workspace: Arc<dyn super::machine::Workspace>) {
-        *self.workspace.lock().unwrap() = workspace;
     }
     /// The phones plugged into this computer.
     pub(super) fn locals(&self) -> super::acts::Locals {
@@ -469,6 +454,8 @@ impl Directory {
             | Command::Fetch { .. }
             | Command::Package { .. }
             | Command::Farewell { .. } => app_core::deadlines::PEER_SECS,
+            // An answer is up to 4 MiB and goes in one packet: a slow line needs a second for every 16 KiB of it.
+            Command::Reply { data, .. } => 8 + data.to_string().len() as u64 / (16 * 1024),
             _ => 8,
         };
         let nonce = nonce()?;

@@ -177,7 +177,7 @@ case "${{1-}}" in
     grep -Fq 'default-shell /bin/false' "$conf"
     printf '%s\n' "$@" > "$log/tmux-$(basename "$sdir").txt"
     env > "$log/tmux-env-$(basename "$sdir").txt"
-    touch "$sdir/tmux.started"
+    touch "$sdir/tmux.started" "$sock"
     exit 0
     ;;
   capture-pane) printf 'Codex TUI\n'; exit 0 ;;
@@ -186,7 +186,7 @@ case "${{1-}}" in
     printf '%s\n' "$@" >> "$log/typed-$(basename "$sdir").txt"
     exit 0
     ;;
-  kill-server) rm -f "$sdir/tmux.started"; exit 0 ;;
+  kill-server) rm -f "$sdir/tmux.started" "$sock"; exit 0 ;;
   *) exit 12 ;;
 esac
 "#,
@@ -877,7 +877,7 @@ async fn a_task_line_holds_its_copys_mark_while_its_server_lives() {
 }
 
 /// V2, §2: every turn of a task's line ends its gateway turn once it is over (the slot closes, what still
-/// streams is cut), one end for each begin.
+/// streams is cut), one end for each begin; the gateway is one for all of them.
 #[tokio::test]
 async fn every_turn_of_a_task_line_ends_its_gateway_turn() {
     let Some(stage) = stage().await else { return };
@@ -889,6 +889,7 @@ async fn every_turn_of_a_task_line_ends_its_gateway_turn() {
             .unwrap();
         assert_eq!(ENDED_TURNS.load(Ordering::SeqCst), n);
     }
+    assert_eq!(OPENED.load(Ordering::SeqCst), 1);
 }
 
 /// The thread was given its context before its turn failed, so it counts as briefed.

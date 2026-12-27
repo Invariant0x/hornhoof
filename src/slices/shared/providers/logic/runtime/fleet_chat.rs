@@ -10,9 +10,6 @@
 //! could not be removed.
 //! The point is sealed in that store as a local model, so the runtime's own rules (the room, the gateway, the
 //! checkpoint) are the ones that run, and its address is the machine's loopback and nothing else.
-//!
-//! A point may name a `session`, the task's session on the machine. Nothing opens one yet (F69 135), so a turn of
-//! it is refused before the line (`fleet_chat` of api.rs: 409 `no_copy`), and none reaches [`Sessions`].
 #[cfg(test)]
 use super::gateway;
 use super::{
@@ -36,33 +33,6 @@ use std::{
 
 /// Where the sessions' folders are, below the slice's private folder.
 const FOLDER: &str = "fleet";
-
-/// Where the line's model is, as the machine's own relay gives it.
-pub(in super::super) struct Point {
-    pub(in super::super) endpoint: Endpoint,
-    /// The task's session on the machine, by name; none: a conversation with no task.
-    pub(in super::super) session: Option<String>,
-}
-
-/// The most a session's name is long.
-const SESSION_MAX: usize = 128;
-
-/// The `session` of a request: none when it names none (or `null`), else a name of 1 to 128 letters, digits, `-`
-/// and `_` (the format agreed with F74), or 400.
-fn session_name(runtime: &Value) -> Result<Option<String>, StatusCode> {
-    match runtime.get("session") {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(name))
-            if (1..=SESSION_MAX).contains(&name.len())
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') =>
-        {
-            Ok(Some(name.clone()))
-        }
-        Some(_) => bad(),
-    }
-}
 
 fn bad<T>() -> Result<T, StatusCode> {
     Err(StatusCode::BAD_REQUEST)
@@ -93,7 +63,7 @@ fn loopback(raw: &str) -> Result<String, StatusCode> {
 /// The point the `runtime` of a request names, or 400: the machine's loopback, a kind of line OpenCode runs, its
 /// protocol, the session's token and the model's name. The same rules as a local model's sealed point
 /// ([`normalize_for`]) are asked of it once more, as a native host's.
-pub(in super::super) fn point(runtime: &Value) -> Result<Point, StatusCode> {
+pub(in super::super) fn point(runtime: &Value) -> Result<Endpoint, StatusCode> {
     let text = |name: &str| {
         runtime
             .get(name)
@@ -119,10 +89,7 @@ pub(in super::super) fn point(runtime: &Value) -> Result<Point, StatusCode> {
     };
     normalize_for(Kind::LocalModel, &mut endpoint, HostMode::Native)
         .map_err(|_| StatusCode::BAD_REQUEST)?;
-    Ok(Point {
-        endpoint,
-        session: session_name(runtime)?,
-    })
+    Ok(endpoint)
 }
 
 /// The sessions and what is left of ended ones, under one lock: a session's folder is made and removed only under
@@ -214,7 +181,7 @@ impl Sessions {
     /// One turn of `agent` over `point`, in a session of its own. `Err` is the runtime's status.
     pub(in super::super) async fn chat(
         &self,
-        point: &Point,
+        point: &Endpoint,
         agent: &str,
         prompt: &str,
         system: &str,
@@ -320,7 +287,7 @@ impl Sessions {
     fn session(
         &self,
         id: &str,
-        point: &Point,
+        point: &Endpoint,
         agent: &str,
     ) -> Result<(Arc<Runtime>, Target), StatusCode> {
         let base = base().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -340,7 +307,12 @@ fn base() -> io::Result<Dir> {
 }
 
 /// A new session: its folder (empty, 0700), the runtime over it, and the point sealed in its store.
-fn open(base: &Dir, id: &str, point: &Point, agent: &str) -> Result<(Runtime, Target), StatusCode> {
+fn open(
+    base: &Dir,
+    id: &str,
+    point: &Endpoint,
+    agent: &str,
+) -> Result<(Runtime, Target), StatusCode> {
     let folder = base
         .sub_create(Path::new(FOLDER).join(id), 0o700)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -356,7 +328,7 @@ fn open(base: &Dir, id: &str, point: &Point, agent: &str) -> Result<(Runtime, Ta
         let location = store
             .location(&target, agent)
             .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-        store.save(&location, &point.endpoint)?;
+        store.save(&location, point)?;
         Ok::<_, io::Error>((runtime, target))
     })()
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)

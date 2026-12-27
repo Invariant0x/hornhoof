@@ -104,37 +104,12 @@ fn a_link_to_a_socket_others_may_use_is_refused() {
     assert_eq!(f.checked(), None);
 }
 
-// ── A task line's socket (Mac, 21.12): the server of a task's line listens in the line's home ──────────
-// `<socket_dir>/home/app.sock`; it is looked for in that home, held as a folder opened without following a
-// link, never by path and never at the root. Every level is checked: the root and the home are folders of
-// this user, mode 0700, never links.
-
-/// A line's sockets' folder with its home, both 0700, short enough for a socket below the home.
-fn line_root() -> TempDir {
-    let root = resources().temp_short("line").unwrap();
-    root.create_dir_all(LINE_HOME, 0o700).unwrap();
-    root
-}
-
-fn none() -> Option<Dir> {
-    None
-}
-
-#[test]
-fn the_line_without_a_task_finds_its_socket_at_the_root_as_before() {
-    let root = line_root();
-    let uid = root.stat("").unwrap().uid;
-    let sock = root.path().join("app.sock");
-    let _served = UnixListener::bind(&sock).unwrap();
-    assert_eq!(server_socket(&root, &none), Some((sock, uid)));
-}
-
 #[test]
 fn a_sockets_folder_open_to_others_is_refused() {
-    let root = line_root();
-    let _served = UnixListener::bind(root.path().join("app.sock")).unwrap();
-    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(server_socket(&root, &none), None);
+    let mut f = Fixture::new();
+    f.socket(&f.own.path().join("app.sock"), 0o600);
+    fs::set_permissions(f.own.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(f.checked(), None);
 }
 
 /// The server on the socket must be this user's, proven: a peer whose credentials cannot be read is

@@ -376,8 +376,8 @@ pub(super) async fn reply(
             files.display.as_deref(),
             body["language"].as_str().unwrap_or_default(),
         );
-        let model = Setting::from_model(body["model"].as_str());
-        let effort = Setting::from_effort(body["effort"].as_str());
+        let model = Setting::of(body["model"].as_str());
+        let effort = Setting::of(body["effort"].as_str());
         sent(None)?;
         let answer = codex_mgr
             .reply_in(

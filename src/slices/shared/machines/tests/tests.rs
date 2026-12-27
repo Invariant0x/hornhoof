@@ -1927,7 +1927,7 @@ include!("task_tests.rs");
 include!("fetch_tests.rs");
 include!("package_tests.rs");
 include!("machine_tests.rs");
-include!("workspace_tests.rs");
+include!("received_tests.rs");
 include!("phones_tests.rs");
 include!("acts_tests.rs");
 include!("frames_tests.rs");

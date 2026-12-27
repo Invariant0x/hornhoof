@@ -4996,47 +4996,16 @@ fn crew_of(profile: &str, agent: &str) -> Value {
     })
 }
 
-#[test]
-fn the_local_assignment_is_enough_without_any_permission_file() {
-    let good = crew_of("p-turn", "mira");
-    let crew = Arc::new(Mutex::new(Some(good.clone())));
-    let seen = crew.clone();
-    let holds = |profile: &str, agent: &str| {
-        local_assignment(seen.lock().unwrap().as_ref(), profile, agent)
-    };
-    let held = || holds("p-turn", "mira");
-    assert!(held());
-    assert!(!holds("p-turn", "kai"));
-    assert!(!holds("other", "mira"));
-    for (where_, field, value) in [
-        ("subscriptions", "enabled", serde_json::json!(false)),
-        (
-            "members",
-            "excluded",
-            serde_json::json!({"at": "2026-12-21"}),
-        ),
-        ("members", "machineId", serde_json::json!("other")),
-        ("subscriptions", "machineId", serde_json::json!("other")),
-    ] {
-        let mut changed = good.clone();
-        changed[where_][0][field] = value;
-        *crew.lock().unwrap() = Some(changed);
-        assert!(!held(), "{where_}: {field}");
-    }
-    *crew.lock().unwrap() = None;
-    assert!(!held());
-}
-
 #[tokio::test]
 async fn a_running_agent_stops_when_moved_to_another_machine() {
     let rig = Rig::new("turn-lost");
     let lanes = Lanes::default();
     let (first, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
     let mut crew = crew_of(&rig.target.id, "mira");
-    lanes.stop_unassigned(Some(&crew)).await;
+    lanes.stop_unassigned(&crew).await;
     assert!(first.alive().await);
     crew["members"][0]["machineId"] = serde_json::json!("other");
-    lanes.stop_unassigned(Some(&crew)).await;
+    lanes.stop_unassigned(&crew).await;
     assert!(!first.alive().await);
 }
 
@@ -5047,10 +5016,10 @@ async fn a_line_is_not_cut_for_a_subscription_that_is_off() {
     let mut crew = crew_of(&rig.target.id, "mira");
     crew["subscriptions"][0]["enabled"] = serde_json::json!(false);
     let (line, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
-    lanes.stop_unassigned(Some(&crew)).await;
+    lanes.stop_unassigned(&crew).await;
     assert!(line.alive().await);
     crew["members"] = serde_json::json!([]);
-    lanes.stop_unassigned(Some(&crew)).await;
+    lanes.stop_unassigned(&crew).await;
     assert!(!line.alive().await);
 }
 
@@ -5540,7 +5509,7 @@ async fn a_line_of_an_agent_lent_by_the_ship_works_in_full() {
         );
         // The crew of this computer is told of again, and the next turn comes: the same line.
         lanes
-            .stop_unassigned(Some(&crew_of(&rig.target.id, "mira")))
+            .stop_unassigned(&crew_of(&rig.target.id, "mira"))
             .await;
         assert!(lane.alive().await, "{kind}: stopped");
         let (again, fresh) = lanes.ensure(&rig.target, &alias, spec()).await.unwrap();

@@ -64,8 +64,6 @@ pub(super) use runtime_facts::{RuntimeFacts, Source as FactSource};
 
 pub(super) const COLS: u16 = 120;
 pub(super) const ROWS: u16 = 36;
-/// F07/F66: an OpenCode lane without its gateway or its copy takes no turn (a lane always has both).
-const OPENCODE_NOT_WIRED: &str = "An OpenCode turn in a task's copy is not connected yet";
 /// F07/F66: OpenCode runs as a lane only in a task's lent copy.
 const OPENCODE_ONLY_IN_COPY: &str = "OpenCode works only in a task's copy";
 /// O5: an OpenCode lane starts only with a gateway of its own, so only on a connected profile.
@@ -569,9 +567,6 @@ pub(super) struct NativeLane {
     /// in [`NativeLane::start`]; without one, the CLI starts as it is.
     entered: Option<(PathBuf, Vec<String>)>,
     home: PathBuf,
-    /// The profile's own home: a year-long token is read from there for every start, and never copied
-    /// into the home of a lane on its own.
-    account: PathBuf,
     /// The held folder of the profile home and the home's name in it ([`grant_of`]): every journal is
     /// looked up and read through it, without following a link.
     home_dir: Dir,
@@ -585,7 +580,6 @@ pub(super) struct NativeLane {
     standing: String,
     redactor: Redactor,
     started: AtomicBool,
-    revoked: AtomicBool,
     /// The line's mark, which its CLI is started with.
     tag: String,
     /// This lane serves no further turn: it holds a sign-in since renewed (F45).
@@ -887,20 +881,6 @@ impl Drop for NativeLane {
     }
 }
 
-fn local_assignment(crew: Option<&Value>, profile: &str, agent: &str) -> bool {
-    // The ship's agent on a joined computer has no seat in that computer's crew: the ship says where it works.
-    if super::mirror::peer_alias(agent) {
-        return true;
-    }
-    crew.and_then(|crew| assignment::assignment(crew, agent))
-        .is_some_and(|binding| {
-            binding.here
-                && !binding.excluded
-                && binding.profile_id == profile
-                && !app_core::exclusion::is_excluded(agent)
-        })
-}
-
 pub(super) fn prepare_usage(profile: &Path, dir: &Dir, work: &Dir) -> Option<PathBuf> {
     // The sign-in is not copied: the CLI reads and renews it in the profile itself (`usage::UsagePane::env`).
     grant_of(profile)?;
@@ -999,7 +979,7 @@ impl NativeLane {
         match self.cli {
             Cli::Claude => {
                 v.push(("CLAUDE_CONFIG_DIR", home));
-                v.extend(super::claude::imported_login(&self.account));
+                v.extend(super::claude::imported_login(&self.home));
                 v.extend(super::claude::QUIET.map(|(k, x)| (k, x.to_owned())));
                 v.push(("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1".into()));
             }
@@ -1130,7 +1110,7 @@ impl NativeLane {
         !over(&self.read_from(from).0, quiet)
     }
     pub(super) fn revoked(&self) -> bool {
-        self.revoked.load(Ordering::SeqCst)
+        *self.life.borrow()
     }
     pub(super) fn redactor(&self) -> Redactor {
         self.redactor.clone()
@@ -1276,7 +1256,6 @@ impl NativeLane {
             place: Mutex::new(None),
             entered: None,
             home,
-            account: target.home.clone(),
             home_dir,
             home_rel,
             bin: spec.bin,
@@ -1287,7 +1266,6 @@ impl NativeLane {
             standing,
             redactor,
             started: AtomicBool::new(false),
-            revoked: AtomicBool::new(false),
             spent: AtomicBool::new(false),
             added: lanes.trial.clone().unwrap_or_default(),
             busy: AtomicBool::new(false),
@@ -1442,12 +1420,11 @@ impl NativeLane {
 
     /// Closes the lane: the CLI process and its tmux server end. Work in flight is lost.
     pub(super) async fn stop(&self) {
-        self.revoked.store(true, Ordering::SeqCst);
+        self.life.send_replace(true);
         // O5: the lane's gateway token is refused from now on, before its CLI is even ended.
         if let Some(gateway) = &self.gateway {
             gateway.stop();
         }
-        self.life.send_replace(true);
         if terminal::kill_server(self).await {
             // The socket is the next line's from now on: letting this one go later (`Drop`) kills nothing.
             self.started.store(false, Ordering::SeqCst);
@@ -1847,14 +1824,14 @@ impl NativeLane {
         if self.revoked() || !terminal::session_alive(self).await {
             return Err(self.cli.says(Said::Missing));
         }
-        // F07/F66: OpenCode's turn goes through the lane's own gateway; its answer comes from `export`.
-        if self.cli == Cli::OpenCode {
-            return self.opencode_turn(text, started, sent).await;
-        }
         self.settle().await?;
         self.busy.store(true, Ordering::SeqCst);
         let _busy = OnDrop(&self.busy, false);
         self.touch();
+        // F07/F66: OpenCode's turn goes through the lane's own gateway; its answer comes from `export`.
+        if self.cli == Cli::OpenCode {
+            return self.opencode_turn(text, started, sent).await;
+        }
         // Antigravity names its conversation itself and its home serves several agents: the turn is found by the
         // whole letter in what is written after this moment, so no journal is chosen before the paste.
         if self.cli == Cli::Claude {
@@ -1919,6 +1896,15 @@ impl NativeLane {
         since
     }
 
+    /// The id of the newest session of the lane's folder; `None`: there is none yet. Asked anew each time: a TUI
+    /// started again opens another one, and so does the owner in the terminal.
+    async fn opencode_newest(&self, copy: &Lent) -> Result<Option<String>, String> {
+        self.opencode_run(opencode::session_line(copy, &self.bin))
+            .await
+            .map(|list| opencode::session_of(&list))
+            .ok_or_else(|| self.failed("the sessions of OpenCode could not be listed"))
+    }
+
     /// F07/F66 (after G1, the captain's decisions): one turn of an OpenCode lane in a task's copy. A turn
     /// is opened on the lane's own gateway (its answer, and a new session's title), the message is pasted into
     /// the TUI, and the answer is the newest session's last completed answer as `export` shows it, new for this
@@ -1931,34 +1917,10 @@ impl NativeLane {
         started: u64,
         sent: &mut Sent<'_>,
     ) -> Result<String, String> {
+        // `start` gives a lane of OpenCode both or no lane.
         let (Some(gateway), Some(copy)) = (self.gateway.as_ref(), self.copy.as_ref()) else {
-            return Err(OPENCODE_NOT_WIRED.into());
+            return Err(BROKEN.into());
         };
-        self.busy.store(true, Ordering::SeqCst);
-        let _busy = OnDrop(&self.busy, false);
-        self.touch();
-        self.opencode_turn_in(gateway, copy, text, started, sent)
-            .await
-    }
-
-    /// The id of the newest session of the lane's folder; `None`: there is none yet. Asked anew each time: a TUI
-    /// started again opens another one, and so does the owner in the terminal.
-    async fn opencode_newest(&self, copy: &Lent) -> Result<Option<String>, String> {
-        self.opencode_run(opencode::session_line(copy, &self.bin))
-            .await
-            .map(|list| opencode::session_of(&list))
-            .ok_or_else(|| self.failed("the sessions of OpenCode could not be listed"))
-    }
-
-    /// The turn itself, its gateway's turn open from the paste to the answer (or its end).
-    async fn opencode_turn_in(
-        &self,
-        gateway: &LaneGateway,
-        copy: &Lent,
-        text: &str,
-        started: u64,
-        sent: &mut Sent<'_>,
-    ) -> Result<String, String> {
         let before = match self.opencode_newest(copy).await? {
             Some(id) => {
                 let export = self
@@ -2080,58 +2042,6 @@ impl NativeLane {
         opencode::output(cmd, &self.own, OPENCODE_RUN).await
     }
 
-    /// A test build's account of a message the CLI did not take (F66 on the captain's Mac): what
-    /// tmux says of the pane and its clients, the end of the screen, and the last bytes a stand-in
-    /// CLI of the tests read (it keeps them in `keys` in its home).
-    #[cfg(test)]
-    async fn explain(&self) -> String {
-        let say = |out: Option<Vec<u8>>| {
-            out.map_or("(tmux failed)".to_owned(), |o| {
-                String::from_utf8_lossy(&o).trim_end().replace('\n', "; ")
-            })
-        };
-        let pane = terminal::run(
-            self,
-            &[
-                "display-message",
-                "-p",
-                "-t",
-                terminal::SESSION,
-                "mode=#{pane_in_mode}:#{pane_mode} input_off=#{pane_input_off} dead=#{pane_dead} \
-                 alternate=#{alternate_on} size=#{window_width}x#{window_height} \
-                 attached=#{session_attached}",
-            ],
-            None,
-        )
-        .await;
-        let clients = terminal::run(
-            self,
-            &[
-                "list-clients",
-                "-F",
-                "#{client_name} readonly=#{client_readonly} control=#{client_control_mode}",
-            ],
-            None,
-        )
-        .await;
-        let buffers = terminal::run(self, &["list-buffers", "-F", "#{buffer_name}"], None).await;
-        let screen =
-            terminal::run(self, &["capture-pane", "-p", "-t", terminal::SESSION], None).await;
-        let read = std::fs::read(self.home.join("keys")).map_or("(none)".to_owned(), |k| {
-            format!(
-                "{:?}",
-                String::from_utf8_lossy(&k[k.len().saturating_sub(160)..])
-            )
-        });
-        format!(
-            "lane turn: pane {}\n  clients: {}\n  buffers: {}\n  screen: {}\n  the stand-in read last: {read}",
-            say(pane),
-            say(clients),
-            say(buffers),
-            say(screen)
-        )
-    }
-
     /// The start of the message being asked, to find a journal that is named by the CLI itself.
     fn remember_needle(&self, text: &str) {
         let Ok(mut n) = self.needle.lock() else {
@@ -2185,8 +2095,6 @@ impl NativeLane {
             // The CLI shows a letter it took in its journal; a slow computer gets as long as for its start.
             if !taken(&all) && began.elapsed() >= CLIENT_START {
                 abandon.armed = false;
-                #[cfg(test)]
-                eprintln!("{}", self.explain().await);
                 // The words may still be taken later: as after a failed paste, the next letter is not for this CLI.
                 self.stop().await;
                 return Err(self.failed("the CLI took no message in 3 min"));
@@ -3031,32 +2939,17 @@ impl Lanes {
     /// no copy of the task any more (removed, gone, reassigned, no longer bound to a repository). Each turn
     /// on a task asks first, so the next turn after a removal closes them.
     pub(super) async fn close_task(&self, agent: &str, task: &str) {
-        self.started(|(_, a, _, t)| a == agent && t.as_deref() == Some(task))
-            .await;
-        let gone: Vec<_> = {
-            let mut map = self.map.lock().await;
-            let keys: Vec<_> = map
-                .keys()
-                .filter(|(_, a, _, t)| a == agent && t.as_deref() == Some(task))
-                .cloned()
-                .collect();
-            keys.into_iter()
-                .filter_map(|k| map.remove(&k).map(|l| (k, l)))
-                .collect()
-        };
-        let mut over = Vec::new();
-        for (key, lane) in gone {
-            lane.stop().await;
-            over.push(key);
-        }
+        let its = |key: &Key| key.1 == agent && key.3.as_deref() == Some(task);
+        self.revoke(its).await;
         // A lane that ended by itself (idle) before left its folder too.
+        let mut over = Vec::new();
         if let Ok(mut m) = self.ended.lock() {
             m.retain(|key, _| {
-                let its = key.1 == agent && key.3.as_deref() == Some(task);
-                if its {
+                let gone = its(key);
+                if gone {
                     over.push(key.clone());
                 }
-                !its
+                !gone
             });
         }
         for (profile, agent, cli, task) in over {
@@ -3066,8 +2959,7 @@ impl Lanes {
                 let _ = root.remove_dir_all(rel);
             }
         }
-        self.tags
-            .end(|(_, a, _, t)| a == agent && t.as_deref() == Some(task));
+        self.tags.end(its);
     }
 
     /// The live lane of a task, for tests.
@@ -3092,23 +2984,20 @@ impl Lanes {
     }
 
     /// The same crew snapshot that reconciles profiles also ends unmanned or moved lanes.
-    pub(super) async fn stop_unassigned(&self, crew: Option<&Value>) {
-        self.revoke_where(|(profile, agent, _, _), _| {
+    pub(super) async fn stop_unassigned(&self, crew: &Value) {
+        // The ship's agent on a joined computer has no seat in that computer's crew: the ship says where it works.
+        let ours = |agent: &str| !super::mirror::peer_alias(agent);
+        self.revoke_where(|(_, agent, _, _), _| {
             // Full work does not hang on the assignment: only a removed or moved agent ends.
-            let gone = || {
-                crew.is_none_or(|crew| {
-                    assignment::assignment(crew, agent).is_none()
-                        || super::machine::bound_elsewhere(crew, agent)
-                })
-            };
-            !local_assignment(crew, profile, agent) && gone()
+            ours(agent)
+                && (assignment::assignment(crew, agent).is_none()
+                    || super::machine::bound_elsewhere(crew, agent))
         })
         .await;
         // Only an agent the crew no longer has: a move keeps what was left running.
-        let members = crew.and_then(|crew| crew["members"].as_array());
-        self.tags.end(|(profile, agent, _, _)| {
-            !local_assignment(crew, profile, agent)
-                && members.is_some_and(|all| !all.iter().any(|m| m["id"] == agent.as_str()))
+        let members = crew["members"].as_array();
+        self.tags.end(|(_, agent, _, _)| {
+            ours(agent) && members.is_some_and(|all| !all.iter().any(|m| m["id"] == agent.as_str()))
         });
     }
 

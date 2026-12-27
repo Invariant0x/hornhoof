@@ -24,10 +24,10 @@ fn only_the_loopback_of_this_machine_is_a_point() {
         ("http://127.0.0.1:4711/", "http://127.0.0.1:4711"),
     ] {
         let point = point(&named(given)).unwrap_or_else(|code| panic!("{given}: {code}"));
-        assert_eq!(point.endpoint.base_url, kept, "{given}");
-        assert_eq!(point.endpoint.key.as_str(), TOKEN);
-        assert_eq!(point.endpoint.model, "fleet-model");
-        assert_eq!(point.endpoint.protocol, Protocol::OpenAi);
+        assert_eq!(point.base_url, kept, "{given}");
+        assert_eq!(point.key.as_str(), TOKEN);
+        assert_eq!(point.model, "fleet-model");
+        assert_eq!(point.protocol, Protocol::OpenAi);
     }
     for refused in [
         "http://localhost:4711",
@@ -73,47 +73,6 @@ fn only_the_loopback_of_this_machine_is_a_point() {
         );
     }
     assert_eq!(point(&json!(null)).err(), Some(StatusCode::BAD_REQUEST));
-}
-
-/// F69 4C.5: `session` is optional (absent or `null` is none) and a name when given: 1 to 128 letters, digits, `-`
-/// and `_`; anything else is no point. The same point with another session is not refused for it.
-#[test]
-fn a_session_is_a_name_of_letters_digits_dash_and_underscore() {
-    let with = |session: Value| {
-        let mut runtime = named("http://127.0.0.1:4711");
-        runtime["session"] = session;
-        point(&runtime)
-    };
-    assert!(point(&named("http://127.0.0.1:4711")).is_ok());
-    for given in [
-        json!("s1"),
-        json!("Task_7-b"),
-        json!("0"),
-        json!("a".repeat(128)),
-        json!(null),
-    ] {
-        assert!(with(given.clone()).is_ok(), "{given}");
-    }
-    for refused in [
-        json!(""),
-        json!("a".repeat(129)),
-        json!("a b"),
-        json!("a/b"),
-        json!("../x"),
-        json!("a.b"),
-        json!("сеанс"),
-        json!("a\nb"),
-        json!(7),
-        json!(true),
-        json!(["s1"]),
-        json!({"name": "s1"}),
-    ] {
-        assert_eq!(
-            with(refused.clone()).err(),
-            Some(StatusCode::BAD_REQUEST),
-            "{refused}"
-        );
-    }
 }
 
 /// The platform finds out that the server is in a container and `normalize` then reads every local address as

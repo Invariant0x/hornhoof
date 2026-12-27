@@ -192,7 +192,7 @@ async fn door_afleet(port: Option<Port>) -> DoorFleet {
 fn term_of(op: &str) -> u64 {
     match op {
         "poll" => directory::POLL_HOLD.as_secs() + 10,
-        "model" | "answer" | "vault" | "fetch" | "package" => app_core::deadlines::PEER_SECS,
+        "model" | "answer" | "vault" => app_core::deadlines::PEER_SECS,
         _ => 8,
     }
 }
@@ -236,18 +236,11 @@ fn asking_line() -> Port {
 }
 
 #[tokio::test]
-async fn a_machine_joined_with_a_print_sends_every_command_of_a_task_to_the_door_and_none_over_https()
+async fn a_machine_joined_with_a_print_sends_every_command_of_a_call_to_the_door_and_none_over_https()
  {
     let _pause_guard = app_platform::work::pause_test_guard().await;
     let fleet = door_afleet(Some(asking_line())).await;
     let af = &fleet.af;
-    let (source, _) = source_giving(Ok(bundle_of(600_000)));
-    af.server.set_bundles(source);
-    let (keeper, _) = good_keeper();
-    af.server.set_keeper(Arc::new(keeper));
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let (workspace, _) = workspace_giving(true, Ok(()), Ok(made(&bundle_of(300_000), HEAD)), &log);
-    af.machine.set_workspace(Arc::new(workspace));
     // A model's answer of more than one part, so that the rest of it is asked for too.
     let long = json!({"t": "a".repeat(600_000)}).to_string();
     let (relay, _) = relay_saying(Ok(
@@ -255,13 +248,11 @@ async fn a_machine_joined_with_a_print_sends_every_command_of_a_task_to_the_door
     ));
     af.server.set_relay(relay);
     let _rounds = up(af).await;
-    let (status, told) = chat_through(af, chat_for_task("t-1", None)).await;
+    let (status, told) = chat_through(af, chat_body()).await;
     assert_eq!((status, told), (StatusCode::OK, json!({"reply": "done"})));
     all_by_the_door(
         &fleet,
-        &[
-            "join", "hello", "poll", "fetch", "model", "answer", "package", "reply",
-        ],
+        &["join", "hello", "poll", "model", "answer", "reply"],
     );
 }
 

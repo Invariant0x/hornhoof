@@ -850,7 +850,10 @@ async fn an_agent_asks_a_colleague_by_name_and_the_answer_comes_back_only_to_the
     let h = Harness::new("colleague");
     h.say("anna", "@Mira проверь маршрут", "c-1").await;
     assert!(h.letters("zed").await.is_empty());
-    h.answer("mira", "@Zed, посчитай топливо").await;
+    // An answer may name more files than a person's letter takes.
+    let file = format!("\n[[hh-file:{}:5:image/png:a.png]]", "0".repeat(32));
+    let ask = format!("@Zed, посчитай топливо{}", file.repeat(5));
+    h.answer("mira", &ask).await;
     h.history("anna").await;
     assert_eq!(h.letters("zed").await.len(), 1);
     assert_eq!(

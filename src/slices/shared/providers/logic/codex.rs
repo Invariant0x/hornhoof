@@ -39,7 +39,7 @@ use std::{
 use tokio::{
     net::UnixStream,
     process::Child,
-    sync::{Mutex, mpsc, watch},
+    sync::{Mutex, OnceCell, mpsc, watch},
     task::JoinHandle,
     time::{sleep, timeout},
 };
@@ -77,18 +77,10 @@ pub(super) enum Setting {
 }
 
 impl Setting {
-    pub(super) fn from_model(model: Option<&str>) -> Self {
-        match model {
+    pub(super) fn of(asked: Option<&str>) -> Self {
+        match asked {
             Some("auto") => Self::Default,
-            Some(m) if !m.is_empty() => Self::Value(m.to_owned()),
-            _ => Self::Unspecified,
-        }
-    }
-
-    pub(super) fn from_effort(effort: Option<&str>) -> Self {
-        match effort {
-            Some("auto") => Self::Default,
-            Some(e) if !e.is_empty() => Self::Value(e.to_owned()),
+            Some(value) if !value.is_empty() => Self::Value(value.to_owned()),
             _ => Self::Unspecified,
         }
     }
@@ -101,19 +93,6 @@ struct Prefs {
 }
 
 impl Prefs {
-    fn from_settings(model: &Setting, effort: &Setting) -> Self {
-        Self {
-            model: match model {
-                Setting::Value(v) => Some(v.clone()),
-                Setting::Unspecified | Setting::Default => None,
-            },
-            effort: match effort {
-                Setting::Value(v) => Some(v.clone()),
-                Setting::Unspecified | Setting::Default => None,
-            },
-        }
-    }
-
     fn merged(&self, model: &Setting, effort: &Setting) -> Self {
         Self {
             model: match model {
@@ -197,15 +176,6 @@ fn checked_socket(
         .then(|| daemon.join(name).ok())
         .flatten()
         .map(|path| (path, uid))
-}
-
-/// The server's socket of a line, checked at every level: the line's folder is this user's, 0700.
-fn server_socket(root: &Dir, daemon: &dyn Fn() -> Option<Dir>) -> Option<(PathBuf, u32)> {
-    let r = root.stat("").ok()?;
-    if !r.is_dir() || r.mode & 0o777 != 0o700 {
-        return None;
-    }
-    checked_socket(root, "app.sock", daemon).filter(|(_, uid)| *uid == r.uid)
 }
 
 /// The server on the socket is this user's, proven: its credentials read and its uid `uid`. Credentials
@@ -559,13 +529,8 @@ fn extract_agent_message(item: &Value) -> Option<String> {
 }
 
 fn extract_turn_fallback(turn: &Value) -> Option<String> {
-    let mut last = None;
-    for item in turn["items"].as_array().into_iter().flatten() {
-        if let Some(text) = extract_agent_message(item) {
-            last = Some(text);
-        }
-    }
-    last
+    let items = turn["items"].as_array().into_iter().flatten();
+    items.rev().find_map(extract_agent_message)
 }
 
 /// What one turn says to the Codex thread: the hidden developer context (injected once per turn),
@@ -644,7 +609,6 @@ struct Server {
     /// The model and effort the thread was started with; `started` speaks only for these.
     launched: Prefs,
     child: StdMutex<Option<Child>>,
-    tmux_started: AtomicBool,
     dead: Arc<AtomicBool>,
     turn_active: Arc<AtomicBool>,
     /// The thread is at a turn, ours or one typed into its TUI, as the app-server tells it.
@@ -654,7 +618,6 @@ struct Server {
     next_id: AtomicU64,
     out_tx: mpsc::Sender<Message>,
     ev_rx: Mutex<mpsc::Receiver<RpcEvent>>,
-    rpc_lock: Mutex<()>,
     life: watch::Sender<bool>,
     task: StdMutex<Option<JoinHandle<()>>>,
     /// A2: what this line takes keys with, until the server goes.
@@ -730,9 +693,7 @@ impl PaneTarget for Server {
         )
     }
 
-    fn mark_tmux_started(&self) {
-        self.tmux_started.store(true, Ordering::SeqCst);
-    }
+    fn mark_tmux_started(&self) {}
 }
 
 impl Server {
@@ -785,8 +746,7 @@ impl Server {
     }
 
     fn has_tmux(&self) -> bool {
-        self.tmux_started.load(Ordering::SeqCst)
-            || self.socket.stat("tmux.sock").is_ok_and(|m| !m.is_symlink())
+        self.socket.stat("tmux.sock").is_ok_and(|m| !m.is_symlink())
     }
 
     async fn stop(&self) {
@@ -797,7 +757,6 @@ impl Server {
         }
         if self.has_tmux() {
             terminal::kill_server(self).await;
-            self.tmux_started.store(false, Ordering::SeqCst);
         }
         let child = self.child.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(mut c) = child {
@@ -814,7 +773,6 @@ impl Server {
         }
         if self.has_tmux() {
             terminal::kill_server_sync(self);
-            self.tmux_started.store(false, Ordering::SeqCst);
         }
         let child = self.child.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(mut c) = child {
@@ -992,7 +950,6 @@ impl Server {
             started: super::lane::RuntimeFacts::default(),
             launched: prefs.clone(),
             child: StdMutex::new(Some(child)),
-            tmux_started: AtomicBool::new(false),
             dead: dead.clone(),
             turn_active: turn_active.clone(),
             at_turn: at_turn.clone(),
@@ -1000,7 +957,6 @@ impl Server {
             next_id: AtomicU64::new(1),
             out_tx,
             ev_rx: Mutex::new(ev_rx),
-            rpc_lock: Mutex::new(()),
             life: life_tx,
             task: StdMutex::new(None),
             vault,
@@ -1019,7 +975,7 @@ impl Server {
                 }
                 return Err(MSG_START_FAILED.to_string());
             }
-            if let Some((path, uid)) = server_socket(&server.socket, &codex_daemon)
+            if let Some((path, uid)) = checked_socket(&server.socket, "app.sock", &codex_daemon)
                 && let Ok(stream) = UnixStream::connect(&path).await
             {
                 if !peer_ok(stream.peer_cred().map(|c| c.uid()), uid) {
@@ -1254,7 +1210,6 @@ impl Server {
             images,
             standing,
         } = said;
-        let _rpc = self.rpc_lock.lock().await;
         if self.exited() || *lane_life.borrow() {
             return Err(MSG_UNAVAILABLE.to_string());
         }
@@ -1501,7 +1456,8 @@ struct Lane {
     /// F91: the task's copy, lent; the line's server is entered into it (`Lent::enter`).
     /// `None`: the line without a task, in its own empty folder.
     copy: Option<TaskLine>,
-    gate: Option<Gate>,
+    /// A `codex_api` line's gateway, opened once, before the line's server first starts.
+    gate: OnceCell<Gate>,
     prefs: StdMutex<Prefs>,
     life: watch::Sender<bool>,
     busy: Mutex<()>,
@@ -1512,17 +1468,17 @@ struct Lane {
 impl Lane {
     #[cfg(test)]
     fn new(agent: String, prefs: Prefs) -> Self {
-        Self::with_copy(agent, prefs, None, None)
+        Self::with_copy(agent, prefs, None)
     }
 
-    fn with_copy(agent: String, prefs: Prefs, copy: Option<TaskLine>, gate: Option<Gate>) -> Self {
+    fn with_copy(agent: String, prefs: Prefs, copy: Option<TaskLine>) -> Self {
         let (life, _) = watch::channel(false);
         Self {
             agent,
             talk: false,
             tag: String::new(),
             copy,
-            gate,
+            gate: OnceCell::new(),
             prefs: StdMutex::new(prefs),
             life,
             busy: Mutex::new(()),
@@ -1576,7 +1532,7 @@ impl Lane {
     /// What the line runs with (F46); a gateway's line has the model of its turn from it (F91).
     fn facts(&self, server: &Server) -> super::lane::RuntimeFacts {
         let facts = runtime_facts(&self.prefs(), &server.launched, &server.started);
-        match &self.gate {
+        match self.gate.get() {
             Some(gate) => gate.facts(facts),
             None => facts,
         }
@@ -1617,7 +1573,7 @@ impl Lane {
         let vault = super::vault_line::VaultLine::open(&self.agent, task);
         let of = LineOf {
             task: self.copy.as_ref(),
-            gate: self.gate.as_ref(),
+            gate: self.gate.get(),
             tag: &self.tag,
         };
         let server = Server::launch(target, &prefs, &lane_life, of, vault, standing)
@@ -1724,14 +1680,7 @@ fn watch_mark(lane: &Arc<Lane>) {
 
 impl Drop for Lane {
     fn drop(&mut self) {
-        self.life.send_replace(true);
-        let live = self.live.get_mut();
-        if let Some(server) = live.server.take() {
-            server.stop_sync();
-        }
-        if let Some(line) = &self.copy {
-            line.end_now();
-        }
+        self.stop_sync();
     }
 }
 
@@ -2072,7 +2021,8 @@ impl Manager {
         &self,
         profile_id: &str,
         agent: &str,
-        (name, task, gate): (Option<&str>, Option<TaskLine>, Option<Gate>),
+        name: Option<&str>,
+        task: Option<TaskLine>,
         mut prefs: Prefs,
     ) -> Result<Selected, StatusCode> {
         let mut map = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
@@ -2100,7 +2050,7 @@ impl Manager {
             prefs.model = prefs.model.or(held.model);
             prefs.effort = prefs.effort.or(held.effort);
         }
-        let mut fresh = Lane::with_copy(agent.to_owned(), prefs, task, gate);
+        let mut fresh = Lane::with_copy(agent.to_owned(), prefs, task);
         fresh.tag = self.tags.line(key.clone());
         fresh.talk = name.is_none();
         let fresh = Arc::new(fresh);
@@ -2108,20 +2058,21 @@ impl Manager {
         Ok((fresh, old))
     }
 
-    /// The gateway of a `codex_api` line of (profile, agent, task); `task` is empty without one.
-    async fn gate(
+    /// The gateway of a `codex_api` line, opened when it has none yet; the line's task is empty without one.
+    async fn gate<'a>(
         &self,
         target: &Target,
-        agent: &str,
-        task: &str,
-    ) -> Result<Option<Gate>, &'static str> {
+        lane: &'a Lane,
+    ) -> Result<Option<&'a Gate>, &'static str> {
         if target.kind == "plan" {
             return Ok(None);
         }
-        let access = (self.access)(target, agent, task)
-            .await
-            .map_err(|_| TASK_UNAVAILABLE)?;
-        Ok(Some(Gate::new(access)))
+        let task = lane.copy.as_ref().map_or("", |line| line.task.as_str());
+        let opened = lane.gate.get_or_try_init(|| async {
+            let access = (self.access)(target, &lane.agent, task).await;
+            access.map(Gate::new)
+        });
+        opened.await.map(Some)
     }
 
     /// Opening the terminal starts the work's lane (TERMINAL-ETA 1): Codex, its thread and the TUI
@@ -2135,25 +2086,21 @@ impl Manager {
         model: Option<String>,
         effort: Option<String>,
     ) -> Result<(), StatusCode> {
-        if !takes_copy(&target.kind) {
-            return Err(StatusCode::BAD_REQUEST);
-        }
         if pause::is_paused() {
             return Err(StatusCode::CONFLICT);
         }
-        let prefs = Prefs::from_settings(
-            &Setting::from_model(model.as_deref()),
-            &Setting::from_effort(effort.as_deref()),
+        let prefs = Prefs::default().merged(
+            &Setting::of(model.as_deref()),
+            &Setting::of(effort.as_deref()),
         );
-        let gate = self
-            .gate(target, agent, "")
-            .await
-            .map_err(|_| StatusCode::BAD_GATEWAY)?;
-        let (lane, old) = self.select_or_insert_in(&target.id, agent, (None, None, gate), prefs)?;
+        let (lane, old) = self.select_or_insert_in(&target.id, agent, None, None, prefs)?;
         if let Some(old_lane) = old {
             old_lane.stop().await;
         }
         lane.touch();
+        self.gate(target, &lane)
+            .await
+            .map_err(|_| StatusCode::BAD_GATEWAY)?;
         let opened = lane.open(target, &[]).await.map(|_| ());
         opened.map_err(super::capacity::for_view)
     }
@@ -2170,15 +2117,7 @@ impl Manager {
         turn: &Turn,
         task: Option<super::lane::TaskWork>,
     ) -> Result<String, String> {
-        if !takes_copy(&target.kind) {
-            return Err("Codex profile required".into());
-        }
         let token = task.as_ref().map(|work| work.token.clone());
-        let work_task = task.as_ref().map_or("", |work| work.task.as_str());
-        let gate = self
-            .gate(target, &turn.agent, work_task)
-            .await
-            .map_err(str::to_owned)?;
         let (name, line) = match task {
             Some(work) => {
                 let name = work.task.clone();
@@ -2187,13 +2126,13 @@ impl Manager {
             }
             None => (None, None),
         };
-        let initial_prefs = Prefs::from_settings(&model, &effort);
         let (lane, old) = self
             .select_or_insert_in(
                 &target.id,
                 &turn.agent,
-                (turn.line(name.as_deref()), line, gate),
-                initial_prefs,
+                turn.line(name.as_deref()),
+                line,
+                Prefs::default().merged(&model, &effort),
             )
             .map_err(|_| MSG_UNAVAILABLE.to_string())?;
         if let Some(old_lane) = old {
@@ -2212,6 +2151,7 @@ impl Manager {
         let effective = lane.prefs().merged(&model, &effort);
         lane.update_prefs(effective.clone());
 
+        let gate = self.gate(target, &lane).await?;
         let opening = lane.open(target, said.standing).await;
         let server = opening.map_err(|status| match status {
             StatusCode::CONFLICT => MSG_UNAVAILABLE.to_string(),
@@ -2220,12 +2160,12 @@ impl Manager {
             _ => MSG_START_FAILED.to_string(),
         })?;
         let lane_life = lane.life.subscribe();
-        if let Some(gate) = &lane.gate {
+        if let Some(gate) = gate {
             gate.begin_turn();
         }
         // V2: the gateway's turn ends when this one does, however it ends (an answer, an error, or the
         // turn dropped while it waits).
-        let _turn_end = TurnEnd(lane.gate.as_ref());
+        let _turn_end = TurnEnd(gate);
         watch_mark(&lane);
         let result = server.chat_turn(said, &effective, &lane_life).await;
         lane.touch();
@@ -2485,7 +2425,7 @@ mod tests {
         let manager = &app.codex;
         assert!(!manager.starting("p1", "mira"));
         let (lane, _) = manager
-            .select_or_insert_in("p1", "mira", (None, None, None), Prefs::default())
+            .select_or_insert_in("p1", "mira", None, None, Prefs::default())
             .unwrap();
         // A lane with no Codex and nobody starting one is not starting.
         assert!(!manager.starting("p1", "mira"));
@@ -2509,10 +2449,10 @@ mod tests {
         let app: Shared = Arc::new(Bridge::default());
         let manager = &app.codex;
         manager
-            .select_or_insert_in("p1", "zed-excluded", (None, None, None), Prefs::default())
+            .select_or_insert_in("p1", "zed-excluded", None, None, Prefs::default())
             .unwrap();
         manager
-            .select_or_insert_in("p1", "zed-kept", (None, None, None), Prefs::default())
+            .select_or_insert_in("p1", "zed-kept", None, None, Prefs::default())
             .unwrap();
         assert_eq!(manager.lane_count(), 2);
         app_core::exclusion::publish_excluded(["zed-excluded".to_owned()].into());
@@ -2550,7 +2490,7 @@ mod tests {
             ("p3", "outsider"),
         ] {
             manager
-                .select_or_insert_in(profile, agent, (None, None, None), Prefs::default())
+                .select_or_insert_in(profile, agent, None, None, Prefs::default())
                 .unwrap();
         }
         assert_eq!(manager.lane_count(), 5);
@@ -2960,15 +2900,6 @@ mod tests {
             .unwrap();
         assert!(!log_dir.join("thread-2.json").exists());
         assert_eq!(app.codex.lane_count(), 1);
-        // Only a Codex profile has a Codex lane.
-        let other = Target {
-            kind: "claude".into(),
-            ..target
-        };
-        assert_eq!(
-            app.codex.open_lane(&other, "mira", None, None).await,
-            Err(StatusCode::BAD_REQUEST)
-        );
     }
 
     /// Step 6 of the lane test (TERMINAL-ETA 1, through fork-f73's attach `start`): with no lane, a
@@ -3203,7 +3134,7 @@ case "${{1-}}" in
     grep -Fq 'default-shell /bin/false' "$conf"
     grep -Fq 'unbind -a' "$conf"
     printf '%s\n' "$@" > "{}/tmux-cmd.txt"
-    touch "$sdir/tmux.started"
+    touch "$sdir/tmux.started" "$sock"
     exit 0
     ;;
   capture-pane)
@@ -3230,7 +3161,7 @@ case "${{1-}}" in
     exit 0
     ;;
   kill-server)
-    rm -f "$sdir/tmux.started"
+    rm -f "$sdir/tmux.started" "$sock"
     touch "{}/tmux.killed"
     exit 0
     ;;

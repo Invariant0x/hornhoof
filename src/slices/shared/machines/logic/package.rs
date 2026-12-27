@@ -276,7 +276,7 @@ pub fn slot_id(session: &str) -> String {
     digest(format!("machine/1/slot/{session}").as_bytes())[..32].to_owned()
 }
 /// A head commit as Git writes it in full: 40 (or 64) lowercase hex.
-pub(super) fn is_commit(text: &str) -> bool {
+fn is_commit(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
