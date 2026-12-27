@@ -1,12 +1,8 @@
 use super::super::protocol::{Transport, digest, now};
 use super::*;
-use app_platform::{
-    documents::CrewSnapshot,
-    work::{MachineOfMember, machine_of_member},
-};
+use app_platform::documents::CrewSnapshot;
 use axum::http::StatusCode;
 use serde_json::json;
-use std::collections::BTreeSet;
 
 const ORIGIN: &str = "https://studio.example";
 
@@ -55,15 +51,6 @@ fn add(fleet: &mut Fleet, person: &str, c: char) -> String {
     );
     id
 }
-fn agent(id: &str, profile: &str) -> Agent {
-    Agent {
-        id: id.into(),
-        profile_id: profile.into(),
-    }
-}
-fn want(cores: f64, memory_mb: f64) -> Need {
-    Need { cores, memory_mb }
-}
 /// The crew as the platform hands it over: an agent names its machine itself, or none (this installation).
 fn crew(agents: &[(&str, Option<&str>)]) -> CrewSnapshot {
     super::super::super::ensure_catalog();
@@ -86,41 +73,9 @@ fn crew(agents: &[(&str, Option<&str>)]) -> CrewSnapshot {
         locale: None,
     }
 }
-/// The same crew with a person among the members.
-fn with_person(mut snapshot: CrewSnapshot, id: &str) -> CrewSnapshot {
-    snapshot
-        .members
-        .push(json!({"id":id,"name":"Captain","role":"Owner","kind":"human"}));
-    snapshot
-}
 fn error_of<T>(result: Result<T>) -> StatusCode {
     result.err().expect("a refusal").0
 }
-fn runs_on(placement: &Placement) -> Option<&str> {
-    match placement {
-        Placement::Run { machine_id, .. } => Some(machine_id),
-        Placement::Local { .. } | Placement::Wait { .. } => None,
-    }
-}
-fn waits(reason: WaitReason) -> Placement {
-    Placement::Wait { reason }
-}
-/// One person, three machines, an agent of the crew on each (the model the step is accepted on).
-fn three_machines() -> (Fleet, [String; 3], CrewSnapshot) {
-    let mut fleet = Fleet::default();
-    let machines = [
-        add(&mut fleet, "alice", 'a'),
-        add(&mut fleet, "alice", 'b'),
-        add(&mut fleet, "alice", 'c'),
-    ];
-    let crew = crew(&[
-        ("a1", Some(machines[0].as_str())),
-        ("a2", Some(machines[1].as_str())),
-        ("a3", Some(machines[2].as_str())),
-    ]);
-    (fleet, machines, crew)
-}
-
 #[test]
 fn a_person_issues_a_code_for_their_own_computer_and_the_book_keeps_only_its_digest() {
     let mut fleet = Fleet::default();
@@ -264,14 +219,6 @@ fn the_fleet_lives_in_the_book_and_an_old_book_without_it_still_reads() {
             origin: ORIGIN.into(),
         },
     );
-    book.fleet.boxes.insert(
-        "b1".into(),
-        Booking {
-            machine: machine_id('a'),
-            agent: "a1".into(),
-            need: want(1.0, 1.0),
-        },
-    );
     let kept: Book = serde_json::from_str(&serde_json::to_string(&book).unwrap()).unwrap();
     assert_eq!(kept.fleet.machines[&machine_id('a')].owner_id, "alice");
     assert_eq!(kept.fleet.codes["alice"].expires, 7);
@@ -280,10 +227,6 @@ fn the_fleet_lives_in_the_book_and_an_old_book_without_it_still_reads() {
             .unwrap()
             .contains("assignments"),
         "the fleet keeps no assignment: where an agent runs is in the crew"
-    );
-    assert!(
-        kept.fleet.boxes.is_empty(),
-        "the boxes do not outlive the process"
     );
     // The machine is written as the screen and the other side read it.
     let written = serde_json::to_value(&book.fleet.machines[&machine_id('a')]).unwrap();
@@ -297,28 +240,6 @@ fn the_fleet_lives_in_the_book_and_an_old_book_without_it_still_reads() {
     ] {
         assert!(written.get(key).is_some(), "{key}");
     }
-}
-
-#[test]
-fn the_budget_is_the_share_of_the_cores_and_of_the_memory() {
-    let mut fleet = Fleet::default();
-    let id = add(&mut fleet, "alice", 'a');
-    assert_eq!(
-        budget(&fleet.machines[&id]),
-        Budget {
-            cores: 4.0,
-            memory_mb: 8192.0
-        }
-    );
-    let machine = fleet.machines.get_mut(&id).unwrap();
-    (machine.cpu_percent, machine.ram_percent) = (100, 25);
-    assert_eq!(
-        budget(machine),
-        Budget {
-            cores: 8.0,
-            memory_mb: 4096.0
-        }
-    );
 }
 
 #[test]
@@ -366,348 +287,12 @@ fn a_code_works_only_for_the_address_it_was_issued_for_and_a_refusal_does_not_bu
 }
 
 #[test]
-fn agents_of_one_machine_share_its_budget_and_the_box_that_does_not_fit_waits_there() {
+fn a_revoke_ends_that_machine_alone() {
     let mut fleet = Fleet::default();
-    let id = add(&mut fleet, "alice", 'a');
-    let crew = crew(&[("a1", Some(id.as_str())), ("a2", Some(id.as_str()))]);
-    let (one, two) = (agent("a1", "p1"), agent("a2", "p2"));
-    assert_eq!(
-        runs_on(&fleet.reserve(&crew, "b1", &one, want(3.0, 1024.0))),
-        Some(id.as_str())
-    );
-    // Cores: 3 and 3 are more than 4.
-    assert_eq!(
-        fleet.reserve(&crew, "b2", &two, want(3.0, 1024.0)),
-        waits(WaitReason::Cores)
-    );
-    // Memory: 1024 and 8000 are more than 8192.
-    assert_eq!(
-        fleet.reserve(&crew, "b3", &two, want(1.0, 8000.0)),
-        waits(WaitReason::Memory)
-    );
-    assert_eq!(fleet.boxes_on(&id), 1);
-    // To the last core and the last megabyte it fits.
-    assert_eq!(
-        runs_on(&fleet.reserve(&crew, "b4", &two, want(1.0, 7168.0))),
-        Some(id.as_str())
-    );
-    assert_eq!(fleet.boxes_on(&id), 2);
-    assert_eq!(
-        fleet.reserve(&crew, "b5", &two, want(0.5, 1.0)),
-        waits(WaitReason::Cores)
-    );
-    // A box that stopped gives its room back, and the one that waited takes it on the same machine.
-    fleet.release("b1");
-    fleet.release("never-booked");
-    assert_eq!(fleet.boxes_on(&id), 1);
-    assert_eq!(
-        runs_on(&fleet.reserve(&crew, "b2", &two, want(3.0, 1024.0))),
-        Some(id.as_str())
-    );
-    assert_eq!(fleet.boxes_on(&id), 2);
-}
-
-#[test]
-fn where_an_agent_runs_is_read_from_the_crew_alone_and_each_case_has_its_own_answer() {
-    let mut fleet = Fleet::default();
-    let id = add(&mut fleet, "alice", 'a');
-    let old_pair = machine_id('e');
-    let crew = with_person(
-        crew(&[
-            ("bound", Some(id.as_str())),
-            ("here", None),
-            ("on-a-pair", Some(old_pair.as_str())),
-        ]),
-        "captain",
-    );
-    let need = want(1.0, 512.0);
-    // No such agent in the crew: not assigned. A person: not an agent.
-    assert_eq!(
-        fleet.place(&crew, &agent("stranger", "p"), need),
-        waits(WaitReason::Unassigned)
-    );
-    assert_eq!(
-        fleet.place(&crew, &agent("captain", "p"), need),
-        waits(WaitReason::NotAnAgent)
-    );
-    // No machine named: this installation, which has no budget of the fleet and books nothing.
-    assert_eq!(
-        fleet.reserve(&crew, "x", &agent("here", "p-here"), need),
-        Placement::Local {
-            profile_id: "p-here".into()
-        }
-    );
-    assert_eq!(fleet.boxes.len(), 0);
-    // A machine the fleet does not know (an earlier pair): waits, nothing is booked on any machine of the fleet.
-    assert_eq!(
-        fleet.reserve(&crew, "y", &agent("on-a-pair", "p"), need),
-        waits(WaitReason::NotInFleet)
-    );
-    assert_eq!(fleet.boxes_on(&id), 0);
-    // A machine of the fleet: runs there, with the profile of the agent.
-    assert_eq!(
-        fleet.place(&crew, &agent("bound", "p-bound"), need),
-        Placement::Run {
-            machine_id: id.clone(),
-            profile_id: "p-bound".into()
-        }
-    );
-}
-
-#[test]
-fn n1_the_box_of_an_agent_never_goes_to_another_machine_even_a_free_one_of_the_same_owner() {
-    let (mut fleet, [first, second, third], crew) = three_machines();
-    // A second agent of the first machine fills it.
-    let crew = {
-        let mut crew = crew;
-        crew.members.push(
-            json!({"id":"a1b","name":"Mira","role":"Scout","kind":"agent","subscriptionId":"sub","machineId":first}),
-        );
-        crew
-    };
-    assert_eq!(
-        runs_on(&fleet.reserve(&crew, "fill", &agent("a1b", "p"), want(4.0, 1024.0))),
-        Some(first.as_str())
-    );
-    let a1 = agent("a1", "p1");
-    assert_eq!(
-        fleet.place(&crew, &a1, want(1.0, 512.0)),
-        waits(WaitReason::Cores)
-    );
-    assert_eq!(
-        fleet.reserve(&crew, "x", &a1, want(1.0, 512.0)),
-        waits(WaitReason::Cores)
-    );
-    // The others are free and online, and nothing was sent to them.
-    assert_eq!((fleet.boxes_on(&second), fleet.boxes_on(&third)), (0, 0));
-    assert_eq!(fleet.boxes_on(&first), 1);
-}
-
-#[test]
-fn n2_an_offline_machine_makes_its_agent_wait_with_that_reason_and_nothing_takes_its_place() {
-    let (mut fleet, [first, second, third], crew) = three_machines();
-    fleet.machines.get_mut(&first).unwrap().seen = 0;
-    let a1 = agent("a1", "p1");
-    assert_eq!(
-        fleet.place(&crew, &a1, want(1.0, 512.0)),
-        waits(WaitReason::Offline)
-    );
-    assert_eq!(
-        fleet.reserve(&crew, "x", &a1, want(1.0, 512.0)),
-        waits(WaitReason::Offline)
-    );
-    assert_eq!(
-        (
-            fleet.boxes_on(&first),
-            fleet.boxes_on(&second),
-            fleet.boxes_on(&third)
-        ),
-        (0, 0, 0)
-    );
-    // It is back: the same agent runs on the same machine.
-    fleet.machines.get_mut(&first).unwrap().seen = now();
-    assert_eq!(
-        runs_on(&fleet.place(&crew, &a1, want(1.0, 512.0))),
-        Some(first.as_str())
-    );
-}
-
-#[test]
-fn n3_waiting_and_trying_again_never_changes_the_machine() {
-    let (mut fleet, [first, second, third], mut crew) = three_machines();
-    crew.members.push(
-        json!({"id":"a1b","name":"Mira","role":"Scout","kind":"agent","subscriptionId":"sub","machineId":first}),
-    );
-    fleet.reserve(&crew, "fill", &agent("a1b", "p"), want(4.0, 1024.0));
-    let a1 = agent("a1", "p1");
-    for _ in 0..3 {
-        assert_eq!(
-            fleet.reserve(&crew, "again", &a1, want(1.0, 512.0)),
-            waits(WaitReason::Cores)
-        );
-    }
-    assert_eq!((fleet.boxes_on(&second), fleet.boxes_on(&third)), (0, 0));
-    fleet.release("fill");
-    let placement = fleet.reserve(&crew, "again", &a1, want(1.0, 512.0));
-    assert_eq!(runs_on(&placement), Some(first.as_str()));
-    assert_eq!((fleet.boxes_on(&second), fleet.boxes_on(&third)), (0, 0));
-}
-
-#[test]
-fn n4_a_revoked_machine_makes_its_agent_wait_with_that_reason_and_the_agent_is_not_moved() {
-    let (mut fleet, [first, second, third], crew) = three_machines();
-    fleet.machines.get_mut(&first).unwrap().revoked = true;
-    let a1 = agent("a1", "p1");
-    assert_eq!(
-        fleet.place(&crew, &a1, want(1.0, 512.0)),
-        waits(WaitReason::Revoked)
-    );
-    assert_eq!(
-        fleet.reserve(&crew, "x", &a1, want(1.0, 512.0)),
-        waits(WaitReason::Revoked)
-    );
-    // The crew still says where it is; the fleet cannot say anything else.
-    assert_eq!(
-        machine_of_member(&crew, "a1"),
-        MachineOfMember::Machine(first.clone())
-    );
-    assert_eq!(
-        (
-            fleet.boxes_on(&first),
-            fleet.boxes_on(&second),
-            fleet.boxes_on(&third)
-        ),
-        (0, 0, 0)
-    );
-    // Revoked comes before offline: it is not told as an outage.
-    fleet.machines.get_mut(&first).unwrap().seen = 0;
-    assert_eq!(
-        fleet.place(&crew, &a1, want(1.0, 512.0)),
-        waits(WaitReason::Revoked)
-    );
-}
-
-#[test]
-fn n5_an_order_goes_only_to_the_machine_the_crew_names_for_its_agent() {
-    let (mut fleet, [first, second, _], crew) = three_machines();
-    let a1 = agent("a1", "p1");
-    assert_eq!(
-        runs_on(&fleet.reserve(&crew, "b1", &a1, want(1.0, 512.0))),
-        Some(first.as_str())
-    );
-    let order = fleet.order_for(&crew, &first, "b1").unwrap();
-    assert_eq!(
-        order,
-        Order {
-            machine_id: first.clone(),
-            box_id: "b1".into(),
-            agent_id: "a1".into()
-        }
-    );
-    // No order for the box on another machine, nor for a box that was never booked.
-    assert_eq!(
-        error_of(fleet.order_for(&crew, &second, "b1")),
-        StatusCode::FORBIDDEN
-    );
-    assert!(fleet.order_for(&crew, &first, "never-booked").is_err());
-}
-
-#[test]
-fn an_order_is_given_only_while_the_crew_still_names_that_machine_for_the_agent() {
-    let (mut fleet, [first, second, _], crew) = three_machines();
-    let a1 = agent("a1", "p1");
-    fleet.reserve(&crew, "b1", &a1, want(1.0, 512.0));
-    assert!(fleet.order_for(&crew, &first, "b1").is_ok());
-    // The crew moved the agent: the box booked on the first machine gets no order, there or on the new one.
-    let moved = crew_moved(&crew, "a1", Some(second.as_str()));
-    assert_eq!(
-        error_of(fleet.order_for(&moved, &first, "b1")),
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        error_of(fleet.order_for(&moved, &second, "b1")),
-        StatusCode::FORBIDDEN
-    );
-    // The agent is now this installation's, or not an agent at all, or gone: no order.
-    for crew in [
-        crew_moved(&crew, "a1", None),
-        with_person(crew_without(&crew, "a1"), "a1"),
-        crew_without(&crew, "a1"),
-    ] {
-        assert_eq!(
-            error_of(fleet.order_for(&crew, &first, "b1")),
-            StatusCode::FORBIDDEN
-        );
-    }
-}
-fn crew_moved(snapshot: &CrewSnapshot, agent: &str, machine: Option<&str>) -> CrewSnapshot {
-    let mut moved = snapshot.clone();
-    for member in &mut moved.members {
-        if member["id"] == agent {
-            match machine {
-                Some(machine) => member["machineId"] = json!(machine),
-                None => {
-                    member.as_object_mut().unwrap().remove("machineId");
-                }
-            }
-        }
-    }
-    moved
-}
-fn crew_without(snapshot: &CrewSnapshot, agent: &str) -> CrewSnapshot {
-    let mut rest = snapshot.clone();
-    rest.members.retain(|member| member["id"] != agent);
-    rest
-}
-
-#[test]
-fn n7_after_a_revoke_the_crew_names_another_machine_and_the_agent_runs_there_with_no_release_first()
-{
-    let mut fleet = Fleet::default();
-    let (first, second) = (add(&mut fleet, "alice", 'a'), add(&mut fleet, "bob", 'b'));
-    let a1 = agent("a1", "p1");
-    let crew = crew(&[("a1", Some(first.as_str()))]);
-    fleet.revoke(&first).unwrap();
-    assert_eq!(
-        fleet.place(&crew, &a1, want(1.0, 512.0)),
-        waits(WaitReason::Revoked)
-    );
-    // Nothing moves it by itself: it waits, and no other machine was asked to take a box.
-    assert_eq!(
-        fleet.reserve(&crew, "x", &a1, want(1.0, 512.0)),
-        waits(WaitReason::Revoked)
-    );
-    assert_eq!((fleet.boxes_on(&first), fleet.boxes_on(&second)), (0, 0));
-    // The crew names another machine: it runs there at once.
-    let moved = crew_moved(&crew, "a1", Some(second.as_str()));
-    assert_eq!(
-        runs_on(&fleet.reserve(&moved, "b1", &a1, want(1.0, 512.0))),
-        Some(second.as_str())
-    );
-}
-
-#[test]
-fn the_profile_that_pays_is_the_one_of_the_agent_on_any_machine() {
-    let mut fleet = Fleet::default();
-    let (alices, bobs) = (add(&mut fleet, "alice", 'a'), add(&mut fleet, "bob", 'b'));
-    let crew = crew(&[("a1", Some(bobs.as_str())), ("a2", Some(alices.as_str()))]);
-    // Bob has profiles of his own; none of them is ever the one that pays for an agent on his machine.
-    let (one, two) = (agent("a1", "p-alice"), agent("a2", "p-carol"));
-    for (agent, machine, profile) in [(&one, &bobs, "p-alice"), (&two, &alices, "p-carol")] {
-        assert_eq!(
-            fleet.reserve(&crew, &format!("box-{}", agent.id), agent, want(1.0, 512.0)),
-            Placement::Run {
-                machine_id: machine.clone(),
-                profile_id: profile.into()
-            }
-        );
-    }
-}
-
-#[test]
-fn a_revoked_machine_gives_up_its_boxes_and_the_others_are_not_touched() {
-    let mut fleet = Fleet::default();
-    let (bobs, bobs2, alices) = (
-        add(&mut fleet, "bob", 'b'),
-        add(&mut fleet, "bob", 'c'),
-        add(&mut fleet, "alice", 'a'),
-    );
-    let crew = crew(&[("a1", Some(bobs.as_str()))]);
-    assert_eq!(
-        runs_on(&fleet.reserve(&crew, "b1", &agent("a1", "p1"), want(1.0, 512.0))),
-        Some(bobs.as_str())
-    );
-    assert_eq!(fleet.boxes_on(&bobs), 1);
+    let (bobs, alices) = (add(&mut fleet, "bob", 'b'), add(&mut fleet, "alice", 'a'));
     fleet.revoke(&bobs).unwrap();
     fleet.revoke(&bobs).unwrap();
     assert!(fleet.machines[&bobs].revoked);
-    assert_eq!(fleet.boxes_on(&bobs), 0);
-    assert_eq!(
-        fleet.place(&crew, &agent("a1", "p1"), want(1.0, 512.0)),
-        waits(WaitReason::Revoked)
-    );
-    fleet.revoke(&bobs2).unwrap();
-    assert!(fleet.machines[&bobs2].revoked);
     assert!(!fleet.machines[&alices].revoked);
     assert!(fleet.revoke(&machine_id('d')).is_err());
 }
@@ -738,25 +323,16 @@ fn phone(c: char, model: &str) -> PhoneReport {
         serial_mark: None,
     }
 }
-fn spec(token: &str) -> StartSpec {
-    StartSpec {
-        generation: 1,
-        image: "sha256:abc".into(),
-        bundle: "bundle-1".into(),
-        gateway_token: token.into(),
-    }
-}
-fn keys_of(value: &Value, found: &mut BTreeSet<String>) {
-    match value {
-        Value::Object(map) => {
-            for (key, inner) in map {
-                found.insert(key.clone());
-                keys_of(inner, found);
-            }
-        }
-        Value::Array(list) => list.iter().for_each(|inner| keys_of(inner, found)),
-        _ => {}
-    }
+/// A call of the agent `a1`, queued for its machine.
+fn queue_a1(fleet: &mut Fleet, crew: &CrewSnapshot, machine: &str) -> String {
+    let lane = Lane {
+        kind: "api".into(),
+        protocol: "openai".into(),
+        model: None,
+    };
+    fleet
+        .queue_call(crew, machine, "a1", None, lane, json!({}))
+        .unwrap()
 }
 #[test]
 fn the_key_of_the_project_is_made_once_and_a_join_is_the_only_one_that_tells_it() {
@@ -882,7 +458,7 @@ fn hello_and_poll_are_for_a_machine_of_the_fleet_that_is_not_revoked_and_nobody_
     assert!(online(fleet.machines[&first].seen));
     // Revoked: no hello, no poll, nothing seen, whatever was waiting is gone.
     let crew = crew(&[("a1", Some(first.as_str()))]);
-    fleet.start_box(&crew, "b1", &agent("a1", "p"), want(1.0, 512.0), spec("t1"));
+    queue_a1(&mut fleet, &crew, &first);
     fleet.revoke(&first).unwrap();
     fleet.machines.get_mut(&first).unwrap().seen = 0;
     assert_eq!(fleet.poll(&first, None).err(), Some(Error::REVOKED));
@@ -899,11 +475,11 @@ fn a_machine_that_leaves_is_revoked_from_its_own_side() {
     let mut fleet = Fleet::default();
     let (first, second) = (add(&mut fleet, "alice", 'a'), add(&mut fleet, "alice", 'b'));
     let crew = crew(&[("a1", Some(first.as_str()))]);
-    fleet.start_box(&crew, "b1", &agent("a1", "p"), want(1.0, 512.0), spec("t1"));
+    let order = queue_a1(&mut fleet, &crew, &first);
     fleet.leave(&first).unwrap();
     assert!(fleet.machines[&first].revoked);
     assert!(!fleet.machines[&second].revoked);
-    assert_eq!(fleet.boxes_on(&first), 0);
+    assert_eq!(fleet.call_state(&order), CallState::Gone);
     assert_eq!(fleet.poll(&first, None).err(), Some(Error::REVOKED));
     assert_eq!(
         fleet.leave(&machine_id('d')).err().map(|e| e.0),
@@ -999,341 +575,6 @@ fn what_a_machine_tells_of_its_phones_is_bounded_and_of_one_shape() {
             .unwrap()
             .contains(&format!("{:064x}", 1))
     );
-}
-
-#[test]
-fn an_order_to_start_a_box_goes_only_to_the_machine_the_crew_names_and_only_once() {
-    let (mut fleet, [first, second, _], crew) = three_machines();
-    let a1 = agent("a1", "p1");
-    assert_eq!(
-        runs_on(&fleet.start_box(&crew, "b1", &a1, want(1.5, 2048.0), spec("tok-1"))),
-        Some(first.as_str())
-    );
-    // Nobody else is told: the other machines poll and find nothing.
-    assert!(fleet.poll(&second, None).unwrap().is_empty());
-    let orders = fleet.poll(&first, None).unwrap();
-    assert_eq!(orders.len(), 1);
-    let WireOrder::BoxStart {
-        machine_id,
-        box_id,
-        agent,
-        cpus,
-        memory_bytes,
-        gateway_token,
-        generation,
-        image,
-        bundle,
-        ..
-    } = &orders[0]
-    else {
-        panic!("a start: {:?}", orders[0]);
-    };
-    assert_eq!(
-        (machine_id, box_id, agent.as_str()),
-        (&first, &"b1".to_owned(), "a1")
-    );
-    assert_eq!((*cpus, *memory_bytes), (1.5, 2048 * 1024 * 1024));
-    assert_eq!(
-        (
-            gateway_token.as_str(),
-            *generation,
-            image.as_str(),
-            bundle.as_str()
-        ),
-        ("tok-1", 1, "sha256:abc", "bundle-1")
-    );
-    // On the wire it is one object with the names the machine reads.
-    let wire = serde_json::to_value(&orders[0]).unwrap();
-    let mut keys = BTreeSet::new();
-    keys_of(&wire, &mut keys);
-    let expected = [
-        "op",
-        "order",
-        "machineId",
-        "box",
-        "agent",
-        "generation",
-        "cpus",
-        "memoryBytes",
-        "image",
-        "bundle",
-        "gatewayToken",
-    ];
-    assert_eq!(
-        keys,
-        expected
-            .iter()
-            .map(|k| k.to_string())
-            .collect::<BTreeSet<_>>()
-    );
-    assert_eq!(wire["op"], "box.start");
-    // Given once.
-    assert!(fleet.poll(&first, None).unwrap().is_empty());
-    assert_eq!(fleet.boxes_on(&first), 1);
-}
-
-#[test]
-fn no_order_is_queued_for_an_agent_that_waits_runs_here_or_is_not_one() {
-    let mut fleet = Fleet::default();
-    let (first, gone) = (add(&mut fleet, "alice", 'a'), add(&mut fleet, "alice", 'b'));
-    fleet.machines.get_mut(&gone).unwrap().seen = 0;
-    let crew = with_person(
-        crew(&[
-            ("on-a", Some(first.as_str())),
-            ("offline", Some(gone.as_str())),
-            ("here", None),
-            ("pair", Some(machine_id('e').as_str())),
-        ]),
-        "captain",
-    );
-    for (agent, expected) in [
-        (
-            "offline",
-            Placement::Wait {
-                reason: WaitReason::Offline,
-            },
-        ),
-        (
-            "here",
-            Placement::Local {
-                profile_id: "p".into(),
-            },
-        ),
-        (
-            "pair",
-            Placement::Wait {
-                reason: WaitReason::NotInFleet,
-            },
-        ),
-        (
-            "captain",
-            Placement::Wait {
-                reason: WaitReason::NotAnAgent,
-            },
-        ),
-        (
-            "nobody",
-            Placement::Wait {
-                reason: WaitReason::Unassigned,
-            },
-        ),
-    ] {
-        assert_eq!(
-            fleet.start_box(
-                &crew,
-                &format!("b-{agent}"),
-                &Agent {
-                    id: agent.into(),
-                    profile_id: "p".into()
-                },
-                want(1.0, 1.0),
-                spec("t")
-            ),
-            expected,
-            "{agent}"
-        );
-    }
-    assert!(fleet.queue.values().all(Vec::is_empty));
-    assert!(fleet.boxes.is_empty());
-}
-
-#[test]
-fn a_stop_and_a_status_go_to_the_machine_of_the_box_while_the_crew_still_names_it() {
-    let (mut fleet, [first, second, _], crew) = three_machines();
-    fleet.start_box(
-        &crew,
-        "b1",
-        &agent("a1", "p1"),
-        want(1.0, 512.0),
-        spec("t1"),
-    );
-    fleet.poll(&first, None).unwrap();
-    let stop = fleet.stop_box(&crew, "b1", "done").unwrap();
-    let status = fleet.status_box(&crew, "b1").unwrap();
-    assert_ne!(stop, status);
-    assert!(fleet.poll(&second, None).unwrap().is_empty());
-    let orders = fleet.poll(&first, None).unwrap();
-    assert_eq!(
-        orders.iter().map(|o| o.id()).collect::<Vec<_>>(),
-        [stop.as_str(), status.as_str()]
-    );
-    let WireOrder::BoxStop {
-        reason,
-        agent,
-        machine_id,
-        ..
-    } = &orders[0]
-    else {
-        panic!("a stop")
-    };
-    assert_eq!(
-        (reason.as_str(), agent.as_str(), machine_id),
-        ("done", "a1", &first)
-    );
-    assert_eq!(
-        serde_json::to_value(&orders[1]).unwrap()["op"],
-        "box.status"
-    );
-    // A box nobody booked, or one whose agent the crew has put elsewhere (or nowhere): no order, for it or for another machine.
-    assert!(fleet.stop_box(&crew, "never-booked", "done").is_err());
-    let moved = crew_moved(&crew, "a1", Some(second.as_str()));
-    for crew in [
-        moved,
-        crew_moved(&crew, "a1", None),
-        crew_without(&crew, "a1"),
-    ] {
-        assert_eq!(
-            error_of(fleet.stop_box(&crew, "b1", "done")),
-            StatusCode::FORBIDDEN
-        );
-        assert_eq!(
-            error_of(fleet.status_box(&crew, "b1")),
-            StatusCode::FORBIDDEN
-        );
-    }
-    assert!(fleet.poll(&first, None).unwrap().is_empty());
-    assert!(fleet.poll(&second, None).unwrap().is_empty());
-}
-
-#[test]
-fn a_reply_an_output_and_a_model_call_are_for_the_box_of_an_agent_the_crew_binds_to_that_machine_and_refused_before_anything_is_done()
- {
-    let (mut fleet, [first, second, _], crew) = three_machines();
-    fleet.start_box(
-        &crew,
-        "b1",
-        &agent("a1", "p1"),
-        want(1.0, 512.0),
-        spec("tok-1"),
-    );
-    let start = fleet.poll(&first, None).unwrap()[0].id().to_owned();
-    let stop = fleet.stop_box(&crew, "b1", "done").unwrap();
-    fleet.poll(&first, None).unwrap();
-    let ok = Value::Null;
-    // Another machine: not its box. The crew moved the agent, or lost it, or it is a person: not this machine's any more. Unknown box.
-    let moved = crew_moved(&crew, "a1", Some(second.as_str()));
-    let lost = crew_without(&crew, "a1");
-    let person = with_person(crew_without(&crew, "a1"), "a1");
-    let cases = [
-        ("another machine", &crew, second.as_str()),
-        ("the crew moved the agent", &moved, first.as_str()),
-        ("the agent is gone", &lost, first.as_str()),
-        ("not an agent", &person, first.as_str()),
-    ];
-    for (why, crew, machine) in cases {
-        assert_eq!(
-            error_of(fleet.output(crew, machine, "b1", "x")),
-            StatusCode::FORBIDDEN,
-            "output: {why}"
-        );
-        assert_eq!(
-            error_of(fleet.model_gate(crew, machine, "b1", "tok-1")),
-            StatusCode::FORBIDDEN,
-            "model: {why}"
-        );
-        assert_eq!(
-            error_of(fleet.reply(crew, machine, &stop, "ok", &ok)),
-            StatusCode::FORBIDDEN,
-            "reply: {why}"
-        );
-    }
-    // A box nobody booked has no machine: refused for the machine that names it.
-    assert_eq!(
-        error_of(fleet.output(&crew, &first, "never-booked", "x")),
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        error_of(fleet.model_gate(&crew, &first, "never-booked", "tok-1")),
-        StatusCode::FORBIDDEN
-    );
-    // Nothing was done by any of them: the box still booked, the order still waiting for its reply.
-    assert_eq!(fleet.boxes_on(&first), 1);
-    assert!(fleet.given.contains_key(&stop));
-    // An order that is not given (never, or to another machine) is not answered.
-    assert_eq!(
-        error_of(fleet.reply(&crew, &first, "no-such-order", "ok", &ok)),
-        StatusCode::FORBIDDEN
-    );
-    // Its own box, bound: the output is let through (nothing is kept), the model with the box's token and no other, the replies are taken.
-    fleet.output(&crew, &first, "b1", "world").unwrap();
-    fleet.output(&crew, &first, "b1", "hello ").unwrap();
-    assert!(fleet.model_gate(&crew, &first, "b1", "tok-1").is_ok());
-    assert_eq!(
-        error_of(fleet.model_gate(&crew, &first, "b1", "tok-2")),
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        error_of(fleet.model_gate(&crew, &first, "b1", "")),
-        StatusCode::FORBIDDEN
-    );
-    // Too much at once is refused after the box is known to be its own.
-    assert_eq!(
-        error_of(fleet.output(&crew, &first, "b1", &"x".repeat(MAX_BYTES + 1))),
-        StatusCode::BAD_REQUEST
-    );
-    assert!(
-        fleet
-            .output(&crew, &first, "b1", &"x".repeat(MAX_BYTES))
-            .is_ok()
-    );
-    assert_eq!(
-        error_of(fleet.output(&crew, &second, "b1", &"x".repeat(MAX_BYTES + 1))),
-        StatusCode::FORBIDDEN
-    );
-    fleet.reply(&crew, &first, &start, "ok", &ok).unwrap();
-    assert_eq!(fleet.boxes_on(&first), 1, "a started box stays booked");
-    fleet.reply(&crew, &first, &stop, "ok", &ok).unwrap();
-    assert_eq!(
-        fleet.boxes_on(&first),
-        0,
-        "a stopped box gives its room back"
-    );
-    assert!(!fleet.given.contains_key(&stop));
-    // An order is answered once.
-    assert_eq!(
-        error_of(fleet.reply(&crew, &first, &stop, "ok", &ok)),
-        StatusCode::FORBIDDEN
-    );
-    // The token goes with the box: after the stop the gateway lets nothing through.
-    assert_eq!(
-        error_of(fleet.model_gate(&crew, &first, "b1", "tok-1")),
-        StatusCode::FORBIDDEN
-    );
-}
-
-#[test]
-fn a_revoke_ends_the_boxes_the_orders_and_the_tokens_of_the_machine() {
-    let (mut fleet, [first, second, _], crew) = three_machines();
-    fleet.start_box(
-        &crew,
-        "b1",
-        &agent("a1", "p1"),
-        want(1.0, 512.0),
-        spec("tok-1"),
-    );
-    fleet.start_box(
-        &crew,
-        "b2",
-        &agent("a2", "p2"),
-        want(1.0, 512.0),
-        spec("tok-2"),
-    );
-    fleet.poll(&first, None).unwrap();
-    fleet.revoke(&first).unwrap();
-    assert_eq!(
-        error_of(fleet.output(&crew, &first, "b1", "x")),
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        error_of(fleet.model_gate(&crew, &first, "b1", "tok-1")),
-        StatusCode::FORBIDDEN
-    );
-    assert!(fleet.given.values().all(
-        |order| !matches!(order, WireOrder::BoxStart { machine_id, .. } if *machine_id == first)
-    ));
-    // The others are not touched.
-    assert!(fleet.model_gate(&crew, &second, "b2", "tok-2").is_ok());
-    assert_eq!(fleet.poll(&second, None).unwrap().len(), 1);
 }
 
 // ---- F69 step 4e-1: the last report of a machine of its phones is kept in the book ----

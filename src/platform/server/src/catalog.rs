@@ -201,7 +201,7 @@ impl Catalog {
     }
 
     /// What a turn taken from the tab gets from the server: the blocks of the slices that ask for it.
-    pub(crate) fn tab_instructions(&self, member: &serde_json::Value, lang: &str) -> Vec<String> {
+    pub(crate) fn tab_instructions(&self, member: &serde_json::Value) -> Vec<String> {
         let asked = |id| {
             self.facts
                 .iter()
@@ -210,7 +210,7 @@ impl Catalog {
         self.compilers
             .iter()
             .filter(|(id, _)| asked(*id))
-            .filter_map(|(_, compile)| compile(member, lang).ok())
+            .filter_map(|(_, compile)| compile(member).ok())
             .collect()
     }
 

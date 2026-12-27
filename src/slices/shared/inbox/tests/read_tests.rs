@@ -113,6 +113,19 @@ async fn the_card_the_history_background_work_and_another_chat_write_nothing_off
     assert_eq!(after["latest"]["unread"], false, "{after}");
 }
 
+/// Why something of the officer's did not pass comes in the captain's name and is no word of theirs.
+#[tokio::test]
+async fn a_hidden_letter_of_the_machinery_leaves_the_last_answer_on_the_bridge() {
+    let h = Harness::new("read-repair");
+    let shown = exchange(&h, "nav", "n1", "Heading?", "Heading 045.").await;
+    h.now.fetch_add(1_000, Ordering::SeqCst);
+    let hidden = json!({ "id": "refused-1", "text": "Not taken", "binding": binding_a() });
+    let (status, sent) = post(&h, owner_access(), "/nav/send", hidden).await;
+    assert_eq!(status, StatusCode::CREATED, "{sent}");
+    let (_, now) = summary(&h, owner_access()).await;
+    assert_eq!(now["latest"]["id"], shown.as_str(), "{now}");
+}
+
 #[tokio::test]
 async fn an_answer_that_comes_after_the_shown_id_stays_unread() {
     let h = Harness::new("read-parallel");

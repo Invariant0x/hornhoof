@@ -11,19 +11,19 @@ const CATALOG: &str = include_str!("../contract/profile-catalog.json");
 
 struct Profile {
     officer_only: bool,
-    /// The short instruction per language: 0 = en, 1 = ru, 2 = pt-BR.
-    text: [String; 3],
+    /// The short instruction, in English: only agents read it.
+    text: String,
 }
 
 fn catalog() -> &'static HashMap<String, Profile> {
     static CELL: OnceLock<HashMap<String, Profile>> = OnceLock::new();
     CELL.get_or_init(|| {
         let rows: Vec<Value> = serde_json::from_str(CATALOG).unwrap_or_default();
-        let short = |row: &Value, lang: &str| {
+        let short = |row: &Value| {
             [0, 2, 3]
                 .iter()
                 .filter_map(|&i| {
-                    row[lang][i]
+                    row["en"][i]
                         .as_str()
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
@@ -35,7 +35,7 @@ fn catalog() -> &'static HashMap<String, Profile> {
             .filter_map(|row| {
                 let profile = Profile {
                     officer_only: row["officerOnly"].as_bool().unwrap_or(false),
-                    text: [short(row, "en"), short(row, "ru"), short(row, "pt-BR")],
+                    text: short(row),
                 };
                 Some((row["id"].as_str()?.to_owned(), profile))
             })
@@ -77,8 +77,8 @@ pub(crate) fn check(member: &Value, officer: bool) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// The chosen profiles' short instructions in the language `li`, once each; an unknown id adds nothing.
-pub(crate) fn short_instructions(member: &Value, li: usize) -> Vec<&'static str> {
+/// The chosen profiles' short instructions, once each; an unknown id adds nothing.
+pub(crate) fn short_instructions(member: &Value) -> Vec<&'static str> {
     let mut seen = HashSet::new();
     member
         .get("profiles")
@@ -88,7 +88,7 @@ pub(crate) fn short_instructions(member: &Value, li: usize) -> Vec<&'static str>
         .filter_map(Value::as_str)
         .filter(|id| seen.insert(*id))
         .filter_map(|id| catalog().get(id))
-        .map(|profile| profile.text[li.min(2)].as_str())
+        .map(|profile| profile.text.as_str())
         .filter(|text| !text.is_empty())
         .collect()
 }

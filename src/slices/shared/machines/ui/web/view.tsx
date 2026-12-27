@@ -20,7 +20,6 @@ import {
   canRevoke,
   joinCommand,
   parseShare,
-  usedLine,
   type FleetMachine,
 } from "./model";
 import css from "./machines.module.css";
@@ -203,21 +202,19 @@ function MachineCard(props: {
 }) {
   const { machine, busy, revoke } = props;
   const t = useCopy(copy);
+  if (!canRevoke(machine)) return null;
   return (
     <div className={css.footer}>
-      <span>{usedLine(t.taken, machine.used)}</span>
-      {canRevoke(machine) && (
-        <div className={css.row}>
-          <ConfirmInline confirm={t.confirm} busy={busy} onConfirm={revoke}>
-            {(ask) => (
-              <Button disabled={busy} onClick={ask}>
-                <Unlink />
-                {t.revokeMachine}
-              </Button>
-            )}
-          </ConfirmInline>
-        </div>
-      )}
+      <div className={css.row}>
+        <ConfirmInline confirm={t.confirm} busy={busy} onConfirm={revoke}>
+          {(ask) => (
+            <Button disabled={busy} onClick={ask}>
+              <Unlink />
+              {t.revokeMachine}
+            </Button>
+          )}
+        </ConfirmInline>
+      </div>
     </div>
   );
 }

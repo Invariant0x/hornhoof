@@ -79,6 +79,10 @@ test.each(languages)("F94 %s: each failure has its own sentence and says the age
   // The command itself did not reach the server.
   const lost = cliVersion("claude", updates({ inUse: null }, { client: "claude", phase: "failed" }), words);
   expect(lost.note).toBe(words.updateFailed + " " + words.updateStaysAny);
+  // A press that failed can be made again without a reload, and an unfit version still cannot.
+  const pressed = (row: object) => cliVersion("claude", updates(row, { client: "claude", phase: "failed" }), words).offer;
+  expect([pressed({}), pressed({ state: "failed", error: "client_update_download" }), pressed({ state: "failed", error: "client_update_unfit" })])
+    .toEqual(["2.1.360", "2.1.360", undefined]);
 });
 
 test.each(languages)("F94 %s: the update button is named in full, the reload is an icon with its name", (language) => {

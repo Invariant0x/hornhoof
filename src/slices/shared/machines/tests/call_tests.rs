@@ -554,7 +554,7 @@ async fn a_reply_over_the_limit_from_a_machine_that_was_not_given_the_call_chang
     assert_eq!(held(&work.server), (0, 0, 0));
 }
 
-/// What the book holds of calls and of the tags of their tokens (the tests start no box, so every tag is a call's).
+/// What the book holds of calls and of the tags of their tokens (every tag is the session of a call).
 fn tags(server: &Shared) -> usize {
     server.read(|book| book.fleet.tokens.len()).unwrap()
 }

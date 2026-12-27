@@ -192,7 +192,7 @@ pub enum Command {
         r#box: String,
         data: String,
     },
-    /// The machine asks the model for the box or the call `box` names (a box's id, or the id of the session of a call), with its token. What
+    /// The machine asks the model for the call `box` names (the id of its session), with its token. What
     /// is asked, as the line of the machine made it, comes in parts under the id `ask`: base64, in order from offset 0, at most `UP_CHUNK` bytes
     /// each, `done` with the last one, which is answered with the first piece of the answer.
     Model {

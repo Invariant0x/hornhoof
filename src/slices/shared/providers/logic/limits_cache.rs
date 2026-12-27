@@ -349,7 +349,7 @@ async fn from_cli(target: &Target, runtime: &Runtime, lacking: bool) -> Value {
     }
     if target.kind == "plan"
         && matches!(session::signed_in(target, runtime).await, Ok(true))
-        && let Ok(data) = rates::read(target).await
+        && let Some(data) = rates::read(target).await
     {
         return data;
     }

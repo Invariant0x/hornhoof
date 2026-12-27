@@ -67,6 +67,25 @@ describe("safe blocked-queue recovery and saved-message preservation", () => {
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
 
+  it("a letter the inbox took is saved at once and stays so, once, though its answer and its record are lost", async () => {
+    const told = vi.fn();
+    const onSaved = vi.fn();
+    let lose: (error: Error) => void = () => {};
+    const sent = deliverLetter({
+      recipientId: "mira", requestId: "chat_taken", scope, told, onSaved,
+      inbox: { page: vi.fn(async () => { throw new Error("offline"); }) },
+      run: (taken) => {
+        taken();
+        return new Promise((_, reject) => { lose = reject; });
+      },
+    }).catch((e: unknown) => e);
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    lose(new Error("offline"));
+    expect(await sent).toMatchObject({ saved: true });
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(told).not.toHaveBeenCalled();
+  });
+
   it("marks failed-after-save letters as saved: true with the clock, while unsaved failures stay unsaved so text remains in composer", async () => {
     const stored: StoredLetter[] = [letter("l9", { requestId: "chat_saved", deliveryState: "pending" })];
     const inbox: InboxForSend = {

@@ -160,11 +160,8 @@ async fn the_published_character_follows_the_work_instructions_and_never_reaches
     }
     let message = message.expect("the routines compiler must add the published character");
     let base = catalog::get().instruction_compiler("shared/crew").unwrap();
-    let work = base(
-        &json!({"id": ID, "kind": "agent", "prompt": "Keep the logbook precise."}),
-        "en",
-    )
-    .unwrap();
+    let work =
+        base(&json!({"id": ID, "kind": "agent", "prompt": "Keep the logbook precise."})).unwrap();
     let work = work.trim();
     assert!(work.contains("Keep the logbook precise."));
     let at = |needle: &str| message.find(needle).unwrap();
@@ -187,7 +184,7 @@ async fn the_published_character_follows_the_work_instructions_and_never_reaches
     }]);
     let human = tmp
         .store
-        .scoped(|| routines(&json!({"id": ID, "kind": "human"}), "ru"))
+        .scoped(|| routines(&json!({"id": ID, "kind": "human"})))
         .unwrap();
     assert!(!human.contains("Характер на борту") && !human.contains("Терпение"));
 }

@@ -169,9 +169,6 @@ function Metric({ value, block }: { value: Reading; block: Block }) {
           max={value.target}
         />
       )}
-      {value.label && value.label !== block.title && value.label !== block.caption && (
-        <small>{value.label}</small>
-      )}
     </div>
   );
 }

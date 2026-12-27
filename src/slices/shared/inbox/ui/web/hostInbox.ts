@@ -89,6 +89,7 @@ export type OfficerMissionParams = {
   dialogue?: boolean;
   opening?: boolean;
   signal?: AbortSignal;
+  onTaken?: () => void;
 };
 
 export function sanitizePublicHistory(history: readonly HistoryEntry[]): HistoryEntry[] {
@@ -317,6 +318,7 @@ export function useInboxDelivery({
           scope: direct ? `direct:${sender}` : "mission",
           source: "captain",
           signal: params.signal,
+          onTaken: params.onTaken,
         },
         {
           kind: params.opening ? "opening" : direct ? "dialogue" : "command",

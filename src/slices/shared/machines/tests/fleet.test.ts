@@ -5,11 +5,9 @@ import {
   canRevoke,
   joinCommand,
   parseShare,
-  usedLine,
   type FleetMachine,
 } from "../ui/web/model";
 import { fleet, fleetCode, issueCode, revokeMachine } from "../ui/web/client";
-import { copy } from "../ui/web/copy";
 import clientSource from "../ui/web/client.ts?raw";
 import modelSource from "../ui/web/model.ts?raw";
 
@@ -95,7 +93,6 @@ const machine = (over: Partial<FleetMachine> = {}): FleetMachine => ({
   ramPercent: 50,
   online: true,
   revoked: false,
-  used: { cpuPercent: 0, ramPercent: 0 },
   ...over,
 });
 test("F69: any participant can disconnect a live machine", () => {
@@ -164,17 +161,6 @@ test("F69 door: the command of the door carries the print of its key between the
   expect(joinCommand(door, server, code, 9, 50, print)).toBeUndefined();
   // No print: the command is what it was.
   expect(joinCommand(origin, server, code, 30, 60, undefined)).toBe(`curl -fsS '${origin}/install.sh' | bash -s -- '${origin}' ${JOIN_SUBCOMMAND} ${origin} ${server} ${code} 30 60`);
-});
-
-test("F69: the machine list tells how much is taken in percent, in the three languages, and nothing in cores or megabytes", () => {
-  const used = { cpuPercent: 37, ramPercent: 24 };
-  expect(usedLine(copy.en.taken, used)).toBe("taken 37% CPU, 24% memory");
-  expect(usedLine(copy.ru.taken, used)).toBe("занято 37% CPU, 24% памяти");
-  expect(usedLine(copy["pt-BR"].taken, used)).toBe("ocupado: 37% da CPU, 24% da memória");
-  for (const text of [copy.en.taken, copy.ru.taken, copy["pt-BR"].taken]) {
-    expect(text).toContain("{cpu}");
-    expect(text).toContain("{ram}");
-  }
 });
 
 test("F69 step 4: the line names the server by its id (64 lower-case hex), between the address and the code; anything else gives no command", () => {

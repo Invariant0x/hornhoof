@@ -231,7 +231,10 @@ impl Dialogue {
         let mut last_own = None;
         let mut own_before_epoch = None;
         for letter in mailbox.chronological_letters() {
-            let own = doc.meta.get(&letter.id).is_some_and(|m| m.scope == scope)
+            let own = doc
+                .meta
+                .get(&letter.id)
+                .is_some_and(|m| m.scope == scope && !m.unsaid())
                 && letter.sender.kind == "person"
                 && letter.sender.id == person;
             let Some(at) = own.then(|| mailbox.order_index(&letter.id)).flatten() else {

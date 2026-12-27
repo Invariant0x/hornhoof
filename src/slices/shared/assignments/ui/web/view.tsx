@@ -933,7 +933,7 @@ export default function View({
     : undefined;
   // The host owns the provider and document transaction. Never retry a paid
   // request on a render, a status change or an acknowledgement failure.
-  async function request(agentId: string, remark?: string) {
+  async function request(agentId: string, remark?: string): Promise<boolean> {
     if (
       !chosen ||
       selected?.draft ||
@@ -943,16 +943,18 @@ export default function View({
       requesting.current ||
       !availableAgents(chosen, index).some((a) => a.id === agentId)
     )
-      return;
+      return false;
     const taskId = chosen.id;
     requesting.current = true;
     setPending(taskId);
     setFailure(undefined);
     try {
       await (remark ? onReturn?.(taskId, agentId, remark) : onRun(taskId, agentId));
+      return true;
     } catch (e) {
       const message = e instanceof Error ? e.message : typeof e === "string" ? e : "";
       setFailure({ taskId, message: message.trim() || t.runFailed });
+      return false;
     } finally {
       requesting.current = false;
       setPending(undefined);

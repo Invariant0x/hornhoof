@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { Fragment, useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useCopy, useLocale } from "#locale";
 import { Button, LostNotice, Notice, Window } from "#controls";
-import { listModels, periodLabel, readTokens, retryHandIn, runtimeFacts, useClientUpdates, useUsage, useSignIns, sameKind, twinOf, withNoTelemetry, ProviderLink, request } from "../../slices/shared/providers/ui/web";
+import { listModels, periodLabel, readTokens, retryHandIn, runtimeFacts, useClientUpdates, useUsage, useSignIns, sameKind, twinOf, withNoTelemetry, ProviderLink, problem, request } from "../../slices/shared/providers/ui/web";
 import { backend } from "./route";
 import { firstPanels, knownOf, talkOf, useAddressHost, useAddressStart } from "./hostAddress";
 import CanonApproval from "../../slices/shared/canon-approval/ui/web";
@@ -626,7 +626,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       back();
     };
     const open = () => shownSignIn.current === pending;
-    afterSignIn(pending, close, () => {
+    afterSignIn(pending, profileId, close, () => {
       // F100: the same account as a record that is there joins it instead of standing beside it.
       if (!sameKind(hiringTeam.current, pending.account).length) return connect(pending, profileId, open);
       void twinOf(hiringTeam.current, pending.account, profileId, backend).then((twin) => {
@@ -636,7 +636,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         if (twin.machineId === pending.account.machineId) {
           void connect({ ...pending, account: twin }, profileId, open).then((written) => {
             if (!written) return;
-            void leaveProfile(twin, "sign-out").catch(() => {});
+            void leaveProfile(twin, "sign-out").catch((error) => inform(problem(error)));
           });
           return;
         }
@@ -859,9 +859,12 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
             requestId: reqId,
             scope,
             inbox,
-            onSaved,
+            onSaved: () => {
+              saved = true;
+              onSaved?.();
+            },
             told: (r) => { receipt = r; },
-            run: () =>
+            run: (onTaken) =>
               deliverOfficerMission({
                 id: reqId,
                 dialogue: true,
@@ -870,18 +873,9 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                 visible,
                 history,
                 senderId: server?.session.user?.id,
+                onTaken,
               }),
-          }).then(
-            (raw) => {
-              saved = true;
-              onSaved?.();
-              return raw;
-            },
-            (error) => {
-              if (wasSavedError(error)) saved = true;
-              throw error;
-            },
-          );
+          });
         },
         instructions,
       ).then((answer) => {
@@ -924,11 +918,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const askRef = useRef(askOfficer);
   // The goal approved meanwhile, what is held goes as a plain letter: its talk is over.
   askRef.current = confirmed
-    ? async (text, idOf, _told, onSaved) => {
-        const answer = await sendChat(officerId, text, [], idOf(text));
-        onSaved?.();
-        return answer;
-      }
+    ? (text, idOf) => sendChat(officerId, text, [], idOf(text))
     : askOfficer;
   const sendingAt = useRef(heldAt);
   const [chances] = useState(heldChances);
@@ -940,11 +930,13 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         const turnKey = attemptTurnKey({ read, save }, { ...attempt, text }, nextTurnKey);
         const id = stableRequestId("mission", officerId, turnKey, text);
         return askRef
-          .current(text, () => id, undefined, () => attemptAnswered({ read, save }, attempt))
+          .current(text, () => id)
           .catch((error) => {
             // Already in the inbox: it went, so it is not held for another send.
             if (!wasSavedError(error)) throw error;
-          });
+          })
+          // Not as soon as the inbox has it: what is still held would go again after a reload, as another letter.
+          .then(() => attemptAnswered({ read, save }, attempt));
       },
       (text) => {
         const rest = releaseHeld({ read, save }, sendingAt.current, text);
@@ -1127,22 +1119,15 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
               isOfficer ? goalContinuationRule(directory) : "",
             )
           : "";
-    // The attempt closes once, so a late answer never closes the attempt of the next letter.
-    let closed = false;
-    const close = () => {
-      if (!closed && !waitingId) attemptAnswered({ read, save }, attempt);
-      closed = true;
-    };
-    // The officer's chat waits for the answer; with anyone else the field is free once the letter is in the box,
-    // where it shows the clock: "delivered" is said only when it has reached the agent.
-    const onTaken = isOfficer && !waits ? undefined : () => {
-      close();
-      told?.("deferred");
-    };
-    const send = (instructions: string) =>
+    const send = (instructions: string, taken: () => void) =>
       deliverDirect({
         id: reqId,
-        onTaken,
+        // The officer's chat waits for the answer; with anyone else the field is free once the letter is in the box,
+        // where it shows the clock: "delivered" is said only when it has reached the agent.
+        onTaken: () => {
+          taken();
+          if (!isOfficer || waits) told?.("deferred");
+        },
         recipientId: uid,
         entry: body,
         history,
@@ -1157,11 +1142,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       scope,
       inbox,
       told,
-      onSaved: close,
-      run: () => (!waits && !moduleTurn && isOfficer && confirmed ? board.discuss(send, t.invalidBoard) : send("")),
-    }).then((answer) => {
-      close();
-      return answer;
+      onSaved: () => {
+        if (!waitingId) attemptAnswered({ read, save }, attempt);
+      },
+      run: (taken) => (!waits && !moduleTurn && isOfficer && confirmed ? board.discuss((rules) => send(rules, taken), t.invalidBoard) : send("", taken)),
     });
     if (!confirmedTitle(purpose, confirmed)) return run;
     return run.then(async (answer) => {
@@ -1351,9 +1335,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
             scope,
             inbox,
             onSaved: () => attemptAnswered({ read, save }, attempt),
-            run: () =>
+            run: (onTaken) =>
               deliverDirect({
                 id: markSent(id),
+                onTaken,
                 recipientId: mira.id,
                 entry: value,
                 history: [],
@@ -1361,7 +1346,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                 scope,
                 source: "captain",
               }),
-          }).then((answer) => (attemptAnswered({ read, save }, attempt), answer));
+          });
         }}
       />
       )}

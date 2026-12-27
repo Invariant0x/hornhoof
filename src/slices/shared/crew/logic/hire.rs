@@ -149,7 +149,8 @@ fn newcomer(
 }
 
 /// `join_plan`: the newcomers of an approved plan wait in `hiring` as ordered hires do, on the captain's
-/// connection, and the standing duties nobody holds with them. Whoever is there by their id stays as they are.
+/// connection, and the standing duties nobody holds with them. Whoever is there by their id stays as they are, but
+/// takes the department the plan gives them when they have none.
 pub(in super::super) fn join(who: &Principal, input: &Value) -> Result<Value, OperationError> {
     let stuck = std::cell::Cell::new(None);
     let written = super::super::document::allow_hiring(|| {
@@ -241,10 +242,26 @@ fn joined(crew: &Value, input: &Value, locale: &str) -> Result<Option<Value>, &'
         }
         queue.push(json!({ "id": role["id"], "person": person, "profileId": sub["profileId"] }));
     }
-    if queue.len() == before {
+    let mut members = list(crew, "members").to_vec();
+    let waiting = queue.iter_mut().map(|q| &mut q["person"]);
+    let mut placed = false;
+    for person in members.iter_mut().chain(waiting) {
+        let named = list(input, "members")
+            .iter()
+            .find(|m| m["id"] == person["id"]);
+        // The captain's own choice of a department stays.
+        if let Some(name) = named.and_then(department)
+            && department(person).is_none()
+        {
+            person["department"] = json!(name);
+            placed = true;
+        }
+    }
+    if queue.len() == before && !placed {
         return Ok(None);
     }
     let mut next = crew.as_object().ok_or(UNREAD)?.clone();
+    next.insert("members".into(), Value::Array(members));
     next.insert("hiring".into(), Value::Array(queue));
     Ok(Some(Value::Object(next)))
 }
@@ -1009,7 +1026,7 @@ fn chosen(pending: &Value, models: &[Value], answer: &str) -> Option<Value> {
         person.insert("prompt".into(), json!(prompt));
     }
     let person = Value::Object(person);
-    let compiled = super::super::instructions::compile(&person, "en").ok()?;
+    let compiled = super::super::instructions::compile(&person).ok()?;
     (compiled.encode_utf16().count() <= MAX_AGENT_PROMPT).then_some(person)
 }
 

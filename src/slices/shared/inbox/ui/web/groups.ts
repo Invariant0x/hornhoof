@@ -1,4 +1,4 @@
-import { ApiError, api } from "#api";
+import { ApiError, api, told } from "#api";
 import { currentLanguage } from "#locale";
 import { inboxCopy } from "./locale";
 import type { GroupMessage, GroupMessages } from "@contract";
@@ -61,7 +61,9 @@ function author(row: Row, body: string): GroupMessage | undefined {
 
 /** One line of the server in the chat's shape; a line of an unknown kind is left out. */
 function message(row: Row): GroupMessage | undefined {
-  const line = text(row.body) && row.body.trim() ? author(row, row.body) : undefined;
+  // The letter to this agent was given up: the line has no words of its own.
+  const body = row.status === "failed" ? told("The letter was taken off processing without a retry.") : row.body;
+  const line = text(body) && body.trim() ? author(row, body) : undefined;
   if (!line) return undefined;
   const at = typeof row.at === "number" ? { at: row.at } : {};
   return { ...line, ...at, ...(text(row.id) ? { id: row.id } : {}), ...(via(row.via) ? { via: row.via } : {}) };

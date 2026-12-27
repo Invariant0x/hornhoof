@@ -57,6 +57,25 @@ fn the_newcomers_of_a_plan_wait_once_and_a_duty_is_not_doubled() {
     assert_eq!(joined(&declined, &none, "en"), Ok(None));
 }
 
+/// Who is aboard joins the department the plan has work for them in, unless they have one already.
+#[test]
+fn a_plan_places_who_is_aboard_without_a_department() {
+    let mut aboard = crew();
+    aboard["declinedDuties"] = json!(["ops-task-watch", "ops-task-manager"]);
+    for (id, department) in [("anna", json!(null)), ("oleg", json!("Lab"))] {
+        let agent = json!({ "id": id, "kind": "agent", "name": id, "role": "Writer", "department": department });
+        aboard["members"].as_array_mut().unwrap().push(agent);
+    }
+    let input = json!({ "software": false, "seed": "x", "roles": [], "members": [
+        { "id": "anna", "department": "Sales" },
+        { "id": "oleg", "department": "Sales" },
+    ] });
+    let next = joined(&aboard, &input, "en").unwrap().expect("placed");
+    assert_eq!(next["members"][2]["department"], "Sales");
+    assert_eq!(next["members"][3]["department"], "Lab");
+    assert_eq!(joined(&next, &input, "en"), Ok(None));
+}
+
 /// A hire no model was chosen for never comes: the duty it was for is hired again.
 #[test]
 fn a_failed_hire_does_not_hold_a_duty() {

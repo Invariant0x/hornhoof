@@ -15,6 +15,15 @@ it("a letter that still waits stands at its own time, between a question and its
   expect(words([])).toEqual(["q1", "a1"]);
 });
 
+it("a letter taken off unanswered keeps its words, with what became of it below", () => {
+  const letter = { id: "3", text: "q2", scope: "direct:mira", sender: { kind: "person", id: "me" }, deliveryState: "abandoned", receivedAt: "2026-01-01T10:02:00Z" } as StoredLetter;
+  const extras = savedDirectLines(new Map([["3", letter]]), [], "me", "direct:mira");
+  expect(mergeLines([], [], extras).map((l) => [l.who, l.body])).toEqual([
+    ["me", "q2"],
+    ["mira", "The letter was taken off processing without a retry."],
+  ]);
+});
+
 it("a loaded chat shows a long line whole: only what a model is given of the talk is cut", () => {
   const long = "я".repeat(20_000);
   const rows = [

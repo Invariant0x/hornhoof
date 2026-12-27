@@ -16,10 +16,7 @@ mod delegation;
 mod directory;
 #[path = "door.rs"]
 mod door;
-// The rules of the fleet. The routes and the door of a machine (join, hello, poll, leave, reply, output, model) use them; placing a
-// box and the orders to start, stop and ask for it are called by the work slice. Removed in green of step 4 (work calls start_box
-// and place): until then the module allows what is not called yet.
-#[allow(dead_code)]
+// The rules of the fleet: the routes and the door of a machine (join, hello, poll, leave, reply, output, model) use them.
 #[path = "fleet.rs"]
 mod fleet;
 #[path = "fleet_api.rs"]
@@ -99,7 +96,6 @@ impl Error {
     const DOOR_KEY: Self = Self(StatusCode::BAD_GATEWAY, "door-key");
     const LIMIT: Self = Self(StatusCode::TOO_MANY_REQUESTS, "limit");
     const UNREACHABLE: Self = Self(StatusCode::BAD_GATEWAY, "unreachable");
-    /// A box of this machine asked for the model, and the gateway of the server is not connected to the fleet yet.
     /// A machine of the fleet that the crew binds an agent to is offline now.
     const MACHINE_OFFLINE: Self = Self(StatusCode::SERVICE_UNAVAILABLE, "machine-offline");
     /// The machine does not know the order: it runs an earlier version.
@@ -157,7 +153,7 @@ impl Error {
     const REPLY_TOO_LARGE: Self = Self(StatusCode::PAYLOAD_TOO_LARGE, "reply-too-large");
     /// What the host publishes of the door is wrong (an address, a port or a filter that is not one): the door is not chosen.
     const HOST_DOOR: Self = Self(StatusCode::SERVICE_UNAVAILABLE, "host-door");
-    /// What a box prints is not read by anything yet (the work slice will, step 4): said, never silently dropped.
+    /// The answer to output, which nothing reads.
     const NO_OUTPUT: Self = Self(StatusCode::SERVICE_UNAVAILABLE, "output-not-connected");
     const TIMEOUT: Self = Self(StatusCode::GATEWAY_TIMEOUT, "timeout");
     fn provider(status: u16) -> Self {
@@ -740,7 +736,7 @@ impl Directory {
         // The nonces are kept in memory only: a packet writes nothing just by coming.
         self.forget(|book| book.fleet.admit(from, &packet.nonce, packet.issued))
             .ok_or(Error::STORAGE)??;
-        // What is asked of a box is read against the crew as it is now; a crew that cannot be read lets nothing through.
+        // What a machine asks is read against the crew as it is now; a crew that cannot be read lets nothing through.
         let crew = || self.crew()?.read().ok_or(Error::DENIED);
         match &packet.command {
             Command::Hello {

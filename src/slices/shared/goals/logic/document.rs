@@ -72,15 +72,7 @@ fn board(v: &Value, has_goal: bool) -> bool {
         if !ids.insert(key)
             || !only(
                 b,
-                &[
-                    "id",
-                    "source",
-                    "kind",
-                    "title",
-                    "description",
-                    "caption",
-                    "fact",
-                ],
+                &["id", "source", "kind", "title", "description", "caption"],
             )
             || !text(&b["title"], "title")
             || ["description", "caption"]
@@ -90,13 +82,6 @@ fn board(v: &Value, has_goal: bool) -> bool {
                 .as_array()
                 .is_some_and(|list| list.iter().any(|value| value == kind))
         {
-            return false;
-        }
-        if source == "fact" {
-            if id(&b["fact"]).is_none() {
-                return false;
-            }
-        } else if b.get("fact").is_some() {
             return false;
         }
         if v["primary"] == key && matches!(kind, "metric" | "progress") {
@@ -212,10 +197,6 @@ mod tests {
             assert!(save(&actor, &ok, next).is_err(), "{target}");
         }
         let mut next = ok.clone();
-        next["board"]["blocks"][0]["source"] = json!("fact");
-        assert!(save(&actor, &ok, next.clone()).is_err());
-        next["board"]["blocks"][0]["fact"] = json!("measure");
-        assert!(save(&actor, &ok, next.clone()).is_ok());
         for key in ["value", "url", "onclick", "style"] {
             let mut forged = next.clone();
             forged["board"]["blocks"][0][key] = json!(99);

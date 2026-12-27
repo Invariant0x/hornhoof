@@ -1,11 +1,7 @@
 //! The routes of the fleet: a person's code for their own computer, the list of the machines, and what the rules of the fleet
 //! allow with them. For any signed-in person, whichever way they came in, acting for themselves: not an agent acting for a
 //! person. Who may revoke a machine is the roles' business; the way in adds nothing to them.
-use super::{
-    Error, Result, Service,
-    directory::online,
-    fleet::{budget, used_percent},
-};
+use super::{Error, Result, Service, directory::online};
 use app_core::access::Publication;
 use app_core::access::{Access, Delegated, Principal};
 use axum::{
@@ -198,18 +194,11 @@ pub(super) async fn list(
             .machines
             .values()
             .map(|machine| {
-                // Used percentages are relative to the share reserved for this project.
-                let given = budget(machine);
-                let taken = book.fleet.taken_on(&machine.id, None);
                 json!({
                     "id": machine.id, "name": machine.name, "ownerId": machine.owner_id,
                     "cpuPercent": machine.cpu_percent, "ramPercent": machine.ram_percent,
                     "resources": resources(machine.cores,machine.memory_mb.saturating_mul(1<<20),machine.cpu_percent,machine.ram_percent,machine.hardware.as_ref()),
-                    "online": online(machine.seen), "revoked": machine.revoked,
-                    "used": {
-                        "cpuPercent": used_percent(given.cores, taken.cores),
-                        "ramPercent": used_percent(given.memory_mb, taken.memory_mb)
-                    }
+                    "online": online(machine.seen), "revoked": machine.revoked
                 })
             })
             .collect::<Vec<_>>()

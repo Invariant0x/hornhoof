@@ -8,7 +8,8 @@ import { availableAgents, type Index } from "./model";
 import s from "./tracker.module.css";
 
 export type Execution = {
-  run?: (agentId: string, remark?: string) => void;
+  /** Whether the server took it. */
+  run?: (agentId: string, remark?: string) => Promise<boolean>;
   runningTask?: string;
   failure?: string;
   paused?: boolean;
@@ -179,7 +180,9 @@ export default function TaskRun({
               <Button
                 variant="secondary"
                 disabled={!author || disabled || !remark.trim()}
-                onClick={() => author && run(author.id, remark.trim())}
+                onClick={async () => {
+                  if (author && (await run(author.id, remark.trim()))) write({ at: 0, text: "" });
+                }}
               >
                 {t.giveBack}
               </Button>

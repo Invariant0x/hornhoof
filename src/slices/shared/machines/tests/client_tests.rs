@@ -363,12 +363,22 @@ async fn an_order_it_does_not_know_is_answered_with_a_reply_that_says_so_and_the
         &source_of(Some(line_for(&server, &code)), &counted),
     )
     .await;
-    // The crew binds an agent to this machine, and the server has a box for it: the poll brings an order the client cannot do yet.
     let id = machine.identity.id.clone();
-    let crew = crew_source(&[("a1", Some(id.as_str()))]);
-    server.set_crew(crew.clone());
-    start_a_box(&server, &crew, "b1", "a1", "tok-1");
-    assert_eq!(machine.client_round().await.unwrap(), 1);
+    let order = |order: &str, machine_id: &str| fleet::WireOrder::Provider {
+        order: order.into(),
+        machine_id: machine_id.into(),
+        path: "models".into(),
+        body: json!({}),
+        session: None,
+        token: None,
+    };
+    // The poll brings an order the client cannot do: here one that names another machine, so the server does not
+    // take the reply for its own.
+    let foreign = order("o1", &"0".repeat(64));
+    server.forget(|book| {
+        book.fleet.queue.insert(id.clone(), vec![foreign]);
+    });
+    assert!(machine.client_round().await.is_err());
     let replies: Vec<Value> = sent
         .lock()
         .unwrap()
@@ -385,13 +395,17 @@ async fn an_order_it_does_not_know_is_answered_with_a_reply_that_says_so_and_the
             .as_str()
             .is_some_and(|order| !order.is_empty())
     );
-    assert_eq!(server.read(|book| book.fleet.given.len()).unwrap(), 0);
-    assert_eq!(
-        server
-            .read(|book| book.fleet.queue.values().map(Vec::len).sum::<usize>())
-            .unwrap(),
-        0
-    );
+    // The same reply to the machine's own order: the server forgets it.
+    let own = order("o2", &id);
+    let crew = (crew_source(&[]).0)().unwrap();
+    let left = server.forget(|book| {
+        book.fleet.given = [("o2".to_owned(), own)].into();
+        book.fleet
+            .reply(&crew, &id, "o2", "unknown_order", &replies[0]["data"])
+            .unwrap();
+        book.fleet.given.len()
+    });
+    assert_eq!(left, Some(0));
 }
 
 #[tokio::test]

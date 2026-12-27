@@ -1,5 +1,5 @@
 import type { Receipt } from "@contract";
-import { cleanText } from "#api";
+import { cleanText, told } from "#api";
 import type { HistoryEntry } from "./delivery";
 import { publicLine } from "./read";
 import { repairLetter, receiptOfLetter, type StoredLetter } from "./receipts";
@@ -59,7 +59,7 @@ export function savedDirectLines(
   const firstAt = lines.length >= CONVERSATION_WINDOW ? parseTime(lines[0]?.at) : undefined;
   const kept = [...byId.values()]
     .filter((l) => {
-      if (l.deliveryState === "abandoned" || repairLetter(l.requestId) || shownIds.has(l.id) || l.sender.kind !== "person" || l.sender.id !== userId || l.scope !== scope) return false;
+      if (repairLetter(l.requestId) || shownIds.has(l.id) || l.sender.kind !== "person" || l.sender.id !== userId || l.scope !== scope) return false;
       if (!PUBLIC_KINDS.has(l.deliveryKind) || !l.text.trim()) return false;
       if (ACTIVE_STATES.has(l.deliveryState)) return true;
       return firstAt === undefined || (parseTime(l.receivedAt) ?? Infinity) >= firstAt;
@@ -69,7 +69,11 @@ export function savedDirectLines(
     const body = cleanText(letter.text);
     if (!body) return [];
     const receipt = receiptOfLetter(letter);
-    return [{ line: { who: "me" as const, body, id: letter.id, ...timed(letter.receivedAt), ...(receipt ? { receipt } : {}) }, at: parseTime(letter.receivedAt) }];
+    const at = parseTime(letter.receivedAt);
+    const own = { line: { who: "me" as const, body, id: letter.id, ...timed(letter.receivedAt), ...(receipt ? { receipt } : {}) }, at };
+    if (letter.deliveryState !== "abandoned") return [own];
+    // Taken off unanswered: the words stay, and what became of them is told below as in a group.
+    return [own, { line: { who: "mira" as const, body: told("The letter was taken off processing without a retry.") }, at }];
   });
 }
 

@@ -57,6 +57,7 @@ import Connect from "./Connect";
 import { ProviderMark } from "./ProviderMark";
 import { CapNote, Reserve, ReserveMark, useCapHandle } from "./CapControl";
 import { ComputerTotals, MachineCapacity, MachineSpec } from "./MachineCapacity";
+import type { Order } from "./subscriptionOrder";
 import Roster, { groupings, Profiles, Portrait, Limits, PeriodLabel, useHireState } from "./Roster";
 import styles from "./crew.module.css";
 
@@ -438,6 +439,7 @@ export default function View({
   const [screen, setScreen] = useState<Screen>(startAdding ? "add" : direct || card ? "detail" : "list");
   const [selected, select] = useState(direct?.id ?? card ?? "");
   const [query, search] = useState("");
+  const [order, sort] = useState<Order>();
   const [groups, group] = useState({ members: "owner", subscriptions: "all", machines: "all" });
   // A refusal takes the warning look of the line, a result stays green.
   const [{ text: notice, refused, stays }, setLine] = useState({ text: "", refused: false, stays: false });
@@ -744,7 +746,7 @@ export default function View({
                 )}
                 {tree ? (
                   <Roster
-                    {...{ confirmed, locked, change, departments, data, tab, go, machineResources, onSignIn }}
+                    {...{ confirmed, locked, change, departments, data, tab, go, machineResources, onSignIn, order, sort }}
                     viewer={viewer}
                     onAdd={canStart({ onLive, canLink }) && !locked ? computers.add : undefined}
                     say={refuse}
