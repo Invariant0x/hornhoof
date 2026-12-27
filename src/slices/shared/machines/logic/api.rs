@@ -898,7 +898,6 @@ impl Directory {
                 have,
             } => {
                 let crew = crew()?;
-                let have = have.as_deref();
                 let told = self
                     .fetch(from, &crew, session, token, *offset, have)
                     .await?;

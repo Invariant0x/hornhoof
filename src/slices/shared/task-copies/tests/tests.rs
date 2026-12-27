@@ -3211,11 +3211,17 @@ impl Desk {
     }
 }
 
+/// The head a package names on its first line.
+fn head_of(package: &[u8]) -> String {
+    let line = package.split(|byte| *byte == b'\n').next().unwrap();
+    String::from_utf8(line.to_vec()).unwrap()
+}
+
 /// D (export_bundle): the owner, for a session of an agent that passes the gates of a turn now, gets the
-/// task's branch from the mirror as a bundle of that branch alone, at its head, in a folder of task-copies'
-/// own (`exports/<task>/<nonce>/`). Another export finds nothing of the one before (KP4). The agent itself
-/// (`crew_principal`, not the owner): `Forbidden`; an agent the task is not assigned to: `Forbidden`; one
-/// a gate holds: its reason; no agent named: `invalid_input`.
+/// task's branch from the mirror, at its head, in a folder of task-copies' own (`exports/<task>/<nonce>/`).
+/// Another export finds nothing of the one before (KP4). The agent itself (`crew_principal`, not the owner):
+/// `Forbidden`; an agent the task is not assigned to: `Forbidden`; one a gate holds: its reason; no agent
+/// named, nothing said of what the computer has, or no commit named there: `invalid_input`.
 #[test]
 fn export_bundle_gives_the_owner_only_the_tasks_branch_from_the_mirror() {
     let d = desk("d-export");
@@ -3225,7 +3231,7 @@ fn export_bundle_gives_the_owner_only_the_tasks_branch_from_the_mirror() {
         d.accept(&mira, work_turn(&head)).unwrap()["outcome"],
         "taken"
     );
-    let input = json!({ "taskId": "t1", "agentId": "mira" });
+    let input = json!({ "taskId": "t1", "agentId": "mira", "have": "" });
     let export = |who: &Principal, turn: &Turn, input: &Value, nonce: u8| {
         export_bundle_in(&d.store, &d.w.place, turn, who, input, &hex32(nonce))
     };
@@ -3234,11 +3240,7 @@ fn export_bundle_gives_the_owner_only_the_tasks_branch_from_the_mirror() {
     assert!(first.path().starts_with(&exports), "{:?}", first.path());
     let bundle = first.path().join("task-t1.bundle");
     assert_eq!(files_under(first.path()), vec![bundle.clone()]);
-    let heads = sh(
-        &d.w.other,
-        &["bundle", "list-heads", bundle.to_str().unwrap()],
-    );
-    assert_eq!(heads.trim(), format!("{head} refs/heads/task-t1"));
+    assert_eq!(head_of(&std::fs::read(bundle).unwrap()), head);
     let first_dir = first.path().to_path_buf();
     drop(first);
     let again = export(&owner(), &ready_turn(), &input, 2).unwrap();
@@ -3255,21 +3257,27 @@ fn export_bundle_gives_the_owner_only_the_tasks_branch_from_the_mirror() {
         export(&mira, &ready_turn(), &input, 3).err(),
         Some(OperationError::Forbidden)
     );
-    let lev = json!({ "taskId": "t1", "agentId": "lev" });
+    let lev = json!({ "taskId": "t1", "agentId": "lev", "have": "" });
     assert_eq!(
         export(&owner(), &ready_turn(), &lev, 4).err(),
         Some(OperationError::Forbidden)
     );
-    let unnamed = json!({ "taskId": "t1" });
-    assert_eq!(
-        export(&owner(), &ready_turn(), &unnamed, 6).err(),
-        Some(OperationError::Invalid("invalid_input"))
-    );
+    for input in [
+        json!({ "taskId": "t1", "have": "" }),
+        json!({ "taskId": "t1", "agentId": "mira" }),
+        json!({ "taskId": "t1", "agentId": "mira", "have": "main" }),
+    ] {
+        assert_eq!(
+            export(&owner(), &ready_turn(), &input, 6).err(),
+            Some(OperationError::Invalid("invalid_input")),
+            "{input}"
+        );
+    }
 }
 
-/// F91: with `have` the export is for a computer that has no mirror: the head's name on the first line,
-/// then a pack. With nothing had it carries the head alone, and a repository with that head marked
-/// shallow checks it out; with `have` it carries only what came after, and the branch goes forward there.
+/// F91: the export is for a computer that has no mirror: the head's name on the first line, then a pack.
+/// With nothing had it carries the head alone, and a repository with that head marked shallow checks it out;
+/// with `have` it carries only what came after, and the branch goes forward there.
 #[test]
 fn a_package_for_another_computer_carries_the_head_and_then_only_what_is_new() {
     let d = desk("d-package");
@@ -3286,9 +3294,9 @@ fn a_package_for_another_computer_carries_the_head_and_then_only_what_is_new() {
         )
         .unwrap();
         let bytes = std::fs::read(lent.path().join("task-t1.bundle")).unwrap();
-        let line = bytes.iter().position(|b| *b == b'\n').unwrap();
-        let head = String::from_utf8(bytes[..line].to_vec()).unwrap();
-        (head, bytes[line + 1..].to_vec())
+        let head = head_of(&bytes);
+        let pack = bytes[head.len() + 1..].to_vec();
+        (head, pack)
     };
     let air = d.w.dir.join("air");
     std::fs::create_dir_all(&air).unwrap();
@@ -3580,7 +3588,7 @@ fn the_kept_the_incoming_and_the_exports_are_never_an_agents() {
     let mira = app_platform::documents::crew_principal("mira", "Mira");
     d.kept(&hex32(1), &d.work_bundle(1));
     d.slot(&hex32(2), b"half").unwrap();
-    let input = json!({ "taskId": "t1", "agentId": "mira" });
+    let input = json!({ "taskId": "t1", "agentId": "mira", "have": "" });
     drop(
         export_bundle_in(
             &d.store,
@@ -3762,7 +3770,7 @@ impl Shared {
     }
 
     fn export(&self, nonce: u8) -> Result<Lent, OperationError> {
-        let input = json!({ "taskId": "t1", "agentId": "mira" });
+        let input = json!({ "taskId": "t1", "agentId": "mira", "have": "" });
         export_bundle_in(
             &self.store,
             &self.place,
@@ -3852,20 +3860,12 @@ fn two_exports_of_a_task_at_once_are_both_read_whole() {
     let first = Helper::spawn(&scene, "export-read");
     wait_for(&scene, "ready");
     let second = p.export(2).unwrap();
-    let mine = second.path().join("task-t1.bundle");
-    let heads = sh(
-        &scene.join("other"),
-        &["bundle", "list-heads", mine.to_str().unwrap()],
-    );
-    assert_eq!(heads.trim(), format!("{head} refs/heads/task-t1"));
+    let mine = std::fs::read(second.path().join("task-t1.bundle")).unwrap();
     touch(&scene, "go");
     assert!(first.passed(), "the first export was taken away");
-    let theirs = scene.join("first.bundle");
-    let heads = sh(
-        &scene.join("other"),
-        &["bundle", "list-heads", theirs.to_str().unwrap()],
-    );
-    assert_eq!(heads.trim(), format!("{head} refs/heads/task-t1"));
+    let theirs = std::fs::read(scene.join("first.bundle")).unwrap();
+    assert_eq!(head_of(&mine), head);
+    assert_eq!(head_of(&theirs), head);
     p.passed();
 }
 

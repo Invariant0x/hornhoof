@@ -49,7 +49,7 @@ async fn fetch(
         session: order["session"].as_str().unwrap().to_owned(),
         token: token.to_owned(),
         offset,
-        have: None,
+        have: String::new(),
     };
     ask(&work.server, from, command).await
 }

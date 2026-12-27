@@ -1,7 +1,7 @@
 //! F66 D: a session's work kept by task-copies, and the task's branch exported for a session. Three folders
 //! of the slice's own beside the copies, never lent to an agent or a lane: `incoming/` (one slot per
 //! session, held by the live process of one call of the owner's `keep`, written by providers), `kept/` (a session's bundle, at most four per task and 1 GiB
-//! together) and `exports/` (the task's branch, bundled from the mirror for one read). A kept bundle reaches
+//! together) and `exports/` (the task's branch, packed from the mirror for one read). A kept bundle reaches
 //! the mirror only through `accept_kept_from` and its quarantine.
 
 use super::super::git::git_mirror_stream;
@@ -208,8 +208,8 @@ impl Place {
         git(&["pack-objects", "-q", "--stdout"], objects)
     }
 
-    /// The package of `export` with `have`, written at `to`: the head's name and a pack. In the ship's own
-    /// repository the other computer has no other way to the base and the branches: between them stand
+    /// The package of `export`, written at `to`: the head's name and a pack. In the ship's own repository
+    /// the other computer has no other way to the base and the branches: between them stand
     /// `base <name>`, a line `<commit> <ref>` for every branch and an empty line, and the history is whole.
     fn package(
         &self,
@@ -248,19 +248,17 @@ impl Place {
             .map_err(|_| refuse("storage", "the package cannot be written"))
     }
 
-    /// `export_bundle`: the task's branch `task-<id>` of the mirror, at its head, bundled alone into
-    /// `exports/<task>/<nonce>/task-<id>.bundle` (Git under the mirror's guard, G1b), and that folder lent
-    /// for one read. KP4: whatever an earlier export of the task left goes first, so a repeat never finds an
-    /// old file. Past 256 MiB: `too_large`, and nothing stays.
-    ///
-    /// F91, `have`: the package for a computer without the mirror, under the same name: the head on the
-    /// first line, then a pack of what the head holds and `have` does not (`have` unknown here or empty:
-    /// the head alone, without its history).
+    /// `export_bundle`: the task's branch `task-<id>` of the mirror, for a computer without the mirror
+    /// (F91), at `exports/<task>/<nonce>/task-<id>.bundle` (Git under the mirror's guard, G1b), and that
+    /// folder lent for one read: the head on the first line, then a pack of what the head holds and `have`
+    /// does not (`have` unknown here or empty: the head alone, without its history). KP4: whatever an
+    /// earlier export of the task left goes first, so a repeat never finds an old file. Past 256 MiB:
+    /// `too_large`, and nothing stays.
     pub(in super::super) fn export(
         &self,
         target: &Target,
         nonce: &str,
-        have: Option<&str>,
+        have: &str,
     ) -> Result<Lent, Refusal> {
         self.check_target(target)?;
         if !hex_id(nonce) {
@@ -291,18 +289,7 @@ impl Place {
         self.clear(&rel)?;
         self.make_dir(&rel, "the export's folder cannot be made")?;
         let name = format!("{}.bundle", target.branch());
-        let made = match have {
-            None => {
-                let out = self.abs(&rel.join(&name))?;
-                out.to_str()
-                    .ok_or_else(|| refuse("unsafe_path", "the export's name is not text"))
-                    .and_then(|out| {
-                        self.must(&mirror, &["bundle", "create", "-q", out, &branch_ref])
-                    })
-                    .map(drop)
-            }
-            Some(have) => self.package(target, &mirror_rel, &rel.join(&name), &head, have),
-        };
+        let made = self.package(target, &mirror_rel, &rel.join(&name), &head, have);
         let fits = || {
             self.root
                 .stat(rel.join(&name))

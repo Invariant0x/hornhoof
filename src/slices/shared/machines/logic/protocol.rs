@@ -230,14 +230,13 @@ pub enum Command {
         ask: String,
         offset: u64,
     },
-    /// The machine asks for a piece of the bundle of the task its call works on, from `offset`, by the session and token of that call.
+    /// The machine asks for a piece of the package of the task its call works on, from `offset`, by the session and token of that call.
     Fetch {
         session: String,
         token: String,
         offset: u64,
-        /// F91: a computer with no mirror names the head it has (or none, `""`) and takes a package, not a bundle.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        have: Option<String>,
+        /// The head the machine already has, or none (`""`).
+        have: String,
     },
     /// A chunk of what the machine made for the call `session` (base64, in order from offset 0); `done` is the head commit of the task's branch
     /// in the bundle, on the last chunk.

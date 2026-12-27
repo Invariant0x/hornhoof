@@ -1,6 +1,6 @@
 //! F69 step 4C.3: the copy of a task goes down to the machine that works on it. The server asks `export_bundle` of task-copies once for a
-//! session (the task's branch of the mirror, bundled), holds that export for as long as the call lives (task-copies keeps its own mark until the
-//! task is exported again), and gives the machine the bundle in chunks by `Fetch{session, token, offset}`. What task-copies lends is read through
+//! session (the task's branch of the mirror, packed), holds that export for as long as the call lives (task-copies keeps its own mark until the
+//! task is exported again), and gives the machine the package in chunks by `Fetch{session, token, offset, have}`. What task-copies lends is read through
 //! `BundleFile`; the application's source asks the operation, the tests give their own. Nothing here makes up data: a source that is not
 //! connected is 503 `copies-not-connected`.
 use super::{
@@ -36,13 +36,8 @@ pub enum CopiesError {
 /// Exports the bundle of a task for an agent (`export_bundle` of `shared/task-copies`); it may take a while, so it is asked off the runtime.
 #[derive(Clone)]
 pub struct BundleSource(pub Arc<AskBundle>);
-/// The question itself: who asks, the agent, the task and, for a package (F91), what the machine has.
-pub type AskBundle = dyn Fn(
-        &Principal,
-        &str,
-        &str,
-        Option<&str>,
-    ) -> std::result::Result<Arc<dyn BundleFile>, CopiesError>
+/// The question itself: who asks, the task, the agent and what the machine has.
+pub type AskBundle = dyn Fn(&Principal, &str, &str, &str) -> std::result::Result<Arc<dyn BundleFile>, CopiesError>
     + Send
     + Sync;
 /// The exports the sessions of live calls hold, by session: dropped with the call (the folder lent for reading is let go with it).
@@ -93,15 +88,12 @@ pub(super) fn from_task_copies(
     who: &Principal,
     task: &str,
     agent: &str,
-    have: Option<&str>,
+    have: &str,
 ) -> std::result::Result<Arc<dyn BundleFile>, CopiesError> {
     if task.is_empty() || task.contains(['/', '\\']) || task.starts_with('.') {
         return Err(CopiesError::Refused);
     }
-    let mut input = json!({"taskId": task, "agentId": agent});
-    if let Some(have) = have {
-        input["have"] = json!(have);
-    }
+    let input = json!({"taskId": task, "agentId": agent, "have": have});
     let lent = app_platform::operations::open(
         COPIES,
         who,
@@ -137,7 +129,7 @@ impl Directory {
         session: &str,
         token: &str,
         offset: u64,
-        have: Option<&str>,
+        have: &str,
     ) -> Result<Value> {
         let ask = |dir: &Directory| {
             dir.read(|book| book.fleet.call_task(crew, from, session, token))
@@ -154,15 +146,13 @@ impl Directory {
             Some(file) => file,
             None => {
                 let source = self.bundles();
-                let (task, agent) = (task.clone(), agent.clone());
-                let have = have.map(str::to_owned);
+                let (task, agent, have) = (task.clone(), agent.clone(), have.to_owned());
                 let who = service_account();
-                let made = tokio::task::spawn_blocking(move || {
-                    (source.0)(&who, &task, &agent, have.as_deref())
-                })
-                .await
-                .map_err(|_| Error::COPIES_NOT_CONNECTED)?
-                .map_err(Error::of_copies)?;
+                let made =
+                    tokio::task::spawn_blocking(move || (source.0)(&who, &task, &agent, &have))
+                        .await
+                        .map_err(|_| Error::COPIES_NOT_CONNECTED)?
+                        .map_err(Error::of_copies)?;
                 // The call may have ended while the bundle was made: it is held only when it still lives, and the check and the insert are
                 // one step under the lock that the ending of a call takes after it has finished the call.
                 let mut exports = self.exports.lock().map_err(|_| Error::STORAGE)?;
