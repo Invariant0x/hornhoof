@@ -172,7 +172,13 @@ pub(super) fn refuse(code: &'static str, message: impl Into<String>) -> Refusal 
 }
 
 /// Why a fetch brought nothing, as the refusal of a task's turn says it (`path_of`).
-pub(super) const COPY_WHY: [&str; 4] = ["copy_key", "copy_not_found", "copy_branch", "copy_silent"];
+pub(super) const COPY_WHY: [&str; 5] = [
+    "copy_key",
+    "copy_not_found",
+    "copy_branch",
+    "copy_silent",
+    "invalid_url",
+];
 
 /// The code of `COPY_WHY` that git's words (`LC_ALL=C`) say, none for any other trouble. The words
 /// themselves go nowhere.
@@ -315,6 +321,21 @@ impl Place {
 
     /// Git on a mirror talking to the target's repository.
     fn remote(&self, mirror: &Path, target: &Target, args: &[&str]) -> Result<Run, Refusal> {
+        // Git is told of `https` alone; plain `http` passes `url_ok` only for this very computer, and must not
+        // leave it: neither after a redirect nor through a proxy.
+        let plain: &[&str] = if target.url.starts_with("http://") {
+            &[
+                "-c",
+                "protocol.http.allow=always",
+                "-c",
+                "http.followRedirects=false",
+                "-c",
+                "http.proxy=",
+            ]
+        } else {
+            &[]
+        };
+        let args = &[plain, args].concat()[..];
         let Some(key) = (self.keys)(target) else {
             return self.run(mirror, Reach::Network, args);
         };
@@ -514,13 +535,11 @@ impl Place {
     }
 
     fn url_ok(&self, url: &str) -> bool {
-        let https = url.starts_with("https://")
-            && !url.contains(['@', '?', '#', ' ', '\\'])
-            && !url.chars().any(char::is_control);
+        let remote = app_platform::git_address::parse(url).is_some();
         let local = self.transports == Transports::HttpsAndLocal
             && Path::new(url).is_absolute()
             && !url.contains("::");
-        https || local
+        remote || local
     }
 
     /// Git on a folder of the root. On a mirror, only while its config is the one the server left

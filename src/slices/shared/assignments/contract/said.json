@@ -5,6 +5,7 @@
   "There is no such branch": { "ru": "Такой ветки нет", "pt-BR": "Esse ramo não existe" },
   "The repository does not answer": { "ru": "Репозиторий не отвечает", "pt-BR": "O repositório não responde" },
   "The ship's repository is over 256 MB": { "ru": "Репозиторий корабля больше 256 МБ", "pt-BR": "O repositório da nave passa de 256 MB" },
+  "The repository address is not an https address": { "ru": "Адрес репозитория не https", "pt-BR": "O endereço do repositório não é https" },
   "The task's working copy is unavailable": { "ru": "Рабочая копия задачи недоступна", "pt-BR": "A cópia de trabalho da tarefa não está disponível" },
   "The agent's answer was not accepted: {}": { "ru": "Ответ агента не принят: {}", "pt-BR": "A resposta do agente não foi aceita: {}" },
   "The result was not written to the repository: {}": { "ru": "Результат не записан в репозиторий: {}", "pt-BR": "O resultado não foi gravado no repositório: {}" },

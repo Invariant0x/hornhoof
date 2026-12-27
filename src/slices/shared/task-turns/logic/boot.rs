@@ -88,7 +88,7 @@ fn report(calls: &dyn Calls, letter: &Value, end: &str, told: &Value) -> bool {
     let mut input = json!({
         "taskId": letter["taskId"], "agent": letter["agent"], "id": letter["id"], "end": end,
     });
-    if end == "gone" && told["reason"].is_string() {
+    if matches!(end, "gone" | "waits") && told["reason"].is_string() {
         input["why"] = told["reason"].clone();
     }
     if end == "answered" || end == "late" {
@@ -145,7 +145,10 @@ pub(super) fn tick(calls: &dyn Calls, paused: bool) {
             Some("completed" | "gone") => {}
             // Waiting, or the mailbox cannot be asked: the agent gets nothing new.
             waiting => {
-                busy.insert(agent);
+                // One that waits for its copy holds nothing back: other tasks and the keeper's word go.
+                if told["reason"].is_null() {
+                    busy.insert(agent);
+                }
                 // The mailbox takes the same letter once; one still waiting gets the task's new words. The one
                 // of the owner's button keeps its own: the remark is in it only.
                 if task && waiting == Some("waiting") && letter["send"] == "free" && !paused {
@@ -153,6 +156,10 @@ pub(super) fn tick(calls: &dyn Calls, paused: bool) {
                 }
                 if task && waiting.is_some() && letter["taken"] == false {
                     report(calls, letter, "started", &Value::Null);
+                }
+                // Why it waits goes onto the card.
+                if task && told["reason"].is_string() {
+                    report(calls, letter, "waits", told);
                 }
             }
         }

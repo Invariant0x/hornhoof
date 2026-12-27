@@ -16,6 +16,7 @@ pub mod documents;
 pub mod download;
 pub mod errors;
 pub mod facts;
+pub mod git_address;
 mod machine_door;
 pub mod memory;
 #[cfg(test)]

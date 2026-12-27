@@ -454,6 +454,18 @@ async fn process_agent(
     ctx.settle(outcome).await;
 }
 
+/// Why a task's copy cannot be had while the repository or its key is put right: the letter waits for it.
+pub(super) const COPY_WAITS: [&str; 8] = [
+    "storage",
+    "copies_unavailable",
+    "copy_key",
+    "copy_not_found",
+    "copy_branch",
+    "copy_silent",
+    "invalid_url",
+    "too_large",
+];
+
 struct BatchCtx<'a> {
     state: &'a InboxState,
     agent_id: &'a str,
@@ -510,6 +522,18 @@ impl BatchCtx<'_> {
                 let kind = kind.as_deref().unwrap_or("unsaid");
                 let said = format!("owner_action_required: {kind}");
                 self.fail(&said, Some(code), false).await;
+            }
+            // Nothing was asked, and whoever puts the repository right is told: it goes out by itself then.
+            Err(DeliveryError::Refused(why))
+                if self.batch.task.is_some() && COPY_WAITS.contains(&why.as_str()) =>
+            {
+                // The line is not cooled: this letter is out of the way until its time, and the others go.
+                self.fail(
+                    "The copy is unavailable. The message stays in the queue.",
+                    Some(&why),
+                    false,
+                )
+                .await;
             }
             // A task's turn that says why it did not start is a failed turn of the task, which its board counts.
             Err(DeliveryError::Refused(why))

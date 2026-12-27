@@ -205,19 +205,8 @@ fn trimmed(url: &str) -> &str {
     url.trim().trim_end_matches('/')
 }
 
-/// `https`, or plain `http` to this very computer; no name or password in the link.
 fn link(url: &str) -> Option<reqwest::Url> {
-    let parsed = reqwest::Url::parse(trimmed(url)).ok()?;
-    let local = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"));
-    let fits = (parsed.scheme() == "https" || parsed.scheme() == "http" && local)
-        && parsed.host_str().is_some()
-        && parsed.username().is_empty()
-        && parsed.password().is_none()
-        && parsed.query().is_none()
-        && parsed.fragment().is_none()
-        // Either breaks the settings every git of the line is given, not only this repository's.
-        && !parsed.as_str().contains(['\'', '=']);
-    fits.then_some(parsed)
+    app_platform::git_address::parse(trimmed(url))
 }
 
 /// A client that follows a move only within the same host: the key goes nowhere else.
