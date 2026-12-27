@@ -157,8 +157,8 @@
     "rule": "the captain's sent files of the talk that stand on no other task go with these tasks; a repeat finishes the rest"
   },
   "names": {
-    "callers": ["shared/assignments"],
-    "caller": "shared/assignments, for the letter of a task",
+    "callers": ["shared/assignments", "shared/inbox"],
+    "caller": "shared/assignments, for the letter of a task; shared/inbox, for a meeting on it",
     "input": { "thread": "meeting:task/<taskId>" },
     "output": { "names": "the names of the files that are there for good" },
     "rule": "read only"

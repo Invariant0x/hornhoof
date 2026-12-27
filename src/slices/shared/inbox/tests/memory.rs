@@ -56,6 +56,22 @@ fn briefing_keeps_the_goal_the_agents_tasks_and_handoff_only() {
 }
 
 #[test]
+fn a_meeting_on_a_task_knows_the_task_its_result_and_its_files() {
+    let tasks = json!({"items":[
+        {"id":"other","title":"another one"},
+        {"id":"t1","title":"Play once more","status":"done","ownerIds":["olga"],
+            "output":{"agentId":"olga","text":"The totals are easy to read"}}
+    ]});
+    let crew = json!({"members":[{"id":"olga","name":"Olga"}]});
+    let about = discussed("t1", &tasks, &crew, &json!(["page.html"])).unwrap();
+    assert_eq!(about["resultBy"], "Olga");
+    assert_eq!(about["title"], "Play once more");
+    assert_eq!(about["result"], "The totals are easy to read");
+    assert_eq!(about["files"][0], "page.html");
+    assert!(discussed("gone", &tasks, &crew, &json!([])).is_none());
+}
+
+#[test]
 fn the_team_sees_the_words_of_a_task_a_person_changed_and_of_no_other() {
     let long = "a point, ".repeat(100) + "the seventh point";
     let tasks = json!({"items":[

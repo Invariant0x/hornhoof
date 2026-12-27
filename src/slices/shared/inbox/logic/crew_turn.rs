@@ -157,6 +157,9 @@ pub(in super::super) async fn context(
     let at_work = doc
         .as_ref()
         .and_then(|doc| doc.at_work(&batch.claim_id, state.now()));
+    let meeting = batch.scope.strip_prefix("task/");
+    let meeting = meeting.map(|task| (task.to_owned(), crew.clone()));
+    let (media, reader) = (state.media, who.clone());
     let (project, team) = tokio::task::spawn_blocking(move || {
         let records =
             app_platform::documents::read_records(&["shared/goals", "shared/assignments"])?;
@@ -173,7 +176,13 @@ pub(in super::super) async fn context(
         };
         let team = officers
             .map(|crew| super::super::memory::team(&crew, get("shared/assignments"), &waits));
-        Some(((project, (people, repositories())), team))
+        let about = meeting.and_then(|(task, crew)| {
+            let thread = json!({ "thread": format!("meeting:task/{task}") });
+            let files = media(&reader, "names", thread).unwrap_or_default();
+            let board = get("shared/assignments");
+            super::super::memory::discussed(&task, board, &crew, &files["names"])
+        });
+        Some(((project, (people, repositories(), about)), team))
     })
     .await
     .ok()
@@ -181,7 +190,7 @@ pub(in super::super) async fn context(
     .unzip();
     let team = team.flatten();
     let (project, rest) = project.unzip();
-    let (people, repositories) = rest.unzip();
+    let (people, repositories, about) = rest.unwrap_or_default();
     let private = batch
         .one_person()
         .is_some_and(|person| batch.scope == format!("direct:{person}"));
@@ -205,7 +214,10 @@ pub(in super::super) async fn context(
         }
     }
     let mut data = json!({"agent":agent,"project":project,"dialogue":notes,"groups":groups});
-    if let Some(repositories) = repositories.flatten() {
+    if let Some(about) = about {
+        data["thisMeetingIsAbout"] = about;
+    }
+    if let Some(repositories) = repositories {
         data["repositories"] = repositories;
     }
     // What each of the two lines needs of the other: the person asks what the agent is doing, and the crew's
@@ -230,7 +242,7 @@ pub(in super::super) async fn context(
     if let Some(team) = team {
         data["team"] = team;
     }
-    if let Some(people) = people.filter(|p| !p.is_empty()) {
+    if !people.is_empty() {
         data["peopleTasks"] = Value::Array(people);
     }
     data["peers"]=Value::Array(crew["members"].as_array().into_iter().flatten()
@@ -459,6 +471,8 @@ pub(in super::super) struct Post {
     told: Option<(String, bool, Vec<String>, String)>,
     /// The files named beside the words to the captain.
     files: Vec<String>,
+    /// The files named beside the words to the person who asked.
+    back: Vec<String>,
 }
 
 /// `text` with the lines of the files named beside it, passed into `thread`; a file that is not the agent's is
@@ -754,6 +768,13 @@ pub(in super::super) fn split(
         vote: None,
         told: None,
         files: of("captain").flat_map(self::files).collect(),
+        back: Vec::new(),
+    };
+    // Whoever asked, by id or by name.
+    let asked = |to: &str| {
+        let to = to.to_lowercase();
+        let first = letter_ids.first().and_then(|id| letter(doc, id));
+        to == sender.to_lowercase() || first.is_some_and(|l| l.sender.name.to_lowercase() == to)
     };
     let ask = |to: String, text: String, step: u8, files: Vec<String>| Ask {
         to,
@@ -767,8 +788,6 @@ pub(in super::super) fn split(
     let vote = of("crew_vote").find_map(|c| Some((field(&c["text"])?, c)));
     // Whoever was asked answers who asked, and may ask others on the way.
     if colleague && step % 2 == 1 {
-        let first = letter_ids.first().and_then(|id| letter(doc, id));
-        let asker = first.map(|l| l.sender.name.to_lowercase());
         // What goes back, and what the sender's own line keeps of it.
         let (mut back, mut mine) = (Vec::new(), Vec::new());
         // Words to the captain go from this turn too, and who asked hears that they went: they ask no second time.
@@ -777,8 +796,7 @@ pub(in super::super) fn split(
             post.tell(doc, said, room, false, colleague);
         }
         for (to, text, whole, files) in questions {
-            let lower = to.to_lowercase();
-            if lower == sender.to_lowercase() || Some(lower) == asker {
+            if asked(&to) {
                 back.push(text);
                 mine.push(whole);
             } else {
@@ -877,6 +895,12 @@ pub(in super::super) fn split(
         let person = |name: &str| people.iter().any(|p| *p == name.trim().to_lowercase());
         let awaited = questions.iter().any(|(to, ..)| !to.split(" @").all(person));
         for (to, text, whole, files) in questions {
+            // Words to the person who asked are the answer itself: they read them once.
+            if own && asked(&to) {
+                shown.push(whole);
+                post.back.extend(files);
+                continue;
+            }
             // In a group the private question is not shown.
             if !group {
                 shown.push(format!("@{to}: {whole}"));
@@ -1042,6 +1066,9 @@ impl Post {
         let who = crew_principal(agent, agent);
         let files = std::mem::take(&mut self.files);
         *said = with_files(call, &who, agent, &files, &thread, person, said);
+        let back = std::mem::take(&mut self.back);
+        let (thread, person) = (format!("direct:{agent}"), scope.strip_prefix("direct:"));
+        self.reply = with_files(call, &who, agent, &back, &thread, person, &self.reply);
     }
 
     pub(in super::super) async fn publish(self, state: &InboxState, agent: &str, ids: &[String]) {
@@ -1145,7 +1172,7 @@ impl Ask {
         if !sent && self.step % 2 == 1 {
             let why = match missing {
                 Some(file) => format!("you have no file «{file}»"),
-                None => "there is nobody of that name, or they take no letters now".to_owned(),
+                None => "nobody of that name is aboard now, and who was here before has left or was taken off the crew; or they take no letters now".to_owned(),
             };
             let text = format!("Your message to «{}» was not delivered: {why}.", self.to);
             let request = format!("{request}-no");

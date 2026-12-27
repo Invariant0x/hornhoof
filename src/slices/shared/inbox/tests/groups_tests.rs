@@ -2034,6 +2034,22 @@ async fn a_message_to_a_person_is_put_where_they_read_it() {
     );
 }
 
+/// A message to who asked is the answer itself, with its file: they read it once.
+#[tokio::test]
+async fn a_message_to_who_asked_is_not_said_twice() {
+    let h = of_a_member("to-asker");
+    for (person, name) in [("captain", "Captain"), ("anna", "Anna")] {
+        h.write("mira", person, person).await;
+        let page =
+            json!({ "action": "direct", "to": name, "text": "The new page", "files": ["a.png"] });
+        h.answer("mira", &format!("Ready.\n{page}")).await;
+        let said = h.said_to("mira", person).await;
+        assert!(said.starts_with("Ready.") && !said.contains('@'), "{said}");
+        assert_eq!(said.matches("The new page").count(), 1, "{said}");
+        assert_eq!(said.matches("[[hh-file:").count(), 1, "{said}");
+    }
+}
+
 /// An update waits for what an answer sends, not only for the turn: a letter cut there is lost, a task is put twice.
 #[tokio::test]
 async fn the_server_does_not_leave_while_an_answer_is_sent_out() {
