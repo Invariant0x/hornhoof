@@ -82,6 +82,12 @@ while True:
     if b"DRAWLATE" in data and not os.path.exists(home + "/late"):
         open(home + "/late", "w").close()
         time.sleep(12)
+    if b"DRAWN IN PARTS" in data:
+        # The words are still being taken in: an Enter that comes meanwhile is lost.
+        os.write(1, b"\r\nPasting...")
+        time.sleep(0.6)
+        import termios
+        termios.tcflush(0, termios.TCIFLUSH)
     # The first Enter of such a letter is lost on the way.
     if b"LOSE ENTER" in buf and b"\r" in buf.split(b"\x1b[201~", 1)[-1] and b"\x1b[201~" in buf and not os.path.exists(home + "/lost"):
         open(home + "/lost", "w").close()
@@ -864,6 +870,20 @@ async fn an_enter_that_was_lost_is_pressed_again() {
     lanes.revoke_profile(&rig.target.id).await;
 }
 
+/// A CLI draws a long paste in parts and drops the Enter that comes before it has all the words. The letter waited
+/// for ever then: the screen was no longer the one the Enter had found.
+#[tokio::test]
+async fn an_enter_waits_until_the_paste_is_drawn() {
+    let rig = Rig::new("parts-enter");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    let letter = "DRAWN IN PARTS";
+    let answer = tokio::time::timeout(Duration::from_secs(30), lane.ask(letter)).await;
+    assert_eq!(answer, Ok(Ok("ответ #1: DRAWN IN PARTS".into())));
+    assert_eq!(rig.count(), 1);
+    lanes.revoke_profile(&rig.target.id).await;
+}
+
 /// Agents write about sign-ins and trust: a letter that quotes the owner's question is not that question.
 #[tokio::test]
 async fn a_letter_that_quotes_the_trust_screen_goes_out() {
@@ -964,14 +984,28 @@ async fn a_stop_and_a_revocation_cut_the_wait_on_a_silent_tmux() {
     assert_eq!(rig.count(), 0);
 }
 
+/// The caller of `asked` gives up when the CLI has taken the letter and has not answered yet.
+async fn left_behind(rig: &Rig, asked: impl Future) {
+    let before = rig.count();
+    let taken = async {
+        while rig.count() == before {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    };
+    tokio::select! {
+        _ = asked => panic!("answered before the caller gave up"),
+        () = taken => {}
+    }
+}
+
 #[tokio::test]
 async fn a_reply_that_overlaps_a_new_message_is_waited_for_not_mixed() {
     let rig = Rig::new("overlap");
     let lanes = Lanes::default();
     let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
     // The caller gives up while the CLI is still writing.
-    let abandoned = tokio::time::timeout(Duration::from_millis(900), lane.ask("SLOW первое")).await;
-    assert!(abandoned.is_err());
+    left_behind(&rig, lane.ask("SLOW первое")).await;
     // Short memory does not end it either: the turn would be paid twice.
     assert!(!super::super::capacity::Lines::end_idlest(&lanes, false).await);
     let answer = lane.ask("второе").await.unwrap();
@@ -994,11 +1028,7 @@ async fn a_turn_dropped_before_its_end_stops_the_cli_and_a_turn_that_returned_se
         let _ = lane.ask("SLOW второе").await;
         cut.over();
     };
-    assert!(
-        tokio::time::timeout(Duration::from_millis(900), asked)
-            .await
-            .is_err()
-    );
+    left_behind(&rig, asked).await;
     let before = keys(&rig).len();
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert!(
@@ -5146,8 +5176,7 @@ async fn the_line_of_a_finished_task_ends_at_once() {
     let (running, _) = start("t-running").await.unwrap();
     let (plain, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
     // The request gave up while the CLI is still at its command.
-    let left = tokio::time::timeout(Duration::from_millis(900), running.ask("SLOW первое")).await;
-    assert!(left.is_err());
+    left_behind(&rig, running.ask("SLOW первое")).await;
     let finished = ["t-done", "t-running"].map(String::from).into();
     lanes.end_finished(&finished).await;
     assert!(!done.alive().await, "the finished task's line still runs");
@@ -5821,8 +5850,7 @@ async fn a_busy_lane_finishes_its_turn_before_a_new_sign_in_replaces_it() {
     let (next, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
     assert!(!Arc::ptr_eq(&first, &next) && !first.alive().await);
     // A turn its request left behind is not cut either.
-    let left = tokio::time::timeout(Duration::from_millis(900), next.ask("SLOW первое")).await;
-    assert!(left.is_err());
+    left_behind(&rig, next.ask("SLOW первое")).await;
     lanes.renew_profile(&rig.target.id).await;
     assert!(next.alive().await, "a turn left behind was cut");
     tokio::time::sleep(Duration::from_secs(3)).await;
@@ -5864,9 +5892,7 @@ async fn a_long_turn_left_behind_does_not_leave_the_line_busy() {
     let rig = Rig::new("long-left");
     let lanes = Lanes::default();
     let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
-    let abandoned =
-        tokio::time::timeout(Duration::from_millis(900), lane.ask("SLOW BIG первое")).await;
-    assert!(abandoned.is_err());
+    left_behind(&rig, lane.ask("SLOW BIG первое")).await;
     let answer = lane.ask("второе").await.unwrap();
     assert_eq!(answer, "ответ #2: второе");
     lanes.revoke_profile(&rig.target.id).await;
@@ -5878,9 +5904,7 @@ async fn a_hung_line_is_ended_and_the_next_letter_gets_a_fresh_one() {
     let rig = Rig::new("hung-line");
     let lanes = Lanes::default();
     let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
-    let abandoned =
-        tokio::time::timeout(Duration::from_millis(900), lane.ask("HANGS первое")).await;
-    assert!(abandoned.is_err());
+    left_behind(&rig, lane.ask("HANGS первое")).await;
     assert_eq!(lane.ask("второе").await, Err(BUSY.into()));
     let (fresh, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
     assert!(!Arc::ptr_eq(&lane, &fresh));

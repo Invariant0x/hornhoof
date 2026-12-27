@@ -1786,8 +1786,7 @@ impl NativeLane {
         // would go after them: the line serves no further turn. A return, also with an error, takes this back.
         let unsent = OnDrop(&self.spent, true);
         let done = async {
-            self.show(text, size, &before).await?;
-            let pasted = super::consent::picture(self).await;
+            let pasted = self.show(text, size, &before).await?;
             // A screen that became the owner's while the paste went gets no Enter.
             if let Some(kind) = self.asks_owner(text, &before, &pasted) {
                 super::consent::remember(self.dir().path(), Some(kind));
@@ -1805,10 +1804,12 @@ impl NativeLane {
         done
     }
 
-    /// The paste of [`NativeLane::submit`], until the screen shows it.
-    async fn show(&self, text: &str, size: (u16, u16), before: &str) -> Result<(), String> {
+    /// The paste of [`NativeLane::submit`], until the screen has drawn it and stands still: a CLI still taking the
+    /// words in may drop the Enter, and what is on the screen then is no picture to know the lost Enter by.
+    async fn show(&self, text: &str, size: (u16, u16), before: &str) -> Result<String, String> {
         self.insert(text).await?;
         let mut deadline = Instant::now() + SHOWN;
+        let (mut shown, mut since) = (before.to_owned(), Instant::now());
         loop {
             tokio::time::sleep(SETTLE).await;
             let asked = Instant::now();
@@ -1821,19 +1822,24 @@ impl NativeLane {
                 }
                 continue;
             }
-            // A size that tmux did not give says nothing.
-            if now != before {
+            if now != shown {
+                (shown, since) = (now, Instant::now());
+            }
+            let late = Instant::now() >= deadline;
+            if shown == before {
+                if late {
+                    super::consent::ignored(self.dir().path(), before, size);
+                    return Err(super::consent::refusal("other"));
+                }
+            } else if late || since.elapsed() >= STILL {
                 match super::consent::size(self).await {
+                    // A size that tmux did not give says nothing.
                     (0, 0) => {}
                     after if after != size => {
                         return Err(self.failed("the window changed its size during the paste"));
                     }
-                    _ => return Ok(()),
+                    _ => return Ok(shown),
                 }
-            }
-            if Instant::now() >= deadline {
-                super::consent::ignored(self.dir().path(), before, size);
-                return Err(super::consent::refusal("other"));
             }
         }
     }
@@ -2167,7 +2173,7 @@ impl NativeLane {
             }
             // The CLI shows a letter it took in its journal. Until then, a screen that still is the one with the
             // paste says the Enter was lost, and it is pressed again; on an empty input it does nothing.
-            if !taken(&all) && !pasted.is_empty() && looked.elapsed() >= gap {
+            if !taken(&all) && looked.elapsed() >= gap {
                 looked = Instant::now();
                 let now = super::consent::picture(self).await;
                 // Only the screen the first Enter was let into.
