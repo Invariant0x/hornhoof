@@ -400,7 +400,7 @@ impl Directory {
                         session: session.to_owned(),
                         token: token.to_owned(),
                         offset: bytes.len() as u64,
-                        have: Some(have.to_owned()),
+                        have: have.to_owned(),
                     },
                 )
                 .await

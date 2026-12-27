@@ -115,16 +115,16 @@
     "input": {
       "taskId": "the task",
       "agentId": "the session's agent, who may work on the task",
-      "have": "optional, a computer of the fleet (F91): the commit it already has, or empty; then the file is not a bundle: the head on the first line, then a pack of what the head holds and `have` does not (empty or unknown: the head alone, without history); in the ship's own repository, between them `base <name>`, `<commit> <ref>` of every branch and an empty line, and the pack holds what they hold and `have` does not (empty or unknown: whole history)"
+      "have": "the commit the computer already has, or empty"
     },
-    "output": "exports/<taskId>/<nonce>/ of this slice's grant `git`, lent for one read: holds task-<taskId>.bundle, the task's branch of the mirror alone, at its head; never a path",
+    "output": "exports/<taskId>/<nonce>/ of this slice's grant `git`, lent for one read, never a path: holds task-<taskId>.bundle, the task's branch of the mirror for a computer without the mirror (F91): the head on the first line, then a pack of what the head holds and `have` does not (empty or unknown: the head alone, without history); in the ship's own repository, between them `base <name>`, `<commit> <ref>` of every branch and an empty line, and the pack holds what they hold and `have` does not (empty or unknown: whole history)",
     "refusals": {
       "Forbidden": "the caller is neither the owner nor the machines service account, or the agent is not one the task is assigned to",
-      "Invalid(\"invalid_input\")": "taskId or agentId missing or malformed",
+      "Invalid(\"invalid_input\")": "taskId, agentId or have missing or malformed",
       "Invalid(<gate>)": "every refusal of open_copy for the agent (no_copy, removed, unsafe_path)",
-      "Invalid(\"too_large\")": "the bundle is past 256 MiB; nothing stays",
+      "Invalid(\"too_large\")": "the package is past 256 MiB; nothing stays",
       "Invalid(\"busy\")": "T3: the task has 4 exports held by live processes",
-      "Invalid(\"git\")": "Git could not bundle the branch on the mirror",
+      "Invalid(\"git\")": "Git could not pack the branch on the mirror",
       "Internal": "the record, the board or the copies' folder cannot be read or written"
     },
     "rule": "Git on the mirror only, under its guard (G1b), never in the agent's clone, under the step's lock between processes (step.lock of the grant, flock, before the process's own Mutex); KP4, T3: each export is exports/<taskId>/<nonce>/ with a fresh 32-hex nonce and is held by the live process that made it (flock on exports/<taskId>/<nonce>.open, not lent) until that process exports the task again or ends; an export removes every earlier export of the task no live process holds, never one still being read; past 4 held exports of the task: Invalid(\"busy\"); exports/ is never lent to an agent or a lane"

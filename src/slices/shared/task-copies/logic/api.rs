@@ -888,8 +888,8 @@ fn refused(refusal: Refusal) -> OperationError {
 }
 
 /// `export_bundle` (D): the owner, for the session of an agent who may work on the task, gets the
-/// task's branch from the mirror as a bundle of that branch alone, in a folder of task-copies' own lent
-/// for one read (`exports/<task>/<nonce>/`, emptied before each export: KP4).
+/// task's branch from the mirror as a package, in a folder of task-copies' own lent for one read
+/// (`exports/<task>/<nonce>/`, emptied before each export: KP4).
 fn export_bundle_in(
     store: &SliceStore,
     place: &Place,
@@ -906,15 +906,10 @@ fn export_bundle_in(
     record_step(store, place, |data| {
         agent_gates(place, data, task, input, turn)?;
         let entry = data.copies.get(task).ok_or(OperationError::Internal)?;
-        // F91: a computer of the fleet says what it already has and takes a package, not a bundle.
-        let have = match input.get("have") {
-            None => None,
-            Some(have) => Some(
-                have.as_str()
-                    .filter(|have| have.is_empty() || copies::accept::object_name(have))
-                    .ok_or(OperationError::Invalid("invalid_input"))?,
-            ),
-        };
+        let have = input["have"]
+            .as_str()
+            .filter(|have| have.is_empty() || copies::accept::object_name(have))
+            .ok_or(OperationError::Invalid("invalid_input"))?;
         let lent = place.export(&entry.target, nonce, have).map_err(refused)?;
         Ok((lent, false))
     })

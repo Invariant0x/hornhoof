@@ -70,7 +70,7 @@ fn the_contract_lets_machines_call_the_four_operations_as_its_service_account_an
 #[test]
 fn the_four_operations_go_on_for_machines_as_they_do_for_the_owner() {
     let d = desk("d-machines-gate");
-    let agent_input = json!({ "taskId": "t1", "agentId": "mira" });
+    let agent_input = json!({ "taskId": "t1", "agentId": "mira", "have": "" });
     let kept_input = json!({
         "taskId": "t1", "sessionId": SESSION, "agentId": "mira", "commit": "0".repeat(40)
     });

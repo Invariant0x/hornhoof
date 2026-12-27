@@ -11,7 +11,7 @@ fn an_export_of_this_process_goes_at_its_next_one() {
         d.accept(&mira, work_turn(&head)).unwrap()["outcome"],
         "taken"
     );
-    let input = json!({ "taskId": "t1", "agentId": "mira" });
+    let input = json!({ "taskId": "t1", "agentId": "mira", "have": "" });
     let export = |nonce: u8| {
         export_bundle_in(
             &d.store,
@@ -54,7 +54,7 @@ fn an_export_that_another_holder_has_still_stays() {
         d.accept(&mira, work_turn(&head)).unwrap()["outcome"],
         "taken"
     );
-    let input = json!({ "taskId": "t1", "agentId": "mira" });
+    let input = json!({ "taskId": "t1", "agentId": "mira", "have": "" });
     let export = |nonce: u8| {
         export_bundle_in(
             &d.store,

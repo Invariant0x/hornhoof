@@ -88,7 +88,7 @@ fn a_removed_copy_takes_its_exports_with_it() {
         &d.w.place,
         &ready_turn(),
         &owner(),
-        &json!({ "taskId": "t1", "agentId": "mira" }),
+        &json!({ "taskId": "t1", "agentId": "mira", "have": "" }),
         &hex32(1),
     )
     .unwrap();
