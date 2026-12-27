@@ -27,6 +27,14 @@ try:
     trusted = cfg.get("hasCompletedOnboarding") and cfg["projects"][cwd]["hasTrustDialogAccepted"]
 except Exception:
     pass
+# Another process of the profile wrote its older read over the folder's mark: this many starts find it gone.
+if os.path.exists(home + "/lose-mark"):
+    left = int(open(home + "/lose-mark").read())
+    if left:
+        open(home + "/lose-mark", "w").write(str(left - 1))
+        json.dump({"hasCompletedOnboarding": True}, open(home + "/.claude.json", "w"))
+        put("Trust this folder?\r\n > No, exit\r\n   Yes, I trust this folder\r\n")
+        time.sleep(3600)
 # A computer too busy to draw: the screen stays blank this many seconds.
 if os.path.exists(home + "/slowstart"):
     time.sleep(float(open(home + "/slowstart").read()))
@@ -939,6 +947,35 @@ async fn a_turn_dropped_before_it_began_ends_nothing_of_the_turn_before() {
     drop(Cut::new(&lane));
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(running(&earlier), "the stop took an earlier turn's program");
+    lanes.revoke_profile(&rig.target.id).await;
+}
+
+/// A trust mark another process wrote over costs one more start and nobody's attention; a CLI that asks again
+/// after it was marked anew is the owner's.
+#[tokio::test]
+async fn a_lost_trust_mark_is_written_again_and_the_cli_started_once_more() {
+    use super::super::consent;
+    let rig = Rig::new("lost-mark");
+    fs::create_dir_all(&rig.target.home).unwrap();
+    let lose = rig.target.home.join("lose-mark");
+    let lanes = Lanes::default();
+    fs::write(&lose, "1").unwrap();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    assert_eq!(lane.ask("первое").await, Ok("ответ #1: первое".into()));
+    assert!(
+        keys(&rig).starts_with(b"\x1b[200~"),
+        "a key answered the dialog"
+    );
+    lanes.revoke_profile(&rig.target.id).await;
+
+    fs::write(&lose, "2").unwrap();
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    assert_eq!(
+        lane.ask("второе").await.err(),
+        Some(consent::refusal("trust"))
+    );
+    assert_eq!(fs::read_to_string(&lose).unwrap(), "0", "started twice");
     lanes.revoke_profile(&rig.target.id).await;
 }
 

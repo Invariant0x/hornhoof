@@ -83,6 +83,13 @@ const SCREENS: &[Screen] = &[
         kind: "trust",
         all: &[&[&["quick safety check"]], &[&["one you trust"]]],
     },
+    // Claude Code 2.1.358 asks in other words (its screen, seen live 27 Dec): "Trust this folder?" with
+    // "No, exit" and "Yes, I trust this folder". Older clients keep the row above.
+    Screen {
+        provider: "claude",
+        kind: "trust",
+        all: &[&[&["trust this folder?"]], &[&["yes, i trust this folder"]]],
+    },
     // Claude Code sign-in: the binary holds "Select login method:".
     Screen {
         provider: "claude",
