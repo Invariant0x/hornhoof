@@ -186,16 +186,17 @@ function view(r: Reading, antigravity: boolean, now: number, language: string): 
   return Object.keys(limits).length ? limits : undefined;
 }
 
-/** `backend` maps an installation id to the base URL of its provider API (the host knows the machines). */
-/** `all` off (nobody is at the figures) reads only the subscriptions with a threshold, and says `behind`: the server
-    then asks no question where a figure stands. A joined computer drops that word. */
+/** `backend` maps an installation id to the base URL of its provider API (the host knows the machines).
+    `all` off (nobody is at the figures) reads only the subscriptions with a threshold and their reserves, and says
+    `behind`: the server then asks no question where a figure stands. A joined computer drops that word. */
 export function useUsage(team: Directory, enabled: boolean, backend: (machineId?: string) => string, all = true) {
   const { language } = useLocale();
   const [readings, store] = useState<Record<string, Reading>>({});
   const [, redraw] = useState(0);
+  const capped = team.subscriptions.filter((s) => (s.cap ?? 100) < 100);
   const sources = JSON.stringify(
     team.subscriptions.flatMap((s) =>
-      (all || (s.cap ?? 100) < 100) && s.enabled && s.profileId && s.machineId && team.machines.some((m) => m.id === s.machineId && m.online)
+      (all || capped.some((c) => c.id === s.id || c.reserveId === s.id)) && s.enabled && s.profileId && s.machineId && team.machines.some((m) => m.id === s.machineId && m.online)
         ? [[s.id, s.profileId, s.machineId]]
         : [],
     ),

@@ -3,7 +3,7 @@ import { LocaleProvider, type Language } from "#locale";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { capState, capWait } from "../ui/web/cap";
+import { capNews, capState, capWait } from "../ui/web/cap";
 import { bindMember, moveMember } from "../ui/web/directory";
 import Roster from "../ui/web/Roster";
 import { confirmSubscription } from "../ui/web/staffing";
@@ -347,4 +347,11 @@ test("a department written in another case is one section under its own name", (
   );
   expect(html).toContain("Учёт");
   expect(html).not.toContain("учет");
+});
+
+test("a threshold reached is news; a limit used up without one, or a reserve still being read, is not", () => {
+  expect(capNews(team({ limits: { used: 100 } }, []), "ru")).toBeUndefined();
+  expect(capNews(team({ cap: 40 }, []), "ru")).toContain("40");
+  const reading = { ...spare, limits: undefined, limitsState: "loading" as const };
+  expect(capNews(team({ cap: 40, reserveId: "b" }, [reading]), "ru")).toBeUndefined();
 });

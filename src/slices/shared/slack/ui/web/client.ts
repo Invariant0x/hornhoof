@@ -1,4 +1,4 @@
-import { api, isRecord, listOf } from "#api";
+import { READ_LIMIT_MS, api, bounded, isRecord, listOf } from "#api";
 import type { Language } from "#locale";
 
 export type LinkState =
@@ -78,16 +78,21 @@ export function parseCode(v: unknown): Code {
 
 export function client(endpoint: string) {
   const call = (path: string, method = "GET", body?: unknown) =>
-    api<unknown>(endpoint + path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+    api<unknown>(endpoint + path, {
+      method,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: bounded(undefined, READ_LIMIT_MS),
+    });
   return {
-    overview: async (signal?: AbortSignal) => parseOverview(await api<unknown>(endpoint, { signal })),
+    overview: async (signal?: AbortSignal) => parseOverview(await api<unknown>(endpoint, { signal: bounded(signal, READ_LIMIT_MS) })),
     issue: async () => parseCode(await call("/link", "POST")),
     confirm: (slackId: string) => call("/link/confirm", "POST", { slackId }),
     unlink: () => call("/link", "DELETE"),
     connect: (token: string) => call("/app", "PUT", { token }),
     disconnect: () => call("/app", "DELETE"),
     revoke: (memberId: string) => call(`/links/${encodeURIComponent(memberId)}`, "DELETE"),
-    /** The bot says its own lines in the language of the screen the press was made on. */
-    repeat: (language: Language) => call("/repeat", "POST", { language }),
+    /** The bot says its own lines in the language of the screen the press was made on. Making every channel takes
+     * as long as Slack does. */
+    repeat: (language: Language) => api<unknown>(endpoint + "/repeat", { method: "POST", body: JSON.stringify({ language }) }),
   };
 }

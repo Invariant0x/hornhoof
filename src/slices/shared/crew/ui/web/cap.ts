@@ -64,10 +64,17 @@ export function capWait(data: Directory, agentId: string, language: Parameters<t
   const agent = data.members.find((m) => m.id === agentId);
   const subscription = data.subscriptions.find((s) => s.id === agent?.subscriptionId);
   const state = agent && subscription && capState(data, subscription);
-  if (!state || state.reserve) return undefined;
+  if (!state || state.reserve || state.waiting?.limitsState === "loading") return undefined;
   const words = crewCopyFor(language);
   return (state.spent ? words.waitSpent : words.waitCap)
     .replace("{name}", displayName(subscription))
     .replace("{n}", String(capOf(subscription)))
     .replace("{agent}", agent.name);
 }
+
+/** A threshold of the captain's own that is reached: only these are read on every panel, so it does not come and go. */
+export const capNews = (data: Directory, language: Parameters<typeof crewCopyFor>[0]) =>
+  data.members
+    .filter((m) => data.subscriptions.some((s) => s.id === m.subscriptionId && capOf(s) < 100))
+    .map((m) => capWait(data, m.id, language))
+    .find(Boolean);

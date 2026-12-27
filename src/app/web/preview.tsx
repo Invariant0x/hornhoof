@@ -11,7 +11,7 @@ import Settings, { config, normalise, startingSettings, UpdateWindow } from "../
 import { useExecution } from "./execution";
 import { useQuietStatus } from "../../platform/web/ui/status";
 import { words } from "./words";
-import Crew, { queueNewMembers, agentPrompt, skillIds, skillLibraryOptions, PROVIDER_NAMES, providerId, activeAccount, confirmSubscription, galleryCast, localizeTeam, leaders, FirstConnection, savedTeam, saveTeam, inLanguage, profileChanged, startingCrew, chatGate, renameCaptain, captainOf, connectedAgent, namesById, officer, OFFICER_ID, reachable, keepHidden, firstAgentId, officerOf, dismissedIds, goneIds, rosterOf, namedCrew, buildHostContacts, useExclusion, capWait, groupOf, joinedByAccount } from "../../slices/shared/crew/ui/web";
+import Crew, { queueNewMembers, agentPrompt, skillIds, skillLibraryOptions, PROVIDER_NAMES, providerId, activeAccount, confirmSubscription, galleryCast, localizeTeam, leaders, FirstConnection, savedTeam, saveTeam, inLanguage, profileChanged, startingCrew, chatGate, renameCaptain, captainOf, connectedAgent, namesById, officer, OFFICER_ID, reachable, keepHidden, firstAgentId, officerOf, dismissedIds, goneIds, rosterOf, namedCrew, buildHostContacts, useExclusion, capNews, capWait, groupOf, joinedByAccount } from "../../slices/shared/crew/ui/web";
 import { fetchDepartments, type Department } from "../../slices/shared/departments/ui/web";
 import ProjectTools, {
   ProjectToolProposalDialog,
@@ -1041,7 +1041,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     return capWait(rosterDirectory, id, language) ?? waitsFor(id) ?? why[comms.why?.[id] as keyof typeof why];
   };
   // A threshold reached is told once, as the ship tells anything in passing.
-  const stopped = rosterDirectory.members.map((m) => capWait(rosterDirectory, m.id, language)).find(Boolean);
+  const stopped = capNews(rosterDirectory, language);
   useEffect(() => {
     if (stopped) announce(stopped);
   }, [stopped]);

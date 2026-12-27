@@ -920,9 +920,6 @@ impl Server {
                     .map_err(|_| MSG_START_FAILED.to_string())?;
                 socket_dir.join(LINE_HOME)
             }
-            None if task.is_none() && target.kind != "plan" => {
-                return Err("Codex profile required".into());
-            }
             None => target.home.clone(),
         };
 
@@ -1281,31 +1278,36 @@ impl Server {
 
         // 1. Inject isolated hidden developer context once per turn before turn/start.
         if !developer_context.trim().is_empty() {
-            // A call that got no answer says so: `turn/start` was not sent and no model was asked.
-            self.rpc_call(
-                "thread/inject_items",
-                json!({
-                    "threadId": self.thread_id,
-                    "items": [
-                        {
-                            "type": "message",
-                            "role": "developer",
-                            "content": [
-                                {
-                                    "type": "input_text",
-                                    "text": developer_context
-                                }
-                            ]
-                        }
-                    ]
-                }),
-            )
-            .await?;
+            let told = self
+                .rpc_call(
+                    "thread/inject_items",
+                    json!({
+                        "threadId": self.thread_id,
+                        "items": [
+                            {
+                                "type": "message",
+                                "role": "developer",
+                                "content": [
+                                    {
+                                        "type": "input_text",
+                                        "text": developer_context
+                                    }
+                                ]
+                            }
+                        ]
+                    }),
+                )
+                .await;
+            // `turn/start` was not sent and no model was asked. A server that did not take it is not asked again.
+            if told.is_err() {
+                self.dead.store(true, Ordering::SeqCst);
+                return Err(MSG_UNAVAILABLE.to_string());
+            }
         }
         self.briefed.store(true, Ordering::SeqCst);
 
         if pause::paused_since(pause_gen) || *lane_life.borrow() {
-            return Err(MSG_CANCELLED.to_string());
+            return Err(MSG_UNAVAILABLE.to_string());
         }
 
         struct ActiveTurnGuard<'a> {
@@ -2204,7 +2206,7 @@ impl Manager {
             line.end_mark(earlier).await;
         }
         let Ok(_busy) = lane.busy.try_lock() else {
-            return Err("An operation is already running, try again later".into());
+            return Err(super::lane::BUSY.into());
         };
         lane.touch();
         let effective = lane.prefs().merged(&model, &effort);
@@ -2212,7 +2214,7 @@ impl Manager {
 
         let opening = lane.open(target, said.standing).await;
         let server = opening.map_err(|status| match status {
-            StatusCode::CONFLICT => MSG_CANCELLED.to_string(),
+            StatusCode::CONFLICT => MSG_UNAVAILABLE.to_string(),
             MOVED => COPY_MOVED.to_string(),
             super::capacity::FULL => super::lane::BUSY.to_string(),
             _ => MSG_START_FAILED.to_string(),
@@ -2736,11 +2738,14 @@ mod tests {
                                 log_dir.join(format!("inject-{seq}-{}.txt", turn_n + 1)),
                                 &last_injected,
                             );
+                            let key = if last_injected == "Unheard" {
+                                "error"
+                            } else {
+                                "result"
+                            };
                             let _ = ws
                                 .send(Message::Text(
-                                    json!({"jsonrpc":"2.0","id":id,"result":{}})
-                                        .to_string()
-                                        .into(),
+                                    json!({"jsonrpc":"2.0","id":id,key:{}}).to_string().into(),
                                 ))
                                 .await;
                         }

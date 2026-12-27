@@ -14,5 +14,5 @@ export { captainOf, renameCaptain, connectedAgent, dismissedIds, firstAgentId, g
 export { isOwn } from "./connectionFlow";
 export { chatGate } from "./chatGate";
 export { ARCHITECT_SKILL, DUTIES, holdsSkill } from "./duties";
-export { capWait } from "./cap";
+export { capNews, capWait } from "./cap";
 export { Portrait } from "./Roster";

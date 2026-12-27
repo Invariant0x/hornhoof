@@ -1102,6 +1102,27 @@ async fn a_left_copy_is_taken_off_when_the_new_computer_was_disconnected() {
     assert_eq!(w.server.read(|book| book.leftovers.len()).unwrap(), 0);
 }
 
+/// The old computer itself was put out: its copy is not waited for any more.
+#[tokio::test]
+async fn a_left_copy_of_a_computer_put_out_is_forgotten() {
+    let w = work(lane_of(Ok(Some(lane())))).await;
+    let crew = app_platform::documents::CrewSnapshot {
+        members: Vec::new(),
+        subscriptions: Vec::new(),
+        locale: None,
+    };
+    w.server
+        .set_crew(CrewSource(Arc::new(move || Some(crew.clone()))));
+    w.server
+        .update(|book| {
+            book.leftovers = vec![(w.id.clone(), "p1".to_owned())];
+            book.fleet.revoke(&w.id)
+        })
+        .unwrap();
+    sign_in::release_kept(&w.server).await;
+    assert_eq!(w.server.read(|book| book.leftovers.len()).unwrap(), 0);
+}
+
 /// F97: a subscription's `main` goes under another name on the computer it was carried to: the sums go where the
 /// screen said, and the note goes with the copy.
 #[tokio::test]

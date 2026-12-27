@@ -129,6 +129,21 @@ fn a_taken_up_task_is_active_before_the_answer_and_the_answer_is_written_once() 
     assert_eq!(both["items"][0]["handIn"], told);
 }
 
+/// Its text rewritten three times takes no return from the first result; those after it have their limit.
+#[test]
+fn a_rewritten_tasks_first_refused_result_still_goes_back_by_itself() {
+    let mut row = task("t-1", "dev", "active");
+    row["returns"] = json!(3);
+    let start = board(vec![row]);
+    let refused = json!({"outcome": "refused", "reason": "base_moved"});
+    let end = || End::Answered("Report", Some(&refused));
+    let back = turn(&start, "t-1", "dev", &first_id(&start), end(), 77).unwrap();
+    assert_eq!(back["items"][0]["status"], "pending", "{back}");
+    assert_eq!(back["items"][0]["returns"], 4);
+    let again = turn(&back, "t-1", "dev", &first_id(&back), end(), 78).unwrap();
+    assert_eq!(again["items"][0]["status"], "active", "{again}");
+}
+
 #[test]
 fn an_answer_does_not_go_onto_a_task_that_left_the_agent() {
     let start = board(vec![task("t-1", "dev", "pending")]);

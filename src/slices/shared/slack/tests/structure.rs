@@ -1,7 +1,7 @@
 //! S6 and S10: channels and threads, for each person alone; and the live client against a Slack on 127.0.0.1.
 
 use super::super::{model::State, web::WebError};
-use super::helpers::{inbox_says, loopback, queue_line, reach_of};
+use super::helpers::{inbox_says, incoming, loopback, queue_line, reach_of};
 use super::stand::*;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, atomic::Ordering};
@@ -1123,6 +1123,33 @@ async fn a_stranger_in_a_channel_is_told_once_and_alone_and_nothing_of_theirs_is
     let alone = |channel: &str| json!({ "channel": channel, "user": "U9", "text": "I do not know you: your Slack is not linked to the ship." });
     assert_eq!(told, [alone("C1"), alone("C2")], "once in each channel");
     assert!(!stand.posted().iter().any(|p| p["channel"] == "U9"));
+}
+
+#[tokio::test]
+async fn a_stranger_is_told_once_the_disk_is_written_again() {
+    let stand = Stand::new();
+    stand.connect_app();
+    stand.consent(true);
+    stand.fake.set(
+        "chat.postMessage",
+        Ok(json!({ "ok": true, "ts": "1700000009.000100" })),
+    );
+    let _ = stand
+        .engine
+        .change(|s| s.incoming.push(incoming("D9", "1.1", "U9", "hello")));
+    stand.memory.fail_save.store(true, Ordering::Relaxed);
+    stand.engine.work_once().await;
+    stand.memory.fail_save.store(false, Ordering::Relaxed);
+    for _ in 0..3 {
+        stand.engine.work_once().await;
+    }
+    let told = stand.posted();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0]["text"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("I do not know you"))
+    );
 }
 
 #[tokio::test]

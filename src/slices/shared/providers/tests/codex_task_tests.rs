@@ -944,6 +944,40 @@ async fn a_thread_whose_first_turn_failed_counts_as_briefed() {
     assert!(super::super::failure::of(&error).is_none(), "{error}");
 }
 
+/// A letter that ended before `turn/start` was not paid for, so it may be given again; the server that did not
+/// take it gives its place to a new one.
+#[tokio::test]
+async fn a_letter_codex_was_not_asked_may_be_given_again() {
+    let Some(stage) = stage().await else {
+        return;
+    };
+    let mgr = managed();
+    let hub = Hub::default();
+    let Ok(held) = hub.reserve(&stage.target.id, "mira", None) else {
+        panic!("the line is free");
+    };
+    let ask = |developer_context: &'static str| {
+        let said = Said {
+            developer_context,
+            public_message: "Work",
+            images: &[],
+            standing: &[],
+        };
+        let model = Setting::Unspecified;
+        mgr.reply_in(&stage.target, said, model.clone(), model, &held, None)
+    };
+    app_core::pause::set(true);
+    let paused = ask("ctx").await.unwrap_err();
+    app_core::pause::set(false);
+    assert!(never_asked(&paused), "{paused}");
+
+    let unheard = ask("Unheard").await.unwrap_err();
+    assert!(never_asked(&unheard), "{unheard}");
+    let first = starts(&stage);
+    ask("ctx").await.unwrap();
+    assert_eq!(starts(&stage), first + 1);
+}
+
 /// The captain names a repository in the middle of the talk: the next turn starts a line anew, so the thread of
 /// now does not count as one that knows the talk.
 #[tokio::test]
