@@ -187,8 +187,8 @@ fn tmux_sync(t: &dyn PaneTarget) -> Result<std::process::Command> {
     Ok(c)
 }
 
-async fn ok(c: &mut Command) -> bool {
-    matches!(timeout(Duration::from_secs(5), c.status()).await, Ok(Ok(st)) if st.success())
+async fn ok(c: &mut Command, limit: Duration) -> bool {
+    matches!(timeout(limit, c.status()).await, Ok(Ok(st)) if st.success())
 }
 
 pub(super) fn size(cols: u16, rows: u16) -> (u16, u16) {
@@ -451,7 +451,8 @@ pub(in super::super) async fn start(t: &dyn PaneTarget, cols: u16, rows: u16) ->
         c.arg(format!("{}={tag}", app_platform::processes::MARK));
     }
     c.arg(program).args(args);
-    if !ok(&mut c).await {
+    // A start has the time of a start: a tmux that is slow to open the pane is not killed for it.
+    if !ok(&mut c, super::super::lane::CLIENT_START).await {
         return Err(StatusCode::BAD_GATEWAY);
     }
     // The pane's program only: tmux keeps the server's own number.
@@ -530,7 +531,7 @@ impl Viewer {
         }
         let mut has = tmux(t.as_ref())?;
         has.args(["has-session", "-t", NAME]);
-        let fresh_tmux = !ok(&mut has).await;
+        let fresh_tmux = !ok(&mut has, Duration::from_secs(5)).await;
         if fresh_tmux {
             if !t.viewer_starts() {
                 return Err(StatusCode::NOT_FOUND);
@@ -883,7 +884,8 @@ pub(in super::super) async fn put_in(
         .spawn()
         .map_err(|e| format!("tmux did not start: {e} (open fds: {})", open_fds()))?;
     let mut input = child.stdin.take();
-    let sent = timeout(Duration::from_secs(5), async move {
+    // No clock: a starved machine pastes late. A turn that is stopped or paused drops this wait ([`NativeLane`]).
+    let sent = async move {
         if let Some(w) = input.as_mut() {
             w.write_all(bytes)
                 .await
@@ -894,10 +896,8 @@ pub(in super::super) async fn put_in(
             .wait_with_output()
             .await
             .map_err(|e| format!("tmux was lost: {e}"))
-    })
-    .await
-    .map_err(|_| "tmux did not answer in 5 s".to_owned())
-    .and_then(|out| out);
+    }
+    .await;
     let failed = match sent {
         Ok(out) if out.status.success() => return Ok(()),
         Ok(out) => format!(
@@ -957,7 +957,7 @@ pub(in super::super) fn session_alive_sync(t: &dyn PaneTarget) -> bool {
 pub(in super::super) async fn kill_server(t: &dyn PaneTarget) -> bool {
     if let Ok(mut c) = tmux(t) {
         c.arg("kill-server");
-        let _ = ok(&mut c).await;
+        let _ = ok(&mut c, Duration::from_secs(5)).await;
     }
     let deadline = StdInstant::now() + Duration::from_secs(2);
     loop {

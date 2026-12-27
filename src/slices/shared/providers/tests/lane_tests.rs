@@ -82,8 +82,17 @@ while True:
     if b"DRAWLATE" in data and not os.path.exists(home + "/late"):
         open(home + "/late", "w").close()
         time.sleep(12)
+    # The first Enter of such a letter is lost on the way.
+    if b"LOSE ENTER" in buf and b"\r" in buf.split(b"\x1b[201~", 1)[-1] and b"\x1b[201~" in buf and not os.path.exists(home + "/lost"):
+        open(home + "/lost", "w").close()
+        pasted, after = buf.split(b"\x1b[201~", 1)
+        buf = pasted + b"\x1b[201~" + after.replace(b"\r", b"", 1)
+        continue
     if b"\x1b[201~" in buf:
         os.write(1, b"\r\n[Pasted %s]" % os.urandom(3).hex().encode())
+        if b"QUOTED" in buf:
+            # The words stand in the input box as they are.
+            os.write(1, b"\r\n" + buf.split(b"\x1b[200~", 1)[-1].split(b"\x1b[201~", 1)[0].replace(b"\n", b"\r\n"))
     while b"\x1b[200~" in buf and b"\x1b[201~" in buf and b"\r" in buf.split(b"\x1b[201~", 1)[1]:
         head, rest = buf.split(b"\x1b[200~", 1)
         body, tail = rest.split(b"\x1b[201~", 1)
@@ -828,22 +837,131 @@ async fn a_final_stop_that_no_text_follows_fails_after_a_bounded_wait() {
     );
 }
 
-/// A letter the CLI took no notice of may still be taken later: the line ends, so that the next letter does not
-/// go after it.
+/// No clock ends a letter the CLI has not taken: the line waits, and only an end of the line cuts the wait.
 #[tokio::test]
-#[ignore = "waits the three minutes out"]
-async fn a_line_whose_cli_took_no_letter_ends() {
+async fn a_letter_the_cli_has_not_taken_is_waited_for_until_the_line_ends() {
     let rig = Rig::new("not-taken");
     let lanes = Lanes::default();
     let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
-    assert_eq!(
-        lane.ask("NOT TAKEN").await,
-        Err(Cli::Claude.says(Said::Failed))
-    );
-    assert!(!terminal::session_alive(lane.as_ref()).await);
-    let (_, fresh) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
-    assert!(fresh);
+    let revoke = async {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert!(terminal::session_alive(lane.as_ref()).await);
+        lanes.revoke_profile(&rig.target.id).await;
+    };
+    let (answer, ()) = tokio::join!(lane.ask("NOT TAKEN"), revoke);
+    assert_eq!(answer, Err(Cli::Claude.says(Said::Failed)));
+}
+
+#[tokio::test]
+async fn an_enter_that_was_lost_is_pressed_again() {
+    let rig = Rig::new("lost-enter");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    let answer = tokio::time::timeout(Duration::from_secs(30), lane.ask("LOSE ENTER")).await;
+    assert_eq!(answer, Ok(Ok("ответ #1: LOSE ENTER".into())));
+    assert!(rig.target.home.join("lost").exists());
+    assert_eq!(rig.count(), 1);
     lanes.revoke_profile(&rig.target.id).await;
+}
+
+/// Agents write about sign-ins and trust: a letter that quotes the owner's question is not that question.
+#[tokio::test]
+async fn a_letter_that_quotes_the_trust_screen_goes_out() {
+    let rig = Rig::new("quoted-trust");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    let letter = "QUOTED\nTrust this folder?\n  No, exit\n  Yes, I trust this folder";
+    assert!(super::super::consent::owner_action("claude", letter).is_some());
+    let answer = tokio::time::timeout(Duration::from_secs(30), lane.ask(letter)).await;
+    assert_eq!(answer, Ok(Ok("ответ #1: QUOTED".into())));
+    lanes.revoke_profile(&rig.target.id).await;
+}
+
+/// Lines are not ended for memory before their first letter: the one who started it is about to ask.
+#[tokio::test]
+async fn a_line_is_not_ended_for_memory_before_its_first_letter() {
+    use super::super::capacity::Lines;
+    let rig = Rig::new("unasked");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    assert!(!lanes.end_idlest(false).await);
+    assert_eq!(lane.ask("первое").await, Ok("ответ #1: первое".into()));
+    assert!(lanes.end_idlest(false).await);
+}
+
+/// tmux of a starved ship: a start, a paste and, once asked for, the size take longer than five seconds.
+const STARVED_TMUX: &str = r#"#!/bin/sh
+case " $* " in
+  *" new-session "*|*" paste-buffer "*) sleep 7 ;;
+  *" display-message "*) if rm '@SLOW@' 2>/dev/null; then sleep 7; fi ;;
+esac
+exec "@TMUX@" "$@"
+"#;
+
+#[tokio::test]
+async fn a_slow_tmux_kills_neither_a_start_nor_a_letter() {
+    const MARK: &str = "HORNHOOF_STARVED_TMUX_CHILD";
+    const SLOW: &str = "HORNHOOF_STARVED_TMUX_PATH";
+    if std::env::var_os(MARK).is_none() {
+        let dir = super::super::staging::Scratch::temporary().unwrap();
+        let slow = dir.0.join("slow");
+        let script = STARVED_TMUX.replace("@SLOW@", &slow.to_string_lossy());
+        let tmux = tmux_script(&dir.0, &script);
+        alone_with(
+            MARK,
+            &[
+                (SLOW, slow.as_os_str()),
+                ("HORNHOOF_TMUX_BIN", tmux.as_os_str()),
+            ],
+        );
+        return;
+    }
+    let slow = PathBuf::from(std::env::var_os(SLOW).unwrap());
+    let rig = Rig::new("starved");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    fs::write(&slow, "").unwrap();
+    assert_eq!(lane.ask("первое").await, Ok("ответ #1: первое".into()));
+    assert!(!slow.exists(), "the size was not asked");
+    lanes.revoke_profile(&rig.target.id).await;
+}
+
+/// tmux that never comes back from a paste.
+const SILENT_TMUX: &str = r#"#!/bin/sh
+case " $* " in
+  *" paste-buffer "*) exec sleep 600 ;;
+esac
+exec "@TMUX@" "$@"
+"#;
+
+#[tokio::test]
+async fn a_stop_and_a_revocation_cut_the_wait_on_a_silent_tmux() {
+    const MARK: &str = "HORNHOOF_SILENT_TMUX_CHILD";
+    if std::env::var_os(MARK).is_none() {
+        let dir = super::super::staging::Scratch::temporary().unwrap();
+        let tmux = tmux_script(&dir.0, SILENT_TMUX);
+        alone_with(MARK, &[("HORNHOOF_TMUX_BIN", tmux.as_os_str())]);
+        return;
+    }
+    let rig = Rig::new("silent-tmux");
+    let lanes = Lanes::default();
+    let soon = Duration::from_secs(30);
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    let stop = async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        app_core::pause::set(true);
+    };
+    let (answer, ()) = tokio::join!(tokio::time::timeout(soon, lane.ask("письмо")), stop);
+    assert_eq!(answer, Ok(Err(PAUSED.into())));
+    app_core::pause::set(false);
+    let (next, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    let revoke = async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        lanes.revoke_profile(&rig.target.id).await;
+    };
+    let (answer, ()) = tokio::join!(tokio::time::timeout(soon, next.ask("письмо")), revoke);
+    assert_eq!(answer, Ok(Err(Cli::Claude.says(Said::Failed))));
+    assert_eq!(rig.count(), 0);
 }
 
 #[tokio::test]
@@ -3206,6 +3324,9 @@ async fn a_task_that_waits_for_room_lets_an_idle_task_line_go() {
         .ensure(&rig.target, "mira", rig.spec())
         .await
         .unwrap();
+    // Lines with no letter on its way, as a viewer leaves them.
+    held.only_viewed();
+    plain.only_viewed();
     let body =
         json!({ "expectedProfile": "p", "agentId": "lev", "message": "m", "taskId": "t-new" });
     let answer = chat_reply(State(app.clone()), Body::from(body.to_string())).await;

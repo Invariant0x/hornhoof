@@ -672,12 +672,13 @@ async fn open_lane(
         let Ok(turn) = state.hub.reserve(&t.id, agent, None) else {
             return Ok(());
         };
-        let (_, fresh) = state
+        let (line, fresh) = state
             .lanes
             .ensure(t, agent, spec)
             .await
             .map_err(|_| UNAVAILABLE)?;
         if fresh {
+            line.only_viewed();
             // As a chat that starts a line: the new line has seen none of the conversation.
             turn.reset_completed();
         }

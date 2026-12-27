@@ -87,7 +87,7 @@ const END_SETTLE: Duration = Duration::from_secs(2);
 /// An interrupted CLI that keeps writing is not waited for longer than this.
 const INTERRUPTED: Duration = Duration::from_secs(15);
 /// How long any client may take to start: its server, its session or its first screen. Generous, for
-/// a slow computer, and as long to take a letter; never a limit of thinking.
+/// a slow computer; never a limit of thinking.
 pub(super) const CLIENT_START: Duration = Duration::from_secs(180);
 /// How long a screen may keep changing before it is the owner's to look at; short in tests, which have a
 /// stand-in that draws later than that.
@@ -584,6 +584,8 @@ pub(super) struct NativeLane {
     tag: String,
     /// This lane serves no further turn: it holds a sign-in since renewed (F45).
     spent: AtomicBool,
+    /// Started and not yet given its first letter: such a line is not ended for memory.
+    unasked: AtomicBool,
     /// F94: a trial's variables ([`Lanes::trial`]).
     added: Vec<(String, String)>,
     busy: AtomicBool,
@@ -1267,6 +1269,7 @@ impl NativeLane {
             redactor,
             started: AtomicBool::new(false),
             spent: AtomicBool::new(false),
+            unasked: AtomicBool::new(true),
             added: lanes.trial.clone().unwrap_or_default(),
             busy: AtomicBool::new(false),
             abandoned: Mutex::new(None),
@@ -1707,6 +1710,44 @@ impl NativeLane {
         }
     }
 
+    /// The owner's question that came up while `letter` was pasted: `screen` asks it, and neither the screen
+    /// before the paste did nor the letter itself, which may quote such a question.
+    fn asks_owner(&self, letter: &str, before: &str, screen: &str) -> Option<&'static str> {
+        let asked = |text| super::consent::owner_action(self.cli.name(), text);
+        asked(screen).filter(|kind| asked(letter) != Some(*kind) && asked(before) != Some(*kind))
+    }
+
+    /// What a turn waits on from tmux. It may be silent for as long as it likes, but the end of the line and a
+    /// Stop of the company do not wait for it: the wait is dropped, and its tmux command with it.
+    async fn unless_cut<T>(
+        &self,
+        said: impl std::future::Future<Output = Result<T, String>>,
+    ) -> Result<T, String> {
+        let cut = async {
+            while !self.revoked() && !pause::is_paused() {
+                tokio::time::sleep(POLL).await;
+            }
+        };
+        tokio::select! {
+            said = said => said,
+            () = cut => Err(if pause::is_paused() {
+                PAUSED.into()
+            } else {
+                self.failed("the lane ended")
+            }),
+        }
+    }
+
+    /// Esc to the CLI. A tmux that never takes it does not hold up whoever interrupts.
+    async fn interrupt(&self) {
+        let _ = tokio::time::timeout(INTERRUPTED, terminal::keys(self, b"\x1b")).await;
+    }
+
+    /// Started to be looked at, with no letter on its way: it may be ended for memory like any idle line.
+    pub(super) fn only_viewed(&self) {
+        self.unasked.store(false, Ordering::SeqCst);
+    }
+
     /// Puts `text` into the CLI's input as one bracketed paste, with no Enter.
     async fn insert(&self, text: &str) -> Result<(), String> {
         // Bracketed, so the TUI takes newlines as text.
@@ -1717,8 +1758,8 @@ impl NativeLane {
 
     /// [`NativeLane::submit`]; a line that failed at it ends: the words may stand in its input, and the next letter
     /// would go after them.
-    async fn paste(&self, text: &str, entering: impl FnOnce()) -> Result<(), String> {
-        let done = self.submit(text, entering).await;
+    async fn paste(&self, text: &str, entering: impl FnOnce()) -> Result<String, String> {
+        let done = self.unless_cut(self.submit(text, entering)).await;
         if done
             .as_ref()
             .is_err_and(|e| super::consent::refused(e).is_none())
@@ -1732,20 +1773,37 @@ impl NativeLane {
     /// Enter would choose its marked line. So no Enter goes until the screen is another one: with the same
     /// screen the line waits for the owner (`other`). A window that changed its size meanwhile draws any screen
     /// anew, a menu too: nobody can tell whether the paste was taken, and the letter fails.
-    /// `entering` is called just before the Enter.
-    async fn submit(&self, text: &str, entering: impl FnOnce()) -> Result<(), String> {
-        let size = super::consent::size(self).await;
-        let before = super::consent::picture(self).await;
+    /// `entering` is called just before the Enter. Returns the screen with the paste, as the Enter found it.
+    async fn submit(&self, text: &str, entering: impl FnOnce()) -> Result<String, String> {
+        // A tmux that does not tell the size or the screen has said nothing: it is asked again.
+        let (size, before) = loop {
+            let size = super::consent::size(self).await;
+            let before = super::consent::picture(self).await;
+            if size != (0, 0) && !before.is_empty() {
+                break (size, before);
+            }
+            if !terminal::session_alive(self).await {
+                return Err(self.failed("its tmux session is gone"));
+            }
+            tokio::time::sleep(SETTLE).await;
+        };
         // Dropped from here until the Enter is written, the words may stand in the input, where the next letter
         // would go after them: the line serves no further turn. A return, also with an error, takes this back.
         let unsent = OnDrop(&self.spent, true);
         let done = async {
             self.show(text, size, &before).await?;
+            let pasted = super::consent::picture(self).await;
+            // A screen that became the owner's while the paste went gets no Enter.
+            if let Some(kind) = self.asks_owner(text, &before, &pasted) {
+                super::consent::remember(self.dir().path(), Some(kind));
+                return Err(super::consent::refusal(kind));
+            }
             entering();
             // Enter as the pane's own byte, not `send-keys` through a read-only view (F66).
             terminal::keys(self, b"\r")
                 .await
-                .map_err(|why| self.failed(&format!("Enter did not go: {why}")))
+                .map_err(|why| self.failed(&format!("Enter did not go: {why}")))?;
+            Ok(pasted)
         }
         .await;
         std::mem::forget(unsent);
@@ -1755,14 +1813,28 @@ impl NativeLane {
     /// The paste of [`NativeLane::submit`], until the screen shows it.
     async fn show(&self, text: &str, size: (u16, u16), before: &str) -> Result<(), String> {
         self.insert(text).await?;
-        let deadline = Instant::now() + SHOWN;
+        let mut deadline = Instant::now() + SHOWN;
         loop {
             tokio::time::sleep(SETTLE).await;
-            if super::consent::picture(self).await != before {
-                if super::consent::size(self).await != size {
-                    return Err(self.failed("the window changed its size during the paste"));
+            let asked = Instant::now();
+            let now = super::consent::picture(self).await;
+            // A look that gave no screen is not part of the time the screen had.
+            if now.is_empty() {
+                deadline += asked.elapsed() + SETTLE;
+                if !terminal::session_alive(self).await {
+                    return Err(self.failed("its tmux session is gone"));
                 }
-                return Ok(());
+                continue;
+            }
+            // A size that tmux did not give says nothing.
+            if now != before {
+                match super::consent::size(self).await {
+                    (0, 0) => {}
+                    after if after != size => {
+                        return Err(self.failed("the window changed its size during the paste"));
+                    }
+                    _ => return Ok(()),
+                }
             }
             if Instant::now() >= deadline {
                 super::consent::ignored(self.dir().path(), before, size);
@@ -1817,6 +1889,10 @@ impl NativeLane {
         let Ok(_turn) = self.turn.try_lock() else {
             return Err(BUSY.into());
         };
+        // Busy before anything is awaited: from here on the line is not one to end for memory.
+        self.busy.store(true, Ordering::SeqCst);
+        let _busy = OnDrop(&self.busy, false);
+        self.unasked.store(false, Ordering::SeqCst);
         // Before anything is awaited: an order cut off from here on ends only what this turn started.
         let started = app_platform::processes::now();
         self.note(None);
@@ -1825,8 +1901,6 @@ impl NativeLane {
             return Err(self.cli.says(Said::Missing));
         }
         self.settle().await?;
-        self.busy.store(true, Ordering::SeqCst);
-        let _busy = OnDrop(&self.busy, false);
         self.touch();
         // F07/F66: OpenCode's turn goes through the lane's own gateway; its answer comes from `export`.
         if self.cli == Cli::OpenCode {
@@ -1858,12 +1932,15 @@ impl NativeLane {
             offset: start,
         }));
         marked?;
-        if let Err(error) = self.paste(text, || abandon.armed = true).await {
-            // Without its Enter nothing was submitted: no reply is to be waited for.
-            abandon.armed = false;
-            return Err(error);
-        }
-        let reply = self.read_reply(start, started, &mut abandon).await;
+        let pasted = match self.paste(text, || abandon.armed = true).await {
+            Ok(pasted) => pasted,
+            Err(error) => {
+                // Without its Enter nothing was submitted: no reply is to be waited for.
+                abandon.armed = false;
+                return Err(error);
+            }
+        };
+        let reply = self.read_reply(start, started, &pasted, &mut abandon).await;
         if reply.is_err() && self.cli == Cli::Claude {
             let since = self.since(start);
             if let Ok(mut held) = self.left.lock() {
@@ -1947,7 +2024,7 @@ impl NativeLane {
         loop {
             if pause::is_paused() {
                 turn.cancel.send_replace(true);
-                let _ = terminal::keys(self, b"\x1b").await;
+                self.interrupt().await;
                 self.end_started(started).await;
                 return Err(PAUSED.into());
             }
@@ -2062,10 +2139,11 @@ impl NativeLane {
         &self,
         start: u64,
         started: u64,
+        pasted: &str,
         abandon: &mut Abandon<'_>,
     ) -> Result<String, String> {
-        let began = Instant::now();
-        let mut asked = began;
+        let mut asked = Instant::now();
+        let (mut looked, mut gap) = (asked, ALIVE);
         let mut offset = start;
         let mut all: Vec<Record> = Vec::new();
         let mut last_change = Instant::now();
@@ -2092,16 +2170,22 @@ impl NativeLane {
                     self.cli.says(what)
                 });
             }
-            // The CLI shows a letter it took in its journal; a slow computer gets as long as for its start.
-            if !taken(&all) && began.elapsed() >= CLIENT_START {
-                abandon.armed = false;
-                // The words may still be taken later: as after a failed paste, the next letter is not for this CLI.
-                self.stop().await;
-                return Err(self.failed("the CLI took no message in 3 min"));
+            // The CLI shows a letter it took in its journal. Until then, a screen that still is the one with the
+            // paste says the Enter was lost, and it is pressed again; on an empty input it does nothing.
+            if !taken(&all) && !pasted.is_empty() && looked.elapsed() >= gap {
+                looked = Instant::now();
+                let now = super::consent::picture(self).await;
+                // Only the screen the first Enter was let into.
+                if now == pasted {
+                    gap *= 2;
+                    self.unless_cut(async { terminal::keys(self, b"\r").await })
+                        .await
+                        .ok();
+                }
             }
             if pause::is_paused() {
                 // Interrupt the CLI; the reply is abandoned and the next message waits for it.
-                let _ = terminal::keys(self, b"\x1b").await;
+                self.interrupt().await;
                 return match self.after_interrupt(offset, all).await {
                     Some(reply) => {
                         abandon.armed = false;
@@ -2154,11 +2238,9 @@ impl NativeLane {
     }
 
     /// The lane's failure as the caller is told it: its client gave no answer, in that client's name (F66), never
-    /// the cause. A test build prints the cause beside it (F66 on the captain's Mac: which step of a turn failed).
+    /// the cause. The log gets the cause (which step of a turn failed): a fixed phrase, never the letter.
     fn failed(&self, why: &str) -> String {
-        #[cfg(test)]
-        eprintln!("lane turn failed: {why}");
-        let _ = why;
+        eprintln!("lane: turn failed: {why}");
         self.cli.says(Said::Failed)
     }
 }
@@ -2242,7 +2324,7 @@ impl Drop for Cut {
             && let Ok(runtime) = tokio::runtime::Handle::try_current()
         {
             runtime.spawn(async move {
-                let _ = terminal::keys(&*lane, b"\x1b").await;
+                lane.interrupt().await;
                 lane.end_started(since).await;
             });
         }
@@ -2462,6 +2544,7 @@ impl Lanes {
             .filter(|(k, l)| {
                 (!task || console::of_task(k.3.as_deref()).is_some())
                     && !l.busy()
+                    && !l.unasked.load(Ordering::SeqCst)
                     && !terminal::watched(l.as_ref())
                     && !l.unfinished()
             })
