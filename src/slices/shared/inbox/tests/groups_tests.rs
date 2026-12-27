@@ -1999,7 +1999,14 @@ async fn words_to_the_captain_do_not_stop_at_a_member() {
     h.write("mira", "captain", "c-1").await;
     h.answer("mira", "Hello").await;
     h.write("mira", "anna", "a-2").await;
-    h.answer("mira", "Good day").await;
+    let answer = "Good day\n{\"action\":\"captain\",\"text\":\"Her remarks\"}";
+    h.answer("mira", answer).await;
+    assert!(h.said_to("mira", "captain").await.contains("Her remarks"));
+    let to_anna = h.said_to("mira", "anna").await;
+    assert!(
+        to_anna.contains("Good day") && !to_anna.contains("Her remarks"),
+        "{to_anna}"
+    );
     let task = json!({ "id": "t-1", "turn": "work" });
     let letter = json!({ "agent": "mira", "id": "w-1", "text": "Do it", "task": task });
     let tasks = app_platform::documents::crew_principal("task-turns", "Tasks");

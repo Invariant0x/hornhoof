@@ -1703,36 +1703,26 @@ async fn a_yes_beside_a_changed_plan_starts_the_changed_one() {
     assert_eq!(asked.lock().unwrap().len(), 1);
 }
 
-/// With no plan shown before, the answer's own plan waits for the captain and the officer hears it.
+/// Told to go straight on, the officer shows the next plan and starts it in one answer; the same plan said twice
+/// is started once.
 #[tokio::test]
-async fn a_yes_beside_the_first_plan_starts_nothing_and_the_officer_is_told() {
-    let (fx, runner, asked) = planning("approve-first");
-    say(&fx, &runner, "r1", "CHANGE").await;
-    assert!(asked.lock().unwrap().is_empty());
-    let (_, answer) = fx
-        .call(Method::GET, "/mira/letters/r1", Some(owner_access()), None)
-        .await;
-    // The made-up plan has nothing to show under the words but how to start it.
-    let text = answer["responseText"].as_str().unwrap();
-    assert!(text.starts_with("We start!"), "{text}");
-    assert!(text.ends_with("To start, answer yes."), "{text}");
-    let mut told = false;
-    for _ in 0..200 {
-        run_tick(&fx, runner.clone()).await;
-        told = runner
-            .contexts
-            .lock()
-            .unwrap()
-            .join("\n")
-            .contains("had not seen the plan");
-        if told {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
-    assert!(told);
+async fn a_yes_beside_a_new_plan_starts_it_at_once() {
+    let (fx, runner, asked) = planning("approve-next");
+    say(&fx, &runner, "r1", "A").await;
     say(&fx, &runner, "r2", "GO").await;
-    assert_eq!(*asked.lock().unwrap(), [json!("[2]")]);
+    for id in ["r3", "r4"] {
+        say(&fx, &runner, id, "CHANGE").await;
+        assert_eq!(*asked.lock().unwrap(), [json!("{}"), json!("[2]")]);
+    }
+    let access = Some(super::tests::owner_access());
+    let (_, body) = fx.call(Method::GET, "/summary", access, None).await;
+    assert!(body["plan"].is_null(), "{body}");
+    // A messenger is not told to answer yes to what has started.
+    let (_, answer) = fx
+        .call(Method::GET, "/mira/letters/r3", Some(owner_access()), None)
+        .await;
+    let text = answer["responseText"].as_str().unwrap();
+    assert!(!text.contains("answer yes"), "{text}");
 }
 
 /// A yes sent before the changed plan was there starts the plan the captain saw; the changed one stays open.
