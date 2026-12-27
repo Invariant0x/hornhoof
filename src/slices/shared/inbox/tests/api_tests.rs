@@ -1182,7 +1182,7 @@ async fn deadlines_lease_bounds_survive_slow_model_request_over_125s() {
     let claimed_at = h.now.load(Ordering::SeqCst);
     assert_eq!(
         claimed["batch"]["expiresAtMs"].as_u64().unwrap(),
-        claimed_at + DEFAULT_LEASE_TTL_MS
+        claimed_at + LEASE_TTL_MS
     );
 
     // Advance past old 125s boundary and past MODEL_SECS (240s): lease must remain active.
@@ -1206,7 +1206,6 @@ async fn deadlines_lease_bounds_survive_slow_model_request_over_125s() {
         .await;
     assert_eq!(comp_s, StatusCode::OK);
 
-    // Explicit TTL clamps to [MIN_LEASE_TTL_MS, MAX_LEASE_TTL_MS]
     h.call(
         Method::POST,
         "/nav/send",
@@ -1214,22 +1213,18 @@ async fn deadlines_lease_bounds_survive_slow_model_request_over_125s() {
         Some(json!({ "id": "slow-2", "text": "Long watch", "binding": binding_a() })),
     )
     .await;
-    let t0 = h.now.load(Ordering::SeqCst);
-    let (_, max_claim) = h
+    let (_, next) = h
         .call(
             Method::POST,
             "/nav/claim",
             Some(a.clone()),
-            Some(json!({ "binding": binding_a(), "ttlMs": 999_999 })),
+            Some(json!({ "binding": binding_a() })),
         )
         .await;
-    assert_eq!(
-        max_claim["batch"]["expiresAtMs"].as_u64().unwrap(),
-        t0 + MAX_LEASE_TTL_MS
-    );
+    assert_eq!(next["claimed"], true);
 
     // At its term the claim ran out: the letter is back in the queue and waits its time.
-    h.now.fetch_add(MAX_LEASE_TTL_MS, Ordering::SeqCst);
+    h.now.fetch_add(LEASE_TTL_MS, Ordering::SeqCst);
     let (exp_s, exp_v) = h
         .call(
             Method::POST,
@@ -2410,10 +2405,10 @@ mod sustained {
         }
 
         // Claim only the override command, let the lease expire, restart.
-        let (cs, cv) = claim(&h, "nav", json!({ "ttlMs": 5_000 })).await;
+        let (cs, cv) = claim(&h, "nav", json!({})).await;
         assert_eq!(cs, StatusCode::OK);
         assert_eq!(batch_ids(&cv), vec![cmd_id.clone()]);
-        h.now.fetch_add(10_000, Ordering::SeqCst);
+        h.now.fetch_add(LEASE_TTL_MS, Ordering::SeqCst);
         restart(&mut h);
 
         // Reconnect: an expired claim is a waiting letter, never acked, and conversation ignores limit=1.

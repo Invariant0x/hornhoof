@@ -17,7 +17,6 @@ use super::{
     complete_inner, fail_inner, give_up, keep_hand_in, public_history_for,
 };
 
-use super::DEFAULT_LEASE_TTL_MS;
 use super::hire_step;
 
 const MAX_REQUEST_ID_LEN: usize = 80;
@@ -390,15 +389,8 @@ async fn process_agent(
     if state.off_tab.too_early(&seat, state.now(), &stamp) {
         return;
     }
-    let Ok(Some(batch)) = claim_inner(
-        &state,
-        &agent_id,
-        current,
-        HOLDER,
-        DEFAULT_LEASE_TTL_MS,
-        ClaimMode::Worker(of),
-    )
-    .await
+    let Ok(Some(batch)) =
+        claim_inner(&state, &agent_id, current, HOLDER, ClaimMode::Worker(of)).await
     else {
         return;
     };
