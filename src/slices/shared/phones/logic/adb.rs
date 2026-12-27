@@ -461,12 +461,10 @@ impl Adb {
     }
     pub async fn bind_device(&self, current: Device) -> Result<Binding> {
         let identity = self.identity(current.transport).await?;
-        let binding = Binding {
+        Ok(Binding {
             device: current,
             identity,
-        };
-        self.verify(&binding).await?;
-        Ok(binding)
+        })
     }
     pub async fn verify(&self, binding: &Binding) -> Result<()> {
         if self.identity(binding.device.transport).await? != binding.identity {

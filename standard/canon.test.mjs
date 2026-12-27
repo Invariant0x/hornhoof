@@ -348,7 +348,7 @@ test("decisions/ holds documents, never code (Neon M01 BLOCKER-5: P5)", (t) => {
     const root = fixture(t, { [`decisions/${name}`]: "export const x = 1;\n" });
     failing(canonErrors({ root }), new RegExp(`decisions/${name.replace(".", "\\.")}: in decisions/ documents`));
   }
-  const docs = fixture(t, { "decisions/PLAN.md": "# План\n\nТекст.\n", "decisions/planning/features.json": "{\"a\":1}\n" });
+  const docs = fixture(t, { "decisions/PLAN.md": "# Plan\n\nText.\n", "decisions/planning/features.json": "{\"a\":1}\n" });
   assert.deepEqual(canonErrors({ root: docs }), []);
 });
 
@@ -391,15 +391,15 @@ test("frozen.json cannot go stale or cover more than it names (Neon M01 BLOCKER-
 });
 
 test("a document link that leads nowhere fails; web links, anchors, code and existing files pass (Neon M01 stream 1)", (t) => {
-  const broken = fixture(t, { "decisions/slices/crew/SOURCE.md": "# Источник\n\n[MIT](../../../shared/features/crew/LICENSE.txt)\n" });
+  const broken = fixture(t, { "decisions/slices/crew/SOURCE.md": "# Source\n\n[MIT](../../../shared/features/crew/LICENSE.txt)\n" });
   failing(canonErrors({ root: broken }), /decisions\/slices\/crew\/SOURCE\.md:3: the link leads to a non-existent path: \.\.\/\.\.\/\.\.\/shared/);
   const outside = fixture(t, { "README.md": "# fixture\n\n[up](../elsewhere.md)\n" });
   failing(canonErrors({ root: outside }), /README\.md:3: the link leads to a non-existent path/);
   const fine = fixture(t, {
     "src/slices/shared/a/ui/web/LICENSE.txt": "MIT\n",
     "decisions/slices/a/SOURCE.md": [
-      "# Источник", "", "[MIT](../../../src/slices/shared/a/ui/web/LICENSE.txt) · [сайт](https://example.org) · [раздел](#источник)",
-      "", "`[код](../nowhere.md)`", "", "```md", "[пример](../../nowhere.md)", "```", "",
+      "# Source", "", "[MIT](../../../src/slices/shared/a/ui/web/LICENSE.txt) · [site](https://example.org) · [section](#source)",
+      "", "`[code](../nowhere.md)`", "", "```md", "[example](../../nowhere.md)", "```", "",
     ].join("\n"),
   });
   assert.deepEqual(canonErrors({ root: fine }), []);
@@ -407,10 +407,10 @@ test("a document link that leads nowhere fails; web links, anchors, code and exi
 
 test("a document naming a folder of the tree before the move fails; another project's tree passes (Neon M01 D2)", (t) => {
   for (const old of ["worlds/ship/features/assembly", "workspace/features/crew", "infrastructure/server", "`infrastructure/kit/build-kit.sh`"]) {
-    const root = fixture(t, { "decisions/note.md": `# Заметка\n\nСекции строятся в ${old}.\n` });
+    const root = fixture(t, { "decisions/note.md": `# Note\n\nSections live in ${old}.\n` });
     failing(canonErrors({ root }), /decisions\/note\.md:3: old path from before the move/);
   }
-  const fine = fixture(t, { "decisions/note.md": "# Заметка\n\nСекции строятся в src/slices/directions/ship/assembly. В V2: `v2/launch/infrastructure/plan/providers.json`, `infrastructure/b04-client`.\n" });
+  const fine = fixture(t, { "decisions/note.md": "# Note\n\nSections live in src/slices/directions/ship/assembly. In V2: `v2/launch/infrastructure/plan/providers.json`, `infrastructure/b04-client`.\n" });
   assert.deepEqual(canonErrors({ root: fine }), []);
 });
 
@@ -420,15 +420,15 @@ test("a document naming a moved file of the old public/ or core/ root fails; oth
     "src/platform/core/src/access.rs": "pub fn a() {}\n",
   };
   for (const old of ["`public/licenses/v2-LICENSE.txt`", "public/licenses/", "core/src/access.rs"]) {
-    const root = fixture(t, { ...moved, "decisions/note.md": `# Заметка\n\nЛицензия лежит в ${old}.\n` });
+    const root = fixture(t, { ...moved, "decisions/note.md": `# Note\n\nThe license lives in ${old}.\n` });
     failing(canonErrors({ root }), /decisions\/note\.md:3: old path from before the move/);
   }
   const fine = fixture(t, {
     ...moved,
     "decisions/note.md": [
-      "# Заметка", "",
-      "Лицензия лежит в `src/platform/web/public/licenses/v2-LICENSE.txt`, доступ — в src/platform/core/src/access.rs.",
-      "В V2: `public/index.html`, `core/engine/loop.go` (там этих файлов у нас нет).", "",
+      "# Note", "",
+      "The license lives in `src/platform/web/public/licenses/v2-LICENSE.txt`, access in src/platform/core/src/access.rs.",
+      "In V2: `public/index.html`, `core/engine/loop.go` (the files are absent there).", "",
     ].join("\n"),
   });
   assert.deepEqual(canonErrors({ root: fine }), []);

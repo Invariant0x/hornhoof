@@ -23,16 +23,16 @@ const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 function makeSpec(overrides = {}) {
   return {
     taskId: "iter-alpha",
-    title: "Устранить повторение ошибки",
+    title: "Prevent a regression",
     author: "stream-2",
-    goal: "Устранить подтверждённый дефект",
+    goal: "Fix the confirmed defect",
     base: "6894ec98ba35404aa7e3838fdba3e513df49e8ac",
     baseline: { metric: "ms", value: 1000, repro: "node --test fails" },
-    expectedOutcome: "Дефект не воспроизводится, проверки зелёные",
-    allowedRisk: "Локальная правка в standard/",
+    expectedOutcome: "The defect is gone and checks pass",
+    allowedRisk: "Local change in standard/",
     scope: ["standard/"],
     budget: { maxAttempts: 4, maxMinutes: 30, maxCommandRuns: 10, maxNoProgress: 2 },
-    stopCondition: "Цель достигнута или достигнут предел бюджета/прогресса",
+    stopCondition: "Goal reached or budget or progress limit reached",
     ...overrides,
   };
 }
@@ -52,7 +52,7 @@ test("start validates mandatory passport fields and pauses for owner decision wh
   assert.ok(invalid.errors.length >= 4);
 
   const ownerWait = startIteration(
-    makeSpec({ taskId: "need-owner-1", requiresOwnerDecision: true, ownerQuestion: "Изменять ли формат хранения?" }),
+    makeSpec({ taskId: "need-owner-1", requiresOwnerDecision: true, ownerQuestion: "Change the storage format?" }),
     { statePath },
   );
   assert.equal(ownerWait.ok, false);
@@ -80,7 +80,7 @@ test("root-cause 1/2/3-strike rule persists across restart, rename, author switc
   const retrySame = startIteration(
     makeSpec({
       taskId: "fix-1",
-      title: "Переименовано после рестарта",
+      title: "Renamed after restart",
       author: "bob",
       rootCause: { cause: "missing-realpath", context: "cli-entry", eventKey: "case-1" },
     }),
@@ -149,7 +149,7 @@ test("root-cause 1/2/3-strike rule persists across restart, rename, author switc
   assert.equal(selfReview.exitCode, 2);
   const independent = recordBlockReview("fix-3-renamed", {
     reviewer: "lisa",
-    decision: "Перевести все CLI-точки входа на общий helper isCliEntry",
+    decision: "Use isCliEntry for every CLI entry point",
     statePath,
   });
   assert.equal(independent.ok, true);
@@ -197,7 +197,7 @@ test("supports deletion and no-changes-needed outcomes while rejecting open defe
   startIteration(makeSpec({ taskId: "audit-clean" }), { statePath });
   const openDefectRefused = finishIteration(
     "audit-clean",
-    { outcome: "no-changes-needed", openDefect: true, evidence: "Дефект открыт" },
+    { outcome: "no-changes-needed", openDefect: true, evidence: "Defect open" },
     { statePath },
   );
   assert.equal(openDefectRefused.ok, false);
@@ -205,7 +205,7 @@ test("supports deletion and no-changes-needed outcomes while rejecting open defe
 
   const cleanAudit = finishIteration(
     "audit-clean",
-    { outcome: "no-changes-needed", openDefect: false, evidence: "Дублей и дефектов не обнаружено" },
+    { outcome: "no-changes-needed", openDefect: false, evidence: "No duplicates or defects found" },
     { statePath },
   );
   assert.equal(cleanAudit.ok, true);
@@ -219,7 +219,7 @@ test("supports deletion and no-changes-needed outcomes while rejecting open defe
     "delete-redundant",
     {
       outcome: "deleted",
-      evidence: "Удалён дубль",
+      evidence: "Duplicate removed",
       checksPassed: true,
       guaranteesPreserved: true,
       removedItems: ["standard/redundant.mjs"],
@@ -236,7 +236,7 @@ test("supports deletion and no-changes-needed outcomes while rejecting open defe
     {
       outcome: "deleted",
       deliveryStage: "accepted",
-      evidence: "Удалён дубль",
+      evidence: "Duplicate removed",
       checksPassed: true,
       guaranteesPreserved: true,
       removedItems: ["standard/redundant.mjs"],
@@ -251,7 +251,7 @@ test("supports deletion and no-changes-needed outcomes while rejecting open defe
     {
       outcome: "deleted",
       weakenedChecks: true,
-      evidence: "Удалён дубль",
+      evidence: "Duplicate removed",
       checksPassed: true,
       guaranteesPreserved: true,
       removedItems: ["standard/redundant.mjs"],
@@ -265,7 +265,7 @@ test("supports deletion and no-changes-needed outcomes while rejecting open defe
     "delete-redundant",
     {
       outcome: "deleted",
-      evidence: "Удалён дубль, покрытие сохранено (151/151 PASS)",
+      evidence: "Duplicate removed, coverage preserved (151/151 PASS)",
       checksPassed: true,
       guaranteesPreserved: true,
       removedItems: ["standard/redundant.mjs"],
@@ -355,10 +355,10 @@ test("Helium H-1 & M-7 regressions: gitTreeSnapshot hashes dirty content, rename
   assert.equal(snap2.ok, true);
   assert.notEqual(snap2.treeFingerprint, snap3.treeFingerprint);
 
-  // Cyrillic untracked file is NOT octal-escaped and passes scope check
-  writeFileSync(join(repo, "scoped/файл.md"), "текст\n");
-  const snapCyr = collectGitTreeSnapshot({ root: repo, base: baseSha });
-  assert.ok(snapCyr.touchedPaths.includes("scoped/файл.md"), `got: ${JSON.stringify(snapCyr.touchedPaths)}`);
+  // Non-ASCII untracked file is NOT octal-escaped and passes scope check
+  writeFileSync(join(repo, "scoped/résumé.md"), "text\n");
+  const snapUnicode = collectGitTreeSnapshot({ root: repo, base: baseSha });
+  assert.ok(snapUnicode.touchedPaths.includes("scoped/résumé.md"), `got: ${JSON.stringify(snapUnicode.touchedPaths)}`);
 
   // Rename from outside/x.txt -> scoped/x.txt captures BOTH paths so scope catches outside/x.txt
   git("mv", "outside/x.txt", "scoped/x.txt");

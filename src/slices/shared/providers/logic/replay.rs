@@ -368,7 +368,7 @@ impl Replays {
         let dir = self.parent()?;
         let file = Self::file(key);
         let meta = dir.stat(&file).ok()?;
-        if !meta.is_file() || meta.len > (MAX_REPLY_BYTES as u64) + 1024 {
+        if !meta.is_file() || meta.len > app_platform::BODY_BYTES as u64 {
             return None;
         }
         let kept: Kept = serde_json::from_slice(&dir.read(&file).ok()?).ok()?;
@@ -750,6 +750,21 @@ mod tests {
         assert!(matches!(
             replays.begin(key("p", "a", &(MAX_KEPT + 4).to_string())),
             Begin::Done(_)
+        ));
+    }
+
+    #[test]
+    fn an_answer_that_grows_when_escaped_is_given_back() {
+        let (t, _) = dir("escaped");
+        let replays = Replays::in_dir(t.try_clone().unwrap());
+        let long = "\"".repeat(MAX_REPLY_BYTES);
+        let Begin::Fresh(mut guard) = replays.begin(key("p1", "mira", "long")) else {
+            panic!()
+        };
+        guard.finish(&long);
+        assert!(matches!(
+            replays.begin(key("p1", "mira", "long")),
+            Begin::Done(reply) if reply == long
         ));
     }
 }

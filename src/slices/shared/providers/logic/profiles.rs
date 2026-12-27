@@ -39,8 +39,8 @@ struct Meta {
 
 const STORAGE: &str = "Storage path unavailable";
 
-/// F101: the ship put this computer out: the profiles with their sign-ins and the rooms of its agents go.
-/// The downloaded clients stay.
+/// F101: the ship put this computer out: the profiles with their sign-ins and the rooms of its agents go,
+/// and the files given to those agents. The downloaded clients stay.
 pub(in super::super) fn forget_ship() -> Result<(), String> {
     for grant in ["data", "private", "runtime"] {
         let dir = super::super::resources()
@@ -48,7 +48,10 @@ pub(in super::super) fn forget_ship() -> Result<(), String> {
             .map_err(|_| STORAGE.to_owned())?;
         dir.empty().map_err(|_| STORAGE.to_owned())?;
     }
-    Ok(())
+    super::super::resources()
+        .scratch("cli-media")
+        .and_then(|files| files.empty())
+        .map_err(|_| STORAGE.to_owned())
 }
 
 /// The provider's data folder: the `data` grant, `<data>/provider`, by its real path.

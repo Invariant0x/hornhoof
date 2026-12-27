@@ -268,7 +268,9 @@ fn shell(command: &str) -> Command {
 #[cfg(windows)]
 fn shell(command: &str) -> Command {
     let mut shell = Command::new("powershell");
-    shell.args(["-NoProfile", "-NonInteractive", "-Command", command]);
+    // Windows PowerShell answers in the console's code page unless told.
+    let command = format!("[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); {command}");
+    shell.args(["-NoProfile", "-NonInteractive", "-Command", &command]);
     shell
 }
 

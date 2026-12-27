@@ -197,7 +197,7 @@ test("secrets, keys, databases and installation data inside the tree fail; a tem
     ["decisions/state/project.json", "{\"revision\":1}\n"],
   ]) failing(treeErrors({ root: project(t, { [file]: content }, { memo: false }) }), new RegExp(`${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: a secret or installation data`));
   // A template that only names the variables is documentation.
-  for (const body of ["# Токен выдаёт владелец\nAPP_TOKEN=\nAPP_URL=<адрес сервера>\n", "APP_TOKEN=\n"]) {
+  for (const body of ["# The owner issues the token\nAPP_TOKEN=\nAPP_URL=<server address>\n", "APP_TOKEN=\n"]) {
     assert.deepEqual(treeErrors({ root: project(t, { "stack/docker/.env.example": body }, { memo: false }) }), []);
   }
   failing(treeErrors({ root: project(t, { "stack/docker/.env.example": "APP_TOKEN=abc123\n" }, { memo: false }) }), /stack\/docker\/\.env\.example:1: a variable template must hold no values/);

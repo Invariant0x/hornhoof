@@ -71,7 +71,7 @@ const slice = (root, name, files) => {
 
 test("a project is created without code or screen, canonical, and passes canon-check create as a trial", () => {
   const root = fresh("plain");
-  const one = createProject({ slug: "notes", title: "Проект", owner: "owner-1", root });
+  const one = createProject({ slug: "notes", title: "Project", owner: "owner-1", root });
   const project = projectOf(root);
   assert.match(project.project_id, /^p-notes-[0-9a-f]{6}$/);
   assert.deepEqual(Object.keys(project).sort(), ["canon", "kind", "owner", "project_id", "title"]);
@@ -362,4 +362,65 @@ test("the generator refuses a changed release before writing even the first file
   assert.throws(() => createProject({ slug: "plain", title: "Name", owner: "a",
     root, systemDir, releaseId: release.release_id }), /release.*chang|hash/);
   assert.equal(existsSync(root), false);
+});
+
+test("an ID issued earlier survives migration; Hornhoof itself is not migrated", () => {
+  const root = made("moved");
+  const previous = { ...projectOf(root), project_id: "p-older-name", canon: { version: "2.0", release_id: "2.0-000000000000" } };
+  put(root, "project.json", JSON.stringify(previous));
+  const migrate = () => generator.migrateProject({ root, systemDir: world.systemDir, releaseId: world.releaseId });
+  assert.equal(migrate().project.project_id, previous.project_id);
+  assert.equal(both(root), "");
+  put(root, "project.json", JSON.stringify({ ...previous, kind: "web-server", targets: ["web", "server"] }));
+  assert.throws(migrate, /web-server/);
+  put(root, "project.json", JSON.stringify({ ...previous, project_id: "Older Name" }));
+  assert.match(both(root), /project_id/);
+});
+
+test("web dependencies and public aliases remain scoped to declared targets", () => {
+  const root=made("web-paths");
+  const slice = id => put(root, "src/slices/"+id+"/feature.json", JSON.stringify({id,title:id,acceptance:["works"]}));
+  slice("shared/tester");
+  slice("shared/other");
+  slice("directions/sea/ship");
+  put(root,"src/app/web/package.json",JSON.stringify({dependencies:{react:"19"}}));
+  put(root,"src/app/web/tsconfig.json",JSON.stringify({compilerOptions:{paths:{"@platform/web/*":["../../platform/web/*"],"@slices/*":["../../slices/*"]}}}));
+  put(root,"src/app/web/vite.config.ts",'const dir = new URL("../../slices", import.meta.url);');
+  put(root,"src/platform/web/styles/base.css","body { display: grid }");
+  put(root,"src/platform/web/x.ts","export const x = 1;");
+  put(root,"src/slices/shared/other/ui/web/index.ts","export const b = 2;");
+  put(root,"src/slices/directions/sea/ship/ui/web/index.ts","export const c = 3;");
+  for(const id of ["shared/tester","shared/other","directions/sea/ship"]) put(root,"src/slices/"+id+"/tests/check.test.ts","export const ok = true;");
+  const here = "src/slices/shared/tester/ui/web/";
+  put(root, here+"base.css",'@import "@platform/web/styles/base.css";');
+  put(root, here+"index.ts",'import "react"; import "@platform/web/x.ts"; import "@slices/shared/other/ui/web/index.ts";');
+  assert.equal(both(root), "");
+  put(root, here+"index.ts",'import "@slices/directions/sea/ship/ui/web/index.ts";');
+  assert.match(both(root), /forbidden dependency between scopes/);
+  put(root, here+"index.ts",'import "@slices/shared/other/logic/private";');
+  assert.match(both(root), /internals/);
+  put(root, here+"index.ts",'import "@platform/web/../../../secrets";');
+  assert.match(both(root), /forbidden|invalid/);
+  put(root, here+"index.ts",'import "#leak";');
+  put(root,"package.json",JSON.stringify({imports:{"#leak":"./src/slices/shared/other/logic/private.ts"}}));
+  put(root,"tsconfig.json",JSON.stringify({compilerOptions:{paths:{"#leak":["./src/slices/shared/other/logic/private.ts"]}}}));
+  assert.match(both(root), /invalid import alias/);
+  put(root,here+"base.css",'@import "@slices/shared/other/ui/web/base.css";');
+  assert.match(both(root), /invalid CSS path/);
+});
+
+test("an engine crate can use its math and a slice can climb only its declared module tree", () => {
+  const root=made("rust-depth");
+  put(root,"src/platform/core/src/lib.rs","use crate::math::Vec3;");
+  put(root,"src/slices/shared/maps/feature.json",JSON.stringify({id:"shared/maps",title:"Maps",acceptance:["works"]}));
+  put(root,"src/slices/shared/maps/logic/api.rs","pub mod adapters;");
+  put(root,"src/slices/shared/maps/logic/adapters/mod.rs","pub mod transform;");
+  const file="src/slices/shared/maps/logic/adapters/transform.rs";
+  put(root,file,"use super::super::domain::Frame;");
+  put(root,"src/slices/shared/maps/tests/basic.rs","#[test] fn works() {}");
+  assert.equal(both(root),"");
+  put(root,file,"use super::super::super::super::private::Frame;");
+  assert.match(both(root), /leaves the slice module/);
+  put(root,file,"use crate::math::Vec3;");
+  assert.match(both(root), /reaches into the application/);
 });

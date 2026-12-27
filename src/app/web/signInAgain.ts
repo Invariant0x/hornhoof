@@ -23,9 +23,9 @@ export function repeatSignIn(account: Connection, canLink: boolean): Pending | u
 export const renewedProfile = (pending: Pending) => (pending.again ? pending.account.profileId : undefined);
 
 /** Nothing in the crew changes on a repeated sign-in into the same profile: no row, no assignment, no officer to seat. */
-export function afterSignIn(pending: Pending, profileId: string, close: () => void, connect: () => void) {
-  if (renewedProfile(pending) === profileId) close();
-  else connect();
+export function afterSignIn(pending: Pending, profileId: string, close: () => void, connect: () => Promise<boolean | undefined>) {
+  if (renewedProfile(pending) !== profileId) return connect();
+  close();
 }
 
 /** A sign-in that seats the officer ends as the first run does, with a write of the whole project: the captain's alone. */

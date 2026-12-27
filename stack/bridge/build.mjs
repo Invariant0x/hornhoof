@@ -1,6 +1,6 @@
 // Package the interactive review client for offline use, independently of the installed game.
 import { build } from "vite";
-import { writeMap } from "../../standard/roadmap.mjs";
+import { writeMap } from "./roadmap.mjs";
 import { assetFileNames } from "../vite.config.mjs";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";

@@ -160,7 +160,47 @@ function loadPolicy(root) {
       }
     }
   }
-  return { externalDeps, disallowedAliases };
+  const publicPaths = new Map();
+  if (rules().open) {
+    const web = join(root, "src/app/web");
+    // An app can own its browser manifest below the repository root.
+    for (const folder of [root, web]) {
+      const manifest = join(folder, "package.json");
+      const config = join(folder, "tsconfig.json");
+      const pkg = existsSync(manifest) ? JSON.parse(readFileSync(manifest, "utf8")) : {};
+      if (folder === web) {
+        for (const section of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]) {
+          for (const [name, spec] of Object.entries(pkg[section] ?? {})) {
+            if (typeof spec === "string" && !/^(?:file|link|workspace):/i.test(spec)) externalDeps.add(name);
+          }
+        }
+      }
+      if (!existsSync(config)) continue;
+      const opts = ts.parseConfigFileTextToJson(config, readFileSync(config, "utf8")).config?.compilerOptions ?? {};
+      for (const [alias, paths] of Object.entries(opts.paths ?? {})) {
+        if (!Array.isArray(paths) || paths.length !== 1 || typeof paths[0] !== "string") continue;
+        const path = resolve(folder, opts.baseUrl ?? ".", paths[0]);
+        if (alias.startsWith("#") && typeof pkg.imports?.[alias] === "string" && resolve(folder, pkg.imports[alias]) === path &&
+            isWithin(path, join(root, "src/platform"))) publicPaths.set(alias, path);
+        if (alias === "@slices/*" && path === join(root, rules().slice.root, "*")) publicPaths.set(alias, path);
+        if (alias === "@platform/web" && path === join(root, "src/platform/web/index.ts")) publicPaths.set(alias, path);
+        if (alias === "@platform/web/*" && path === join(root, "src/platform/web/*")) publicPaths.set(alias, path);
+      }
+    }
+  }
+  return { root, externalDeps, disallowedAliases, publicPaths };
+}
+
+function resolveWebAlias(spec, policy) {
+  if (!policy.publicPaths || /[?\\]/.test(spec) || /(?:^|\/)\.{1,2}(?:\/|$)/.test(spec)) return null;
+  if (policy.publicPaths.has(spec) && !spec.includes("*")) return policy.publicPaths.get(spec);
+  for (const prefix of ["@platform/web/", "@slices/"]) {
+    const target = policy.publicPaths.get(prefix + "*");
+    if (!target || !spec.startsWith(prefix)) continue;
+    const rest = spec.slice(prefix.length);
+    if (/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(rest)) return join(dirname(target), rest);
+  }
+  return null;
 }
 
 function matchesDisallowedAlias(spec, policy) {
@@ -600,6 +640,18 @@ function validateSliceJsTsSpecifier(ref, filePath, sliceDir, realSliceDir, polic
   // In a project of any language a slice may run on Node; raw access to files and settings is refused by the resource check.
   if (isBuiltin(rawSpec) && (rules().open || (filePath.endsWith(".mjs") && rawSpec.startsWith("node:")))) return;
 
+  // A declared alias never grants access to a private slice. Check its actual destination.
+  const externalTarget = resolveWebAlias(rawSpec, policy);
+  if (externalTarget) {
+    if (isWithin(externalTarget, join(policy.root, rules().slice.root))) {
+      const rel = relative(dirname(filePath), externalTarget).replaceAll("\\", "/");
+      return validateSliceJsTsSpecifier({ ...ref, spec: rel.startsWith("../") ? rel : "./" + rel }, filePath, sliceDir, realSliceDir, policy, label, errors);
+    }
+    const found = resolveCandidateFile(externalTarget, "ts");
+    if (!found || relative(realpathSync(policy.root), realpathSync(found)) !== relative(policy.root, resolve(found))) errors.push(`${label}: missing or redirected platform entry: ${rawSpec}`);
+    return;
+  }
+
   // Exact public imports
   if (rules().deps.publicImports.has(rawSpec)) return;
 
@@ -804,6 +856,10 @@ function collectCssReferences(text) {
 function validateSliceCssSpecifier(ref, filePath, sliceDir, realSliceDir, policy, label, errors) {
   const rawSpec = ref.spec.trim();
   if (!rawSpec) return;
+  if (ref.kind === "css-import" && /^@platform\/web\/styles\/[a-zA-Z0-9_-]+\.css$/.test(rawSpec)) {
+    const target = resolveWebAlias(rawSpec, policy);
+    if (target && existsSync(target) && lstatSync(target).isFile() && relative(realpathSync(policy.root), realpathSync(target)) === relative(policy.root, target)) return;
+  }
 
   if (ref.kind === "css-url") {
     if (rawSpec.startsWith("#") || /^(?:data:|https?:|blob:|about:)/i.test(rawSpec)) return;
@@ -974,7 +1030,7 @@ function closedPlatformModules(sliceId) {
   return new Set([...platformInternal, ...others]);
 }
 
-function validateRustFile(filePath, boundaryDir, realBoundaryDir, label, errors, { checkCrossSliceMods = true, moduleLevels = 0, sliceId = null } = {}) {
+function validateRustFile(filePath, boundaryDir, realBoundaryDir, label, errors, { checkCrossSliceMods = true, moduleLevels = 0, sliceId = null, platformCore = false } = {}) {
   const text = readFileSync(filePath, "utf8");
   const tokens = tokenizeRust(text);
 
@@ -1093,7 +1149,7 @@ function validateRustFile(filePath, boundaryDir, realBoundaryDir, label, errors,
   }
 
   // One reader of paths for the app, platform and super rules (rust.mjs): aliases, groups and globs are resolved first.
-  for (const message of rustPathErrors(tokens, { levels: moduleLevels, depths: moduleDepth, slice: checkCrossSliceMods, closedModules: closedPlatformModules(sliceId) })) {
+  for (const message of rustPathErrors(tokens, { levels: moduleLevels, depths: moduleDepth, slice: checkCrossSliceMods, platformCore, closedModules: closedPlatformModules(sliceId) })) {
     errors.push(`${label}: ${message}`);
   }
 }
@@ -1150,7 +1206,7 @@ function validateCoreInternal(root, errors) {
   const files = walkBoundary(coreDir, realCoreDir, coreRel, errors);
   for (const { fullPath, relPath } of files) {
     if (RUST_EXT.test(relPath)) {
-      validateRustFile(fullPath, coreDir, realCoreDir, `${coreRel}/${relPath}`, errors);
+      validateRustFile(fullPath, coreDir, realCoreDir, `${coreRel}/${relPath}`, errors, { platformCore: true });
     }
   }
 }
@@ -1563,6 +1619,7 @@ function validateHostWebInternal(absRoot, errors) {
       if (!target || !isWithin(target, slicesDir)) continue;
       const slice = locate(relative(absRoot, target), rules().raw);
       if (!slice) {
+        if (rules().open && ref.kind === "new-url" && rel === "src/app/web/vite.config.ts" && target === slicesDir) continue;
         if (ref.kind !== "import-meta-glob") errors.push(`${rel}: path outside the slice address: ${ref.spec}`);
         continue;
       }

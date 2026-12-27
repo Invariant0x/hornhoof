@@ -631,6 +631,8 @@ struct Ask {
     origin: Option<String>,
     /// The files that go with it, as the agent named them.
     files: Vec<String>,
+    /// Silence: it goes only to who holds their own answer for it.
+    quiet: bool,
 }
 
 /// The files an agent names in its answer, by id or name.
@@ -755,6 +757,7 @@ pub(in super::super) fn split(
         step,
         origin: carried.clone(),
         files,
+        quiet: false,
     };
     // A vote of a lounge turn is counted with its line; of any other turn, here.
     let vote = of("crew_vote")
@@ -792,6 +795,8 @@ pub(in super::super) fn split(
             back.push(reply.clone());
             mine.push(reply);
         }
+        // Silence: its block is cut out before, so the answer comes empty.
+        let quiet = answer.trim().is_empty();
         let (mut back, mut mine) = (back.join("\n\n"), mine.join("\n\n"));
         // With one of these the words before go to the sender's line; `public_answer` has them in already.
         if back.is_empty() {
@@ -820,13 +825,16 @@ pub(in super::super) fn split(
             back = "No answer came.".to_owned();
             mine.clone_from(&back);
         }
-        post.reply = mine;
+        post.reply = if quiet { String::new() } else { mine };
         let with = if post.letters.is_empty() {
             files
         } else {
             Vec::new()
         };
-        post.letters.push(ask(sender, back, next(step), with));
+        post.letters.push(Ask {
+            quiet,
+            ..ask(sender, back, next(step), with)
+        });
         return Some(post);
     }
     // Asked by the board, or finishing what it asked: a word to the captain.
@@ -1164,6 +1172,9 @@ impl Ask {
             Some(origin) if step.is_multiple_of(2) => held_work(state, to, origin).await,
             _ => None,
         };
+        if self.quiet && held.is_none() {
+            return true;
+        }
         let (task, text) = match held {
             Some((task, asked)) => (task, format!("{asked}\n\n{}: {text}", sender.name)),
             None => (None, text),
@@ -1257,6 +1268,7 @@ pub(in super::super) async fn bounce(state: &InboxState, reader: &str) {
             step,
             origin,
             files: Vec::new(),
+            quiet: false,
         };
         let text = format!(
             "Your message did not reach «{name}»: their turn could not be done. Go on without the answer or ask another."
@@ -1340,7 +1352,7 @@ fn talk(batch: &ClaimedBatch, step: u8, asked_for: bool, held: bool, agent: &str
     match step {
         0 => String::new(),
         s if s % 2 == 1 => format!(
-            "\n{} asks you privately. Your answer goes back to them. A file reaches them only as {{\"action\":\"direct\",\"to\":\"name\",\"text\":\"…\",\"files\":[\"ID or name\"]}}: naming it in words sends nothing.",
+            "\n{} writes to you privately. Your answer goes back to them. Only if the letter asks nothing of you (a report, thanks, agreement) answer with only {{\"action\":\"silent\"}}, and nothing is sent. A file reaches them only as {{\"action\":\"direct\",\"to\":\"name\",\"text\":\"…\",\"files\":[\"ID or name\"]}}: naming it in words sends nothing.",
             first.sender.name
         ),
         _ => {
@@ -1348,7 +1360,7 @@ fn talk(batch: &ClaimedBatch, step: u8, asked_for: bool, held: bool, agent: &str
                 "\nYour message did not reach the colleague.".to_owned()
             } else {
                 format!(
-                    "\nThis is the answer of {} to your question. It needs no thanks.",
+                    "\nThis is the answer of {} to your question. Write to them again only if you need something from them.",
                     first.sender.name
                 )
             };

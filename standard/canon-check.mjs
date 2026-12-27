@@ -99,7 +99,9 @@ function checks(root) {
 
 /** The tests of the standard on the project tree, as `check all` runs them. Only a caller of the library may replace it. */
 function standardTests(root) {
-  const result = spawnSync(process.execPath, ["--test", "standard/"], { cwd: root, encoding: "utf8", timeout: 900000 });
+  const tests = standardFiles(root).filter((path) => path.endsWith(".test.mjs"));
+  if (!tests.length) return { ok: false, summary: "No standard tests found" };
+  const result = spawnSync(process.execPath, ["--test", ...tests], { cwd: root, encoding: "utf8", timeout: 900000 });
   const summary = `${result.stdout}`
     .split("\n")
     .map((line) => line.trim())

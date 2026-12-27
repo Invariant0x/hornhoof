@@ -28,11 +28,12 @@ test("F45: a repeated sign-in goes into the same profile and writes nothing to t
   expect([close.mock.calls.length, connect.mock.calls.length]).toEqual([1, 1]);
 });
 
-test("F45: a new connection gets its own profile and is written to the crew", () => {
+test("F45: a new connection gets its own profile and is written to the crew", async () => {
   expect(renewedProfile(fresh)).toBeUndefined();
   const close = vi.fn(),
-    connect = vi.fn();
-  afterSignIn(fresh, "p", close, connect);
+    connect = vi.fn(async () => false);
+  // A crew that was not written is told to the sign-in's window, which stays usable.
+  expect(await afterSignIn(fresh, "p", close, connect)).toBe(false);
   expect([close.mock.calls.length, connect.mock.calls.length]).toEqual([0, 1]);
 });
 

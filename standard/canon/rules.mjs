@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 // through this module and keep no path list of their own. A project names its kind in project.json; there is no default.
 export const RULES_FILE = join(dirname(fileURLToPath(import.meta.url)), "rules.json");
 export const PROJECT_FILE = "project.json";
-const PROJECT_ID = /^p-[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{6}$/;
+// An issued ID is permanent, so one given before new IDs got their six hex digits stays valid.
+const PROJECT_ID = /^p-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export class CanonSourceError extends Error {}
 

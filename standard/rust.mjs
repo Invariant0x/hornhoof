@@ -423,7 +423,7 @@ function expressionPaths(tokens, ranges) {
  *   `extern crate … as`) and a glob over it cannot be checked and are errors.
  * `slice` switches the application and platform rules on (the same file kinds as the cross-slice module rule).
  */
-export function rustPathErrors(tokens, { levels = 0, depths = [], slice = true, closedModules = new Set() } = {}) {
+export function rustPathErrors(tokens, { levels = 0, depths = [], slice = true, platformCore = false, closedModules = new Set() } = {}) {
   const errors = [];
   const { entries, ranges } = parseUses(tokens);
   const resolve = resolver(entries);
@@ -438,7 +438,9 @@ export function rustPathErrors(tokens, { levels = 0, depths = [], slice = true, 
     }
     if (!slice) return;
     const [head, second] = path;
-    if (head === "crate" && second && !/^(?:shared_in_|directions_in_)/.test(second)) {
+    if (platformCore && (head === "app_platform" || /^(?:shared_in_|directions_in_)/.test(head))) {
+      errors.push("the core cannot import a platform service or a slice");
+    } else if (!platformCore && head === "crate" && second && !/^(?:shared_in_|directions_in_)/.test(second)) {
       errors.push(`the slice reaches into the application: crate::${second}; take the platform from app_platform::`);
     } else if (head === "app_server" && (path.length > 1 || isUse)) {
       errors.push("the slice reaches into the application: app_server::");

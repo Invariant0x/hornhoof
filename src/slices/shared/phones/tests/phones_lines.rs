@@ -1,6 +1,6 @@
 //! The line of an agent to the phones: what `curl` of the line reaches. Every name and serial here is made up.
 use super::lines::Lines;
-use super::phones_found::found_first;
+use super::phones_found::{found_first, found_second_here};
 use super::phones_rig::*;
 use super::tests::request;
 use super::*;
@@ -113,7 +113,10 @@ fn large(png: &mut Vec<u8>) {
 }
 /// What a joined computer is answered for a line of it: the size of the picture it is taking.
 async fn size_of(bridge: &Bridge, agent: &str, line: &str, from: usize) -> u64 {
-    let ask = json!({ "do": "screen", "phone": "Kitchen", "from": from });
+    size_on(bridge, "Kitchen", agent, line, from).await
+}
+async fn size_on(bridge: &Bridge, phone: &str, agent: &str, line: &str, from: usize) -> u64 {
+    let ask = json!({ "do": "screen", "phone": phone, "from": from });
     let input = json!({ "agent": agent, "line": line, "ask": ask });
     let said = lines::of_machine(bridge, input).await.unwrap();
     said["body"]["size"].as_u64().unwrap()
@@ -127,6 +130,24 @@ async fn another_line_of_the_agent_leaves_the_picture_taken_in_pieces() {
     assert!(whole > lines::PIECE as u64);
     size_of(&bridge, "a1", "two", 0).await;
     assert_eq!(size_of(&bridge, "a1", "one", lines::PIECE).await, whole);
+}
+
+#[tokio::test]
+async fn a_line_takes_the_pictures_of_two_phones_at_once() {
+    let (rig, mut bridge, _) = lines_of();
+    let lending = rig.lending(registry::LOCAL);
+    let captain = principal("captain", true);
+    let dining = found_second_here("192.0.2.7:5555");
+    lending
+        .registry
+        .register(&captain, dining, "Dining")
+        .unwrap();
+    pictured(&mut bridge, large);
+    let kitchen = size_of(&bridge, "a1", "one", 0).await;
+    pictured(&mut bridge, large);
+    let dining = size_on(&bridge, "Dining", "a1", "one", 0).await;
+    assert_ne!(kitchen, dining);
+    assert_eq!(size_of(&bridge, "a1", "one", lines::PIECE).await, kitchen);
 }
 
 #[tokio::test]

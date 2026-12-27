@@ -1270,6 +1270,70 @@ async fn a_task_turn_asks_a_colleague_and_finishes_with_the_answer() {
     );
 }
 
+/// An answer with nothing said wakes nobody who holds nothing for it.
+#[tokio::test]
+async fn a_silent_answer_to_a_colleague_sends_nothing_back() {
+    let h = Harness::new("colleague-silent");
+    h.say("anna", "@Mira проверь маршрут", "c-1").await;
+    h.answer(
+        "mira",
+        r#"{"action":"direct","to":"Zed","text":"Посчитай топливо"}"#,
+    )
+    .await;
+    h.mail("zed", "direct:mira", 1).await;
+    h.answer("zed", r#"{"action":"silent"}"#).await;
+    h.history("anna").await;
+    assert_eq!(h.letters("mira").await.len(), 1, "only the person's line");
+}
+
+/// Only silence is kept back: what a colleague did by a block alone still comes to who asked.
+#[tokio::test]
+async fn an_answer_of_a_block_alone_reaches_the_asker() {
+    let h = Harness::new("colleague-block");
+    h.say("anna", "@Mira проверь маршрут", "c-1").await;
+    h.answer(
+        "mira",
+        r#"{"action":"direct","to":"Zed","text":"Добавь задачу"}"#,
+    )
+    .await;
+    h.mail("zed", "direct:mira", 1).await;
+    h.answer("zed", r#"{"action":"tasks","add":[{"title":"Fuel"}]}"#)
+        .await;
+    assert_eq!(h.mail("mira", "direct:zed", 1).await, 1);
+}
+
+/// A task that waits for the colleague's answer hears that none came.
+#[tokio::test]
+async fn a_silent_answer_reaches_the_task_that_waits_for_it() {
+    let h = Harness::custom("task-silent", |mut s| {
+        let team = crew();
+        let seats = app_platform::documents::CrewSnapshot {
+            members: team["members"].as_array().unwrap().clone(),
+            subscriptions: team["subscriptions"].as_array().unwrap().clone(),
+            locale: None,
+        };
+        s.seats = std::sync::Arc::new(move || Some(seats.clone()));
+        s
+    });
+    let me = app_platform::documents::crew_principal("task-turns", "Task turns");
+    let letter = json!({"agent": "mira", "id": "wk-1", "text": "Count the fuel", "task": {"id": "t-1", "turn": "work"}});
+    super::super::port::on_own_thread(&h.state, &me, "send", &letter).unwrap();
+    h.answer(
+        "mira",
+        r#"{"action":"direct","to":"Zed","text":"Where is the log?"}"#,
+    )
+    .await;
+    h.mail("zed", "direct:mira", 1).await;
+    h.answer("zed", r#"{"action":"silent"}"#).await;
+    assert_eq!(h.mail("mira", "direct:zed", 1).await, 1);
+    let body = Some(json!({ "binding": binding() }));
+    let (_, claimed) = h
+        .call(Method::POST, "/mira/claim", who("captain", true), body)
+        .await;
+    let claimed = claimed.to_string();
+    assert!(claimed.contains("No answer came."), "{claimed}");
+}
+
 /// F93: two tasks that ask one colleague are two questions with two answers, and a question that is
 /// taken off comes back to who asked: no task is left waiting.
 #[tokio::test]
