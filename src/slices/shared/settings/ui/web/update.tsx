@@ -13,6 +13,8 @@ export type Update = {
   fullInstall: boolean;
   auto: boolean;
   installing: boolean;
+  /** How much of it is downloaded; at 100 it is unpacked. */
+  percent?: number;
   waiting: boolean;
   error: string | null;
 };
@@ -40,7 +42,9 @@ function useUpdate() {
       // The server is away for a restart, or this person may not ask: what was known stays.
     }
   }, []);
-  useEffect(() => pollVisible(30_000, ask), [ask]);
+  // While a version comes in, how far it is changes by the second.
+  const every = update?.installing ? 3_000 : 30_000;
+  useEffect(() => pollVisible(every, ask), [every, ask]);
   const choose = async (choice: Choice) => {
     let taken = true;
     try {
@@ -97,7 +101,10 @@ export function CheckResult({ update, outcome, install }: Check) {
 export function UpdateOffer({ update, install, later }: { update: Update; install: () => void; later?: ReactNode }) {
   const t = useCopy(copy);
   if (!update.available) return null;
-  const busy = update.installing ? t.updating : update.waiting ? t.updateWaiting : undefined;
+  const downloading = update.percent ? `${t.updating} ${update.percent}%` : t.updating;
+  const busy = update.installing
+    ? update.percent === 100 ? t.unpacking : downloading
+    : update.waiting ? t.updateWaiting : undefined;
   const button = !update.fullInstall && !busy && (
     <Button type="button" variant="primary" onClick={install}>
       {t.updateNow}

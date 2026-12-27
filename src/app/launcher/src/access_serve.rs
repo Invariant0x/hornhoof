@@ -270,7 +270,7 @@ fn shell(command: &str) -> Command {
     // Windows PowerShell answers in the console's code page unless told. The command comes in a variable, so that
     // a `param` or `using` it begins with still stands first; its last line says how it ended, as `-Command` does.
     const RUN: &str = "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); \
-        $c = $env:HORNHOOF_COMMAND + [char]10 + 'exit [int](-not $?)'; $env:HORNHOOF_COMMAND = $null; \
+        $c = $env:HORNHOOF_COMMAND + [char]10 + [char]10 + 'exit [int](-not $?)'; $env:HORNHOOF_COMMAND = $null; \
         . ([ScriptBlock]::Create($c))";
     let mut shell = Command::new("powershell");
     shell.args(["-NoProfile", "-NonInteractive", "-Command", RUN]);

@@ -51,6 +51,14 @@ test("while a version is downloading or waits there is nothing to press", () => 
   }
 });
 
+test("the download says how far it is, then that it is unpacked", () => {
+  const line = (percent: number) =>
+    renderToStaticMarkup(<UpdateOffer update={{ ...base, available: "2.0.0", installing: true, percent }} install={() => {}} />);
+  expect(line(0)).toContain("Downloading…</p>");
+  expect(line(42)).toContain("Downloading… 42%");
+  expect(line(100)).toContain("Unpacking…");
+});
+
 test("a press says the version is the latest, offers the newer one, or that it could not check", () => {
   const shown = (outcome: "asking" | "asked" | "failed", available: string | null = null) =>
     renderToStaticMarkup(

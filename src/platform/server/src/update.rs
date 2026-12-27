@@ -365,6 +365,7 @@ impl Folder {
             }
             hash.update(&chunk);
             file.write_all(&chunk).map_err(|_| "update_no_space")?;
+            live(|live| live.percent = (size * 100 / release.size.max(1)) as u8);
         }
         drop(file);
         let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
@@ -492,6 +493,8 @@ pub struct Status {
     pub full_install: bool,
     pub auto: bool,
     pub installing: bool,
+    /// How much of the version being installed is downloaded; at 100 it is unpacked and tried.
+    pub percent: u8,
     /// Downloaded: it is put in when the agents' turns end.
     pub waiting: bool,
     pub error: Option<&'static str>,
@@ -504,6 +507,7 @@ struct Live {
     ship: Option<String>,
     asked: bool,
     installing: bool,
+    percent: u8,
     /// A version is in place and the server has to restart into it.
     waiting: bool,
     error: Option<&'static str>,
@@ -600,6 +604,7 @@ pub fn status() -> Option<Status> {
             full_install: found.is_some_and(|r| r.image > image()),
             auto: record.auto,
             installing: live.installing,
+            percent: live.percent,
             waiting: live.waiting,
             // A version that did not get ready is taken again only by a press.
             error: live.error.or(found
@@ -666,6 +671,7 @@ async fn install(asked: bool) {
     let release = live(|live| {
         let release = due(live, asked, unfit.as_deref(), image())?;
         live.installing = true;
+        live.percent = 0;
         live.error = None;
         Some(release)
     })
@@ -701,9 +707,14 @@ async fn ask(folder: &Folder, releases: &str) -> bool {
 /// "Check for updates": a person asks the releases now. False: they could not be had.
 pub async fn check() -> bool {
     match folder() {
-        Some(folder) => ask(&folder, &releases()).await,
+        Some(folder) => pressed(&folder, &releases()).await,
         None => false,
     }
+}
+
+/// A person waits for this answer: a request that did not get through is made once more.
+async fn pressed(folder: &Folder, releases: &str) -> bool {
+    ask(folder, releases).await || ask(folder, releases).await
 }
 
 /// The life of the updates while the server runs: the releases are asked every half hour, a version is taken by

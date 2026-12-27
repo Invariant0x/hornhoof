@@ -1,6 +1,12 @@
 use super::*;
-use axum::{Json, Router, routing::get};
+use axum::{
+    Json, Router, http::StatusCode, response::IntoResponse, response::Redirect, routing::get,
+};
 use serde_json::json;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 struct Temp(PathBuf);
 impl Temp {
@@ -82,6 +88,31 @@ async fn a_press_asks_the_releases_now_and_a_list_that_cannot_be_had_is_told() {
     let found = live(|l| l.found.as_ref().map(|r| r.version.clone())).flatten();
     assert_eq!(found.as_deref(), Some("2.999.0"));
     assert!(!ask(&folder, "http://127.0.0.1:1/").await);
+}
+
+#[tokio::test]
+async fn a_press_asks_once_more_when_the_first_request_does_not_get_through() {
+    let temp = Temp::new("again");
+    let folder = installation(&temp);
+    let at = releases(&temp, "2.999.0", "#!/bin/sh\n", false).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let flaky = format!("http://{}", listener.local_addr().unwrap());
+    let asked = Arc::new(AtomicBool::new(false));
+    let app = Router::new().route(
+        "/",
+        get(move || {
+            let again = asked.swap(true, Ordering::SeqCst);
+            let at = at.clone();
+            async move {
+                match again {
+                    true => Redirect::temporary(&at).into_response(),
+                    false => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                }
+            }
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    assert!(pressed(&folder, &flaky).await);
 }
 
 #[tokio::test]
