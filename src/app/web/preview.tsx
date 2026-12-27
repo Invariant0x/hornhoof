@@ -19,7 +19,7 @@ import ProjectTools, {
   type SandboxSnapshot,
 } from "../../slices/shared/project-tools/ui/web";
 import { portraitUrl } from "../../platform/web/portrait";
-import { keepSame, left, pollVisible, say } from "#api";
+import { keepSame, left, pollVisible } from "#api";
 import { type Project } from "./project";
 import { currentPurpose } from "./expedition";
 import { earnedMaterials, localLedger, phoneText, saveTasks, taskWords } from "../../slices/shared/assignments/ui/web";
@@ -425,7 +425,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   /** The history keeps agents' replies as they came: what was meant for the app is read out where they are shown. */
   const readLine = (agentId: string, raw: string) => storedAnswer(
     agentId === mira?.id ? projectToolChat.sanitizeAssistantMessage(boardReply(raw, t.invalidBoard).text) : raw,
-    t, say("No words.", language), (answer) => parseChatAction(answer, directory, agentId, "", ""));
+    t, (answer) => parseChatAction(answer, directory, agentId, "", ""));
   const showOverview = overviewShown(activeBoard, hasActivity(project));
   const board = useBoardProposal(
     project,

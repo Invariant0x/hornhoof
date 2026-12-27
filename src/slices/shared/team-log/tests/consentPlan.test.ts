@@ -47,9 +47,31 @@ test("a schedule needs only its connected actor", () => {
 
 test("a parsed chat action becomes text, a refusal, or a consent request", async () => {
   const { chatAnswer } = await import("../ui/web/chatAction");
-  const words = { invalidAction: "bad", consentPending: "ready" };
+  const words = { ...(await import("../ui/web/words")).consentWords.en, invalidAction: "bad" };
   expect(chatAnswer({ kind: "text", text: "hi" }, words)).toEqual({ text: "hi" });
   expect(chatAnswer({ kind: "invalid" }, words)).toEqual({ text: "bad" });
   const proposal = { kind: "ask", id: "1", actorId: "a", text: "t" } as const;
-  expect(chatAnswer({ kind: "consent", proposal }, words)).toEqual({ text: "ready", consent: proposal });
+  expect(chatAnswer({ kind: "consent", proposal }, words)).toEqual({ text: "A question for the meeting: t", consent: proposal });
+});
+
+test("what an agent asked for is told by its own words, else in a line, and nothing is said to wait", async () => {
+  const { chatAnswer, storedAnswer } = await import("../ui/web/chatAction");
+  const { consentWords } = await import("../ui/web/words");
+  const words = consentWords.en;
+  const who = { id: "1", actorId: "a" };
+  const schedule = { ...who, kind: "schedule", userInstruction: "", order: "Check all", minutes: 5, once: true } as const;
+  for (const [proposal, line] of [
+    [schedule, "In 5 min: Check all"],
+    [{ ...schedule, minutes: undefined, once: undefined, at: "09:00" }, "Daily at 09:00: Check all"],
+    [{ ...who, kind: "gather", initialIds: ["b"] }, "Gathering the team."],
+    [{ ...who, kind: "invite", agentIds: ["b"] }, "Inviting to the meeting."],
+    [{ ...who, kind: "ask", text: "Ready?" }, "A question for the meeting: Ready?"],
+    [{ ...who, kind: "direct", recipientId: "b", text: "Cost $& {m}?" }, "A letter to a colleague: Cost $& {m}?"],
+  ] as const) {
+    const parsed = { kind: "consent", proposal } as const;
+    expect(chatAnswer({ ...parsed, words: "I will." }, words)).toEqual({ text: "I will.", consent: proposal });
+    expect(chatAnswer(parsed, words)).toEqual({ text: line, consent: proposal });
+    // The same after a reload of the history.
+    expect(storedAnswer('{"action":"any"}', words, () => parsed)).toBe(line);
+  }
 });

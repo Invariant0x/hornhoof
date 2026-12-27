@@ -200,32 +200,38 @@ export function parseMeetingTurnReply(
 /** The words `chatAnswer` uses; the refusals and the question for a person fall back when a host has older words. */
 export type AnswerWords = {
   invalidAction: string;
-  consentPending: string;
   noRoute?: string;
   noIntent?: string;
   recipientGone?: string;
   /** The heading of a question for a decision that stays for a person; `{name}` is their name. */
   decisionFor?: string;
+  /** The line of an action the agent gave no words of its own: a schedule after or every `{m}` minutes, once or
+      daily at `{at}`; a meeting; a question to it or a letter to a colleague. `{order}` is what it says. */
+  inMinutes: string;
+  everyMinutes: string;
+  atTime: string;
+  dailyAt: string;
+  gathering: string;
+  inviting: string;
+  asking: string;
+  sending: string;
 };
 
-/** What the chat shows for a parsed action: plain text, a question for a person, the refusal, or text asking for
-    the captain's consent. A question for a person is only text: no consent and nothing delivered to an agent. */
+/** What the chat shows for a parsed action: plain text, a question for a person, the refusal, or the action with the
+    words for it. What an agent asks for simply happens (ActionConsent opens its window only when it could not), so
+    nothing here says it waits for the person: the agent's own words stand, else a line of what it does. A question
+    for a person is only text: nothing is delivered to an agent. */
 export function chatAnswer(parsed: ChatActionResult & { words?: string }, words: AnswerWords): { text: string; consent?: PendingConsent } {
   const answer = answerTo(parsed, words);
-  return parsed.words ? { ...answer, text: `${parsed.words}\n\n${answer.text}` } : answer;
+  if (!parsed.words) return answer;
+  return { ...answer, text: answer.consent ? parsed.words : `${parsed.words}\n\n${answer.text}` };
 }
 
 /** A stored answer as the talk shows it, read as the live one was. A proposal is not raised again from a line, and
     whom it named may have left since: only its words stay when it has any. */
-export function storedAnswer(
-  raw: string,
-  words: AnswerWords,
-  silent: string,
-  read: (raw: string) => ChatActionResult & { words?: string },
-): string {
+export function storedAnswer(raw: string, words: AnswerWords, read: (raw: string) => ChatActionResult & { words?: string }): string {
   if (!commandOf(plain(raw))) return raw;
   const parsed = read(raw);
-  if (parsed.kind === "consent") return parsed.words || silent;
   return parsed.words && (parsed.kind === "invalid" || parsed.kind === "refused") ? parsed.words : chatAnswer(parsed, words).text;
 }
 
@@ -244,6 +250,25 @@ function answerTo(parsed: ChatActionResult, words: AnswerWords): { text: string;
       return { text: heading + "\n\n" + parsed.text };
     }
     case "consent":
-      return { text: words.consentPending, consent: parsed.proposal };
+      return { text: told(parsed.proposal, words), consent: parsed.proposal };
+  }
+}
+
+function told(proposal: PendingConsent, words: AnswerWords): string {
+  const line = (text: string, values: Record<string, unknown>) => text.replace(/\{(m|at|order)\}/g, (_, key: string) => String(values[key]));
+  switch (proposal.kind) {
+    case "schedule": {
+      const { minutes, at, order, once } = proposal;
+      const when = minutes === undefined ? (once ? words.atTime : words.dailyAt) : once ? words.inMinutes : words.everyMinutes;
+      return line(when, { m: minutes, at, order });
+    }
+    case "gather":
+      return words.gathering;
+    case "invite":
+      return words.inviting;
+    case "ask":
+      return line(words.asking, { order: proposal.text });
+    case "direct":
+      return line(words.sending, { order: proposal.text });
   }
 }

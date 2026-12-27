@@ -750,6 +750,23 @@ test("a task an agent is at offers no run by hand; queued or waiting for review 
   expect(card({ ...items[0]!, status: "active", output })).toContain("Run again with");
 });
 
+test("the card gives a reason of waiting only to a task that waits", () => {
+  const card = (status: WorkItem["status"]) => {
+    const items: WorkItem[] = [{ ...task, ownerIds: ["b"], status, reason: "Own reason" }];
+    return renderToStaticMarkup(
+      <Panel item={items[0]!} subgoals={[]} today="2026-12-27" index={directoryIndex(linked, items)} assignOnly={false} draft={false} canWrite owner viewer="captain"
+        close={() => undefined} save={() => undefined} accept={() => undefined} />,
+    );
+  };
+  const caption = (status: WorkItem["status"]) => card(status).includes("</b>Own reason</div>");
+  expect(caption("blocked")).toBe(true);
+  expect(caption("pending")).toBe(true);
+  for (const status of ["active", "done"] as const) {
+    expect(card(status)).toContain(">Own reason</div>");
+    expect(caption(status)).toBe(false);
+  }
+});
+
 test("an open task says why its agent cannot be asked; a finished one and a reason of its own do not", () => {
   const card = (row: Partial<WorkItem>) =>
     renderToStaticMarkup(
