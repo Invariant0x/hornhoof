@@ -479,11 +479,17 @@ fn events(
             .take(20)
             .map(|task| {
                 let part = |key: &str| task[key].as_str().unwrap_or_default();
-                format!("{} \"{}\"", part("id"), part("title"))
+                let id = super::super::document::responsible(task, crew);
+                let now = app_platform::documents::member_name(crew, id).unwrap_or(id);
+                format!(
+                    "{} \"{}\", answered for now by {now}",
+                    part("id"),
+                    part("title")
+                )
             })
             .collect();
         let what = format!(
-            "{name} {how}. Decide who takes their open tasks and what they answered for ({}); until then the usual person answers. Work of theirs that was not pushed stays in their copy.",
+            "{name} {how}. Decide who takes their open tasks and what they answered for ({}). Work of theirs that was not pushed stays in their copy.",
             theirs.join(", ")
         );
         events.push((letter_id(who, "gone", 0, 0), what));

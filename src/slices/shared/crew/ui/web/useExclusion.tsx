@@ -27,7 +27,11 @@ export function useExclusion({
   /** After the server has recorded the exclusion. */
   excluded: (id: string) => void;
   /** F101: how a person is taken out, and who is working now. */
-  person?: PersonPorts & { working: ReadonlySet<string> };
+  person?: PersonPorts & {
+    working: ReadonlySet<string>;
+    /** How many open tasks the person answers for. */
+    answersFor: (id: string) => number;
+  };
 }): { request: (id: string) => void; dialog: ReactNode } {
   const [excluding, setExcluding] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -64,7 +68,8 @@ export function useExclusion({
     if (!excluding || !person || directory.members.find((m) => m.id === excluding)?.kind !== "human") return;
     const { computers, subscriptions } = leaving(directory, excluding);
     const busyThere = computers.flatMap((c) => agentsOnMachine(directory, c)).filter((m) => person.working.has(m.id));
-    return { computers: computers.length, subscriptions: subscriptions.length, working: busyThere.length };
+    const tasks = person.answersFor(excluding);
+    return { computers: computers.length, subscriptions: subscriptions.length, working: busyThere.length, tasks };
   };
   // F76: the first officer goes only with the next one named.
   const successors =

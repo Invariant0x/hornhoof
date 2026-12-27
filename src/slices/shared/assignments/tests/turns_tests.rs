@@ -331,6 +331,7 @@ fn somebody_gone_is_one_letter_to_the_keeper_with_the_open_tasks() {
     let text = letters[0]["text"].as_str().unwrap();
     assert!(text.contains("left is no longer aboard"), "{text}");
     assert!(text.contains("t-2") && !text.contains("t-3"), "{text}");
+    assert!(text.contains("answered for now by "), "{text}");
     // Somebody still to be hired is waited for; one who could not be is told of.
     let mut hiring = crew();
     let with = |unfit: bool, hiring: &mut Value| {

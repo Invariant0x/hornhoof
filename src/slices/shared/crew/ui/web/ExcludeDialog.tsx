@@ -14,6 +14,8 @@ type ExcludeCopy = {
   person: string;
   leaves: (computers: number, subscriptions: number) => string;
   working: (agents: number) => string;
+  /** How many open tasks the person answers for. */
+  tasks: (open: number) => string;
 };
 
 /** The count with the form of its word, by the language's plural rules. */
@@ -37,6 +39,7 @@ const copy: Copy<ExcludeCopy> = {
       ].filter(Boolean);
       return gone.length ? `${gone.join(" and ")} ${c + s === 1 ? "goes" : "go"}.` : "";
     },
+    tasks: (n) => `Open tasks this person answers for: ${n}.`,
     working: (n) => `${counted("en", n, { one: "agent is", other: "agents are" })} working there now; work not handed in is lost.`,
   },
   ru: {
@@ -56,6 +59,7 @@ const copy: Copy<ExcludeCopy> = {
       const one = gone.length === 1 && new Intl.PluralRules("ru").select(c + s) === "one";
       return gone.length ? `${one ? "Уйдёт" : "Уйдут"} ${gone.join(" и ")}.` : "";
     },
+    tasks: (n) => `Открытых задач, за которые отвечает этот человек: ${n}.`,
     working: (n) => {
       const verb = new Intl.PluralRules("ru").select(n) === "one" ? "работает" : "работают";
       return `Сейчас там ${verb} ${counted("ru", n, { one: "агент", few: "агента", other: "агентов" })}, несданное пропадёт.`;
@@ -77,6 +81,7 @@ const copy: Copy<ExcludeCopy> = {
       ].filter(Boolean);
       return gone.length ? `${c + s === 1 ? "Sai" : "Saem"} ${gone.join(" e ")}.` : "";
     },
+    tasks: (n) => `Tarefas abertas pelas quais esta pessoa responde: ${n}.`,
     working: (n) => `Há ${counted("pt-BR", n, { one: "agente", other: "agentes" })} trabalhando lá agora; o que não foi entregue se perde.`,
   },
 };
@@ -94,7 +99,7 @@ export function ExcludeDialog({
   /** F76: the first officer goes: the agents one of whom takes the place. */
   successors?: readonly { id: string; name: string }[];
   /** F101: a person goes, with what is theirs; `working`: agents busy on their computers now. */
-  person?: { computers: number; subscriptions: number; working: number };
+  person?: { computers: number; subscriptions: number; working: number; tasks: number };
   busy: boolean;
   error: string;
   onCancel: () => void;
@@ -114,6 +119,7 @@ export function ExcludeDialog({
     >
       <p className={dialogStyles.consentMeta}>{t.body(name)}</p>
       {second && <p className={dialogStyles.consentMeta}>{second}</p>}
+      {!!person?.tasks && <p className={dialogStyles.consentMeta}>{t.tasks(person.tasks)}</p>}
       {!!person?.working && <p className={dialogStyles.consentMeta}>{t.working(person.working)}</p>}
       {successors && (
         <Select

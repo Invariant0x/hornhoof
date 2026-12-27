@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider } from "#locale";
-import View, { Panel } from "../ui/web/view";
+import View, { Panel, savedForm } from "../ui/web/view";
 import Goals from "../ui/web/Goals";
 import Graph from "../ui/web/Graph";
 import { Due } from "../ui/web/TaskParts";
@@ -793,4 +793,17 @@ test("an open task says why its agent cannot be asked; a finished one and a reas
   expect(card({})).toContain("Threshold reached");
   expect(card({ reason: "Own reason" })).not.toContain("Threshold reached");
   expect(card({ status: "done" })).not.toContain("Threshold reached");
+});
+
+test("the form counts only who is on the list and saves an open task without whoever left", () => {
+  const item: WorkItem = { ...task, ownerIds: ["a", "gone", "hired"] };
+  const index = directoryIndex({ ...team, hiring: [{ person: { id: "hired" } }] } as unknown as Directory, [item]);
+  const html = renderToStaticMarkup(
+    <LocaleProvider initial="ru">
+      <Panel {...({ item, today: "2026-01-01", subgoals: [], index, canWrite: true, owner: true, assignOnly: true, close: vi.fn(), save: vi.fn(), accept: vi.fn() } as unknown as Parameters<typeof Panel>[0])} />
+    </LocaleProvider>,
+  );
+  expect(html).toContain("Исполнители · 1");
+  expect(savedForm(item, item, index).ownerIds).toEqual(["a", "hired"]);
+  expect(savedForm({ ...item, status: "done" }, item, index).ownerIds).toEqual(item.ownerIds);
 });

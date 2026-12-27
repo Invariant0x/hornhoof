@@ -397,19 +397,28 @@ impl Engine {
         self.say(s, to, None, lang, key);
     }
 
-    /// The ship's language is the captain's; anybody else has the one their Telegram says.
+    /// The ship's language is the captain's; anybody else has the one their Telegram says, and the ship's when
+    /// it says none.
     fn persons_tongue(&self, captain: bool, own: &str) -> String {
-        let ship = self.directory.locale().filter(|_| captain);
-        ship.unwrap_or_else(|| own.to_owned())
+        let ship = self.directory.locale();
+        ship.filter(|_| captain || own.is_empty())
+            .unwrap_or_else(|| own.to_owned())
+    }
+
+    fn by_captain(&self, s: &State, item: &Incoming) -> bool {
+        s.member_by_telegram(item.from_id)
+            .is_some_and(|(m, l)| self.is_owner(m, l.owner))
+    }
+
+    /// The language the bot answers this message in.
+    fn senders_tongue(&self, s: &State, item: &Incoming) -> String {
+        self.persons_tongue(self.by_captain(s, item), &item.lang)
     }
 
     /// The answer to «Start»: a greeting and, for a captain without a group, the button that adds the bot to one.
     fn greet(&self, s: &mut State, item: &Incoming) {
-        let captain = s
-            .member_by_telegram(item.from_id)
-            .is_some_and(|(m, l)| self.is_owner(m, l.owner));
-        let lang = self.persons_tongue(captain, &item.lang);
-        let choose = captain && s.groups.values().all(|g| g.topics.is_empty());
+        let lang = self.senders_tongue(s, item);
+        let choose = self.by_captain(s, item) && s.groups.values().all(|g| g.topics.is_empty());
         let key = if choose { "greeting_group" } else { "greeting" };
         let bot = s
             .bot
@@ -567,7 +576,8 @@ impl Engine {
         match step {
             Step::Refuse(key) => self
                 .change(|s| {
-                    self.notice(s, item.from_id, &item.lang, key);
+                    let lang = self.senders_tongue(s, &item);
+                    self.notice(s, item.from_id, &lang, key);
                     done(s);
                 })
                 .is_ok(),
@@ -604,7 +614,8 @@ impl Engine {
                 if self
                     .change(|s| {
                         if first {
-                            self.say(s, item.chat_id, item.thread_id, &item.lang, "not_linked");
+                            let lang = self.senders_tongue(s, &item);
+                            self.say(s, item.chat_id, item.thread_id, &lang, "not_linked");
                         }
                         done(s);
                     })
@@ -696,7 +707,8 @@ impl Engine {
                     Ok((403 | 404, _)) => "not_allowed",
                     _ => "not_delivered",
                 };
-                self.notice(s, item.from_id, &item.lang, key);
+                let lang = self.senders_tongue(s, item);
+                self.notice(s, item.from_id, &lang, key);
             }
             relay::Taken::Later => postpone_incoming(s, update, now),
         });
@@ -709,10 +721,7 @@ impl Engine {
         let start = text == "/start" || text.starts_with("/start@") || text.starts_with("/start ");
         // A press of the button under the bot's question: only the captain's makes the group theirs.
         if !item.rest["press"].is_null() {
-            let captain = self.read(|s| {
-                s.member_by_telegram(item.from_id)
-                    .is_some_and(|(m, l)| self.is_owner(m, l.owner))
-            });
+            let captain = self.read(|s| self.by_captain(s, item));
             let data = item.rest["take"].as_str().unwrap_or_default();
             return match data.strip_prefix("take:").and_then(|c| c.parse().ok()) {
                 Some(chat) if item.private && captain == Ok(true) => Step::Claim(chat),

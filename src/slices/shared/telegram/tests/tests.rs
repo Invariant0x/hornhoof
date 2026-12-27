@@ -3333,6 +3333,35 @@ async fn start_is_greeted_and_the_captain_without_a_group_gets_the_button_that_a
     assert!(w.company.calls_to("/send").is_empty());
 }
 
+#[tokio::test]
+async fn whom_nobody_answers_is_told_what_to_do_in_their_language() {
+    let w = world();
+    *w.dir.orchestrator.lock().unwrap() = None;
+    w.dir
+        .people
+        .lock()
+        .unwrap()
+        .insert("new".into(), person(true, false));
+    w.link("new", 700);
+    w.link("eve", 501);
+    w.feed(vec![private(1, 700, "Привет"), private(2, 501, "Привет")])
+        .await;
+    w.run().await;
+    let sent = w.bot.sent();
+    let to = |chat: i64| {
+        let message = sent.iter().find(|m| m["chat_id"] == chat).unwrap();
+        message["text"].as_str().unwrap().to_owned()
+    };
+    assert!(
+        to(700).starts_with("У вас пока нет своего агента"),
+        "{sent:?}"
+    );
+    assert!(
+        to(501).ends_with("Напишите в тему своего агента."),
+        "{sent:?}"
+    );
+}
+
 fn bot_added(update_id: i64, by: i64) -> Value {
     json!({"update_id": update_id, "my_chat_member": {
         "chat": {"id": -100, "type": "supergroup", "title": "Ship"},
