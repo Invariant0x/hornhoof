@@ -283,10 +283,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const [repositoryConnected, setRepositoryConnected] = useState(false);
   const mission = useMission(directory);
   useEffect(() => {
-    if (!server || !owner) {
-      setDepartments([]);
-      return;
-    }
+    if (!server || !owner) return;
     const ctrl = new AbortController();
     // No repository named yet is an answer of `{}`: the sign stays off.
     void readRepository(ctrl.signal)
@@ -486,11 +483,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   );
 
   const publicLink = server?.session.user ? <PublicLink onUrl={setPublicUrl} /> : undefined;
-  const goalRecord = (next: Purpose, name = settings.name, done = started, approved = confirmed) =>
-    buildGoalRecord(next, name, done, approved);
-  function saveGoal(next: Purpose, name = settings.name): Promise<boolean> {
-    return savePurpose(server, next, goalRecord(next, name));
-  }
+  const goalRecord = (next: Purpose, name = settings.name, done = started) =>
+    buildGoalRecord(next, name, done, confirmed);
   function editItems(tasks: WorkItem[]) {
     return saveTasks({ server, purpose, tasks, update, remember, collect });
   }
@@ -752,10 +746,9 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     return why[agent.code as keyof typeof why];
   };
 
-  // A member writes to the officer as to any agent of theirs; the mission's turns are the captain's.
-  const member = !!server?.session.user && !canLink;
+  // An invited person writes to the officer as to any agent of theirs; the mission's turns are the captain's.
   const missionReply =
-    mission.thread && mira && seat === "present" && !member
+    mission.thread && mira && seat === "present" && !invited
       ? async (input: string, told?: (receipt: Receipt) => void) => {
           if (paused) throw Object.assign(Error(t.paused), { code: "paused" });
           if (officerBusyRef.current && !confirmed) chances.renew();
@@ -1113,25 +1106,18 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     const attempt = { kind: "chat" as const, recipient: uid, scope };
     // A letter that waits in the queue keeps the id it was accepted under, and its attempt is closed by its sender.
     const reqId = markSent(waitingId ?? stableRequestId("chat", uid, attemptTurnKey({ read, save }, { ...attempt, text: body }, nextTurnKey), body));
-    const isOfficer = Boolean(mira && uid === mira.id);
-    const canUseProjectTools = Boolean(
-      isOfficer && confirmedTitle(purpose, confirmed) && canLink && !paused,
-    );
-    const moduleTurn = Boolean(canUseProjectTools && projectToolChat.isModuleRequest(body));
-    const toolsPrompt = waits
-      ? ""
-      : confirmedTitle(purpose, confirmed)
-        ? joinPrompts(
+    const isOfficer = uid === mira?.id;
+    const goal = confirmedTitle(purpose, confirmed);
+    const moduleTurn = !!goal && isOfficer && projectToolChat.isModuleRequest(body);
+    const toolsPrompt =
+      waits || !goal
+        ? ""
+        : joinPrompts(
             meetingToolPrompt(directory, uid),
             scheduleToolPrompt(),
-            moduleTurn
-              ? projectToolChat.promptBlock
-              : canUseProjectTools
-                ? projectToolChat.initiativePromptBlock
-                : "",
+            isOfficer ? (moduleTurn ? projectToolChat.promptBlock : projectToolChat.initiativePromptBlock) : "",
             isOfficer ? goalContinuationRule(directory) : "",
-          )
-        : "";
+          );
     const send = (instructions: string, taken: () => void) =>
       deliverDirect({
         id: reqId,
@@ -1160,9 +1146,9 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       },
       run: (taken) => (!waits && !moduleTurn && isOfficer && confirmed ? board.discuss((rules) => send(rules, taken), t.invalidBoard) : send("", taken)),
     });
-    if (!confirmedTitle(purpose, confirmed)) return run;
+    if (!goal) return run;
     return run.then(async (answer) => {
-      if (isOfficer && confirmed) {
+      if (isOfficer) {
         const modReply = await projectToolChat.handleAssistantReply(answer, body);
         if (modReply.handled) return modReply.text;
       }
@@ -1300,7 +1286,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         }}
         onTerminal={owner ? (id) => openAgentTerminal(id, "chat") : undefined}
         contacts={bridgeContacts}
-        deckContacts={bridgeContacts}
         rosterIds={rosterIds}
         onRoster={onRoster}
         onExclude={owner && server ? exclusion.request : undefined}
@@ -1335,33 +1320,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
           />
         )}
         radio={() => <Sound paused={paused} />}
-        reply={(value) => {
-          if (paused) return Promise.reject(Object.assign(Error(t.paused), { code: "paused" }));
-          if (!owner) return Promise.reject(Object.assign(Error(t.noAccess), { code: "noAccess" }));
-          if (!mira) return Promise.reject(Object.assign(Error(t.noSubscription), { code: "noSubscription" }));
-          if (!canLink || !subscription) return sendChat(mira.id, value, []);
-          const scope = directScope(server?.session.user?.id);
-          const attempt = { kind: "direct" as const, recipient: mira.id, scope };
-          const id = stableRequestId("direct", mira.id, attemptTurnKey({ read, save }, { ...attempt, text: value }, nextTurnKey), value);
-          return deliverLetter({
-            recipientId: mira.id,
-            requestId: id,
-            scope,
-            inbox,
-            onSaved: () => attemptAnswered({ read, save }, attempt),
-            run: (onTaken) =>
-              deliverDirect({
-                id: markSent(id),
-                onTaken,
-                recipientId: mira.id,
-                entry: value,
-                history: [],
-                senderId: server?.session.user?.id,
-                scope,
-                source: "captain",
-              }),
-          });
-        }}
+        // Never asked: `agentReply` answers for everyone on the bridge.
+        reply={() => ""}
       />
       )}
       {clock.dialog}
@@ -1565,7 +1525,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                   saveSettings(next, {
                     serverOwned: !!server && owner,
                     serverName: () => server?.goal()?.name ?? settings.name,
-                    saveName: (name) => saveGoal(purpose, name),
+                    saveName: (name) => savePurpose(server, purpose, goalRecord(purpose, name)),
                     stored: config,
                     store: (value) => save("settings", value),
                     apply: configure,
@@ -1590,11 +1550,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                   setPanels(["chat"]);
                 }}
                 onSendToPhone={server?.session.user ? openTaskPhone : undefined}
-                onGoal={
-                  owner
-                    ? () => discuss()
-                    : undefined
-                }
+                onGoal={owner ? discuss : undefined}
                 paused={paused}
                 onRun={canLink ? execution.run : undefined}
                 onReturn={canLink ? execution.run : undefined}

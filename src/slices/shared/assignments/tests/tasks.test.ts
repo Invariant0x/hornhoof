@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import type { Subgoal, WorkItem } from "@contract";
-import { taskSubmitter, whenSaved } from "../ui/web/save";
+import { whenSaved } from "../ui/web/save";
 import { directoryIndex, responsible } from "../ui/web/model";
 import { awardTasks, readTasks, saveTasks } from "../ui/web/tasks";
 import { first } from "./support";
@@ -228,10 +228,10 @@ test("the form of a task whose save was refused or failed stays as it was and sa
   const closed = vi.fn();
   const save = (draft: WorkItem) => whenSaved(edit(shown, server, draft.id, draft.detail), closed);
 
-  const refused = taskSubmitter().submit(form, save);
+  const refused = save(form);
   answer().resolve(false);
-  expect(await refused).toBe("notSaved");
-  const failed = taskSubmitter().submit(form, save);
+  expect(await refused).toBe(false);
+  const failed = save(form);
   answer().reject(new Error("offline"));
   await expect(failed).rejects.toThrow("offline");
   expect(closed).not.toHaveBeenCalled();

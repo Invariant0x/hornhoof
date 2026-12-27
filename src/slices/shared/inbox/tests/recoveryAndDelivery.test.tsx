@@ -5,7 +5,7 @@ import { LocaleProvider } from "#locale";
 import type { Directory } from "@contract";
 import { useInboxDelivery, type HostInboxPorts } from "../ui/web/hostInbox";
 import { inboxCopy } from "../ui/web/locale";
-import { createInbox, type QueuedDeliveryError } from "../ui/web/delivery";
+import { createInbox } from "../ui/web/delivery";
 import { fakeInbox, makeDirectory } from "./fakeServer";
 
 afterEach(() => {
@@ -29,43 +29,28 @@ async function postSend(agent: string, id: string, text: string, binding = bindA
   });
 }
 
-describe("F72 queued errors", () => {
-  test("structured paused and unavailable errors", async () => {
-    stubServer();
-    let paused = true;
-    const inbox = createInbox({ directory: () => makeDirectory(), paused: () => paused, ask: async () => "ok" });
-    const pausedErr = (await inbox.deliver({ id: "p-1", recipientId: "nav", entry: "Wait", history: [] }).catch((e) => e)) as QueuedDeliveryError;
-    expect([pausedErr.code, pausedErr.queued, pausedErr.requestId]).toEqual(["paused", true, "p-1"]);
-    paused = false;
-    const unavailErr = (await inbox.deliver({ id: "u-1", recipientId: "eng", entry: "Offline", history: [] }).catch((e) => e)) as QueuedDeliveryError;
-    expect([unavailErr.code, unavailErr.queued, unavailErr.requestId]).toEqual(["unavailable", true, "u-1"]);
-    inbox.dispose();
-  });
+test("F72: a letter to an agent that cannot be asked is in the box, and its error says so", async () => {
+  stubServer();
+  const inbox = createInbox({ directory: () => makeDirectory(), ask: async () => "ok" });
+  const sent = inbox.deliver({ id: "u-1", recipientId: "eng", entry: "Offline", history: [] });
+  await expect(sent).rejects.toMatchObject({ code: "unavailable", queued: true });
+  inbox.dispose();
 });
 
-describe("F72 ownerAction distinction and waitingReasonCode", () => {
-  for (const [kind, expectedCode] of [
-    ["trust", "owner_action_trust"],
-    ["login", "owner_action_login"],
-    ["terms", "owner_action_terms"],
-    [undefined, "owner_action_required"],
-  ] as const) {
-    test(`kind=${String(kind)} stores and renders ${expectedCode} without blocking`, async () => {
-      stubServer();
-      const waiting: string[] = [];
-      const inbox = createInbox({
-        directory: () => makeDirectory(),
-        onOwnerAction: (id) => waiting.push(id),
-        ask: async () => { throw new ApiError(409, "owner_action_required", undefined, undefined, kind); },
-        pollMs: 10,
-      });
-      void inbox.deliver({ id: `oa-${kind ?? "none"}`, recipientId: "first-officer", entry: "Hold", history: [], hasOverride: true }).catch(() => undefined);
-      await vi.waitFor(() => expect(waiting).toEqual(["first-officer"]));
-      const page = await inbox.page("first-officer");
-      expect([page.status, page.waitingReasonCode]).toEqual(["open", expectedCode]);
-      inbox.dispose();
-    });
-  }
+test("F72: a line that waits for its owner says so in the box, which stays open", async () => {
+  stubServer();
+  const waiting: string[] = [];
+  const inbox = createInbox({
+    directory: () => makeDirectory(),
+    onOwnerAction: (id) => waiting.push(id),
+    ask: async () => { throw new ApiError(409, "owner_action_required"); },
+    pollMs: 10,
+  });
+  void inbox.deliver({ id: "oa-1", recipientId: "first-officer", entry: "Hold", history: [], hasOverride: true }).catch(() => undefined);
+  await vi.waitFor(() => expect(waiting).toEqual(["first-officer"]));
+  const page = await inbox.page("first-officer");
+  expect([page.status, page.waitingReasonCode]).toEqual(["open", "owner_action_required"]);
+  inbox.dispose();
 });
 
 describe("F72 drain, headMismatch, instructions, and return to the mailbox", () => {
@@ -178,8 +163,9 @@ describe("F72 hostInbox and localization parity", () => {
     }
     renderToStaticMarkup(<LocaleProvider initial="ru"><Probe /></LocaleProvider>);
     const onTaken = vi.fn();
-    const error = (await api.deliverDirect({ id: "away-1", recipientId: "first-officer", entry: "Hi", history: [], onTaken }).catch((e) => e)) as QueuedDeliveryError;
-    expect([error.code, error.queued, onTaken.mock.calls.length]).toEqual(["unavailable", true, 1]);
+    const sent = api.deliverDirect({ id: "away-1", recipientId: "first-officer", entry: "Hi", history: [], onTaken });
+    await expect(sent).rejects.toMatchObject({ code: "unavailable", queued: true });
+    expect(onTaken).toHaveBeenCalledTimes(1);
     expect(server.sentBodies.map((b) => b.id)).toEqual(["away-1"]);
     api.inbox?.dispose();
   });

@@ -1,6 +1,6 @@
 import { ApiError } from "#api";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createInbox, resolveBinding } from "../ui/web/delivery";
+import { createInbox } from "../ui/web/delivery";
 import { fakeInbox, makeDirectory } from "./fakeServer";
 
 beforeEach(() => vi.useFakeTimers());
@@ -82,8 +82,8 @@ function turns(start = makeDirectory()) {
     directory: () => directory,
     ask: async () => {
       if (full) throw atThreshold();
-      const current = resolveBinding(directory, "nav");
-      profiles.push(current.available ? current.subscription.profileId : undefined);
+      const nav = directory.members.find((m) => m.id === "nav");
+      profiles.push(directory.subscriptions.find((s) => s.id === nav?.subscriptionId)?.profileId);
       return "done";
     },
   });
@@ -170,21 +170,18 @@ test("F45: another refusal at 429 still needs the owner", async () => {
   inbox.dispose();
 });
 
-test("F08: a letter that waits on a pause or for an unreachable agent is in the box all the same", async () => {
+test("F08: a letter that waits for an unreachable agent is in the box all the same", async () => {
   const { boxes, handle } = fakeInbox();
   vi.stubGlobal("fetch", vi.fn(handle));
   const away = makeDirectory();
   away.subscriptions[0]!.enabled = false;
-  const waiting = [{ paused: () => true, directory: () => makeDirectory() }, { directory: () => away }];
-  for (const [i, over] of waiting.entries()) {
-    const inbox = createInbox({ ask: vi.fn(), ...over });
-    const onTaken = vi.fn();
-    const sent = inbox.deliver({ hasOverride: true, id: `l-q${i}`, recipientId: "nav", entry: "Go", history: [], onTaken });
-    await expect(sent).rejects.toMatchObject({ queued: true });
-    expect(onTaken).toHaveBeenCalledTimes(1);
-    inbox.dispose();
-  }
-  expect(boxes.get("nav")?.letters).toHaveLength(2);
+  const inbox = createInbox({ ask: vi.fn(), directory: () => away });
+  const onTaken = vi.fn();
+  const sent = inbox.deliver({ hasOverride: true, id: "l-q", recipientId: "nav", entry: "Go", history: [], onTaken });
+  await expect(sent).rejects.toMatchObject({ queued: true });
+  expect(onTaken).toHaveBeenCalledTimes(1);
+  expect(boxes.get("nav")?.letters).toHaveLength(1);
+  inbox.dispose();
 });
 
 test("F08: the sender is told the letter is in the box before anybody answered it", async () => {

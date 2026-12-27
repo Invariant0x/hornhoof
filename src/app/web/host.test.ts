@@ -85,7 +85,8 @@ function makeDirectory(): Directory {
 function stubInbox(batch: number, crewContext?: string) {
   const sentBodies: Array<Record<string, unknown>> = [];
   const queue: Array<Record<string, unknown>> = [];
-  const activeClaims = new Map<string, string>();
+  const letters = new Map<string, Record<string, unknown>>();
+  const activeClaims = new Map<string, Record<string, unknown>>();
   let releaseBatch!: () => void;
   const batchSent = new Promise<void>((resolve) => {
     releaseBatch = resolve;
@@ -98,6 +99,9 @@ function stubInbox(batch: number, crewContext?: string) {
       const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
       if (url.endsWith("/send")) {
         sentBodies.push(body);
+        // The same letter again is the saved one, with its answer.
+        const saved = letters.get(String(body.id));
+        if (saved) return Response.json({ created: false, letter: saved, mailboxStatus: "open" });
         const letter = {
           id: `ltr_${String(body.id)}`,
           requestId: String(body.id),
@@ -117,6 +121,7 @@ function stubInbox(batch: number, crewContext?: string) {
           completedAtMs: null,
           attempts: 0,
         };
+        letters.set(letter.requestId, letter);
         queue.push(letter);
         if (queue.length === batch) releaseBatch();
         return Response.json({ created: true, letter, mailboxStatus: "open" });
@@ -127,7 +132,7 @@ function stubInbox(batch: number, crewContext?: string) {
         const next = queue.pop();
         if (!next) return Response.json({ claimed: false, status: "open", batch: null });
         const claimId = `claim_${String(next.requestId)}`;
-        activeClaims.set(claimId, String(next.id));
+        activeClaims.set(claimId, next);
         return Response.json({
           claimed: true,
           status: "busy",
@@ -142,10 +147,11 @@ function stubInbox(batch: number, crewContext?: string) {
         });
       }
       if (url.endsWith("/complete")) {
-        const letterId = activeClaims.get(String(body.claimId)) ?? "";
+        const letter = activeClaims.get(String(body.claimId))!;
+        Object.assign(letter, { deliveryState: "completed", responseText: String(body.responseText) });
         return Response.json({
           status: "open",
-          letterIds: [letterId],
+          letterIds: [letter.id],
           responseText: String(body.responseText ?? ""),
           completedAtMs: Date.now(),
         });
@@ -612,18 +618,16 @@ describe("host chat calls", () => {
     }
   });
 
-  it("enforces host pause on team updates, resets departmentNames on !server/!owner, preloads departments, preserves state on error, and leaves the team panel free of game and department management", () => {
+  it("enforces host pause on team updates, preloads departments for the owner, preserves state on error, and leaves the team panel free of game and department management", () => {
     expect(previewSrc).toMatch(/function updateTeam\(input: Directory\)\s*\{\s*if \(paused\) return;/);
     // The groups follow a move to another department once the server has it.
     expect(previewSrc).toMatch(/return saveTeam\(server, data\)\.then\(\(kept\) => \{[^}]*if \(kept\) groups\.reread\(\);/);
     expect(previewSrc).toMatch(
-      /if \(!server \|\| !owner\)\s*\{\s*setDepartments\(\[\]\);\s*return;\s*\}/,
+      /if \(!server \|\| !owner\) return;\s+const ctrl = new AbortController\(\);\s+void fetchDepartments\(ctrl\.signal\)[\s\S]*setDepartments\(state\.departments\)/,
     );
-    expect(previewSrc).toMatch(/fetchDepartments\(ctrl\.signal\)[\s\S]*setDepartments\(state\.departments\)/);
     expect(previewSrc).toMatch(/const departmentNames = useMemo\(\(\) => departments\.map\(\(d\) => d\.name\), \[departments\]\)/);
     expect(previewSrc).not.toMatch(/<Skills\b/);
     expect(previewSrc).not.toMatch(/departmentsPanel=|lifePanel=|<Departments\b/);
-    expect(previewSrc).toContain("deckContacts={bridgeContacts}");
   });
 });
 

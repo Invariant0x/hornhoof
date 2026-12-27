@@ -37,9 +37,7 @@ export function savedError(error: unknown): Error & { saved: true } {
 export const wasSavedError = (error: unknown): boolean =>
   (error as { saved?: unknown } | null | undefined)?.saved === true;
 
-export const isQueuedError = (
-  error: unknown,
-): error is Error & { code?: string; queued: true; letterId?: string; requestId?: string } =>
+const isQueuedError = (error: unknown): boolean =>
   (error as { queued?: unknown } | null | undefined)?.queued === true;
 
 /** What a chat, a group and a waiting sender are told of a letter given up unanswered. */
