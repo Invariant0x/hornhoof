@@ -80,10 +80,10 @@
     "serviceActors": {
       "shared/task-copies": "task-copies"
     },
-    "caller": "shared/task-copies, as its service account, after sending to an address what the ship had kept before it was named",
+    "caller": "shared/task-copies, as its service account, after sending to an address what it did not have: what the ship had kept before it was named, or a task's branch it had not taken",
     "input": {
       "url": "the address it was sent to",
-      "aside": "the branch the own base went to when the base would not take it, or null",
+      "aside": "the branch the own base went to when the base would not take it, or null; left out when a task's branch is told, to keep what stands",
       "refused": "what the repository said when it would not take it, or null"
     },
     "output": {},

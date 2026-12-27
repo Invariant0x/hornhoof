@@ -1646,6 +1646,24 @@ fn the_results_of_a_task_are_committed_above_its_work() {
     assert_eq!(shows("answer.md"), "again");
 }
 
+/// A push the repository does not take is said, and the same branch goes once it does, with nothing kept
+/// about it but the refs.
+#[test]
+fn work_the_repository_did_not_take_is_sent_later() {
+    let w = World::new("push-later");
+    let t = w.target("t1");
+    let (copy, _) = w.place.prepare(&t).unwrap();
+    commit(&copy, "one.txt", "one\n", "One");
+    let head = hand_in(&w, &t);
+    let away = w.dir.join("away.git");
+    std::fs::rename(&w.remote, &away).unwrap();
+    assert_eq!(w.place.try_push_task(&t).unwrap_err().code, "push");
+    std::fs::rename(&away, &w.remote).unwrap();
+    assert!(w.place.try_push_task(&t).unwrap());
+    assert_eq!(sh(&w.remote, &["rev-parse", "task-t1"]), head);
+    assert!(!w.place.try_push_task(&t).unwrap());
+}
+
 /// Work handed in after the result of an earlier turn (the hand-in asked again by its button) reaches the
 /// repository with that result: the branch only goes forward there too.
 #[test]
