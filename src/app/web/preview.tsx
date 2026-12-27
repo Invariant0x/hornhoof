@@ -173,7 +173,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   // F100: records already there that turn out to be of one account become one row. Nobody asked for this write, so it
   // is made of the stored crew and shown at once: what is changed meanwhile builds on it. During another write, and
   // after a refusal, the next reading tries again.
-  const rosterDirectory = useSignIns(useUsage(directory, signsIn && panel === "crew", backend), canLink && panel === "crew", backend, (accountOf) => {
+  // A threshold is read on every panel, its reaching is told to the captain; the rest only where the figures are shown.
+  const rosterDirectory = useSignIns(useUsage(directory, signsIn, backend, panel === "crew"), canLink && panel === "crew", backend, (accountOf) => {
     const crew = server?.crew();
     if (!crew || paused || !canLink || server!.busy) return;
     const subscriptions = joinedByAccount(crew.subscriptions, accountOf);
@@ -1038,8 +1039,13 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   // Why the captain's letter waits: the crew's limit first, else what the server saw of the last turn.
   const waitNote = (id: string) => {
     const why = { busy: t.atWork, no_answer: t.noAnswer, empty_reply: t.noAnswer, too_long: t.tooLong, limit: t.limitReached };
-    return capWait(directory, id, language) ?? waitsFor(id) ?? why[comms.why?.[id] as keyof typeof why];
+    return capWait(rosterDirectory, id, language) ?? waitsFor(id) ?? why[comms.why?.[id] as keyof typeof why];
   };
+  // A threshold reached is told once, as the ship tells anything in passing.
+  const stopped = rosterDirectory.members.map((m) => capWait(rosterDirectory, m.id, language)).find(Boolean);
+  useEffect(() => {
+    if (stopped) announce(stopped);
+  }, [stopped]);
   // The officer's chat holds only what was said; its first turn is the model's own (`open`).
   const loadConversation = useCallback((id: string) => loadChatOf(id, () => restoreRef.current), []);
 
@@ -1574,6 +1580,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
               <Assignments
                 {...address.task}
                 directory={directory}
+                waiting={(id) => capWait(rosterDirectory, id, language)}
                 items={items}
                 goal={confirmedTitle(purpose, confirmed)}
                 subgoals={purpose.subgoals}

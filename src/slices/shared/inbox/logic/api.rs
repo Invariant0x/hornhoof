@@ -2863,6 +2863,13 @@ async fn settle_complete(
         act => (act.map(str::to_owned), None),
     };
     let asking;
+    // A newcomer the same answer takes on stands in the crew before its tasks name them; the round of
+    // hiring tells the crew again, to no effect.
+    if act.is_some()
+        && let Some(owed) = &owed
+    {
+        hire_step(state, owed.clone()).await;
+    }
     if let Some(act) = act.as_deref() {
         let (written, why) = change_board(recipient, act, member).await;
         // An act without words still answers: an empty answer would hide the letter it answers.

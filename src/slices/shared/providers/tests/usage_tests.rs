@@ -273,7 +273,7 @@ esac
     let asked = || std::fs::read_to_string(root.join("questions")).unwrap_or_default();
     let runtime = Runtime::default();
     let target = token("usage-token");
-    let first = cache.of(&target.id, &target, &runtime).await;
+    let first = cache.from(&target.id, &target, &runtime, true).await;
     assert_eq!(first["windows"][0]["percent"], 23.0, "{first}");
     let question = asked();
     assert_eq!(question.lines().count(), 1, "{question}");
@@ -284,7 +284,7 @@ esac
     assert!(!question.contains("--safe-mode"), "{question}");
     // The figure holds: the ordinary reading finds nothing and nobody is asked.
     later(301);
-    let again = cache.of(&target.id, &target, &runtime).await;
+    let again = cache.from(&target.id, &target, &runtime, true).await;
     assert_eq!(again["windows"][0]["percent"], 23.0, "{again}");
     assert_eq!(asked().lines().count(), 1);
     // It is shown as every other figure, not as one that could not be read again.
@@ -296,24 +296,24 @@ esac
         Arc::new(|| Duration::ZERO),
         disk,
     );
-    let kept = anew.of(&target.id, &target, &runtime).await;
+    let kept = anew.from(&target.id, &target, &runtime, true).await;
     assert_eq!(kept["windows"][0]["percent"], 23.0, "{kept}");
     assert_eq!(asked().lines().count(), 2);
     // A question that fails is not asked again for an hour, and takes no figure an earlier pane was told.
     std::fs::write(root.join("refused"), []).unwrap();
     let other = token("usage-token-refused");
-    let refused = cache.of(&other.id, &other, &runtime).await;
+    let refused = cache.from(&other.id, &other, &runtime, true).await;
     assert_eq!(refused["status"], "no_usage", "{refused}");
     assert_eq!(refused["windows"], serde_json::json!([]), "{refused}");
     later(301);
     assert_eq!(
-        cache.of(&other.id, &other, &runtime).await["status"],
+        cache.from(&other.id, &other, &runtime, true).await["status"],
         "no_usage"
     );
     assert_eq!(asked().lines().count(), 3);
     later(3300);
     assert_eq!(
-        cache.of(&other.id, &other, &runtime).await["status"],
+        cache.from(&other.id, &other, &runtime, true).await["status"],
         "no_usage"
     );
     assert_eq!(asked().lines().count(), 4);
@@ -322,20 +322,20 @@ esac
     let held = token("usage-token-paused");
     app_core::pause::set(true);
     assert_eq!(
-        cache.of(&held.id, &held, &runtime).await["status"],
+        cache.from(&held.id, &held, &runtime, true).await["status"],
         "no_usage"
     );
     assert_eq!(asked().lines().count(), 4);
     app_core::pause::set(false);
     later(301);
-    let resumed = cache.of(&held.id, &held, &runtime).await;
+    let resumed = cache.from(&held.id, &held, &runtime, true).await;
     assert_eq!(resumed["windows"][0]["percent"], 23.0, "{resumed}");
     assert_eq!(asked().lines().count(), 5);
     // The reader leaves while the question runs: it has gone out, and is not sent again within the hour.
     std::fs::write(root.join("hangs"), []).unwrap();
     let left = token("usage-token-left");
     tokio::select! {
-        answer = cache.of(&left.id, &left, &runtime) => panic!("{answer}"),
+        answer = cache.from(&left.id, &left, &runtime, true) => panic!("{answer}"),
         () = async {
             while asked().lines().count() == 5 {
                 tokio::time::sleep(Duration::from_millis(50)).await;
@@ -344,7 +344,7 @@ esac
     }
     std::fs::remove_file(root.join("hangs")).unwrap();
     assert_eq!(
-        cache.of(&left.id, &left, &runtime).await["status"],
+        cache.from(&left.id, &left, &runtime, true).await["status"],
         "no_usage"
     );
     assert_eq!(asked().lines().count(), 6);

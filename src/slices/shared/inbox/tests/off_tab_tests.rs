@@ -812,6 +812,28 @@ async fn a_settled_answer_is_told_once_with_the_agent_and_the_request_id() {
     );
 }
 
+#[tokio::test]
+async fn an_answer_that_changes_the_board_is_applied_before_the_change() {
+    let mut fx = TestFixture::new("apply-before-board");
+    let applied = Arc::new(AtomicUsize::new(0));
+    let count = applied.clone();
+    fx.state.hiring = Arc::new(move |input| match input["do"].as_str() {
+        Some("said") => json!({ "text": "Done", "tasks": input["text"] }),
+        Some("apply") => {
+            count.fetch_add(1, Ordering::SeqCst);
+            json!({})
+        }
+        _ => json!({}),
+    });
+    let runner = MockRunner::new(&[("mira", binding_a())], |_, _| {
+        Box::pin(async { Ok(r#"{"action":"tasks","add":[]}"#.to_owned()) })
+    });
+    fx.send_plain("mira", "r1", "Plan it", binding_a()).await;
+    run_tick(&fx, runner).await;
+    // No round of hiring has run yet.
+    assert_eq!(applied.load(Ordering::SeqCst), 1);
+}
+
 /// A yes to a plan is taken only from the answer to the owner's own word in a direct talk.
 #[tokio::test]
 async fn only_the_owners_own_direct_word_makes_an_answer_the_owners() {

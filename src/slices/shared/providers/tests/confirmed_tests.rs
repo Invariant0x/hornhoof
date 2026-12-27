@@ -112,7 +112,8 @@ async fn rates(state: &Shared, profile: &str) -> Value {
         "x-hornhoof-profile",
         HeaderValue::from_str(profile).unwrap(),
     );
-    let (status, body) = read_of(rates_read(State(state.clone()), headers).await).await;
+    let (status, body) =
+        read_of(rates_read(State(state.clone()), RawQuery(None), headers).await).await;
     assert_eq!(status, StatusCode::OK, "{profile}");
     body
 }

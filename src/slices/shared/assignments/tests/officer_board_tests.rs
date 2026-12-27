@@ -208,6 +208,27 @@ fn a_change_gives_a_task_to_somebody_by_name() {
     assert_eq!(next["items"][0]["ownerIds"], json!(["dev", "u1"]));
 }
 
+/// The officer takes somebody on and gives them a task in one answer.
+#[test]
+fn a_task_goes_to_a_hire_on_its_way_and_not_to_one_that_failed() {
+    super::super::super::ensure_catalog();
+    let mut crew = crew();
+    crew["hiring"] = json!([
+        {"id": "h1", "person": {"id": "h1", "name": "Yara", "kind": "agent"}},
+        {"id": "h2", "unfit": true, "person": {"id": "h2", "name": "Rex", "kind": "agent"}},
+    ]);
+    let said = |who: &str| {
+        let change = json!({"id": "a", "status": "pending", "ownerIds": [who]});
+        let reply = json!({"action": "tasks", "change": [change]}).to_string();
+        apply(&reply, &board(), &crew, &BTreeSet::new(), false, 7)
+    };
+    assert_eq!(
+        said("Yara").0.unwrap()["items"][0]["ownerIds"],
+        json!(["h1"])
+    );
+    assert_eq!(said("Rex").1, ["a: Rex is nobody of the team"]);
+}
+
 /// Somebody who cannot take a task is told as nobody of the team, not written down to be "no longer aboard".
 #[test]
 fn a_name_nobody_can_take_a_task_by_is_refused() {

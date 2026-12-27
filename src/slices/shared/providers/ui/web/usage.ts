@@ -10,7 +10,7 @@ export type Meters = { window?: Point; week?: Point };
 /** The windows and groups as the server answered them, `spent` while the provider refuses by limit: the threshold counts these, not the meters drawn. */
 type Figures = { windows?: unknown; groups?: unknown; spent?: boolean };
 type Data = { meters: Meters; groups: { name: string; meters: Meters }[]; raw: Figures };
-type Reading = Data & { key: string; failed: boolean; signedOut: boolean; noUsage: boolean; blank: boolean; freshUntil: number };
+type Reading = Data & { key: string; failed: boolean; signedOut: boolean; noUsage: boolean; blank: boolean; freshUntil: number; behind: boolean };
 // `status`: "refreshing" (the last figures, a new read is running), "kept" (the last figures, the read failed),
 // "signed_out" (the service no longer accepts this sign-in), "no_usage" (the sign-in is fine, but its token cannot
 // read the usage page; the figures come with an agent's first answer).
@@ -187,13 +187,15 @@ function view(r: Reading, antigravity: boolean, now: number, language: string): 
 }
 
 /** `backend` maps an installation id to the base URL of its provider API (the host knows the machines). */
-export function useUsage(team: Directory, enabled: boolean, backend: (machineId?: string) => string) {
+/** `all` off (nobody is at the figures) reads only the subscriptions with a threshold, and says `behind`: the server
+    then asks no question where a figure stands. A joined computer drops that word. */
+export function useUsage(team: Directory, enabled: boolean, backend: (machineId?: string) => string, all = true) {
   const { language } = useLocale();
   const [readings, store] = useState<Record<string, Reading>>({});
   const [, redraw] = useState(0);
   const sources = JSON.stringify(
     team.subscriptions.flatMap((s) =>
-      s.enabled && s.profileId && s.machineId && team.machines.some((m) => m.id === s.machineId && m.online)
+      (all || (s.cap ?? 100) < 100) && s.enabled && s.profileId && s.machineId && team.machines.some((m) => m.id === s.machineId && m.online)
         ? [[s.id, s.profileId, s.machineId]]
         : [],
     ),
@@ -203,7 +205,7 @@ export function useUsage(team: Directory, enabled: boolean, backend: (machineId?
     if (!enabled) return [];
     const input = JSON.parse(sources) as [string, string, string][];
     return input.map(([id, profile, machine]) => ({ id, profile, machine, key: [id, profile, machine].join("\n") }));
-  }, [enabled, sources]);
+  }, [enabled, sources, all]);
 
   useEffect(() => {
     if (!active.length) return;
@@ -213,7 +215,8 @@ export function useUsage(team: Directory, enabled: boolean, backend: (machineId?
     const stop = active.map(({ id, profile, machine, key }) => {
       let last = readings[id]?.key === key ? readings[id] : undefined;
       // The person may be back from signing in again: an ended sign-in is re-read at once.
-      if (last?.signedOut) last = { ...last, freshUntil: 0 };
+      // Nor is a reading nobody looked at kept from someone who now does.
+      if (last?.signedOut || (all && last?.behind)) last = { ...last, freshUntil: 0 };
       let timer: ReturnType<typeof setTimeout> | undefined;
       let pending = false;
       let busyDelay = 250;
@@ -227,7 +230,7 @@ export function useUsage(team: Directory, enabled: boolean, backend: (machineId?
         }
         pending = true;
         if (last) redraw((n) => n + 1);
-        const rates = await api<Rates>(backend(machine) + "/rates", {
+        const rates = await api<Rates>(backend(machine) + (all ? "/rates" : "/rates?behind"), {
           headers: { "X-Hornhoof-Profile": profile },
           // Another computer may never answer.
           signal: bounded(signal, ANSWER),
@@ -263,7 +266,7 @@ export function useUsage(team: Directory, enabled: boolean, backend: (machineId?
           !answer || answer.status === "kept" || (!noUsage && answer.available === false && shownNow.length > 0);
         // No figures and none on the way: there is nothing to wait for, now or while it is read again.
         const blank = !refreshing && !points(data).length;
-        const reading = { ...data, key, freshUntil, failed, signedOut, noUsage, blank };
+        const reading = { ...data, key, freshUntil, failed, signedOut, noUsage, blank, behind: !all };
         last = reading;
         store((old) => ({ ...old, [id]: reading }));
         pending = false;

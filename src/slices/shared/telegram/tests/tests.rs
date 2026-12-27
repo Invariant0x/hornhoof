@@ -865,7 +865,7 @@ async fn a_linked_person_over_the_own_limit_is_told_to_wait() {
         .bot
         .sent()
         .iter()
-        .filter(|m| m["chat_id"] == 500 && m["text"].as_str().unwrap().contains("Wait"))
+        .filter(|m| m["chat_id"] == 500 && m["text"].as_str().unwrap().contains("Подождите"))
         .count();
     assert_eq!(told, 1, "one explicit refusal, not silence");
 }
