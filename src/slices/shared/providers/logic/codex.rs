@@ -692,8 +692,6 @@ impl PaneTarget for Server {
             ],
         )
     }
-
-    fn mark_tmux_started(&self) {}
 }
 
 impl Server {

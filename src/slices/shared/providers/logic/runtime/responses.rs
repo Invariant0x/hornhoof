@@ -6,6 +6,7 @@
 use super::endpoint::{Endpoint, bounded_fields};
 use super::filters::{FRAME, Secret, ct_eq};
 use super::gateway::Current;
+use super::{fired, hex, hex_of};
 use app_core::pause;
 use app_platform::storage::SliceStore;
 use rand_core::{OsRng, RngCore};
@@ -39,7 +40,7 @@ pub(in super::super) const CODEX_BODY: usize = 8 * 1024 * 1024;
 /// larger: the stream is cut with the constant error.
 pub(in super::super) const SSE_EVENT_MAX: usize = 4 * 1024 * 1024;
 
-const HEAD_MAX: usize = 16 << 10;
+pub(super) const HEAD_MAX: usize = 16 << 10;
 const IO: Duration = Duration::from_secs(20);
 const ROUTE: &str = "/v1/responses";
 /// What Codex reads instead of any error message of the provider.
@@ -120,10 +121,7 @@ fn cache_key(salt: &hmac::Key, line: &Line) -> String {
         msg.extend_from_slice(part.as_bytes());
         msg.push(0);
     }
-    hmac::sign(salt, &msg).as_ref()[..16]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hex_of(&hmac::sign(salt, &msg).as_ref()[..16])
 }
 
 /// One reading or making of the salt at a time in this server, so first calls at once make one.
@@ -156,8 +154,10 @@ pub(in super::super) fn cache_salt(store: &SliceStore) -> Option<Vec<u8>> {
     }
     let mut salt = [0u8; 32];
     OsRng.fill_bytes(&mut salt);
-    let hex: String = salt.iter().map(|b| format!("{b:02x}")).collect();
-    store.write_json(SALT_FILE, &Salt { salt: hex }).ok()?;
+    let kept = Salt {
+        salt: hex_of(&salt),
+    };
+    store.write_json(SALT_FILE, &kept).ok()?;
     Some(salt.to_vec())
 }
 
@@ -389,17 +389,8 @@ impl Responses {
     ) -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?.to_string();
-        let mut raw = [0u8; 32];
-        OsRng.fill_bytes(&mut raw);
-        let token = Secret::new(raw.iter().map(|b| format!("{b:02x}")).collect());
-        OsRng.fill_bytes(&mut raw[..16]);
-        let path = format!(
-            "/{}",
-            raw[..16]
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>()
-        );
+        let token = Secret::new(hex(32));
+        let path = format!("/{}", hex(16));
         let inner = Arc::new(Inner {
             upstream,
             endpoint,
@@ -505,17 +496,9 @@ impl Drop for Responses {
     }
 }
 
-async fn fired(rx: &mut watch::Receiver<bool>) {
-    loop {
-        if *rx.borrow_and_update() || rx.changed().await.is_err() {
-            return;
-        }
-    }
-}
-
-struct Head {
-    method: String,
-    path: String,
+pub(super) struct Head {
+    pub(super) method: String,
+    pub(super) path: String,
     heads: Vec<(String, String)>,
 }
 
@@ -527,7 +510,8 @@ impl Head {
             .map(|(_, v)| v.as_str())
     }
 
-    fn one(&self, name: &str) -> Option<&str> {
+    /// The value of a header said once.
+    pub(super) fn one(&self, name: &str) -> Option<&str> {
         let mut all = self
             .heads
             .iter()
@@ -539,13 +523,13 @@ impl Head {
         }
     }
 
-    fn has(&self, name: &str) -> bool {
+    pub(super) fn has(&self, name: &str) -> bool {
         self.all(name).next().is_some()
     }
 }
 
 /// The head of a request (up to the blank line) and whatever of the body came with it.
-async fn read_head<S: AsyncRead + Unpin>(s: &mut S) -> Option<(Vec<u8>, Vec<u8>)> {
+pub(super) async fn read_head<S: AsyncRead + Unpin>(s: &mut S) -> Option<(Vec<u8>, Vec<u8>)> {
     let (mut buf, mut tmp) = (Vec::new(), [0u8; 4096]);
     loop {
         if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
@@ -564,7 +548,7 @@ async fn read_head<S: AsyncRead + Unpin>(s: &mut S) -> Option<(Vec<u8>, Vec<u8>)
     }
 }
 
-fn parse_head(head: &[u8]) -> Option<Head> {
+pub(super) fn parse_head(head: &[u8]) -> Option<Head> {
     let mut lines = std::str::from_utf8(head).ok()?.split("\r\n");
     let mut first = lines.next()?.split(' ');
     let (method, path, ver) = (first.next()?, first.next()?, first.next()?);

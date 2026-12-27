@@ -2315,7 +2315,6 @@ impl terminal::PaneTarget for Raw {
     fn command(&self) -> (PathBuf, Vec<String>) {
         self.cmd.clone()
     }
-    fn mark_tmux_started(&self) {}
     fn term(&self) -> &str {
         "xterm-256color"
     }

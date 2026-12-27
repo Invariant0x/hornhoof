@@ -1,6 +1,7 @@
 //! Read-only viewer of a private tmux session. The only input to tmux is a
 //! fixed command form generated here; user text and raw shell never reach it.
 use super::filters::{CAPTURE_MAX, FRAME, Redactor};
+use super::{fired, hex};
 use axum::http::StatusCode;
 use rand_core::{OsRng, RngCore};
 use std::{
@@ -47,7 +48,8 @@ pub(in super::super) trait PaneTarget: Send + Sync {
     fn cwd(&self) -> PathBuf;
     fn env(&self) -> Vec<(String, String)>;
     fn command(&self) -> (PathBuf, Vec<String>);
-    fn mark_tmux_started(&self);
+    /// Its tmux is about to start: for a pane that keeps whether there is one to end.
+    fn mark_tmux_started(&self) {}
     /// The mark of the line (`app_platform::processes`) that the pane's program is started with.
     fn tag(&self) -> Option<&str> {
         None
@@ -190,16 +192,8 @@ fn tmux_paths(t: &dyn PaneTarget) -> Result<(PathBuf, PathBuf, PathBuf)> {
 }
 
 fn tmux(t: &dyn PaneTarget) -> Result<Command> {
-    let (sock, conf, cwd) = tmux_paths(t)?;
-    let mut c = Command::new(tmux_bin()?);
-    c.arg("-u").arg("-S").arg(sock).arg("-f").arg(conf);
-    c.current_dir(cwd)
-        .env_clear()
-        .envs(t.env())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
+    let mut c = Command::from(tmux_sync(t)?);
+    c.kill_on_drop(true);
     Ok(c)
 }
 
@@ -226,14 +220,6 @@ pub(super) fn size(cols: u16, rows: u16) -> (u16, u16) {
         if rows == 0 { 36 } else { rows },
     );
     (c.clamp(2, 500), r.clamp(2, 200))
-}
-
-async fn fired(rx: &mut watch::Receiver<bool>) {
-    loop {
-        if *rx.borrow_and_update() || rx.changed().await.is_err() {
-            return;
-        }
-    }
 }
 
 fn unescape(src: &[u8], out: &mut Vec<u8>) {
@@ -598,12 +584,10 @@ impl Viewer {
             .stdout(Stdio::piped());
         let mut child = c.spawn().map_err(|_| StatusCode::BAD_GATEWAY)?;
         let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-            let _ = child.kill().await;
             return Err(StatusCode::BAD_GATEWAY);
         };
         let hello = format!("refresh-client -C {cols}x{rows}\n");
         if stdin.write_all(hello.as_bytes()).await.is_err() {
-            let _ = child.kill().await;
             return Err(StatusCode::BAD_GATEWAY);
         }
         let _ = stdin.flush().await;
@@ -662,12 +646,7 @@ impl Viewer {
             let mut next_poll = Instant::now() + FIRST_FRAME_POLL;
             while Instant::now() < deadline {
                 tokio::select! {
-                    _ = fired(&mut life) => {
-                        closed_tx.send_replace(true);
-                        task.abort();
-                        let _ = child.kill().await;
-                        return Err(StatusCode::NOT_FOUND);
-                    }
+                    _ = fired(&mut life) => return Err(StatusCode::NOT_FOUND),
                     msg = rx.recv() => match msg {
                         Some(chunk) => {
                             let visible = has_visible_text(&chunk);
@@ -700,23 +679,15 @@ impl Viewer {
         }
 
         if *life.borrow() {
-            closed_tx.send_replace(true);
-            task.abort();
-            let _ = child.kill().await;
             return Err(StatusCode::NOT_FOUND);
         }
         if !capture_ok && !seen_visible && initial.is_empty() {
-            closed_tx.send_replace(true);
-            task.abort();
-            let _ = child.kill().await;
             return Err(StatusCode::BAD_GATEWAY);
         }
 
-        let mut id = [0u8; 16];
-        OsRng.fill_bytes(&mut id);
         look_at(t.as_ref());
         Ok(Viewer {
-            id: id.iter().map(|b| format!("{b:02x}")).collect(),
+            id: hex(16),
             dims: (cols, rows),
             target: t,
             redactor: r,

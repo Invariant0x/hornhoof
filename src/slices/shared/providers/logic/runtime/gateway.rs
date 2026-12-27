@@ -3,9 +3,10 @@
 //! is parsed by hand (Content-Length only, Connection: close) so the stream
 //! needs no extra features. SSE is relayed chunk by chunk in bounded frames.
 use super::endpoint::{Endpoint, Protocol, bounded_fields, completion_path, headers};
-use super::filters::{BODY, FRAME, Secret, ct_eq, wipe};
+use super::filters::{BODY, FRAME, Secret, ct_eq};
+use super::responses::{HEAD_MAX, Head, parse_head, read_head};
+use super::{fired, hex};
 use app_core::pause;
-use rand_core::{OsRng, RngCore};
 use reqwest::{Client, RequestBuilder};
 use serde_json::{Map, Value, json};
 use std::{
@@ -27,7 +28,6 @@ use tokio::{
 #[cfg(test)]
 use std::{future::Future, pin::Pin};
 
-const HEAD_MAX: usize = 16 << 10;
 const IO: Duration = Duration::from_secs(20);
 pub(super) const REJECTED: &str = r#"{"error":{"message":"The provider rejected the request."}}"#;
 const STRUCTURED_TEMPERATURE: f64 = 0.1;
@@ -301,13 +301,6 @@ impl Revoke {
     }
 }
 
-struct Req {
-    method: String,
-    path: String,
-    heads: Vec<(String, String)>,
-    body: Vec<u8>,
-}
-
 impl Gateway {
     pub(super) async fn start(
         upstream: impl Into<Upstream>,
@@ -326,13 +319,7 @@ impl Gateway {
     ) -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?.to_string();
-        let mut raw = [0u8; 32];
-        OsRng.fill_bytes(&mut raw);
-        let token = Secret::new(format!(
-            "hh-{}",
-            raw.iter().map(|b| format!("{b:02x}")).collect::<String>()
-        ));
-        wipe(&mut raw);
+        let token = Secret::new(format!("hh-{}", hex(32)));
         let inner = Arc::new(Inner {
             upstream: upstream.into(),
             model: e,
@@ -484,15 +471,6 @@ impl Drop for Gateway {
     }
 }
 
-/// Resolves when the flag is set or its sender is gone.
-async fn fired(rx: &mut watch::Receiver<bool>) {
-    loop {
-        if *rx.borrow_and_update() || rx.changed().await.is_err() {
-            return;
-        }
-    }
-}
-
 async fn put(s: &mut TcpStream, b: &[u8]) -> bool {
     matches!(timeout(IO, s.write_all(b)).await, Ok(Ok(())))
 }
@@ -506,85 +484,33 @@ async fn reply(s: &mut TcpStream, code: u16, body: &str) {
     let _ = s.shutdown().await;
 }
 
-fn single_header<'a>(r: &'a Req, name: &str) -> Option<&'a str> {
-    let mut it = r
-        .heads
-        .iter()
-        .filter(|(k, _)| k == name)
-        .map(|(_, v)| v.as_str());
-    let first = it.next()?;
-    it.next().is_none().then_some(first)
-}
-
-fn has_header(r: &Req, name: &str) -> bool {
-    r.heads.iter().any(|(k, _)| k == name)
-}
-
 pub(super) fn sanitize_content_type(raw: Option<&str>) -> &str {
     raw.filter(|ct| !ct.is_empty() && ct.len() <= 256 && !ct.bytes().any(|b| b < 0x20 || b == 0x7f))
         .unwrap_or("application/json")
 }
 
-async fn read_req(s: &mut TcpStream) -> Option<Req> {
-    let (mut buf, mut tmp) = (Vec::new(), [0u8; 4096]);
-    let end = loop {
-        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            break p;
-        }
-        if buf.len() > HEAD_MAX {
-            return None;
-        }
-        let n = s.read(&mut tmp).await.ok()?;
-        if n == 0 {
-            return None;
-        }
-        buf.extend_from_slice(&tmp[..n]);
+/// One request whole: its head, and the body of the length the head says.
+async fn read_req(s: &mut TcpStream) -> Option<(Head, Vec<u8>)> {
+    let (head, mut body) = read_head(s).await?;
+    if head.len() > HEAD_MAX {
+        return None;
+    }
+    let head = parse_head(&head)?;
+    if head.has("transfer-encoding") || head.has("expect") {
+        return None;
+    }
+    let len = if head.has("content-length") {
+        head.one("content-length")?.parse::<usize>().ok()?
+    } else {
+        0
     };
-    if end > HEAD_MAX {
-        return None;
-    }
-    let mut lines = std::str::from_utf8(&buf[..end]).ok()?.split("\r\n");
-    let mut first = lines.next()?.split(' ');
-    let (method, path, ver) = (first.next()?, first.next()?, first.next()?);
-    if ver != "HTTP/1.1" || first.next().is_some() {
-        return None;
-    }
-    let mut heads = Vec::new();
-    for l in lines {
-        let (k, v) = l.split_once(':')?;
-        if k.is_empty() || k.bytes().any(|b| !b.is_ascii_graphic() || b == b':') {
-            return None;
-        }
-        heads.push((k.to_ascii_lowercase(), v.trim().to_string()));
-    }
-    if heads
-        .iter()
-        .any(|(k, _)| k == "transfer-encoding" || k == "expect")
-    {
-        return None;
-    }
-    let mut cl = heads.iter().filter(|(k, _)| k == "content-length");
-    let len = match (cl.next(), cl.next()) {
-        (None, _) => 0,
-        (Some((_, v)), None) => v.parse::<usize>().ok()?,
-        _ => return None,
-    };
-    if len > BODY {
-        return None;
-    }
-    let mut body = buf[end + 4..].to_vec();
-    if body.len() > len {
+    if len > BODY || body.len() > len {
         return None;
     }
     let at = body.len();
     body.resize(len, 0);
     s.read_exact(&mut body[at..]).await.ok()?;
-    Some(Req {
-        method: method.into(),
-        path: path.into(),
-        heads,
-        body,
-    })
+    Some((head, body))
 }
 
 async fn write_chunked_head(s: &mut TcpStream, status: u16, ct: &str) -> bool {
@@ -643,22 +569,23 @@ async fn serve(g: Arc<Inner>, mut s: TcpStream) {
     {
         return reply(&mut s, 404, "").await;
     }
-    let Some(r) = timeout(IO, read_req(&mut s)).await.ok().flatten() else {
+    let Some((r, asked)) = timeout(IO, read_req(&mut s)).await.ok().flatten() else {
         return reply(&mut s, 400, "").await;
     };
     let want = format!("{}/{}", g.path, completion_path(g.model.protocol));
     if r.method != "POST"
         || r.path != want
-        || single_header(&r, "host") != Some(g.addr.as_str())
-        || has_header(&r, "origin")
-        || has_header(&r, "cookie")
+        || r.one("host") != Some(g.addr.as_str())
+        || r.has("origin")
+        || r.has("cookie")
     {
         return reply(&mut s, 404, "").await;
     }
-    let token = single_header(&r, "authorization")
+    let token = r
+        .one("authorization")
         .and_then(|v| v.strip_prefix("Bearer "))
         .filter(|v| !v.is_empty())
-        .or_else(|| single_header(&r, "x-api-key"))
+        .or_else(|| r.one("x-api-key"))
         .unwrap_or("");
     if g.revoked.load(SeqCst) || !ct_eq(token.as_bytes(), g.token.as_str().as_bytes()) {
         return reply(&mut s, 403, "").await;
@@ -673,7 +600,7 @@ async fn serve(g: Arc<Inner>, mut s: TcpStream) {
             return reply(&mut s, 403, "").await;
         }
     }
-    let Some(mut fields) = bounded_fields(&r.body) else {
+    let Some(mut fields) = bounded_fields(&asked) else {
         return reply(&mut s, 400, "").await;
     };
     let model_ok = fields.get("model").and_then(|m| m.as_str()) == Some(g.model.model.as_str())
@@ -707,7 +634,7 @@ async fn serve(g: Arc<Inner>, mut s: TcpStream) {
             rewritten
         }
         _ if renamed => Value::Object(fields).to_string().into_bytes(),
-        _ => r.body,
+        _ => asked,
     };
     let mut cancel = turn.cancel.clone();
     let url = format!("{}/{}", g.model.base_url, completion_path(g.model.protocol));
