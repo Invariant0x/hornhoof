@@ -1,0 +1,2 @@
+Physical size: 1000x2000
+Override size: 750x1500

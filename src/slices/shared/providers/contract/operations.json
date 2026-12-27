@@ -1,0 +1,141 @@
+{
+  "turn_outcome": {
+    "callers": [
+      "shared/inbox"
+    ],
+    "caller": "the inbox slice of this server, about a letter that stands blocked: its turn was begun and its answer is not known",
+    "input": {
+      "agent": "the crew member (an agent) the letter is for",
+      "profile": "the profile the letter was sent to (the claimed batch's)",
+      "request": "{id, task?}: the requestId and taskId the turn was asked with",
+      "turn": "optional: work, as the chat's taskTurn",
+      "letter": "the letter's own text, as it stands inside the message that was sent",
+      "since": "optional: ms; for a letter older than the marks the time it was made, else when it was first handed to this slice. Without it only a kept reply or a marked turn answers"
+    },
+    "output": {
+      "outcome": "answered | running | not_sent | unknown",
+      "reply": "with answered only: the turn's answer"
+    },
+    "rule": "no model is ever asked. running: ask again later. unknown: never send the letter again on its own; a later call may find the answer. not_sent: the letter was never given to a client and may be sent with the same id; said when nothing of it is kept and since is after this installation began marking turns (kept on disk, so it holds across a restart), less than a day old and newer than every record swept for room. A kept reply or the finished turn in the CLI's journal answers, and is kept for a repeat of the chat. A letter with no mark is looked for by its words only when since is before the marks, the letter has 24 characters or more and exactly one turn of the agent's line at or after since holds it. Only Claude Code's journal settles a turn without a kept reply: Kimi, Antigravity, Codex and OpenCode give unknown (or not_sent)"
+  },
+  "threshold": {
+    "callers": [
+      "shared/machines"
+    ],
+    "caller": "the machines slice of this server, before it sends a turn to a subscription of another computer that has a threshold, and when the crew asks its usage",
+    "input": {
+      "figures": "what that computer answered to `rates`",
+      "provider": "the subscription's provider, as the crew record names it"
+    },
+    "output": {
+      "percent": "of the fullest window that counts, 100 when that computer says the provider refuses by limit; null when nothing is known",
+      "figures": "whether such a provider tells usage at all",
+      "error": "the words of a turn refused at the threshold",
+      "code": "the code beside them"
+    },
+    "rule": "no model and no client is asked; nothing is written"
+  },
+  "usage": {
+    "callers": [
+      "shared/crew",
+      "shared/operations"
+    ],
+    "caller": "the crew slice of this server, about once a minute, when it decides whether an agent moves to a reserve subscription or back",
+    "input": {
+      "profiles": "at most 150 profile ids"
+    },
+    "output": {
+      "usage": "per id {confirmed: the sign-in is confirmed, figures: its kind tells usage at all, percent: the fullest running window of its primary group, 100 while the provider refuses by limit, or null when not known}"
+    },
+    "rule": "figures are the last read ones; stale figures of a confirmed profile are read behind the answer by the profile's own CLI, within the cache's times; no name, account, reset or key is in the answer"
+  },
+  "letter_files": {
+    "callers": [
+      "shared/machines"
+    ],
+    "caller": "the machines slice of this server, before it sends a chat to a fleet machine that runs its own profile: that machine cannot open the files of this server",
+    "input": {
+      "agent": "the crew member (an agent) the letter is for",
+      "message": "the whole text of the letter's turn",
+      "displayMessage": "optional: the shown text of the same letter"
+    },
+    "output": {
+      "message": "only for a letter that names files: the message with the command that takes each file (HORNHOOF_FILES), as fleet_lane writes it; absent otherwise",
+      "displayMessage": "with message: the shown text without its file lines; absent when none is left",
+      "refused": "instead, {error}: the words for the owner, when the agent may not have a file"
+    },
+    "rule": "files are read as the agent (message-media export); nothing is charged, marked or recorded"
+  },
+  "fleet_lane": {
+    "callers": [
+      "shared/machines"
+    ],
+    "caller": "the machines slice of this server, when it decides whether an agent's work may run on a fleet machine (the machine's own installation runs the line; the model is reached through this server's gateway)",
+    "input": {
+      "agent": "the crew member (an agent) whose line is asked for",
+      "message": "optional: the text of the letter of the turn asked for, without history; a value that is no string is invalid input",
+      "request": "optional: {id, task?} of that letter: its request id (1..80 characters, none a control character) and the task whose work turn it is (1..100); anything else is invalid input"
+    },
+    "output": {
+      "lane": "null when the agent's profile cannot work on a fleet machine (it signs in, so its files stay on this server; the agent has no subscription or is excluded; the profile is not connected); otherwise { kind, protocol, model }: the profile's kind (api, glm, custom_api, local_model), the protocol of its sealed point (openai | anthropic) and the model it runs with",
+      "message": "with lane, only for a letter that names files: the whole letter to give instead of the one asked with: its text, then each file it names with the command that takes it (HORNHOOF_FILES)",
+      "reply": "instead of lane, with request: the reply already paid for this letter (by an earlier call or by a chat of this server)",
+      "refused": "instead of lane, {code: limit}: the profile is held at the project's threshold; {code: unavailable}: the mark or the profiles file could not be written; {code: attachments_unsupported, error}: the agent may not have a file of the letter; with request also {code: request_mismatch, error}: the id was given to another task and {code: outcome_unknown, error}: the letter was given and no reply was kept, so it may have been paid for. error is the words for the owner. In each case nothing was given"
+    },
+    "rule": "the profile is the crew's of this server (the agent's subscription), never the caller's; only a profile whose model is reached through a sealed point of the runtime has a lane (the rule is the slice's own, `reaches`); the answer holds no address, no key and no revision; a lane given marks the profile confirmed; a letter's files are read as the agent (message-media export), only when there is a line, before anything is marked; machines calls it once before each Call; with request the letter is marked started only when a lane is given, the mark is kept a day beside the replies, and what is kept answers before anything of a lane"
+  },
+  "fleet_done": {
+    "callers": [
+      "shared/machines"
+    ],
+    "caller": "the machines slice of this server, when a turn it was given a lane for with a request ended and its outcome is known",
+    "input": {
+      "agent": "the crew member (an agent) whose turn it was",
+      "request": "{id, task?}, as given to fleet_lane",
+      "reply": "optional: the reply of the turn; without it the turn gave none"
+    },
+    "output": {
+      "kept": "true when a reply of this letter is kept now; false when no reply was given, the reply is past the bounds of a reply or could not be written, the id belongs to another task, or the agent has no profile"
+    },
+    "rule": "the profile is the crew's of this server; a reply takes the place of the mark; a reply past the bounds or not written leaves the mark; a call without a reply takes the mark off and never a kept reply; safe to call again and for an id never marked; the reply is not logged"
+  },
+  "relay_model": {
+    "callers": [
+      "shared/machines"
+    ],
+    "caller": "the machines slice of this server, for a model request of an agent's line on a fleet machine (the machine's OpenCode sends it, its relay hands it here); it calls it from a blocking thread (spawn_blocking): the operation waits for the whole answer",
+    "input": {
+      "agent": "the crew member (an agent) whose line sent the request",
+      "request": "the request body of the line's model call (one JSON object, at most 2 MiB)"
+    },
+    "output": {
+      "status": "the point's status (200..299), or 400 with the slice's own words when the point refused (its own words are never passed on)",
+      "contentType": "the point's content type, or application/json",
+      "body": "the point's answer, whole and as text, at most 2 MiB, with the point's key scrubbed",
+      "refused": "instead of the three above, {code}: sign-in-profile (the agent has no sealed line: it signs in, has no subscription, is excluded, or is not in the crew), invalid (not one JSON object, or `model` named twice), too-large, unavailable (the point or the runtime did not answer in time)"
+    },
+    "rule": "the profile is the crew's of this server and never the caller's; only a profile whose model is reached through a sealed point is relayed (the rule of fleet_lane); the model is the sealed one whatever the request says; the key goes only to the point; the operation is synchronous and waits for the whole answer, so a fleet machine's line gets its answer at once, not streamed"
+  },
+  "models": {
+    "callers": ["shared/crew"],
+    "serviceActors": { "shared/crew": "crew" },
+    "caller": "the crew slice of this server, when it configures a hire: no page need be open",
+    "input": { "profileId": "a confirmed profile of this server" },
+    "output": { "models": "[{ id, name, efforts, default }]", "available": "false with an empty list" },
+    "rule": "read only, the same answer as the models route; a profile that is unknown or not confirmed gives the empty list"
+  },
+  "leave_task": {
+    "callers": ["shared/machines"],
+    "caller": "machines of a computer the ship has put out, for each task with a folder here",
+    "input": {"taskId": "the ship's task"},
+    "output": {"outcome": "left"},
+    "rule": "what the copy has and the ship has not, uncommitted changes too, is committed to the task's branch and bundled into mail/"
+  },
+  "forget_ship": {
+    "callers": ["shared/machines"],
+    "caller": "machines of a computer the ship has put out (F101), on the ship's signed answer `revoked`, and only where the installation has no captain of its own",
+    "input": {},
+    "output": {"outcome": "forgotten"},
+    "rule": "everything in the grants data, private and agent-runtime goes; downloaded clients stay"
+  }
+}

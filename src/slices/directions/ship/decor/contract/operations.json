@@ -1,0 +1,28 @@
+{
+  "pieces": {
+    "callers": ["directions/ship/routines"],
+    "caller": "anyone aboard",
+    "input": { "room": "a built compartment" },
+    "output": {
+      "room": "its number",
+      "floor": "[x0, y0, x1, y1] in metres",
+      "pieces": "[{ code, name, x, y, turn, size: [w, d], captain }]: x, y is the piece's pivot; captain: the captain put it there",
+      "free": "[[x0, y0, x1, y1]]: rectangles of free floor, the largest first"
+    },
+    "rule": "read only; aboard the pilot's cabin alone there is nothing to move, so no pieces are listed"
+  },
+  "crew_move": {
+    "callers": ["directions/ship/routines"],
+    "caller": "crew principal (crew:<member id>) or the owner",
+    "input": { "code": "the piece", "room": "compartment", "x": "metres", "y": "metres", "turn": "quarter turns, 0..3" },
+    "output": { "outcome": "written | unchanged | refused", "revision": "when written", "status": "when refused", "message": "when refused: one sentence saying what does not fit" },
+    "rule": "the pose is signed with the member's name; a piece the captain placed may be moved too; the built modules are read by decor when it writes; refused aboard the pilot's cabin alone, which is drawn as one whole"
+  },
+  "revert": {
+    "callers": ["directions/ship/routines"],
+    "caller": "the owner",
+    "input": { "code": "the piece", "from": "pose to return to {code, room, x, y, turn}, or null to return home", "to": "the pose the crew set (the piece must still be there)" },
+    "output": { "outcome": "written | unchanged | mismatch | refused", "revision": "when written", "status": "when refused", "message": "when refused" },
+    "rule": "mismatch when the piece moved since; unchanged when it is already home; what is put back is the captain's"
+  }
+}

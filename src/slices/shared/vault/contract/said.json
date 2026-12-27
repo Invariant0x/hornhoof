@@ -1,0 +1,11 @@
+{
+  "no reason given": { "ru": "причина не названа", "pt-BR": "motivo não informado" },
+  "The vault is unavailable: entries were not read or saved": { "ru": "Хранилище недоступно: записи не прочитаны или не сохранены", "pt-BR": "O cofre está indisponível: os registros não foram lidos nem salvos" },
+  "There is no such entry": { "ru": "Такой записи нет", "pt-BR": "Esse registro não existe" },
+  "Enter a password or key": { "ru": "Введите пароль или ключ", "pt-BR": "Digite uma senha ou chave" },
+  "Give the name and the site or service": { "ru": "Укажите название и сайт или службу", "pt-BR": "Informe o nome e o site ou serviço" },
+  "The value is too long": { "ru": "Слишком длинное значение", "pt-BR": "O valor é longo demais" },
+  "The password or key is longer than 32768 characters": { "ru": "Пароль или ключ длиннее 32768 знаков", "pt-BR": "A senha ou chave tem mais de 32768 caracteres" },
+  "An entry with this name already exists": { "ru": "Запись с таким названием уже есть", "pt-BR": "Já existe um registro com esse nome" },
+  "This line's token is not valid": { "ru": "Токен этой линии не действует", "pt-BR": "O token desta linha não é válido" }
+}
