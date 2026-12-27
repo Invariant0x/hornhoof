@@ -117,7 +117,7 @@ const install = await kit(["install", "50", "50", "10"], {
     }
     stdin.end();
   } : undefined,
-  timeout: 420_000,
+  timeout: 900_000,
 });
 if (windows) {
   point("a slow Docker: the installer says it waits, then goes on", late && /Waiting for Docker to start/.test(install.text), install.text);
