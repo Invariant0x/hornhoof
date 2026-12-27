@@ -4,7 +4,9 @@
 
 use super::bot::{BotApi, BotError, Bots, updates_params};
 use super::content;
-use super::model::{Awaiting, Incoming, Kept, KeptWhat, Link, Outgoing, Person, State, request_id};
+use super::model::{
+    Awaiting, Group, Incoming, Kept, KeptWhat, Link, Outgoing, Person, State, request_id,
+};
 use app_core::access::Principal;
 use app_core::relay::{self, LOUNGE};
 use app_platform::operations::OperationError;
@@ -405,7 +407,7 @@ impl Engine {
         ship.unwrap_or_else(|| own.to_owned())
     }
 
-    /// The answer to «Start»: a greeting and, for a captain without a group, the button that chooses one.
+    /// The answer to «Start»: a greeting and, for a captain without a group, the button that adds the bot to one.
     fn greet(&self, s: &mut State, item: &Incoming) {
         let captain = s
             .member_by_telegram(item.from_id)
@@ -413,11 +415,60 @@ impl Engine {
         let lang = self.persons_tongue(captain, &item.lang);
         let choose = captain && s.groups.values().all(|g| g.topics.is_empty());
         let key = if choose { "greeting_group" } else { "greeting" };
+        let bot = s
+            .bot
+            .as_ref()
+            .map(|b| b.username.clone())
+            .unwrap_or_default();
         if self.say(s, item.chat_id, item.thread_id, &lang, key)
             && choose
             && let Some(said) = s.outgoing.last_mut()
         {
-            said.button = linking::notice_text("choose_group", &lang, "Telegram");
+            let label = linking::notice_text("choose_group", &lang, "Telegram");
+            // The person picks a group, and Telegram adds the bot to it with these rights.
+            let url =
+                format!("https://t.me/{bot}?startgroup=ship&admin=manage_topics+restrict_members");
+            said.markup = Some(button(&label, "url", &url));
+        }
+    }
+
+    /// A group the captain did not bring the bot into is theirs only by their own press: asked once. Being an
+    /// admin there is not enough, anybody can make such a group and read the ship's talks in it.
+    pub(super) fn ask_about_groups(&self, links: &BTreeMap<String, Link>) {
+        let Some((_, link, _)) = self.active_owner(links) else {
+            return;
+        };
+        let captain = link.telegram_id;
+        let Ok(groups) = self.read(|s| {
+            let mine = |g: &Group| g.added_by == Some(captain);
+            // The captain's group in use keeps the talks, and so does one from before it was recorded who
+            // brought the bot: nothing is asked then. A former captain's group does not.
+            let kept =
+                |g: &Group| !g.topics.is_empty() && g.added_by.is_none_or(|by| by == captain);
+            if s.groups.values().any(kept) {
+                return Vec::new();
+            }
+            let open = s.groups.iter();
+            let open = open.filter(|(_, g)| !mine(g) && g.asked != Some(captain));
+            open.map(|(c, g)| (c.clone(), g.title.clone())).collect()
+        }) else {
+            return;
+        };
+        let lang = self.persons_tongue(true, &link.lang);
+        for (chat, title) in groups {
+            let _ = self.change(|s| {
+                if !self.say(s, captain, None, &lang, "take_group") {
+                    return;
+                }
+                if let Some(said) = s.outgoing.last_mut() {
+                    said.text = said.text.replace("{g}", &title);
+                    let label = linking::notice_text("take_button", &lang, "Telegram");
+                    said.markup = Some(button(&label, "callback_data", &format!("take:{chat}")));
+                }
+                if let Some(g) = s.groups.get_mut(&chat) {
+                    g.asked = Some(captain);
+                }
+            });
         }
     }
 
@@ -497,7 +548,7 @@ impl Engine {
     }
 
     /// Takes the next incoming message; `false` when nothing is ready.
-    async fn incoming_once(&self, company: &dyn Company) -> bool {
+    pub(super) async fn incoming_once(&self, company: &dyn Company) -> bool {
         let Some((token, api)) = self.keep.token().zip(self.api()) else {
             return false;
         };
@@ -518,12 +569,32 @@ impl Engine {
                 })
                 .is_ok(),
             Step::Drop => self.change(done).is_ok(),
-            Step::Greet => self
-                .change(|s| {
+            Step::Greet => {
+                // The topics of a person just met are made first, so the greeting stays under them.
+                self.keep_up().await;
+                self.change(|s| {
                     self.greet(s, &item);
                     done(s);
                 })
-                .is_ok(),
+                .is_ok()
+            }
+            Step::Claim(chat) => {
+                let claimed = self
+                    .change(|s| {
+                        if let Some(g) = s.groups.get_mut(&chat.to_string()) {
+                            g.added_by = Some(item.from_id);
+                        }
+                        done(s);
+                    })
+                    .is_ok();
+                self.brought.store(0, Ordering::Relaxed);
+                let lang = self.persons_tongue(true, &item.lang);
+                let said = linking::notice_text("group_taken", &lang, "Telegram");
+                // Only the button's spinner: a press without this answer has still been taken.
+                let params = json!({"callback_query_id": item.rest["press"], "text": said});
+                let _ = api.call("answerCallbackQuery", params).await;
+                claimed
+            }
             Step::Stranger => {
                 let key = (item.chat_id, item.from_id);
                 let first = self.answered.lock().is_ok_and(|a| !a.contains(&key));
@@ -674,6 +745,18 @@ impl Engine {
         let text = item.text.trim();
         // «Start» is no letter: it shows the bot who the person is, and the bot greets them.
         let start = text == "/start" || text.starts_with("/start@") || text.starts_with("/start ");
+        // A press of the button under the bot's question: only the captain's makes the group theirs.
+        if !item.rest["press"].is_null() {
+            let captain = self.read(|s| {
+                s.member_by_telegram(item.from_id)
+                    .is_some_and(|(m, l)| self.is_owner(m, l.owner))
+            });
+            let data = item.rest["take"].as_str().unwrap_or_default();
+            return match data.strip_prefix("take:").and_then(|c| c.parse().ok()) {
+                Some(chat) if item.private && captain == Ok(true) => Step::Claim(chat),
+                _ => Step::Drop,
+            };
+        }
         if !item.private {
             return if start {
                 Step::Drop
@@ -1019,8 +1102,8 @@ impl Engine {
                 None => None,
             };
             let mut params = json!({"chat_id": item.chat_id});
-            if !item.button.is_empty() {
-                params["reply_markup"] = choose_group(&item.button);
+            if let Some(markup) = &item.markup {
+                params["reply_markup"] = markup.clone();
             }
             if let Some(t) = thread.and_then(|t| thread_param(item.chat_id, t)) {
                 params["message_thread_id"] = json!(t);
@@ -1149,6 +1232,10 @@ impl Engine {
             }
             if error.permanent() {
                 // No retry can cure it (too long, empty, unparsable): it is closed and the chat goes on.
+                eprintln!(
+                    "telegram: a message was dropped, Telegram refused it: {:?} {}",
+                    error.code, error.description
+                );
                 s.outgoing.retain(|o| o.id != id);
                 return;
             }
@@ -1231,26 +1318,9 @@ impl Engine {
     }
 }
 
-/// The keyboard with one button: the person chooses or creates a forum group, and Telegram adds the bot to it
-/// with the rights it needs.
-fn choose_group(label: &str) -> Value {
-    let rights = |promotes: bool| {
-        json!({
-            "is_anonymous": false, "can_manage_chat": true, "can_delete_messages": false,
-            "can_manage_video_chats": false, "can_restrict_members": true,
-            "can_promote_members": promotes, "can_change_info": false, "can_invite_users": false,
-            "can_post_stories": false, "can_edit_stories": false, "can_delete_stories": false,
-            "can_manage_topics": true,
-        })
-    };
-    let request = json!({
-        "request_id": 1, "chat_is_channel": false, "chat_is_forum": true, "request_title": true,
-        "user_administrator_rights": rights(true), "bot_administrator_rights": rights(false),
-    });
-    json!({
-        "keyboard": [[{"text": label, "request_chat": request}]],
-        "resize_keyboard": true, "one_time_keyboard": true,
-    })
+/// The one button under a line of the bot, which every client shows: a link (`url`) or a press (`callback_data`).
+fn button(label: &str, does: &str, what: &str) -> Value {
+    json!({"inline_keyboard": [[{"text": label, does: what}]]})
 }
 
 /// One message to Telegram: a text, or a file as a photo or a document with the text under it; a file over
@@ -1489,6 +1559,8 @@ enum Step {
     Drop,
     /// «Start» of a linked person.
     Greet,
+    /// The captain said this group is theirs.
+    Claim(i64),
     /// Somebody whose Telegram is not linked: answered once, and nothing of theirs goes further.
     Stranger,
     /// The server's records did not answer: try again later.
@@ -1551,13 +1623,7 @@ pub(crate) fn parse_update(update: &Value, bot_id: i64) -> Option<Kept> {
         present,
         added_by,
     };
-    if let Some(shared) = update.pointer("/message/chat_shared") {
-        // Chosen with the bot's button: whoever chose it put the bot there.
-        let chat_id = shared["chat_id"].as_i64()?;
-        let chat = json!({"id": chat_id, "title": shared["title"]});
-        let by = update["message"]["from"]["id"].as_i64();
-        what.push(group_of(&chat, true, by));
-    } else if let Some(message) = update.get("message") {
+    if let Some(message) = update.get("message") {
         let chat = &message["chat"];
         chat["id"].as_i64()?;
         if chat["type"].as_str() != Some("private") {
@@ -1587,6 +1653,15 @@ pub(crate) fn parse_update(update: &Value, bot_id: i64) -> Option<Kept> {
                 rest: content.rest,
                 files: content.files,
                 ..incoming_of(update_id, chat, from_id, &message["from"])
+            }));
+        }
+    } else if let Some(press) = update.get("callback_query") {
+        let chat = &press["message"]["chat"];
+        chat["id"].as_i64()?;
+        if let Some(from_id) = sender(&press["from"], &Value::Null) {
+            what.push(KeptWhat::Message(Incoming {
+                rest: json!({"press": press["id"], "take": press["data"]}),
+                ..incoming_of(update_id, chat, from_id, &press["from"])
             }));
         }
     } else if let Some(reaction) = update.get("message_reaction") {

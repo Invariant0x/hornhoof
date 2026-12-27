@@ -964,7 +964,12 @@ async fn polling_asks_for_member_changes_and_from_the_offset() {
     let polls = w.bot.of("getUpdates");
     assert_eq!(polls[1]["offset"], 42);
     let wanted = polls[0]["allowed_updates"].as_array().unwrap();
-    for kind in ["message", "message_reaction", "my_chat_member"] {
+    for kind in [
+        "message",
+        "message_reaction",
+        "my_chat_member",
+        "callback_query",
+    ] {
         assert!(wanted.contains(&json!(kind)));
     }
 }
@@ -3301,7 +3306,7 @@ async fn a_line_of_the_lounge_goes_to_general_without_a_topic_id() {
 }
 
 #[tokio::test]
-async fn start_is_greeted_and_the_captain_without_a_group_gets_the_button_that_chooses_one() {
+async fn start_is_greeted_and_the_captain_without_a_group_gets_the_button_that_adds_the_bot() {
     let w = world();
     w.link("cap", 1);
     w.link("eve", 501);
@@ -3321,26 +3326,110 @@ async fn start_is_greeted_and_the_captain_without_a_group_gets_the_button_that_c
             .unwrap()
             .starts_with("Здравствуйте, капитан")
     );
-    let button = &to(1)["reply_markup"]["keyboard"][0][0];
-    assert_eq!(button["request_chat"]["chat_is_forum"], true);
     assert_eq!(
-        button["request_chat"]["bot_administrator_rights"]["can_manage_topics"],
-        true
+        to(1)["reply_markup"]["inline_keyboard"][0][0]["url"],
+        "https://t.me/hornbot?startgroup=ship&admin=manage_topics+restrict_members"
     );
     assert!(to(501).get("reply_markup").is_none());
     assert!(w.company.calls_to("/send").is_empty());
+}
 
-    // What the button gives is the captain's own group, whoever had brought the bot there.
-    w.feed(vec![json!({"update_id": 3, "message": {
-        "message_id": 3, "chat": {"id": 1, "type": "private"},
-        "from": {"id": 1, "is_bot": false, "first_name": "Name"},
-        "chat_shared": {"request_id": 1, "chat_id": -100, "title": "Ship"},
-    }})])
-    .await;
+fn bot_added(update_id: i64, by: i64) -> Value {
+    json!({"update_id": update_id, "my_chat_member": {
+        "chat": {"id": -100, "type": "supergroup", "title": "Ship"},
+        "from": {"id": by, "is_bot": false, "first_name": "Name"},
+        "old_chat_member": {"status": "left"},
+        "new_chat_member": {"status": "administrator"},
+    }})
+}
+
+fn pressed(update_id: i64, from: i64) -> Value {
+    json!({"update_id": update_id, "callback_query": {
+        "id": "q", "data": "take:-100",
+        "from": {"id": from, "is_bot": false, "first_name": "Name"},
+        "message": {"message_id": 1, "chat": {"id": from, "type": "private"}},
+    }})
+}
+
+#[tokio::test]
+async fn a_group_somebody_else_brought_the_bot_into_is_the_captains_only_by_their_press() {
+    let w = world();
+    w.link("cap", 1);
+    w.link("eve", 501);
+    w.bot.members.lock().unwrap().insert(1);
+    w.feed(vec![bot_added(1, 9)]).await;
+    w.run().await;
+    w.engine.brought.store(0, Ordering::Relaxed);
+    w.run().await;
+    let asked: Vec<Value> = w.bot.sent();
+    assert_eq!(asked.len(), 1, "asked once: {asked:?}");
+    assert_eq!(asked[0]["chat_id"], 1);
+    assert!(asked[0]["text"].as_str().unwrap().contains("«Ship»"));
+    assert_eq!(
+        asked[0]["reply_markup"]["inline_keyboard"][0][0]["callback_data"],
+        "take:-100"
+    );
+
+    w.feed(vec![pressed(2, 501)]).await;
+    w.run().await;
+    assert_eq!(w.state().groups["-100"].added_by, Some(9));
+    assert!(w.state().groups["-100"].topics.is_empty());
+
+    w.feed(vec![pressed(3, 1)]).await;
     w.run().await;
     assert_eq!(w.state().groups["-100"].added_by, Some(1));
     assert!(!w.state().groups["-100"].topics.is_empty());
     assert!(w.company.calls_to("/send").is_empty());
+}
+
+#[tokio::test]
+async fn a_group_in_use_is_asked_about_only_when_it_is_somebody_elses() {
+    let w = world();
+    w.link("cap", 1);
+    w.group(-100, "group:eng", &[1]);
+    w.run().await;
+    let asked = || {
+        w.bot
+            .sent()
+            .iter()
+            .filter(|m| m.get("reply_markup").is_some())
+            .count()
+    };
+    assert_eq!(asked(), 0, "nobody is recorded as who brought the bot");
+
+    // The former captain's group.
+    w.engine
+        .change(|s| s.groups.get_mut("-100").unwrap().added_by = Some(9))
+        .unwrap();
+    w.engine.brought.store(0, Ordering::Relaxed);
+    w.run().await;
+    assert_eq!(asked(), 1);
+}
+
+#[tokio::test]
+async fn a_captain_who_brought_the_bot_themselves_is_not_asked() {
+    let w = world();
+    w.link("cap", 1);
+    w.bot.members.lock().unwrap().insert(1);
+    w.feed(vec![bot_added(1, 1)]).await;
+    w.run().await;
+    assert!(!w.state().groups["-100"].topics.is_empty());
+    assert!(w.bot.sent().iter().all(|m| m.get("reply_markup").is_none()));
+}
+
+#[tokio::test]
+async fn the_greeting_comes_after_the_topics_of_a_person_just_met() {
+    let w = world();
+    w.link("cap", 1);
+    // The person is met between the round's upkeep and its reading of what came.
+    w.feed(vec![private(1, 1, "/start")]).await;
+    w.engine.brought.store(0, Ordering::Relaxed);
+    let company = w.engine.company().unwrap();
+    assert!(w.engine.incoming_once(company.as_ref()).await);
+    w.engine.send_ready().await;
+    let calls = w.bot.calls.lock().unwrap();
+    let at = |method: &str| calls.iter().rposition(|(m, _)| m == method).unwrap();
+    assert!(at("createForumTopic") < at("sendMessage"), "{calls:?}");
 }
 
 #[tokio::test]
