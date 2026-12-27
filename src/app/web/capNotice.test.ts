@@ -8,4 +8,6 @@ it("a reached threshold stands on the screen while the work does", () => {
   expect(bridge).toContain("{strip && !activePage && !mapVisible && <div className={styles.strip}>{strip}</div>}");
   expect(host).toContain("<ScreenStrip.Provider value={stopped && !showGuide ? <HeldNotice text={stopped} /> : null}>");
   expect(host).not.toContain("announce(stopped)");
+  // All work stopped takes the same place, and the threshold is not said beside it.
+  expect(host).toContain("const stopped = paused ? t.halted : capNews(rosterDirectory, language);");
 });

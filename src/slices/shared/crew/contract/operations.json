@@ -1,4 +1,11 @@
 {
+  "join": {
+    "callers": ["shared/membership"],
+    "caller": "shared/membership, with the account that has just accepted an invitation as the principal",
+    "input": {},
+    "output": { "outcome": "absent; refused when the record cannot be written, then status and message" },
+    "rule": "writes the person's row once: who is there stays as they are; nothing without a crew record"
+  },
   "vote": {
     "callers": ["shared/inbox"],
     "caller": "The authenticated agent author of a published crew lounge reply. Never a voter supplied in text.",
