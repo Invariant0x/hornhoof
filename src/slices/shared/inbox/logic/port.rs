@@ -74,7 +74,8 @@ pub(super) async fn run(
             // A task changed while its letter waits: the letter says what the task says now.
             if let Some(task) = &task {
                 retext(state, agent, id, text).await?;
-                // Asked anew under another number, it is one turn still: the letter not yet taken goes.
+                // Asked anew under another number, it is one turn still: the letter under the old one goes, also one whose
+                // turn began and was cut off.
                 let scope = format!("task:{}", task["id"].as_str().unwrap_or_default());
                 take_back(state, agent, |m| {
                     m.sender_id == sender && m.scope == scope && m.request_id != id
