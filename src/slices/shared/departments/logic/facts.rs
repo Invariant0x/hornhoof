@@ -1,0 +1,15 @@
+//! Access facts for shared/departments (F55): management by the owner,
+//! read access for signed-in local members, closed to outsiders at the published address.
+use app_platform::facts::{Facts, Methods, Route, Sub, Who};
+
+// The people of a department's group (personIds) are set only by the owner's POST above; other
+// slices read it through the in-process operation `roster` (contract/operations.json), not a route.
+pub(super) const FACTS: Facts = Facts {
+    access: &[
+        Route::new(Sub::Slice, Methods::NotGet)
+            .who(Who::Owner)
+            .closed(),
+        Route::new(Sub::Slice, Methods::Any).closed(),
+    ],
+    ..Facts::NONE
+};
