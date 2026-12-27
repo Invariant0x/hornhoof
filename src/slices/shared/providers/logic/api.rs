@@ -46,6 +46,14 @@ mod options;
 #[path = "profiles.rs"]
 mod profiles;
 pub(super) use profiles::forget_ship;
+/// The bridge of this server, for `end_lines`.
+static SERVING: std::sync::OnceLock<std::sync::Weak<Bridge>> = std::sync::OnceLock::new();
+/// The ship put this computer out: its lines end before their work is taken and their sign-ins go.
+pub(super) async fn end_lines() {
+    if let Some(state) = SERVING.get().and_then(std::sync::Weak::upgrade) {
+        state.end_lines().await;
+    }
+}
 pub(super) async fn leave_task(task: &str) -> Result<(), &'static str> {
     lane::package_in::leave(task).await
 }
@@ -192,7 +200,7 @@ impl Bridge {
             .await;
         self.runtime.reap(std::time::Instant::now()).await;
     }
-    /// The server stops: every line ends here, all at once.
+    /// The server stops, or the ship put this computer out: every line ends here, all at once.
     async fn end_lines(&self) {
         let fleet = self.fleet.end_all();
         tokio::join!(
@@ -298,6 +306,7 @@ pub(super) fn router() -> Router {
         limits: limits_cache::shared(),
         ..Bridge::default()
     });
+    let _ = SERVING.set(Arc::downgrade(&state));
     // F96: a version on trial refreshes no sign-in and closes no line before it is ready.
     let started_with = state.clone();
     app_platform::ports::update::after_ready(move || {

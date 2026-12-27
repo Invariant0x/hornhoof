@@ -17,15 +17,8 @@ pub(super) fn handle(_: &Principal, op: &str, input: Value) -> Result<Value, Ope
         "forget_ship" => super::api::forget_ship()
             .map(|()| serde_json::json!({ "outcome": "forgotten" }))
             .map_err(|_| OperationError::Internal),
-        "leave_task" => {
-            let task = input["taskId"]
-                .as_str()
-                .ok_or(OperationError::Invalid("taskId"))?;
-            tokio::runtime::Handle::current()
-                .block_on(super::api::leave_task(task))
-                .map(|()| serde_json::json!({ "outcome": "left" }))
-                .map_err(OperationError::Invalid)
-        }
+        // What machines asks of a computer the ship put out.
+        "end_lines" | "leave_task" => put_out(op, &input),
         // F45: the usage of profiles, for the crew's move to a reserve subscription.
         "usage" => {
             let ids = input["profiles"]
@@ -151,4 +144,20 @@ fn agent_of(input: &Value) -> Result<String, OperationError> {
         .filter(|id| !id.is_empty() && id.len() <= 100)
         .map(str::to_owned)
         .ok_or(OperationError::Invalid("agent"))
+}
+
+/// F101: `end_lines` of this computer, or `leave_task` of one of its tasks.
+fn put_out(op: &str, input: &Value) -> Result<Value, OperationError> {
+    let runtime = tokio::runtime::Handle::current();
+    if op == "end_lines" {
+        runtime.block_on(super::api::end_lines());
+        return Ok(serde_json::json!({ "outcome": "ended" }));
+    }
+    let task = input["taskId"]
+        .as_str()
+        .ok_or(OperationError::Invalid("taskId"))?;
+    runtime
+        .block_on(super::api::leave_task(task))
+        .map(|()| serde_json::json!({ "outcome": "left" }))
+        .map_err(OperationError::Invalid)
 }

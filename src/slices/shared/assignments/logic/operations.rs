@@ -33,7 +33,10 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
             Ok(write(who, |old| tasks::release(old, &held, reason)))
         }
         // F54: asked and told by task-turns, which only carries the letters.
-        "due" => due(&input),
+        "due" => {
+            computers_left();
+            due(&input)
+        }
         "turn" => told(&input),
         "officer" => officer_says(&input),
         "plan" => Ok(write(&tick(), |old| planned(old, &input))),
@@ -61,6 +64,47 @@ fn planned(old: &Value, input: &Value) -> Option<Value> {
         next.insert(key.into(), Value::Array(rows));
     }
     added.then_some(Value::Object(next))
+}
+
+/// A computer put out runs nobody: what only its agents are on waits, and the keeper of the board hears why.
+fn computers_left() {
+    let Some(records) = documents::read_records(&["shared/crew"]) else {
+        return;
+    };
+    let members = records.values.get("shared/crew").map(|c| &c["members"]);
+    let away: Vec<&Value> = members
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|m| m["machineId"].as_str().is_some_and(|id| id != "local"))
+        .collect();
+    if away.is_empty() {
+        return;
+    }
+    // A build without computers, or a fleet that cannot be read, holds nothing.
+    let Ok(fleet) = app_platform::operations::call(
+        "shared/machines",
+        &tick(),
+        "fleet_machines",
+        json!({}),
+        super::resources(),
+    ) else {
+        return;
+    };
+    let put_out = |id: &Value| {
+        let mut rows = fleet.as_array().into_iter().flatten();
+        rows.any(|row| row["id"] == *id && row["revoked"] == true)
+    };
+    let agents: Vec<&str> = away
+        .into_iter()
+        .filter(|m| put_out(&m["machineId"]))
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    if !agents.is_empty() {
+        write(&tick(), |old| {
+            tasks::hold(old, &tasks::only_of(old, &agents), turns::LEFT)
+        });
+    }
 }
 
 /// The letters of the board as it stands; with `taskId`, the one the owner's button asks for.

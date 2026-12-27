@@ -124,6 +124,13 @@
     "output": { "models": "[{ id, name, efforts, default }]", "available": "false with an empty list" },
     "rule": "read only, the same answer as the models route; a profile that is unknown or not confirmed gives the empty list"
   },
+  "end_lines": {
+    "callers": ["shared/machines"],
+    "caller": "machines of a computer the ship has put out (F101), before its work is taken, and only where the installation has no captain of its own",
+    "input": {},
+    "output": {"outcome": "ended"},
+    "rule": "every line of a CLI ends: its process, its terminal server and what they started"
+  },
   "leave_task": {
     "callers": ["shared/machines"],
     "caller": "machines of a computer the ship has put out, for each task with a folder here",

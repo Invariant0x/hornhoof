@@ -23,6 +23,8 @@ pub(super) struct Tasks {
     pub(super) drop: fn(&str),
     /// The tasks with a copy here (`received_tasks`); `Err`: it cannot be said.
     pub(super) held: fn() -> Result<Vec<String>, ()>,
+    /// Ends every line of a CLI here (`end_lines`), so none writes on or keeps a sign-in.
+    pub(super) stop: fn(),
     /// Puts what the copy of the task has and the ship has not, uncommitted changes too, into its `mail`
     /// (`leave_task`); `false`: it could not.
     pub(super) leave: fn(&str) -> bool,
@@ -84,25 +86,11 @@ impl Default for Tasks {
                 .map_err(drop)?;
                 serde_json::from_value(told["tasks"].clone()).map_err(drop)
             },
-            leave: |task| {
-                app_platform::operations::call(
-                    "shared/providers",
-                    &service_account(),
-                    "leave_task",
-                    json!({ "taskId": task }),
-                    super::super::resources(),
-                )
-                .is_ok()
-            },
+            stop: || drop(providers("end_lines", json!({}))),
+            leave: |task| providers("leave_task", json!({ "taskId": task })).is_ok(),
             captain: || belongs("captain"),
             clear: |copies| {
-                let providers = app_platform::operations::call(
-                    "shared/providers",
-                    &service_account(),
-                    "forget_ship",
-                    json!({}),
-                    super::super::resources(),
-                );
+                let providers = providers("forget_ship", json!({}));
                 let copies = !copies
                     || app_platform::operations::call(
                         COPIES,
@@ -116,6 +104,17 @@ impl Default for Tasks {
             },
         }
     }
+}
+
+/// An operation of providers, asked as this slice.
+fn providers(op: &str, input: Value) -> Result<Value, OperationError> {
+    app_platform::operations::call(
+        "shared/providers",
+        &service_account(),
+        op,
+        input,
+        super::super::resources(),
+    )
 }
 
 /// Only membership's own no is a no: a question it did not answer takes nothing from anybody.
