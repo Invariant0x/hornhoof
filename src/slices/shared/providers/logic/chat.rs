@@ -6,7 +6,7 @@ use super::{
     profiles::Target,
     runtime::{self, Runtime},
 };
-use app_core::crew_words::{ONE_ANSWER, RULES, talk_line};
+use app_core::crew_words::{ONE_ANSWER, RULES, TOOLS, talk_line};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -59,7 +59,7 @@ fn unseen_history<'a>(history: &'a [(Role, String)], turn: &Turn) -> &'a [(Role,
 
 /// The rules a chat's prompt opens with: a client with a system place gets them there.
 fn rules(language: &str) -> String {
-    format!("{RULES}\n\n{}\n{ONE_ANSWER}", talk_line(language))
+    format!("{RULES}\n{TOOLS}\n\n{}\n{ONE_ANSWER}", talk_line(language))
 }
 
 /// The latest lines of the history that fit in `bytes`, one under another.

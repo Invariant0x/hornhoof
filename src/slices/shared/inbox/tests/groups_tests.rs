@@ -668,7 +668,7 @@ async fn a_direct_turn_can_share_one_separate_public_result_without_another_mode
         turn["crewContext"]
             .as_str()
             .unwrap()
-            .contains("Crew lounge")
+            .contains(r#""action":"crew""#)
     );
     assert_eq!(turn["letters"][0]["text"], "Private question");
 

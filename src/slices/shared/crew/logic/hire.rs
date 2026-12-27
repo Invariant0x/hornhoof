@@ -750,10 +750,10 @@ fn instruction() -> String {
         .collect();
     [
         &order,
-        "To hire, this JSON, a block for each.",
-        r#"{"action":"hire","role":"job title","name":"optional","portrait":"she or he, optional","subscriptionId":"a listed id, optional","duty":"skill id, optional","department":"optional, a new name makes it","head":"true for the department's head","instructions":"job requirements in English"}"#,
-        "The server then asks you for the model in a separate letter, and the hire is complete after that.",
-        r#"This moves somebody aboard to another subscription: {"action":"seat","member":"name","subscriptionId":"a listed id"}"#,
+        "To hire, a block for each; only role is required.",
+        r#"{"action":"hire","role":"job title","name":"…","portrait":"she or he","subscriptionId":"listed id","duty":"skill id","department":"a new name makes it","head":true,"instructions":"in English"}"#,
+        "A separate letter then asks you for the model, and the hire is complete after that.",
+        r#"{"action":"seat","member":"name","subscriptionId":"listed id"} moves somebody aboard to another subscription."#,
         &json!({ "duties": duties }).to_string(),
     ]
     .join("\n")

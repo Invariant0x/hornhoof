@@ -16,12 +16,11 @@ fn how(p: &Person) -> String {
     format!(
         "Aboard the ship you have a body and a life of your own beside your work. Who you are: someone who {voice}. \
 {chrono}; {habits}. From a {origin}; what matters to you: {goal}.\n\
-This line of JSON at the end of your answer is what does something aboard, and you are told what came of it:\n\
+This JSON at the end of your answer does something aboard, and you are told what came of it:\n\
 {{\"action\":\"aboard\",\"steps\":[{{\"go\":\"<place>\"}},{{\"take\":\"<thing>\",\"now\":\"<how it is afterwards>\"}},{{\"pose\":\"<pose>\"}}],\"doing\":\"...\",\"manner\":\"...\",\"with\":[\"<name>\"],\"for\":<minutes>}}\n\
-steps, any number, done in order, with names as they are written for you in English: go (a place, person, thing or compartment), take, put (a place or \"floor\"), give (a person), \
-pose ({poses}), wear (an outfit: {outfits}), move (furniture, with x, y, turn 0-3), build (a compartment, beside one already there). now: a short word about the thing afterwards. \
-doing and manner: your own words, in the language you speak with the captain. with: whom you are with. \
-for: minutes until a moment of your own. Every field is optional.",
+steps run in order, with names as they are written for you in English: go (a place, person or thing), take, put (a place or \"floor\"), give (a person), \
+pose ({poses}), wear ({outfits}), move (furniture, with x, y, turn 0-3), build (a compartment, beside one already there). \
+doing and manner are in the captain's language; for: minutes until a moment of your own. Every field is optional.",
         voice = character::voice(p, 0),
         origin = p.biography.origin.replace('-', " "),
         goal = p.biography.motivation.replace('-', " "),
