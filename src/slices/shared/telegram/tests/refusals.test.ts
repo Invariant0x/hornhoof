@@ -10,6 +10,8 @@ afterEach(() => vi.unstubAllGlobals());
 const REFUSALS = [
   "bad_request",
   "bot_not_admin",
+  "bot_taken",
+  "chat_gone",
   "forbidden",
   "membership_unavailable",
   "nick_invalid",
@@ -21,10 +23,13 @@ const REFUSALS = [
   "not_found",
   "not_linked",
   "not_added_by_owner",
+  "rate_limited",
   "storage_unavailable",
   "telegram_taken",
   "telegram_unreachable",
   "token_invalid",
+  "token_revoked",
+  "topic_gone",
   "unauthorized",
 ];
 

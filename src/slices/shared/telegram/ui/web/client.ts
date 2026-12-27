@@ -1,4 +1,4 @@
-import { api, isRecord, listOf } from "#api";
+import { READ_LIMIT_MS, api, bounded, isRecord, listOf } from "#api";
 
 export type Group = { chatId: string; title: string; topics: number; blocked: string | null };
 
@@ -67,9 +67,13 @@ export function parseOverview(v: unknown): Overview {
 
 export function client(endpoint: string) {
   const call = (path: string, method = "GET", body?: unknown) =>
-    api<unknown>(endpoint + path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+    api<unknown>(endpoint + path, {
+      method,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: bounded(undefined, READ_LIMIT_MS),
+    });
   return {
-    overview: async (signal?: AbortSignal) => parseOverview(await api<unknown>(endpoint, { signal })),
+    overview: async (signal?: AbortSignal) => parseOverview(await api<unknown>(endpoint, { signal: bounded(signal, READ_LIMIT_MS) })),
     connect: (token: string) => call("/bot", "PUT", { token }),
     disconnect: () => call("/bot", "DELETE"),
     nick: (member: string, nick: string) => call(`/nick/${encodeURIComponent(member)}`, "PUT", { nick }),
