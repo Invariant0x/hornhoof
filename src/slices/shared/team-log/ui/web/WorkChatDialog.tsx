@@ -66,6 +66,7 @@ export function Dialog(p: DialogProps) {
     input.current?.focus();
   };
   const whose = group ? { members: group.members } : { direct: p.open.id };
+  const field = !!group || !p.closed;
   // Dropped files only join the letter: it goes by Enter or the button, so the cursor is left in the field.
   // Dragged words are the browser's to put in.
   const drop = (e: DragEvent) => {
@@ -87,8 +88,8 @@ export function Dialog(p: DialogProps) {
       onDrop={drop}>
       {contact && <Head {...p} id={p.open.id} contact={contact} />}
       {group && <GroupHead {...p} group={group} mention={key === "group:crew" && !paused ? mention : undefined} />}
-      <Feed id={key} store={p.store} whose={whose} contacts={p.profiles ?? p.contacts} media={p.media} marks={p.marks} notes={p.notes} waiting={contact && p.waitNote?.(p.open.id)} writing={contact && p.writing?.includes(p.open.id)} unread={p.unread?.[contact ? p.open.id : key] ?? 0} />
-      {(group || !p.closed) && <Composer input={input} id={key} store={p.store} paused={paused} actions={group ? undefined : p.actions} hidden={p.visible === false} />}
+      <Feed id={key} store={p.store} whose={whose} contacts={p.profiles ?? p.contacts} media={p.media} marks={p.marks} notes={p.notes} waiting={contact && p.waitNote?.(p.open.id)} writing={contact && p.writing?.includes(p.open.id)} unread={p.unread?.[contact ? p.open.id : key] ?? 0} field={field} />
+      {field && <Composer input={input} id={key} store={p.store} paused={paused} actions={group ? undefined : p.actions} hidden={p.visible === false} />}
     </div>
   );
 }
@@ -171,6 +172,8 @@ type FeedProps = {
   writing?: boolean;
   /** The lines of others the person has not seen. */
   unread?: number;
+  /** There is a message field under the feed. */
+  field: boolean;
 };
 
 /** Marks the shown dialog read while the page is visible and the end of the feed is in view. Without
@@ -196,7 +199,7 @@ function useReadWhenShown(id: string, lines: readonly Line[] | undefined, end: R
   }, [id, lines, end, marks]);
 }
 
-function Feed({ id, store, whose, contacts, media, marks, notes, waiting, writing, unread }: FeedProps) {
+function Feed({ id, store, whose, contacts, media, marks, notes, waiting, writing, unread, field }: FeedProps) {
   const t = useCopy(workChatCopy);
   const thread = store.thread(id);
   const end = useRef<HTMLDivElement>(null);
@@ -216,7 +219,7 @@ function Feed({ id, store, whose, contacts, media, marks, notes, waiting, writin
       {thread.messages?.length === 0 && !thread.loading && !thread.error && (
         <figure className={s.welcome}>
           <img src={conversation} alt="" draggable={false} />
-          <figcaption>{t.empty}</figcaption>
+          {field && <figcaption>{t.empty}</figcaption>}
         </figure>
       )}
       {thread.messages?.map((m, i, all) => (

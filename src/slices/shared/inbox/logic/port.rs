@@ -111,6 +111,36 @@ pub(super) async fn run(
             Ok(json!({}))
         }
         "waiting" => waiting(state).await,
+        // Asked as the person: the platform names them and says whether they own the project.
+        "reach" => {
+            let crew = (state.seats)().ok_or(OperationError::Internal)?;
+            let officer = state.officer();
+            let mut agents = Vec::new();
+            let mut orchestrator = None;
+            // Asked about one agent, only that one is looked at: the others' mailboxes stay closed.
+            let only = input["agent"].as_str();
+            let aboard = |m: &&Value| {
+                m["kind"] == "agent"
+                    && m["excluded"].is_null()
+                    && only.is_none_or(|id| m["id"] == id)
+            };
+            for member in crew.members.iter().filter(aboard) {
+                let Some(id) = member["id"].as_str() else {
+                    continue;
+                };
+                // A box that cannot be read fails the whole answer: it is not a no.
+                if (state.excluded)(&who.id)
+                    || !super::read::allows(state, who, id).await.map_err(failed)?
+                {
+                    continue;
+                }
+                if officer.as_deref() == Some(id) {
+                    orchestrator = Some(id);
+                }
+                agents.push(json!({ "id": id, "name": member["name"].as_str().unwrap_or(id) }));
+            }
+            Ok(json!({ "agents": agents, "orchestrator": orchestrator }))
+        }
         "withdraw" => {
             let agent = field("agent", valid_agent_id)?;
             let ids = input["ids"]

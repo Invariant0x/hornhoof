@@ -264,3 +264,8 @@ test("a letter to an agent without a subscription says why and keeps the text", 
 test("a group counts what it names: the agents", async () => {
   expect(await render(host(), { kind: "group", id: "ops" }, "ru")).toContain("<small>2 агента: Mira Vale, Ada</small>");
 });
+
+test("where there is no message field the empty chat does not ask for a first message", async () => {
+  const shown = await render(host({ closed: true }), { kind: "direct", id: "mira" });
+  expect(shown).toMatch(/<figure[^>]*><img [^>]*><\/figure>/);
+});

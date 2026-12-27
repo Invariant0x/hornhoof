@@ -75,8 +75,7 @@ impl MediaState {
             let own = |crew: CrewSnapshot| {
                 agent_owner(&crew.members, &crew.subscriptions, agent) == Some(person)
             };
-            !app_core::exclusion::is_excluded(person)
-                && !app_core::exclusion::is_excluded(agent)
+            !app_core::exclusion::is_excluded(agent)
                 && crew_snapshot(&Store::configured())
                     .ok()
                     .flatten()
@@ -137,6 +136,9 @@ pub(crate) struct Attachment {
     /// file of the project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
+    /// The person an agent passed this file to in their talk: they open it, whoever's the agent is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 
 /// Where the bytes of a taken file are: always an original, never another taken record.
@@ -213,6 +215,7 @@ impl Attachment {
             confirmed: Vec::new(),
             source,
             by: None,
+            to: None,
         }
     }
 
@@ -383,8 +386,9 @@ enum Viewer {
     Captain,
     /// Whoever sees the task reads its files (any signed-in member).
     Task,
-    /// A person in the talk with their own agent: their own files, and all that was sent there.
-    Talk(String),
+    /// A person in a direct talk: their own files, and with `true` (their own agent) all that was sent there.
+    /// A file of theirs reaches the agent only with a letter, which the mailbox takes or refuses.
+    Talk(String, bool),
 }
 
 fn viewer(
@@ -397,8 +401,9 @@ fn viewer(
     match (owner(access), member, thread) {
         (Ok(()), ..) => Ok(Viewer::Captain),
         (Err(_), Some(_), task) if of_task(task) => Ok(Viewer::Task),
-        (Err(_), Some(id), Thread::Direct(agent)) if (state.mine)(&id, agent) => {
-            Ok(Viewer::Talk(id))
+        (Err(_), Some(id), Thread::Direct(agent)) if !app_core::exclusion::is_excluded(&id) => {
+            let own = (state.mine)(&id, agent);
+            Ok(Viewer::Talk(id, own))
         }
         (Err(r), ..) => Err(r),
     }
@@ -516,7 +521,7 @@ async fn upload(
         None,
     );
     // A person's file is theirs alone to send, as one brought through a messenger.
-    if let Viewer::Talk(person) = who {
+    if let Viewer::Talk(person, _) = who {
         attachment.by = Some(person);
     }
     save(&state, thread, attachment, bytes).await
@@ -597,7 +602,7 @@ async fn remove(
             if a.attached_to.is_some() {
                 return Ok(false);
             }
-            if let Viewer::Talk(person) = &who
+            if let Viewer::Talk(person, _) = &who
                 && a.by.as_ref() != Some(person)
             {
                 return Ok(false);
@@ -626,7 +631,11 @@ fn shown(who: &Viewer, attachment: &Attachment) -> bool {
         Viewer::Captain => true,
         // A draft is still its own person's: the conversation does not have it yet.
         Viewer::Task => attachment.is_sent(),
-        Viewer::Talk(person) => attachment.is_sent() || attachment.by.as_ref() == Some(person),
+        Viewer::Talk(person, own) => {
+            (*own && attachment.is_sent())
+                || attachment.by.as_ref() == Some(person)
+                || attachment.to.as_ref() == Some(person)
+        }
     }
 }
 
@@ -696,7 +705,7 @@ async fn of_thread(
         Err(r) => return r,
     };
     match viewer(&state, access, &thread) {
-        Ok(Viewer::Talk(_)) => return denied(),
+        Ok(Viewer::Talk(..)) => return denied(),
         Ok(_) => {}
         Err(r) => return r,
     }
@@ -783,7 +792,7 @@ async fn delivery(
         Err(r) => return r,
     };
     match load(&state, &thread, &id) {
-        Ok(Some(a)) if !matches!(&who, Viewer::Talk(person) if a.by.as_ref() != Some(person)) => {
+        Ok(Some(a)) if !matches!(&who, Viewer::Talk(person, _) if a.by.as_ref() != Some(person)) => {
             Json(json!({ "delivery": a.delivery })).into_response()
         }
         Ok(_) => not_found(),

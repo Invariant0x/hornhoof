@@ -30,6 +30,13 @@
     "output": { "answers": "one for each id, in their order: {state: waiting | completed | gone | absent (no such letter of the sender's), text with completed, handIn with completed of a work turn, reason with gone: turns_lost after the third lost turn of a task}; send answers with one such object" },
     "rule": "read only; only the caller's own letters"
   },
+  "reach": {
+    "callers": ["shared/telegram", "shared/slack"],
+    "caller": "the server code of Telegram and Slack, as the person they act for; there is no HTTP route",
+    "input": { "agent": "optional: ask about this one agent only" },
+    "output": { "agents": "[{ id, name }] the agents this person may write to, in crew order", "orchestrator": "the first officer's id when the person may write to it, else null" },
+    "rule": "the one rule of who may write to whom (the page is told it by the summary): the captain writes to every agent, a person to their own and to one that wrote to them; a mailbox that cannot be read is an error, never a no"
+  },
   "drop": {
     "callers": ["shared/operations"],
     "caller": "shared/operations for the duty engineer",

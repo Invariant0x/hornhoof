@@ -18,6 +18,7 @@ export type ErrorKey =
   | "duplicateName"
   | "noOwner"
   | "noInstallation"
+  | "noComputer"
   | "linkUnavailable"
   | "noProvider"
   | "missingAgent"

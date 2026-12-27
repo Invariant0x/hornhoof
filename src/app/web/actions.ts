@@ -4,14 +4,10 @@ import { type CrewReads, resolveRecipient } from "../../slices/shared/inbox/ui/w
 import {
   parseChatAction as parseChat,
   parseMeetingTurnReply as parseTurnReply,
-  plain,
   type ChatPorts,
   type ConsentPorts,
   type Mode,
 } from "../../slices/shared/team-log/ui/web";
-import { parseScheduleAction as readScheduleAction, type ParsedSchedule } from "../../slices/shared/schedules/ui/web";
-
-const parseScheduleAction = (raw: string): ParsedSchedule => readScheduleAction(raw, { plain });
 
 /** Bind the same roster and inbox lookup to chat, meeting replies and consent checks. */
 export function createChatActions(dismissed: readonly string[]) {
@@ -23,13 +19,12 @@ export function createChatActions(dismissed: readonly string[]) {
   const ports: ChatPorts & ConsentPorts = {
     leaders, isConnectedAgent, activeAccount,
     resolveRecipient: (directory, sender, intent) => resolveRecipient(directory, sender, intent, crew),
-    parseSchedule: parseScheduleAction,
   };
 
   return {
     consentPorts: ports,
-    parseChatAction: (raw: string, directory: Directory, actorId: string, instruction: string, requestId: string) =>
-      parseChat(raw, directory, actorId, instruction, requestId, ports),
+    parseChatAction: (raw: string, directory: Directory, actorId: string, requestId: string) =>
+      parseChat(raw, directory, actorId, requestId, ports),
     parseMeetingTurnReply: (
       raw: string,
       directory: Directory,

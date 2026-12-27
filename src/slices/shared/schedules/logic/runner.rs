@@ -3,6 +3,7 @@
 //! fell into a pause, a restart or a busy mailbox is skipped, never made up.
 
 use std::{
+    collections::HashSet,
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
@@ -176,6 +177,24 @@ impl Runtime {
         let Ok(staff) = dispatcher.staff() else {
             return;
         };
+        // The mailbox is asked before the store is taken: a turn that holds an agent's box may be waiting for the
+        // store, to set a timer of its answer.
+        let Ok(last) = self.with_store(|data| {
+            let last = data
+                .plans
+                .iter()
+                .filter(|p| p.enabled && !p.once && p.next_due_at_ms <= now_ms)
+                .filter_map(|p| Some((p.agent_id.clone(), p.last_letter.clone()?)))
+                .collect::<Vec<_>>();
+            Ok::<_, ()>((last, false))
+        }) else {
+            return;
+        };
+        let busy: HashSet<String> = last
+            .into_iter()
+            .filter(|(agent, id)| mailbox.state(agent, id).is_some_and(|s| waiting(&s)))
+            .map(|(_, id)| id)
+            .collect();
         // A plan that cannot be written sends nothing: the slot is written down first. `due` holds
         // the agent, request id and text of each letter.
         let Ok(due) = self.with_store(|data| {
@@ -190,7 +209,7 @@ impl Runtime {
             }
             let mut due = Vec::new();
             for plan in &mut data.plans {
-                dirty |= take(plan, &staff, mailbox.as_ref(), now_ms, &mut due);
+                dirty |= take(plan, &staff, &busy, now_ms, &mut due);
             }
             Ok::<_, ()>((due, dirty))
         }) else {
@@ -246,7 +265,7 @@ impl Runtime {
 fn take(
     plan: &mut Plan,
     staff: &[WorkerInfo],
-    mailbox: &dyn Mailbox,
+    busy: &HashSet<String>,
     now_ms: i64,
     due: &mut Vec<(String, String, String)>,
 ) -> bool {
@@ -281,13 +300,12 @@ fn take(
     }
     plan.next_due_at_ms = next;
     plan.updated_at_ms = now_ms;
-    let still_waiting = || {
-        plan.last_letter
-            .as_deref()
-            .and_then(|id| mailbox.state(&plan.agent_id, id))
-            .is_some_and(|state| waiting(&state))
-    };
-    if late || still_waiting() {
+    if late
+        || plan
+            .last_letter
+            .as_ref()
+            .is_some_and(|id| busy.contains(id))
+    {
         return true;
     }
     plan.last_run_at_ms = Some(now_ms);

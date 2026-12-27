@@ -441,12 +441,8 @@ async fn publicity_is_a_stored_field_and_an_old_mailbox_without_it_falls_back_to
     for (id, text, reply) in [
         ("n1", "Speed?", "12 knots"),
         ("n2", "Brief please", "{\"title\":\"x\",\"tasks\":[]}"),
-        // A command the chat reads out in words ("In 5 min: ...") stays in the talk after a reload.
-        (
-            "n3",
-            "Remind me",
-            "{\"action\":\"schedule\",\"order\":\"open\",\"minutes\":5,\"once\":true}",
-        ),
+        // A command the chat reads out in words ("Gathering the team.") stays in the talk after a reload.
+        ("n3", "Meet", "{\"action\":\"gather\",\"to\":\"all\"}"),
     ] {
         h.call(
             Method::POST,

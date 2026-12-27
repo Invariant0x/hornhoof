@@ -139,7 +139,8 @@
     "input": {
       "agent": "the agent who passes it",
       "file": "its id, or its name (the newest such)",
-      "thread": "where it goes: direct:<agentId>, group:<id> or meeting:task/<taskId>"
+      "thread": "where it goes: direct:<agentId>, group:<id> or meeting:task/<taskId>",
+      "person": "optional, with a direct thread: whom the agent passes it to; they open it there, whoever's the agent is"
     },
     "output": {
       "outcome": "handed | refused",

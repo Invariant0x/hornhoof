@@ -19,7 +19,8 @@ export default function Connect(props: ConnectionProps & { onSkip?: () => void }
   const viewer = readerOf(data, props.viewer);
   const machines = onlineInstallations(data).filter((m) => standsOn(data, viewer, m.id));
   const initial = onSkip ? local : (machines.find((m) => m.id === local?.id) ?? machines[0]);
-  const failure = linkIssue(props) ?? (!initial?.online ? "noInstallation" : undefined);
+  const none = !data.machines.some((m) => standsOn(data, viewer, m.id));
+  const failure = linkIssue(props) ?? (!initial?.online ? (none ? "noComputer" : "noInstallation") : undefined);
   return (
     <PlanPicker
       data={data}

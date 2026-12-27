@@ -778,3 +778,68 @@ async fn a_turn_that_never_reached_a_client_is_none_of_the_three() {
         Ok(json!({ "answers": [{ "state": "waiting" }] }))
     );
 }
+
+#[tokio::test]
+async fn a_person_reaches_their_own_agents_and_those_that_told_them_something() {
+    let mut fx = TestFixture::new("port-reach");
+    // The crew publishes who it excluded; the mailbox asks that list.
+    fx.state = fx
+        .state
+        .with_excluded(std::sync::Arc::new(|id| id == "gone"));
+    let agent = |id: &str, subscription: &str| json!({ "id": id, "name": id, "kind": "agent", "subscriptionId": subscription });
+    let mut gone = agent("gone", "sub-liza");
+    gone["excluded"] = json!({ "at": 1 });
+    fx.set_crew(
+        vec![
+            agent("mira", "sub-1"),
+            agent("kai", "sub-liza"),
+            agent("ops", "sub-1"),
+            gone,
+            json!({ "id": "liza", "kind": "human", "name": "Liza" }),
+        ],
+        vec![
+            json!({ "id": "sub-1", "ownerId": "captain", "profileId": "prof-1" }),
+            json!({ "id": "sub-liza", "ownerId": "liza", "profileId": "prof-2" }),
+        ],
+    );
+    // As Telegram and Slack ask: as the person, not as a service account.
+    let ask = |person: &str, owner: bool| {
+        let who = app_platform::ports::company::principal(person, person, owner);
+        on_own_thread(&fx.state, &who, "reach", &json!({}))
+    };
+    let row = |id: &str| json!({ "id": id, "name": id });
+    let reach = |agents: Vec<Value>, orchestrator: Value| {
+        Ok::<_, OperationError>(json!({ "agents": agents, "orchestrator": orchestrator }))
+    };
+    // The first officer (mira) is offered only to one who may write to it.
+    assert_eq!(ask("liza", false), reach(vec![row("kai")], Value::Null));
+    let told =
+        json!({ "agent": "mira", "person": "liza", "id": "t1", "text": "Your task is ready." });
+    op(&fx, "mira", "tell", told).await.unwrap();
+    assert_eq!(
+        ask("liza", false),
+        reach(vec![row("mira"), row("kai")], json!("mira"))
+    );
+    assert_eq!(
+        ask("captain", true),
+        reach(vec![row("mira"), row("kai"), row("ops")], json!("mira"))
+    );
+    // Asked about one agent, only that one is in the answer.
+    let one = |agent: &str| {
+        let who = app_platform::ports::company::principal("liza", "liza", false);
+        on_own_thread(&fx.state, &who, "reach", &json!({ "agent": agent }))
+    };
+    assert_eq!(one("mira"), reach(vec![row("mira")], json!("mira")));
+    assert_eq!(one("ops"), reach(vec![], Value::Null));
+    // The page is told the same: whom this person may write to.
+    let (status, summary) = fx
+        .call(
+            axum::http::Method::GET,
+            "/summary",
+            Some(super::read::tests::member("liza")),
+            None,
+        )
+        .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{summary}");
+    assert_eq!(summary["reach"], json!(["kai", "mira"]), "{summary}");
+}

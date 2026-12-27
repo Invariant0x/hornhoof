@@ -221,6 +221,8 @@ export type Directory = {
   declinedDuties?: string[];
   /** The owner's interface language: the server writes its letters about the crew in it. */
   locale?: "en" | "ru" | "pt-BR";
+  /** The captain's IANA zone: a time of day an agent names is of it. */
+  timeZone?: string;
 };
 /** Tokens a subscription's turns used; `null`: its program does not tell that number. Cache is read and written. */
 export type TokenSum = { input: number | null; output: number | null; cacheRead: number | null; cacheWrite: number | null };

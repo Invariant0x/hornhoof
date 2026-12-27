@@ -13,6 +13,23 @@ pub mod update {
     pub use crate::update::{after_ready, check, follow, install_now, leave, set_auto, status};
 }
 pub mod linking;
+/// The crew takes a person who has just joined: shared/crew gives the way, shared/membership asks.
+pub mod crew {
+    use app_core::access::Principal;
+    use std::sync::OnceLock;
+    static JOIN: OnceLock<fn(&Principal)> = OnceLock::new();
+
+    pub fn give(join: fn(&Principal)) {
+        let _ = JOIN.set(join);
+    }
+
+    /// Nothing where the crew is not built: they are written in with the first thing they save of it.
+    pub fn join(person: &Principal) {
+        if let Some(join) = JOIN.get() {
+            join(person);
+        }
+    }
+}
 /// F64: the vault of the ship, for an installation that joined one: shared/machines gives the way, shared/vault asks.
 pub mod ship_vault {
     use serde_json::Value;
@@ -32,6 +49,23 @@ pub mod ship_vault {
     }
 }
 pub mod secret;
+/// Timers an agent asks for in its answer: shared/schedules gives the way, shared/inbox asks. A port and not an
+/// operation: the schedules already call the inbox.
+pub mod timers {
+    use serde_json::Value;
+    use std::sync::OnceLock;
+    type Set = Box<dyn Fn(Value) -> Value + Send + Sync>;
+    static SCHEDULES: OnceLock<Set> = OnceLock::new();
+
+    pub fn give(set: impl Fn(Value) -> Value + Send + Sync + 'static) {
+        let _ = SCHEDULES.set(Box::new(set));
+    }
+
+    /// `{}` when the timer stands, `{"refused": why}` when not; `Null` in a build without the schedules.
+    pub fn set(input: Value) -> Value {
+        SCHEDULES.get().map_or(Value::Null, |set| set(input))
+    }
+}
 
 use app_core::access::{Access, Delegated};
 use axum::{

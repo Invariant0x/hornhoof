@@ -168,3 +168,11 @@ test("a subscription stands only on the computers of its own person", () => {
   expect(picker()).toContain('data-machines="true"');
   expect(picker()).not.toContain("Tower");
 });
+
+test("a person with no computer of their own is told to add one, not to check the connection", () => {
+  const props = example();
+  props.data.members.push({ id: "liza", kind: "human", name: "Liza", role: "Engineer" });
+  const html = renderToStaticMarkup(<LocaleProvider initial="en"><Connect {...props} viewer="liza" /></LocaleProvider>);
+  expect(html).toContain(connectionCopy.en.noComputer);
+  expect(html).not.toContain(connectionCopy.en.noInstallation);
+});

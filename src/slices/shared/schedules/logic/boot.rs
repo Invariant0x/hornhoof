@@ -40,5 +40,6 @@ impl Mailbox for LiveMailbox {
 }
 
 pub(super) fn start(worker: app_platform::work::Dispatch) {
+    app_platform::ports::timers::give(super::api::set);
     super::api::start_live(Arc::new(worker), Arc::new(LiveMailbox));
 }

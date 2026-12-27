@@ -17,6 +17,10 @@ export const tr = labels({
   ],
   "Адрес скопирован": ["Address copied", "Endereço copiado"],
   "Получить адрес": ["Get an address", "Obter um endereço"],
+  "Попросите капитана открыть внешний адрес": [
+    "Ask the captain to open the external address",
+    "Peça ao capitão para abrir o endereço externo",
+  ],
   "Адрес ещё не открыт.": ["The address is not open yet.", "O endereço ainda não está aberto."],
   "Проверяем адрес…": ["Checking address…", "Verificando endereço…"],
   "Имя адреса": ["Address name", "Nome do endereço"],

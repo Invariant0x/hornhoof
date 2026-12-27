@@ -17,6 +17,8 @@ pub(super) mod off_tab_worker;
 mod pins_tests;
 #[path = "port.rs"]
 mod port;
+#[path = "reminders.rs"]
+mod reminders;
 pub(super) use port::operation;
 #[path = "read.rs"]
 mod read;
@@ -44,7 +46,7 @@ use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::Arc,
 };
 use tokio::sync::OwnedMutexGuard;
@@ -1578,7 +1580,7 @@ async fn send(
         .user
         .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Sign in to the project"))?;
     if !owner.owner {
-        read::own_talk(&state, &owner, &recipient)?;
+        read::own_talk(&state, &owner, &recipient).await?;
         // A member's letter is their own word in their own conversation: nothing else of it is the caller's.
         (body.sender, body.scope, body.instruction) = (None, None, None);
         // The messenger it came through stays, or its handler sends the member's own words back to them.
@@ -2599,6 +2601,11 @@ fn officer_now() -> Option<String> {
 fn crew_hire_step(input: &Value) -> Value {
     let who = app_platform::documents::crew_principal("inbox", "inbox");
     let (input, from) = (input.clone(), super::resources());
+    if input["do"] == "schedule" {
+        let mut input = input;
+        input.as_object_mut().map(|fields| fields.remove("do"));
+        return app_platform::ports::timers::set(input);
+    }
     let done = if input["do"] == "approve" {
         app_platform::operations::call("shared/plan-start", &who, "approve", input, from)
     } else if input["do"] == "fail" {
@@ -2718,9 +2725,11 @@ async fn settle_complete(
     // A member's own talk changes the board's tasks and never its goals; their word to the officer hires on their
     // own subscription alone.
     let letters = doc.load_mailbox()?.chronological_letters();
-    let member = letters
+    let guest = letters
         .iter()
-        .any(|l| leased.contains(&l.id) && members_talk(scope, &l.sender));
+        .find(|l| leased.contains(&l.id) && members_talk(scope, &l.sender))
+        .map(|l| l.sender.name.clone());
+    let member = guest.is_some();
     let officer = state.officer().as_deref() == Some(recipient);
     let crew = (state.seats)();
     let asker = letters
@@ -2882,6 +2891,33 @@ async fn settle_complete(
     } else {
         unnamed = None;
     }
+    // An agent's timers are set here, whatever turn asked: no page need be open.
+    let asked = letters.iter().find(|l| leased.contains(&l.id));
+    let timers = reminders::set(
+        state,
+        recipient,
+        guest.as_deref(),
+        asked.map_or("", |l| l.text.as_str()),
+        &lease
+            .letter_ids
+            .iter()
+            .filter_map(|id| Some(doc.meta.get(id)?.request_id.as_str()))
+            .collect::<Vec<_>>(),
+        text,
+    )
+    .await;
+    let (kept, unscheduled);
+    if let Some((words, why)) = timers {
+        unscheduled = why;
+        kept = if words.is_empty() && !repair {
+            no_words()
+        } else {
+            words
+        };
+        text = &kept;
+    } else {
+        unscheduled = None;
+    }
     // Blocks alone that nothing above could tell of still answer.
     let silent;
     // To a letter of the machinery itself nobody waits for a word.
@@ -2950,6 +2986,7 @@ async fn settle_complete(
         .chain(idle)
         .chain(not_dismissed)
         .chain(unnamed)
+        .chain(unscheduled)
         .collect();
     // The captain's talk carries word of a block; with none, and of the board alone, it is a letter of the board.
     let captain = captain.filter(|_| !unread.is_empty());
@@ -3335,7 +3372,7 @@ async fn letter_by_request(
         .user
         .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Sign in to the project"))?;
     if !person.owner {
-        read::own_talk(&state, &person, &recipient)?;
+        read::own_talk(&state, &person, &recipient).await?;
     }
     let own = format!("direct:{}", person.id);
     let _guard = state.locks.lock(&recipient).await?;

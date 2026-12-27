@@ -146,7 +146,12 @@ impl<G: Gateway> Controller<G> {
         Ok(())
     }
 
-    async fn apply(&self, publication: Publication, action: Action) -> Result<Status> {
+    async fn apply(
+        &self,
+        publication: Publication,
+        action: Action,
+        captain: bool,
+    ) -> Result<Status> {
         if let Some(ref fixed) = publication.configured {
             if matches!(action, Action::Enable(_)) {
                 return Err(Failure(
@@ -169,6 +174,12 @@ impl<G: Gateway> Controller<G> {
         let saved = self.vault.load()?;
         let alias_vault = self.vault.alias();
         let alias = alias_vault.load()?;
+        // The address opens the ship to the internet and is in everybody's links: only the captain takes one
+        // or changes it. Anybody may use the one there is.
+        let named = alias.as_ref().or(saved.as_ref()).map(|b| b.name.as_str());
+        if !captain && named.is_none_or(|named| requested.is_some_and(|name| name != named)) {
+            return Err(Failure(StatusCode::FORBIDDEN, "Only for the owner"));
+        }
         if publication.port == 0 || !self.gateway.available() {
             return Err(Failure::CLIENT);
         }
@@ -228,7 +239,7 @@ impl<G: Gateway> Controller<G> {
         let down = publication.origin().as_deref() != Some(expected.as_str())
             || publication.transport().origin().as_deref() != Some(primary_url.as_str());
         if down {
-            let _ = self.apply(publication.clone(), Action::Restore).await;
+            let _ = self.apply(publication.clone(), Action::Restore, true).await;
         }
     }
 
@@ -278,12 +289,12 @@ async fn run<G: Gateway>(
     Extension(publication): Extension<Publication>,
     action: Action,
 ) -> Result<Json<Status>> {
-    if access.user.is_none() {
+    let Some(captain) = access.user.map(|user| user.owner) else {
         return Err(Failure(StatusCode::UNAUTHORIZED, "Sign in to the project"));
-    }
+    };
     // Closing a tab during a reservation must not drop its key or leave
     // a partially completed release. Each transaction has bounded I/O.
-    tokio::spawn(async move { service.apply(publication, action).await })
+    tokio::spawn(async move { service.apply(publication, action, captain).await })
         .await
         .map_err(|_| Failure::LOCAL)?
         .map(Json)

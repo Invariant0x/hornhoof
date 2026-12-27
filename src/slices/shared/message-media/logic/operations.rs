@@ -94,14 +94,14 @@ fn pin_talk(store: &SliceStore, input: &Value) -> Result<Value, OperationError> 
 
 /// `{agent, file, thread}`: the file the agent names (by id or name, of those it may see) as a file of another
 /// conversation, the same bytes, there for good: a letter or a task names it next.
-fn hand(store: &SliceStore, input: &Value) -> Result<Value, OperationError> {
+pub(super) fn hand(store: &SliceStore, input: &Value) -> Result<Value, OperationError> {
     let word = |key: &'static str| input[key].as_str().ok_or(OperationError::Invalid(key));
     let (agent, wanted) = (word("agent")?, word("file")?);
     let thread = Thread::parse(word("thread")?).ok_or(OperationError::Invalid("thread"))?;
     let Some((from, found)) = lines::named(store, agent, None, wanted) else {
         return Ok(refused("media_not_found", None));
     };
-    let copy = refer(
+    let mut copy = refer(
         store,
         &from,
         &found,
@@ -110,6 +110,12 @@ fn hand(store: &SliceStore, input: &Value) -> Result<Value, OperationError> {
         Some(PASSED),
     )
     .map_err(|_| OperationError::Internal)?;
+    if let Some(person) = input["person"].as_str() {
+        copy.to = Some(person.to_owned());
+        store
+            .write_json(&paths(&thread, &copy.id).1, &copy)
+            .map_err(|_| OperationError::Internal)?;
+    }
     Ok(
         json!({ "outcome": "handed", "id": copy.id, "name": copy.name, "type": copy.mime, "size": copy.size }),
     )

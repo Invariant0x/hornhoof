@@ -1,26 +1,14 @@
 //! What membership offers to other slices (see `contract/operations.json`): whether a person still belongs
-//! to the project (F89 port M1), and who that person may write to (`may_reach`, `reachable`:
-//! the one rule of access, `reach.rs`). Only the account id's status, the owner flag and the display name
-//! leave this slice; emails, invitations, links and sessions never do. There is no HTTP route: only the
-//! server code of another slice calls it, through `app_platform::operations::call`.
+//! to the project (F89 port M1). Only the account id's status, the owner flag and the display name leave
+//! this slice; emails, invitations, links and sessions never do. There is no HTTP route: only the server
+//! code of another slice calls it, through `app_platform::operations::call`.
 use app_core::access::Principal;
-use app_platform::documents::read_records;
-use app_platform::{
-    documents::crew_snapshot,
-    operations::{OperationError, call},
-    storage::Store,
-};
+use app_platform::operations::OperationError;
 use serde_json::{Value, json};
 
 use super::api::stored_member;
 
-#[path = "reach.rs"]
-pub(super) mod reach;
-use reach::Company;
-
-const DEPARTMENTS: &str = "shared/departments";
-
-pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, OperationError> {
+pub(super) fn handle(_who: &Principal, op: &str, input: Value) -> Result<Value, OperationError> {
     match op {
         "person" => {
             let id = account(&input["id"], "id")?;
@@ -28,46 +16,15 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
             let user = stored_member(id).map_err(|_| OperationError::Internal)?;
             Ok(person(user))
         }
-        "may_reach" => {
-            let id = account(&input["person"], "person")?;
-            let agent = account(&input["agent"], "agent")?;
-            let (user, company) = records(who, id)?;
-            Ok(reach::may_reach(user.as_ref(), agent, &company))
-        }
-        "reachable" => {
-            let id = account(&input["person"], "person")?;
-            let (user, company) = records(who, id)?;
-            Ok(reach::reachable(user.as_ref(), &company))
-        }
         _ => Err(OperationError::UnknownOperation),
     }
 }
 
-/// An id of an account or an agent: a non-empty string of at most 200 characters.
 fn account<'a>(value: &'a Value, name: &'static str) -> Result<&'a str, OperationError> {
     value
         .as_str()
         .filter(|id| !id.is_empty() && id.chars().count() <= 200)
         .ok_or(OperationError::Invalid(name))
-}
-
-/// The person's stored account and the company, both read now. A record that cannot be read is
-/// `Internal`: the caller waits and asks again, it does not take it for a no.
-fn records(who: &Principal, id: &str) -> Result<(Option<Principal>, Company), OperationError> {
-    let user = stored_member(id).map_err(|_| OperationError::Internal)?;
-    let (members, subscriptions) = crew_snapshot(&Store::configured())
-        .map_err(|_| OperationError::Internal)?
-        .map(|crew| (crew.members, crew.subscriptions))
-        .unwrap_or_default();
-    let roster = call(DEPARTMENTS, who, "roster", json!({}), super::resources())
-        .map_err(|_| OperationError::Internal)?;
-    let record = read_records(&["shared/crew"]).ok_or(OperationError::Internal)?;
-    let officer = record
-        .values
-        .get("shared/crew")
-        .and_then(app_platform::documents::officer_of);
-    let company = Company::from_records(&members, &subscriptions, &roster, officer);
-    Ok((user, company))
 }
 
 /// `{active: true, owner, name}` for an account of the project, `{active: false}` otherwise.

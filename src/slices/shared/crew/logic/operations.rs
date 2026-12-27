@@ -15,22 +15,24 @@ use std::cell::RefCell;
 
 const KEY: &str = "shared/crew";
 
+/// Written by the server for the one who has just joined, as their own row at `/own` is. A failure is only
+/// said in the log: the person is written in with the first thing they save of the crew.
+pub(super) fn join(who: &Principal) {
+    let writer = Principal {
+        owner: true,
+        ..who.clone()
+    };
+    if let Err((status, message)) = documents::commit_as(KEY, &writer, |old| joined(old, who)) {
+        eprintln!("crew: the new person was not taken: {status} {message}");
+    }
+}
+
 pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, OperationError> {
     match op {
         "vote" => Ok(super::api::decisions::vote(who, input)),
         "dismiss" => Ok(super::api::decisions::dismiss(who, &input)),
         "hire_step" => super::api::hire::step(who, &input),
         "join_plan" => super::api::hire::join(who, &input),
-        // Written by the server for the one who has just joined, as their own row at `/own` is.
-        "join" => {
-            let writer = Principal {
-                owner: true,
-                ..who.clone()
-            };
-            documents::commit_as(KEY, &writer, |old| joined(old, who))
-                .map(|_| json!({}))
-                .or_else(|(status, message)| Ok(refused(status.as_u16(), &message)))
-        }
         "enroll_agent" => {
             let spec = parse_enroll(&input)?;
             let seen = RefCell::new(None);

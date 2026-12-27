@@ -229,6 +229,8 @@ export default function View({ detailId, onChange, onResources, installerOrigin,
   const [windows, setWindows] = useState(false);
   const [copied, setCopied] = useState(false);
   const [warning, setWarning] = useState<Message>();
+  /** Why there is no address to build the command on, in the words of whoever takes it. */
+  const [refused, refuse] = useState<string>();
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
   const left = useRef(false);
@@ -262,6 +264,7 @@ export default function View({ detailId, onChange, onResources, installerOrigin,
   function toggle() {
     setAdding(!adding);
     setWarning(undefined);
+    refuse(undefined);
     setCopied(false);
     if (adding) return;
     prepareCommand(issued);
@@ -271,7 +274,13 @@ export default function View({ detailId, onChange, onResources, installerOrigin,
     void run(async () => {
       // A command that was already copied stays good; one that a computer has used while the panel was closed does not come back.
       if (shown && lineFor(shown, cpu, ram, windows) && (await fleetCode()).expiresAt === shown.expiresAt) return setIssued(shown);
-      await ensureAddress?.();
+      try {
+        await ensureAddress?.();
+      } catch (e) {
+        // The ship has no address yet, and this person may not open one.
+        if (e instanceof ApiError && e.status === 403) return refuse(e.message);
+        throw e;
+      }
       // The address may take a minute. A code issued for a screen already left would cancel the one on the new screen.
       if (left.current) return;
       const current = await issueCode();
@@ -322,7 +331,7 @@ export default function View({ detailId, onChange, onResources, installerOrigin,
           {t.add}
         </Button>
       </div>
-      {adding && (
+      {adding && !refused && (
         <AddPanel
           cpu={cpu}
           ram={ram}
@@ -338,7 +347,7 @@ export default function View({ detailId, onChange, onResources, installerOrigin,
           copyCommand={copyCommand}
         />
       )}
-      {!adding && <Notice error>{alert ? t[alert] : null}</Notice>}
+      {(!adding || refused) && <Notice error>{refused ?? (alert ? t[alert] : null)}</Notice>}
     </section>
   );
 }

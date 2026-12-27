@@ -166,7 +166,7 @@ describe("host structured actions and consent", () => {
   it("uses the same confirmed officer for a decision in chat and at a meeting", () => {
     const dir = makeDirectory();
     const raw = JSON.stringify({ action: "decision", text: "Proceed?" });
-    const ask = () => parseChatAction(raw, dir, "watcher", "status?", "q1");
+    const ask = () => parseChatAction(raw, dir, "watcher", "q1");
     const expected = { kind: "consent", proposal: { kind: "direct", recipientId: "mira", text: "Proceed?" } };
     expect(ask()).toMatchObject(expected);
     const sender = dir.members.find((member) => member.id === "watcher")!;
@@ -176,7 +176,7 @@ describe("host structured actions and consent", () => {
       ok: true, reply: { recipientId: "mira", text: "Proceed?" },
     });
     const removed = createChatActions(["mira"]);
-    expect(removed.parseChatAction(raw, dir, "watcher", "status?", "q2")).toEqual({ kind: "refused" });
+    expect(removed.parseChatAction(raw, dir, "watcher", "q2")).toEqual({ kind: "refused" });
     sender.managerId = "captain";
     expect(ask()).toMatchObject({ kind: "to_person", recipientId: "captain", text: "Proceed?" });
     sender.managerId = "offline-agent";
@@ -188,7 +188,7 @@ describe("host structured actions and consent", () => {
     const dir = makeDirectory();
     const { consentPorts, parseChatAction: parse } = createChatActions([]);
     const raw = JSON.stringify({ action: "decision", text: "Proceed?" });
-    const pending = parse(raw, dir, "watcher", "status?", "q3");
+    const pending = parse(raw, dir, "watcher", "q3");
     if (pending.kind !== "consent") throw new Error("Expected a decision proposal");
     const plan = () => planConsent(pending.proposal, dir, [], consentPorts);
     expect(plan()).toEqual({ kind: "direct", recipientId: "mira" });
@@ -203,35 +203,13 @@ describe("host structured actions and consent", () => {
   it("maps valid structured actions to explicit consent proposals validated against directory", () => {
     const dir = makeDirectory();
 
-    const plainReply = parseChatAction("All clear.", dir, "mira", "status?", "req_1");
+    const plainReply = parseChatAction("All clear.", dir, "mira", "req_1");
     expect(plainReply).toEqual({ kind: "text", text: "All clear." });
-
-    const scheduleConsent = parseChatAction(
-      JSON.stringify({ action: "schedule", order: "Review open tasks", minutes: 30 }),
-      dir,
-      "watcher",
-      "Check tasks every 30 minutes",
-      "req_2",
-    );
-    expect(scheduleConsent).toEqual({
-      kind: "consent",
-      proposal: {
-        kind: "schedule",
-        id: "req_2",
-        actorId: "watcher",
-        userInstruction: "Check tasks every 30 minutes",
-        order: "Review open tasks",
-        minutes: 30,
-        at: undefined,
-        timeZone: undefined,
-      },
-    });
 
     const directConsent = parseChatAction(
       JSON.stringify({ action: "direct", to: "watcher", text: "Please check queue." }),
       dir,
       "mira",
-      "Ping Nora",
       "req_3",
     );
     expect(directConsent).toEqual({
@@ -250,7 +228,6 @@ describe("host structured actions and consent", () => {
       JSON.stringify({ action: "direct", to: "offline-agent", text: "Hello" }),
       dir,
       "mira",
-      "Ping Soren",
       "req_4",
     );
     expect(offlineDirect).toEqual({ kind: "invalid" });
@@ -260,7 +237,6 @@ describe("host structured actions and consent", () => {
       JSON.stringify({ action: "shell", cmd: "ls" }),
       dir,
       "mira",
-      "run ls",
       "req_5",
     );
     expect(unknown).toEqual({ kind: "invalid" });

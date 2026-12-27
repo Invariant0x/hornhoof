@@ -29,9 +29,12 @@ const { mark, states } = vi.hoisted(() => {
 });
 vi.mock("../../slices/shared/telegram/ui/web", () => mark("telegram"));
 vi.mock("../../slices/shared/slack/ui/web", () => mark("slack"));
+// The server's summary, as far as the host has it.
+const served = vi.hoisted(() => ({ summary: undefined as { reach?: readonly string[] } | undefined }));
 vi.mock("../../slices/shared/inbox/ui/web", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   ...inbox,
+  useInboxSummary: () => ({ summary: served.summary, refresh: () => {}, read: async () => true }),
 }));
 
 // READ + U3 in the host: the one summary per user, and what the Bridge, the worldless tabs and WorkChat take from it.
@@ -220,13 +223,25 @@ describe("useCommsHost: the groups of the Communications centre", () => {
     const bridgeClosed = (host: typeof deps) => hostOf(host).bridge.closedTo("kai");
     expect([member.closed, bridgeClosed({ ...deps, canLink: false }), bridgeClosed(deps)]).toEqual([true, true, false]);
     // Their own agent: the field is open, and only a pause of work closes it.
-    const theirs = { ...deps, canLink: false, bridgeContacts: { kai: { person: { id: "u1" } } } };
-    const mine = hostOf(theirs).workChat;
-    expect([mine.closed, mine.paused, hostOf(theirs).bridge.closedTo("kai")]).toEqual([false, false, false]);
+    served.summary = { reach: ["kai"] };
+    const mine = hostOf({ ...deps, canLink: false }).workChat;
+    expect([mine.closed, mine.paused, bridgeClosed({ ...deps, canLink: false })]).toEqual([false, false, false]);
+    served.summary = undefined;
     const owner = hostOf(deps).workChat;
     expect([owner.paused, owner.groupPaused]).toEqual([false, false]);
     const pausedHost = hostOf({ ...deps, paused: true, canLink: false }).workChat;
     expect([pausedHost.paused, pausedHost.groupPaused]).toEqual([true, true]);
+  });
+
+  it("a member answers an agent that wrote to them, the officer too: the server says whom", async () => {
+    served.summary = { reach: ["mira"] };
+    const { deps, sendChat, officerReply } = setup("mira");
+    const host = hostOf({ ...deps, canLink: false });
+    expect([host.workChat.closed, host.workChat.paused, host.bridge.closedTo("kai")]).toEqual([false, false, true]);
+    await host.workChat.onSend("mira", "On it", []);
+    expect(sendChat).toHaveBeenCalledWith("mira", "On it", [], undefined);
+    expect(officerReply).not.toHaveBeenCalled();
+    served.summary = undefined;
   });
 
   it("the user's groups are listed; picking a group opens it, picking a member closes the group", () => {

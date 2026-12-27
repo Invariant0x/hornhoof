@@ -22,7 +22,6 @@ export type ConsentRefusal = "route_changed" | "sender_gone" | "recipient_gone" 
 /** What a confirmed consent does; `unavailable` when its actor or recipients can no longer act. */
 export type ConsentPlan =
   | { kind: "unavailable"; reason?: ConsentRefusal }
-  | { kind: "schedule" }
   | { kind: "meeting"; ids: readonly string[] | undefined; options: { initialMessageId?: string; initialMessage?: string; action?: MeetingAction } }
   | { kind: "direct"; recipientId: string };
 
@@ -41,8 +40,6 @@ export function planConsent(
     return { kind: "unavailable" };
   }
   switch (consent.kind) {
-    case "schedule":
-      return { kind: "schedule" };
     case "gather":
       return { kind: "meeting", ids: consent.initialIds, options: { initialMessageId: consent.id } };
     case "invite":
