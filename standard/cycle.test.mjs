@@ -6,9 +6,9 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  assertShortCycleExcludesHeavy,
+  HEAVY_RUST_SKIP_FILTERS,
+  HEAVY_VITEST_EXCLUDES,
   buildCheckPlan,
-  isHeavyTestPath,
   toolTestFiles,
   vitestArgs,
 } from "./cycle.mjs";
@@ -27,20 +27,15 @@ function writeFiles(root, files) {
 
 test("short agent cycle plan excludes heavy balance tests, ignored Rust tests, workspace build and vite build", () => {
   const plan = buildCheckPlan(["shared/welcome"], { root: repoRoot });
-  assert.doesNotThrow(() => assertShortCycleExcludesHeavy(plan));
+  assert.equal(plan.mode, "short");
+  assert.ok(!plan.runViteBuild && !plan.runToolTests);
+  assert.ok(!plan.cargoArgs.includes("--workspace") && !plan.cargoArgs.includes("--ignored") && !plan.cargoArgs.includes("--include-ignored"));
+  for (const skip of HEAVY_RUST_SKIP_FILTERS) assert.ok(plan.cargoArgs.includes(skip), skip);
+  for (const glob of HEAVY_VITEST_EXCLUDES) assert.ok(plan.vitestArgs.includes(glob), glob);
   assert.equal(plan.appSlice, "shared/welcome");
   assert.ok(plan.vitestArgs.includes("src/slices/shared/welcome/"));
   assert.ok(plan.cargoArgs.includes("-p"));
   assert.ok(plan.cargoArgs.includes("app-server"));
-
-  assert.equal(isHeavyTestPath("shared/features/alpha/sweep.balance.test.ts"), true);
-  assert.equal(isHeavyTestPath("directions/ship/features/flight/balance/montecarlo.test.ts"), true);
-  assert.equal(isHeavyTestPath("shared/features/alpha/stress.heavy.test.tsx"), true);
-  assert.equal(isHeavyTestPath("shared/features/alpha/view.test.tsx"), false);
-
-  // Negative control: full plan is rejected by short-cycle assertion
-  const fullPlan = buildCheckPlan(["all"], { root: repoRoot });
-  assert.throws(() => assertShortCycleExcludesHeavy(fullPlan));
 });
 
 test("Vitest short-cycle flags really skip heavy balance tests while running fast slice tests (with negative control)", (t) => {
@@ -82,14 +77,14 @@ test("Vitest short-cycle flags really skip heavy balance tests while running fas
       : spawnSync(process.execPath, [vitestBin, ...args], { cwd: stage, encoding: "utf8", timeout: 30_000 });
 
   // 1. Short-cycle args: fast test passes, both heavy balance test files are skipped
-  const shortArgs = vitestArgs(["shared/alpha"], { full: false, includeHeavy: false, root: stage });
+  const shortArgs = vitestArgs(["shared/alpha"], { full: false, root: stage });
   const shortRun = runVitest(shortArgs);
   assert.equal(shortRun.status, 0, `${shortRun.stdout}\n${shortRun.stderr}`);
   assert.match(shortRun.stdout, /1 passed/);
   assert.doesNotMatch(shortRun.stdout + shortRun.stderr, /HEAVY_BALANCE_EXECUTED|BALANCE_DIR_EXECUTED/);
 
   // 2. Negative control: without heavy exclusions, Vitest picks up and fails on the heavy balance tests
-  const unfilteredArgs = vitestArgs(["shared/alpha"], { full: false, includeHeavy: true, root: stage });
+  const unfilteredArgs = ["run", "--config", "stack/vite.config.mjs", "src/slices/shared/alpha/"];
   const unfilteredRun = runVitest(unfilteredArgs);
   assert.notEqual(unfilteredRun.status, 0, "expected unfiltered Vitest run to execute heavy balance tests");
   assert.match(unfilteredRun.stdout + unfilteredRun.stderr, /HEAVY_BALANCE_EXECUTED/);

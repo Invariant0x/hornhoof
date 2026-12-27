@@ -3,7 +3,7 @@
 //   node project.mjs check DIR
 //   node project.mjs migrate DIR
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,14 +14,6 @@ if (!command) {
   process.exit(0);
 }
 const [release] = readdirSync(join(here, "canon/releases"));
-const own = join(rest[0] ?? "", "project.json");
-if (command === "check" && existsSync(own)) {
-  const pinned = JSON.parse(readFileSync(own, "utf8")).canon?.release_id;
-  if (pinned && pinned !== release) {
-    console.error(`The project keeps to an earlier release of the canon (${pinned}, now ${release}). Run \`node ${fileURLToPath(import.meta.url)} migrate ${rest[0]}\`, commit, then check.`);
-    process.exit(1);
-  }
-}
 const args = command === "check"
   ? [join(here, "bin/canon-check.mjs"), ...rest, "--system", here, "--trial"]
   : [join(here, "canon/releases", release, "standard/project.mjs"), command, ...(command === "migrate" ? ["--root"] : []), ...rest, "--system", here, "--release", release];

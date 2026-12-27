@@ -45,7 +45,7 @@ The server serves `/api/features` for the universal catalog. In version 0.3 the 
 - Access to a second computer is limited to issued profiles. The server sets the internal mark `app_core::access::Delegated` on an allowed call. A remote member choosing or adding a profile keeps the owner's settings. A client cannot set the mark by header.
 - `shared/inbox` keeps the queue and acknowledgements. Hidden instructions are bound to request id and addressee and are not swapped on matching text. Personal talks, discussions, instructions and processing results are stored apart. An agent takes one turn at a time on each of three lines, each with its own client: what people write, what colleagues, the board and the ship write, and the work of a task in its copy. The first two work in one folder, so a person waits for nobody but a person.
 - `shared/schedules` plans orders on the server. `shared/operations` checks employees and services. `shared/control` spreads the common stop. The server-side lock protects the start; browser animation shows the result.
-- At integration `npm test` checks composition, isolation, Rust and client scenarios; host, build, lint and browser work apart. Changes of message format, shared components and server routes need the affected scenarios rechecked.
+- At integration the check on GitHub (a `check/**` branch) checks composition, isolation, Rust and client scenarios; host, build, lint and browser work apart. Changes of message format, shared components and server routes need the affected scenarios rechecked.
 
 ## Project compatibility
 
@@ -97,4 +97,4 @@ The full ID is mandatory in operation names, build commands and public reference
 - [Cargo workspaces](https://doc.rust-lang.org/cargo/reference/workspaces.html) and [test package selection](https://doc.rust-lang.org/cargo/commands/cargo-test.html): shared cache and a separate core check.
 - [Vite glob import](https://vite.dev/guide/features.html#glob-import): splitting into modules loaded on demand.
 - [Git worktree](https://git-scm.com/docs/git-worktree): separate working directories, index and artifacts for agents.
-- [The affected principle](https://nx.dev/docs/features/ci-features/affected) without an orchestrator: `check changed` picks changed slices by Git paths. It does not pick consumers of their public entries and operations; the integrator's `npm test` checks them. Shared changes need the full check.
+- [The affected principle](https://nx.dev/docs/features/ci-features/affected) without an orchestrator: `check changed` picks changed slices by Git paths. It does not pick consumers of their public entries and operations; the full check on GitHub (a `check/**` branch) checks them. Shared changes need the full check.

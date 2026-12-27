@@ -110,8 +110,7 @@ function copyStandard({ repo, release, shared }) {
   const mine = new Map(listFiles(target).map((rel) => [rel, sha256(readFileSync(join(target, rel)))]));
   const theirs = listFiles(join(release.dir, "standard"));
   const same = theirs.length === mine.size && theirs.every((rel) => mine.get(rel) === sha256(readFileSync(join(release.dir, "standard", rel))));
-  if (!same && !shared) fail("standard/ in the project differs from release " + release.manifest.release_id);
-  if (!same && shared) fail(`standard/ in the root of the shared repository differs from release ${release.manifest.release_id}`);
+  if (!same) fail(`standard/ ${shared ? "in the root of the shared repository" : "in the project"} differs from release ${release.manifest.release_id}`);
   return [];
 }
 
@@ -129,7 +128,7 @@ export function createProject({ slug, title, owner, root, shared = false, system
 function build({ slug, title, owner, shared, raw, release, base }) {
   const spec = raw.kinds[KIND];
   const sharedDir = join(base, raw.layout.sharedProjects);
-  const existing = shared && existsSync(sharedDir) ? readdirSync(sharedDir).find((name) => name.startsWith(`p-${slug}-`) && existsSync(join(sharedDir, name, PROJECT_FILE))) : null;
+  const existing = shared && existsSync(sharedDir) ? readdirSync(sharedDir).find((name) => new RegExp(`^p-${slug}-[0-9a-f]{6}$`).test(name) && existsSync(join(sharedDir, name, PROJECT_FILE))) : null;
   const projectRoot = shared ? join(sharedDir, existing ?? `p-${slug}-${randomBytes(3).toString("hex")}`) : base;
   const file = join(projectRoot, PROJECT_FILE);
   let project;

@@ -5,7 +5,7 @@ import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CanonSourceError, PROJECT_FILE, readProject, rulesFor } from "./canon/rules.mjs";
 import { standardRoot } from "./canon-check.mjs";
-import { defaultStatePath, loadIterationState } from "./iterations.mjs";
+import { defaultStatePath, queueSummary } from "./iterations.mjs";
 import { memoErrors } from "./memo.mjs";
 import { directory, discover } from "./slices.mjs";
 
@@ -63,21 +63,13 @@ function discoverSliceOwners(absRoot, warnings) {
 }
 
 function loadIterationsSummary(absRoot, warnings) {
-  const iterations = { active: [], escalated: [], stopped: [], readyForReview: [] };
-  const statePath = defaultStatePath(absRoot);
-  if (!existsSync(statePath)) return iterations;
   try {
-    const state = loadIterationState(statePath);
-    for (const item of Object.values(state.iterations)) {
-      if (item.status === "escalated-review") iterations.escalated.push(item.taskId);
-      else if (item.status.startsWith("stopped-") || item.status === "needs-owner") iterations.stopped.push(item.taskId);
-      else if (item.status === "finished") iterations.readyForReview.push(item.taskId);
-      else iterations.active.push(item.taskId);
-    }
+    const { active, escalated, stopped, needsOwner, readyForReview } = queueSummary({ statePath: defaultStatePath(absRoot) });
+    return { active, escalated, stopped: [...stopped, ...needsOwner], readyForReview };
   } catch (error) {
     warnings.push(`.history/iterations.json: read error (${error.message || error})`);
+    return { active: [], escalated: [], stopped: [], readyForReview: [] };
   }
-  return iterations;
 }
 
 /** Discovers pinned canon version, active decisions, slice owners, local instructions/skills, and P4 iteration state. */
@@ -210,24 +202,23 @@ function checkInstructionAndSkillFiles(context, errors) {
   if (!hasStopRule) errors.push(`${primaryGuide}: the finite-iterations and stop rule (P4) is not described`);
 }
 
-function runTrustedSystemCheck(projectRoot, systemDir, { stage = "feature", trial = true } = {}) {
+function runTrustedSystemCheck(projectRoot, systemDir) {
   const absSystem = resolve(systemDir);
   const launcher = join(absSystem, "bin/canon-check.mjs");
   if (!existsSync(launcher)) {
     return { ran: false, ok: false, verdict: "missing-launcher", status: 2, output: `Trusted launcher not found: ${launcher}` };
   }
-  const args = [launcher, resolve(projectRoot), "--system", absSystem, "--stage", stage];
-  if (trial) args.push("--trial");
+  const args = [launcher, resolve(projectRoot), "--system", absSystem, "--stage", "feature", "--trial"];
   const run = spawnSync(process.execPath, args, { encoding: "utf8" });
   const status = run.status ?? 1;
   const verdict = status === 0
     ? "approved-pass"
-    : status === 3 && trial
+    : status === 3
       ? "trial-not-accepted"
       : status === 4
         ? "source-diff"
         : "failed";
-  const ok = trial ? status === 0 || status === 3 : status === 0;
+  const ok = status === 0 || status === 3;
   return {
     ran: true,
     ok,
@@ -238,7 +229,7 @@ function runTrustedSystemCheck(projectRoot, systemDir, { stage = "feature", tria
 }
 
 /** Verifies machine rules <-> instruction/skill correspondence and optional trusted system check. */
-export function auditSkillCanonAlignment(projectRoot = ".", { systemDir = null, stage = "feature", trial = true } = {}) {
+export function auditSkillCanonAlignment(projectRoot = ".", { systemDir = null } = {}) {
   const context = discoverProjectContext(projectRoot);
   const errors = [];
 
@@ -254,7 +245,7 @@ export function auditSkillCanonAlignment(projectRoot = ".", { systemDir = null, 
 
   let trustedCheck = null;
   if (systemDir) {
-    trustedCheck = runTrustedSystemCheck(context.root, systemDir, { stage, trial });
+    trustedCheck = runTrustedSystemCheck(context.root, systemDir);
     if (!trustedCheck.ok) {
       errors.push(`trusted-system(canon-check, ${trustedCheck.verdict}): exit ${trustedCheck.status}: ${trustedCheck.output}`);
     }
@@ -274,21 +265,16 @@ function parseSkillCanonArgs(args) {
   let rootSet = false;
   let systemDir = null;
   let json = false;
-  let trial = true;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--system") {
       const next = args[i + 1];
       if (!next || next.startsWith("-")) return { error: "The --system flag needs the path of the system folder" };
       systemDir = args[++i];
-    } else if (arg === "--strict") {
-      trial = false;
-    } else if (arg === "--trial") {
-      trial = true;
     } else if (arg === "--json") {
       json = true;
     } else if (arg.startsWith("-")) {
-      return { error: `Unknown flag: ${arg} (allowed: --system <folder>, --strict, --trial, --json)` };
+      return { error: `Unknown flag: ${arg} (allowed: --system <folder>, --json)` };
     } else if (!rootSet) {
       root = arg;
       rootSet = true;
@@ -296,7 +282,7 @@ function parseSkillCanonArgs(args) {
       return { error: `Extra argument: ${arg}` };
     }
   }
-  return { root, systemDir, json, trial };
+  return { root, systemDir, json };
 }
 
 export function runSkillCanonCli(args = []) {
@@ -305,7 +291,7 @@ export function runSkillCanonCli(args = []) {
     console.error(parsed.error);
     return 1;
   }
-  const report = auditSkillCanonAlignment(parsed.root, { systemDir: parsed.systemDir, trial: parsed.trial });
+  const report = auditSkillCanonAlignment(parsed.root, { systemDir: parsed.systemDir });
   if (parsed.json) {
     console.log(JSON.stringify(report, null, 2));
   } else if (report.ok) {

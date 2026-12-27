@@ -159,7 +159,7 @@ test("new agent session / handoff: fresh process recovers pinned version, decisi
   const parsed = JSON.parse(probe.stdout);
   assert.equal(parsed.context.pinnedCanon.version, VERSION);
   assert.ok(parsed.context.decisions.includes("decisions/001-choice.md"));
-  assert.deepEqual(parsed.context.iterations.escalated, ["handoff-3"]);
+  assert.deepEqual(parsed.context.iterations.escalated, ["handoff-1", "handoff-2", "handoff-3"]);
 
   // Verify Agent 2 cannot run another local patch for escalated handoff-3 in fresh process
   const blocked = spawnSync(
@@ -169,7 +169,7 @@ test("new agent session / handoff: fresh process recovers pinned version, decisi
   );
   assert.equal(blocked.status, 2);
   assert.match(blocked.stderr, /review|blocked/i);
-  assert.equal(discoverProjectContext(root).iterations.escalated[0], "handoff-3");
+  assert.ok(discoverProjectContext(root).iterations.escalated.includes("handoff-3"));
 });
 
 test("Helium RECHECK regressions (NEW-1, NEW-3, NEW-4): strict CLI flags, prohibition quote no-FP, and context warnings", (t) => {

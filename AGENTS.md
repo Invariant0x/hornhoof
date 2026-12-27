@@ -40,8 +40,9 @@ For a slice with a screen set `"screen": true` and implement `ui/web/view.tsx`. 
 1. No work starts or counts as done without a repository. As the first step the project lead (first officer) offers to create one or name an existing one. While there is no remote repository, work goes into local Git and the lead insists on a remote: a local one is lost with the computer.
 2. Each executor has its own branch. The project lead decides how to split branches.
 3. A task is finished when its result is pushed to the repository: code, texts, tables, decisions. What is in the branch is what gets accepted. Keys and other people's personal data do not go there; large materials are given as a link.
-4. Branches do not pile up: the duty agent merges the accepted ones, deletes the merged and builds versions from the result. Unaccepted and unfinished work is not deleted.
-5. The project team decides in what order and how to merge.
+4. While working, check only your own slice: the full build and all tests run on GitHub once the branch is pushed, and it is merged after they are green (no checks there yet: write them; a project not on GitHub: run the full check once before merging).
+5. Branches do not pile up: the duty agent merges the accepted ones, deletes the merged and builds versions from the result. Unaccepted and unfinished work is not deleted.
+6. The project team decides in what order and how to merge.
 
 ### Before handing in
 
@@ -75,7 +76,7 @@ History access: `access.json` limits what the tool hands out; real separation is
 - A performer's task names ID, path, acceptance criteria, contract, predecessors and check command. A local task does not change neighbouring slices, the shared shell, dependencies or lock files; a needed shared change is a separate task.
 - Use declared contracts and public entries in the allowed direction, never a neighbour's internal modules or data. Get rights in the platform for files and settings. Slice styles are CSS Modules. No shared registry, export index or cross-cutting test file.
 - After a local edit run `npm run check -- <id>` (core: `npm run check -- core`; a branch: `npm run check -- changed main`). No watch, whole test suite or undiagnosed retries at each step.
-- The integrator runs `npm test` after merging or changing a shared part. The report lists checked scenarios, actual commands and remaining limits.
+- Here GitHub checks only `check/**` branches: push the commit to `check/<name>`, and merge after it is green. The report lists checked scenarios, actual commands and remaining limits.
 
 ## Definition of Done
 
@@ -86,9 +87,9 @@ For every planned function and every fix changing its behaviour. The owner of th
 - [ ] **Reuse.** Look for similar implementations in the worktree and neighbouring changes. One operation, one owner and one execution path from all screens; shared components and tokens. Remove duplicates, dead branches, extra packages and links, stubs, debug buttons and hidden old APIs. Do not move domain rules into shared utilities for a few matching lines.
 - [ ] **Size and readability.** In changed and new functions weigh length, branching, nesting and number of duties; review the most grown functions and files by place. Separate parsing, decision and effects where they are hard to check independently. Give the reason for remaining complex places. No mechanical splitting; no hidden warning without analysis.
 - [ ] **Failures and data.** Server-side authorisation, project and profile boundaries, revoked rights, cancel, timeout, repeated command, concurrent changes, lost connection, pause and recovery. Stored data needs a new and an upgraded project. No secrets in responses, logs, test artifacts or snapshots. A repeated entry does not repeat an external action.
-- [ ] **Checks.** `git diff --check`, `npm run lint`, `npm run check -- <id>` for each changed slice; a branch: `npm run check -- changed <base>`; Rust: `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings`; core: `npm run check -- core`; infrastructure: the affected tool's tests. Compare remarks with the base. Do not call a failed check successful or turn rules off to pass.
+- [ ] **Checks.** `git diff --check`, `npm run lint`, `npm run check -- <id>` for each changed slice; a branch: `npm run check -- changed <base>`; core: `npm run check -- core`; infrastructure: the affected tool's tests. The full build, all tests and the Rust checks (fmt, clippy) run on GitHub for a commit pushed to a `check/<name>` branch. Compare remarks with the base. Do not call a failed check successful or turn rules off to pass.
 - [ ] **Scenarios and interface.** For a fix reproduce the defect and check the fixed path. A rule's check catches a violating example and passes a correct one. After UI changes look yourself at the affected states on computer and phone: localisation, window size, keyboard, scroll, back and re-entry. Do not pin unapproved layout with many snapshot tests.
-- [ ] **Integration.** After merging or changing a shared part the integrator runs `npm test`, lint and a build check, and reviews the final diff, compatibility with parallel changes, neighbouring scenarios and code quality at the joints; platform changes add the affected isolated configurations. No whole-project checks after every intermediate fix.
+- [ ] **Integration.** A branch is merged after its GitHub checks are green. The integrator reviews the final diff, compatibility with parallel changes, neighbouring scenarios and code quality at the joints; platform changes add the affected isolated configurations. No whole-project checks after every intermediate fix.
 - [ ] **Architecture review.** Before acceptance an independent reviewer, not the author, checks against ARCHITECTURE.md, this file and decisions/: the rule is in its layer and slice, written once, no patch instead of a solution. Remarks give file, line and smallest right fix, apart what to fix before release and what can wait. The verdict is part of acceptance; no remarks is written so.
 - [ ] **Report and decision.** Command results with separate counts of passed, failed and skipped tests, screens checked, limits of real access. Per remark: file, cause, fix, proof. With an open criterion, new error, broken boundary or unchecked essential path return to the owner. Mark apart "ready for check", "accepted in the common build" and "installed". Only confirmed work counts. The map is updated at each acceptance.
 

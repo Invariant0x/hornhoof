@@ -7,7 +7,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -558,7 +557,7 @@ function verifyConfigurationInStage(
     }
 
     // 4. Selective Vitest run over included slices with short-cycle heavy exclusions
-    const vitestRes = runSync(vitestBin, vitestArgs(included, { full: false, includeHeavy: false, root: stageDir }), {
+    const vitestRes = runSync(vitestBin, vitestArgs(included, { full: false, root: stageDir }), {
       cwd: stageDir,
       env: process.env,
     });
@@ -819,53 +818,5 @@ export function verifyAfterRemovingOptionalSlices({ root = REPO_ROOT } = {}) {
     };
   } finally {
     dropStage(stageDir);
-  }
-}
-
-if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
-  const args = process.argv.slice(2);
-  let json = false;
-  let includePruned = false;
-  const names = [];
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--json") {
-      json = true;
-    } else if (args[i] === "--with-pruned") {
-      includePruned = true;
-    } else if (args[i] === "--config" && args[i + 1]) {
-      names.push(args[++i]);
-    } else if (args[i] === "--list") {
-      for (const cfg of REFERENCE_CONFIGURATIONS) {
-        console.log(`${cfg.name}\t${cfg.label}\t(${cfg.included.length} slices)`);
-      }
-      process.exit(0);
-    } else {
-      console.error("Usage: node standard/configurations.mjs [--list] [--config <name>] [--with-pruned] [--json]");
-      process.exit(1);
-    }
-  }
-
-  try {
-    const summary = verifyConfigurations({ names: names.length ? names : null });
-    const pruned = includePruned ? verifyAfterRemovingOptionalSlices() : null;
-    if (json) {
-      console.log(JSON.stringify(pruned ? { ...summary, pruned } : summary, null, 2));
-    } else {
-      for (const cfg of summary.configurations) {
-        const kb = cfg.vite ? (cfg.vite.totalBytes / 1024).toFixed(1) : "n/a";
-        console.log(
-          `✔ ${cfg.name} (${cfg.label}) · slices: ${cfg.included.length} · Vitest: ${cfg.vitest?.passed ?? 0} · Vite: ${cfg.vite?.files ?? 0} files (${kb} KiB) · Rust: ${cfg.rust.testsPassed} tests · excluded slices: ${cfg.excludedSlices.length} · ${(cfg.durationMs / 1000).toFixed(1)}s`,
-        );
-      }
-      if (pruned) {
-        const kb = pruned.vite ? (pruned.vite.totalBytes / 1024).toFixed(1) : "n/a";
-        console.log(
-          `✔ ${pruned.name} · removed: ${pruned.removedSlices.length} (${pruned.removedSlices.join(", ")}) · remaining: ${pruned.included.length} · Vite: ${pruned.vite?.files ?? 0} files (${kb} KiB) · package audit: OK · refusal on a reference to a removed slice: OK`,
-        );
-      }
-    }
-  } catch (error) {
-    console.error(error.message);
-    process.exitCode = 1;
   }
 }

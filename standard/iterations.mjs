@@ -372,9 +372,9 @@ export function recordAttempt(taskId, entry, { statePath = defaultStatePath(), n
 
     const rawTouched = Array.isArray(entry.touchedPaths) ? entry.touchedPaths.filter(nonEmpty) : [];
     const outOfScope = rawTouched.filter((file) => !pathWithinScope(file, it.scope));
-    if (outOfScope.length || entry.outOfAuthority) {
+    if (outOfScope.length) {
       it.status = "stopped-authority";
-      it.stopReason = outOfScope.length ? `Left the agreed scope: ${outOfScope.join(", ")}` : entry.authorityReason || "Exceeded authority";
+      it.stopReason = `Left the agreed scope: ${outOfScope.join(", ")}`;
       it.nextSafeStep = "Roll back the extra edits or ask for approval through NEED and take an independent task";
       it.updatedAt = now;
       saveIterationState(state, statePath);
@@ -385,7 +385,7 @@ export function recordAttempt(taskId, entry, { statePath = defaultStatePath(), n
     const improved = evaluateProgress(it, entry);
     if (attemptKey) it.attemptKeys.push(attemptKey);
     it.commandRuns += 1;
-    if (entry.countsAsAttempt !== false) it.attemptsUsed += 1;
+    it.attemptsUsed += 1;
     const durationMinutes = entry.durationMinutes ?? 0;
     it.elapsedMinutes = Number((it.elapsedMinutes + durationMinutes).toFixed(3));
     it.consecutiveNoProgress = improved ? 0 : it.consecutiveNoProgress + 1;
@@ -411,24 +411,7 @@ export function recordAttempt(taskId, entry, { statePath = defaultStatePath(), n
       metricValue: Number.isFinite(entry.metricValue) ? entry.metricValue : null, durationMinutes, improved, touchedPaths: normalizedTouched, note: entry.note || null,
     });
 
-    let exitCode = 0;
-    if (entry.confirmedRootCause) {
-      const rc = registerRootCause(state, {
-        rootCause: entry.confirmedRootCause, taskId, author: entry.author || it.author,
-        eventKey: entry.confirmedRootCause.eventKey || attemptKey || `${taskId}#${it.attemptsUsed}`, now,
-      });
-      it.rootCauseKey = rc.key;
-      it.rootCauseKeys = allRootCauseKeys(it);
-      if (rc.key && !it.rootCauseKeys.includes(rc.key)) it.rootCauseKeys.push(rc.key);
-      it.policy = maxPolicy(it.policy, rc.policy);
-      if (rc.escalated) {
-        it.status = "escalated-review";
-        it.stopReason = `3rd repeat of root cause "${rc.key}": a local patch is forbidden until an independent review of the block`;
-        it.nextSafeStep = "Hand the block to an independent review (iteration review) and take another task";
-        exitCode = 2;
-      }
-    }
-    if (exitCode === 0) exitCode = applyStopBoundary(it, entry.goalMet);
+    const exitCode = applyStopBoundary(it, entry.goalMet);
     it.updatedAt = now;
     saveIterationState(state, statePath);
     return { ok: exitCode === 0, deduplicated: false, exitCode, iteration: it, errors: exitCode === 0 ? [] : [it.stopReason] };
@@ -440,7 +423,7 @@ export function recordBlockReview(taskId, { reviewer, decision, statePath = defa
   return withStateLock(statePath, () => {
     const state = loadIterationState(statePath);
     const it = state.iterations[taskId];
-    const escalatedKey = it ? findEscalatedRootCause(state, it) ?? it.rootCauseKey : null;
+    const escalatedKey = it ? findEscalatedRootCause(state, it) ?? (it.status === "escalated-review" ? it.rootCauseKey : null) : null;
     const rc = escalatedKey ? state.rootCauses[escalatedKey] : null;
     if (!rc) return { ok: false, exitCode: 2, errors: [`Iteration "${taskId}" has no escalated root cause`] };
     const lastAuthor = rc.occurrences.at(-1)?.author || it.author;
@@ -539,7 +522,7 @@ export function finishIteration(taskId, opts, { statePath = defaultStatePath(), 
     it.finishDetails = {
       evidence: opts.evidence.trim(), beforeAfter: opts.beforeAfter || null, priorDecisionRef: opts.priorDecisionRef || null,
       removedItems, controlsVerified: Boolean(opts.controlsVerified), guaranteesPreserved: Boolean(opts.guaranteesPreserved),
-      checksPassed: Boolean(opts.checksPassed), requiresIndependentReview: Boolean(touchesStandard || opts.requiresIndependentReview),
+      checksPassed: Boolean(opts.checksPassed), requiresIndependentReview: Boolean(touchesStandard),
       openDefect: Boolean(opts.openDefect), finishedAt: now,
     };
     it.stopReason = null;

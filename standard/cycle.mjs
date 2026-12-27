@@ -17,14 +17,8 @@ export const HEAVY_RUST_SKIP_FILTERS = Object.freeze([
   "heavy_",
 ]);
 
-const HEAVY_PATH_RE = /(?:^|\/)(?:balance\/[^/]+\.(?:test|spec)\.[^/]+|[^/]+\.(?:balance|heavy|slow|long)\.(?:test|spec)\.[^/]+)$/i;
-
-export function isHeavyTestPath(relPath) {
-  return HEAVY_PATH_RE.test(relPath.replace(/\\/g, "/"));
-}
-
-export function vitestArgs(ids, { full = false, includeHeavy = false, root = "." } = {}) {
-  const excludes = includeHeavy ? [] : HEAVY_VITEST_EXCLUDES.flatMap((glob) => ["--exclude", glob]);
+export function vitestArgs(ids, { full = false, root = "." } = {}) {
+  const excludes = HEAVY_VITEST_EXCLUDES.flatMap((glob) => ["--exclude", glob]);
   const filters = full ? [] : ids.map((id) => directory(id, root) + "/");
   return ["run", "--config", "stack/vite.config.mjs", ...excludes, ...filters];
 }
@@ -43,11 +37,10 @@ export function toolTestFiles(root = ".") {
   return existsSync(join(root, INSTALLER_TESTS)) ? [...own, INSTALLER_TESTS] : own;
 }
 
-export function cargoTestArgs({ full = false, includeHeavy = false } = {}) {
+export function cargoTestArgs({ full = false } = {}) {
   const base = full
     ? ["test", "--locked", "--workspace"]
     : ["test", "--locked", "-p", "app-server"];
-  if (includeHeavy) return [...base, "--", "--include-ignored"];
   return [...base, "--", ...HEAVY_RUST_SKIP_FILTERS.flatMap((name) => ["--skip", name])];
 }
 
@@ -63,11 +56,8 @@ function basePlan(mode, targets, overrides = {}) {
     cargoArgs: null,
     workerBuildArgs: null,
     vitestArgs: null,
-    runTypes: false,
     runToolTests: false,
     runViteBuild: false,
-    runConfigurations: false,
-    heavyExcluded: true,
     ...overrides,
   };
 }
@@ -83,7 +73,7 @@ export function buildCheckPlan(targets, { root = "." } = {}) {
     });
   }
   if (head === "packages") return basePlan("packages", targets, { runPackageAudit: true });
-  if (head === "configs") return basePlan("configs", targets, { runConfigurations: true, heavyExcluded: false });
+  if (head === "configs") return basePlan("configs", targets);
   if (head === "canon" || head === "merged" || head === "clean") return basePlan(head, targets, { runCanon: true });
   if (head === "iteration" || head === "canon-skill") return basePlan(head, targets);
   if (head === "quality") {
@@ -102,29 +92,10 @@ export function buildCheckPlan(targets, { root = "." } = {}) {
     runBoundaries: true,
     runCanon: true,
     runPackageAudit: full,
-    cargoArgs: cargoTestArgs({ full, includeHeavy: false }),
+    cargoArgs: cargoTestArgs({ full }),
     workerBuildArgs: ["build", "--locked", "-p", "app-server"],
-    vitestArgs: hasWebTests ? vitestArgs(sliceIds, { full, includeHeavy: false, root }) : null,
-    runTypes: true,
+    vitestArgs: hasWebTests ? vitestArgs(sliceIds, { full, root }) : null,
     runToolTests: full,
     runViteBuild: full,
   });
-}
-
-export function assertShortCycleExcludesHeavy(plan) {
-  if (plan.mode !== "short") throw new Error(`Expected short cycle mode, got ${plan.mode}`);
-  if (!plan.heavyExcluded) throw new Error("Short cycle must exclude heavy tests");
-  if (plan.runViteBuild) throw new Error("Short cycle must not run full vite build");
-  if (plan.runToolTests) throw new Error("Short cycle must not run full tool test suite");
-  if (plan.runConfigurations) throw new Error("Short cycle must not run 4-configuration matrix");
-  if (plan.cargoArgs.includes("--workspace")) throw new Error("Short cycle must not run cargo --workspace");
-  if (plan.cargoArgs.includes("--ignored") || plan.cargoArgs.includes("--include-ignored")) {
-    throw new Error("Short cycle must not run #[ignore] heavy Rust tests");
-  }
-  for (const skip of HEAVY_RUST_SKIP_FILTERS) {
-    if (!plan.cargoArgs.includes(skip)) throw new Error(`Short cycle missing Rust skip filter: ${skip}`);
-  }
-  for (const glob of HEAVY_VITEST_EXCLUDES) {
-    if (plan.vitestArgs && !plan.vitestArgs.includes(glob)) throw new Error(`Short cycle missing Vitest exclude: ${glob}`);
-  }
 }
