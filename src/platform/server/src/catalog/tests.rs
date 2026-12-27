@@ -5,10 +5,10 @@ use serde_json::{Value, json};
 fn rule(_: &Principal, _: &Value, next: Value) -> Result<crate::documents::Change, &'static str> {
     Ok(crate::documents::Change::set(next))
 }
-fn first(_: &Value, _: &str) -> Result<String, &'static str> {
+fn first(_: &Value) -> Result<String, &'static str> {
     Ok("first".into())
 }
-fn second(_: &Value, _: &str) -> Result<String, &'static str> {
+fn second(_: &Value) -> Result<String, &'static str> {
     Ok("second".into())
 }
 fn echo(_: &Principal, op: &str, input: Value) -> Result<Value, crate::operations::OperationError> {

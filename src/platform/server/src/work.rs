@@ -37,7 +37,7 @@ const PAUSE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Pure per-slice instruction compiler registered via the optional
 /// `instructions.rs` feature build convention.
-pub type InstructionCompiler = fn(&Value, &str) -> Result<String, &'static str>;
+pub type InstructionCompiler = fn(&Value) -> Result<String, &'static str>;
 
 static INSTALL_LOCK: Mutex<()> = Mutex::new(());
 
@@ -632,7 +632,7 @@ fn state_for_error(status: StatusCode, remote_machine: bool) -> State {
 
 /// What a turn taken from the tab gets from the server: the blocks of the slices that ask for it.
 pub fn tab_instructions(member: &Value) -> Vec<String> {
-    crate::catalog::get().tab_instructions(member, "en")
+    crate::catalog::get().tab_instructions(member)
 }
 
 fn synthesize_delivery(
@@ -640,11 +640,9 @@ fn synthesize_delivery(
     text: &str,
     compilers: &[InstructionCompiler],
 ) -> Result<String, StatusCode> {
-    // The reply locale is independent of the language of built-in instructions.
-    let lang = "en";
     let mut parts = Vec::new();
     for compile in compilers {
-        let piece = compile(&agent.member, lang).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+        let piece = compile(&agent.member).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
         let piece = piece.trim();
         if !piece.is_empty() {
             parts.push(piece.to_owned());
@@ -1372,13 +1370,13 @@ mod tests {
 
     #[test]
     fn slice_compilers_run_in_discovery_order_so_world_character_follows_workspace_skills() {
-        fn base(_: &Value, _: &str) -> Result<String, &'static str> {
+        fn base(_: &Value) -> Result<String, &'static str> {
             Ok("Base prompt".into())
         }
-        fn skills(_: &Value, _: &str) -> Result<String, &'static str> {
+        fn skills(_: &Value) -> Result<String, &'static str> {
             Ok("Skill block".into())
         }
-        fn character(_: &Value, _: &str) -> Result<String, &'static str> {
+        fn character(_: &Value) -> Result<String, &'static str> {
             Ok("Character aboard (manners only)\nPatience 2/5".into())
         }
         let agent = BoundAgent {
@@ -1405,7 +1403,7 @@ mod tests {
         assert!(at("Character aboard") < at("Plot the course."));
     }
 
-    fn test_compiler(member: &Value, _lang: &str) -> Result<String, &'static str> {
+    fn test_compiler(member: &Value) -> Result<String, &'static str> {
         Ok(member["prompt"]
             .as_str()
             .unwrap_or_default()
@@ -1671,7 +1669,7 @@ mod tests {
         );
 
         // Compiler assembly error must fail before charging (never sends empty).
-        fn fail_compile(_: &Value, _: &str) -> Result<String, &'static str> {
+        fn fail_compile(_: &Value) -> Result<String, &'static str> {
             Err("too long")
         }
         let failing = Dispatch::for_test(router.clone(), tmp.store.clone())
@@ -1686,7 +1684,7 @@ mod tests {
         assert_eq!(hits.load(Ordering::SeqCst), 0);
 
         // Oversized compiled message must fail with 413 instead of silently clipping.
-        fn huge_compile(_: &Value, _: &str) -> Result<String, &'static str> {
+        fn huge_compile(_: &Value) -> Result<String, &'static str> {
             Ok("x".repeat(crate::TEXT_BYTES + 1))
         }
         let oversized = Dispatch::for_test(router.clone(), tmp.store.clone())

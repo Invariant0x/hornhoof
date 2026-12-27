@@ -66,7 +66,10 @@ async function findLetterByRequest(
   return undefined;
 }
 
-/** A new chat send does not cancel, repeat or approve an earlier action in the inbox. */
+/**
+ * A new chat send does not cancel, repeat or approve an earlier action in the inbox. `run` is given what it calls once
+ * the inbox has the letter; `onSaved` hears of it once, then or from the answer or the letter's own record.
+ */
 export async function deliverLetter({
   recipientId,
   requestId,
@@ -80,23 +83,29 @@ export async function deliverLetter({
   requestId: string;
   scope: string;
   inbox?: InboxForSend | null;
-  run: () => Promise<string>;
+  run: (taken: () => void) => Promise<string>;
   told?: (receipt: Receipt) => void;
   onSaved?: () => void;
 }): Promise<string> {
+  let kept = false;
+  const saved = () => {
+    if (!kept) onSaved?.();
+    kept = true;
+  };
   try {
-    const answer = await run();
+    const answer = await run(saved);
+    saved();
     told?.(answer.trim() ? "read" : "delivered");
     return answer;
   } catch (error) {
     if (isQueuedError(error)) {
-      onSaved?.();
+      saved();
       throw savedError(error);
     }
     const stored = inbox && await findLetterByRequest(inbox, recipientId, requestId, scope);
-    if (!stored) throw error;
-    onSaved?.();
-    const receipt = receiptOfLetter(stored);
+    if (!stored && !kept) throw error;
+    saved();
+    const receipt = stored && receiptOfLetter(stored);
     if (receipt) told?.(receipt);
     throw savedError(error);
   }

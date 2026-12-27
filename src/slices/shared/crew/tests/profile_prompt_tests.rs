@@ -15,7 +15,7 @@ fn each_profile_adds_one_short_instruction_after_the_prompt_and_before_the_skill
     let member = agent(json!({
         "prompt":"Hi","profiles":["software","software","no-such"],"skills":["ops-work-planning"]
     }));
-    let text = compile(&member, "en").unwrap();
+    let text = compile(&member).unwrap();
     let parts: Vec<&str> = text.split("\n\n").collect();
     assert_eq!(parts[0], "Hi");
     assert!(
@@ -30,6 +30,4 @@ fn each_profile_adds_one_short_instruction_after_the_prompt_and_before_the_skill
     );
     // The profile's skills are not copied in.
     assert!(!text.contains("Code review"));
-    let ru = compile(&member, "ru").unwrap();
-    assert!(ru.contains("Разработка ПО\nДля изменения функции пройди путь пользователя"));
 }

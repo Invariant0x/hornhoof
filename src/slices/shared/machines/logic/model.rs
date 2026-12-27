@@ -1,6 +1,6 @@
 //! The model of the server for a machine of the fleet. Neither way fits one packet: a request comes up in parts and the answer of the work slice's
-//! gateway goes down in pieces. Both are held in memory only, by the session of a call or the id of a box and by the id the machine gave the
-//! request, and are let go with that call or box. The gateway is asked once, with the whole request; a piece asked again asks nothing.
+//! gateway goes down in pieces. Both are held in memory only, by the session of a call and by the id the machine gave the
+//! request, and are let go with that call. The gateway is asked once, with the whole request; a piece asked again asks nothing.
 use super::{
     Error, Result,
     copies::CHUNK,
@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 /// The most that all the requests and answers being held take together (bytes).
 const MODEL_ALL: usize = 16 * MODEL_MOST;
-/// The most requests and answers held at once for one call or box.
+/// The most requests and answers held at once for one call.
 const MODEL_ASKS: usize = 16;
 
 /// Which request of the model a machine speaks of, and from which byte of it (or of its answer).
@@ -48,7 +48,7 @@ impl Drop for Room<'_> {
 pub type Gateway = tokio::sync::watch::Receiver<Option<std::result::Result<Value, ()>>>;
 
 impl Directory {
-    /// A part of a request. The server's own crew says who it is for, and the token of the call or the box is checked before anything is kept;
+    /// A part of a request. The server's own crew says who it is for, and the token of the call is checked before anything is kept;
     /// the profile is the work slice's to find. A part that is not the last is only kept; with the last the gateway is asked and the first piece
     /// of its answer is told, with the number and the content type of the answer.
     pub(super) async fn model_request(
@@ -140,7 +140,7 @@ impl Directory {
         told["status"] = json!(status);
         told["contentType"] = json!(kind);
         if body.len() > CHUNK {
-            // The rest is kept only while the call or the box still lives.
+            // The rest is kept only while the call still lives.
             self.forget(|book| -> Result<()> {
                 book.fleet
                     .model_ask(crew, from, asked.session, asked.token)?;
@@ -229,7 +229,7 @@ impl Fleet {
         }
         Ok(piece(&body, at))
     }
-    /// What a call or a box held of the model goes with it.
+    /// What a call held of the model goes with it.
     pub fn drop_model(&mut self, session: &str) {
         self.asks.retain(|(of, _), _| of != session);
         self.answers.retain(|(of, _), _| of != session);

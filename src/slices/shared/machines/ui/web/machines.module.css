@@ -36,8 +36,7 @@
 }
 .footer {
   padding-top: var(--ui-space-16);
-  justify-content: space-between;
-  gap: var(--ui-space-12) var(--ui-space-24);
+  justify-content: flex-end;
 }
 @container machine (max-width: 480px) {
   .footer > .row { flex-basis: 100%; }

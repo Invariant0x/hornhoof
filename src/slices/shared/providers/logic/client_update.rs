@@ -449,41 +449,31 @@ impl Updater {
 
     /// F08: at the limit of space a former version goes at once, unless a process still runs from it.
     pub(super) fn drop_former(&self) {
-        let held = app_platform::processes::held();
         for client in Client::ALL {
             // Not beside a download: it writes under the client's folder.
-            let Ok(_turn) = self.shelf.fetching[client as usize].try_lock() else {
-                continue;
-            };
-            let (Some(record), Ok(root)) =
-                (self.shelf.read(client), self.shelf.dir.join(client.name()))
-            else {
-                continue;
-            };
-            let versions = self.shelf.dir.list(client.name()).unwrap_or_default();
-            let running = versions
-                .iter()
-                .filter_map(|entry| entry.name.to_str())
-                .filter(|v| held.iter().any(|at| at.starts_with(root.join(v))));
-            let keep: Vec<_> = running
-                .map(str::to_owned)
-                .chain(record.current.map(|k| k.version))
-                .collect();
-            self.shelf.keep_only(client, &keep);
+            if let Ok(_turn) = self.shelf.fetching[client as usize].try_lock() {
+                self.sweep(client, None);
+            }
         }
     }
 
-    /// The version in use stays, and the one that was in use until now: a turn that runs may work from its
-    /// folder. That one goes at the next start of the server or the next update.
+    /// The version in use stays, any a process still runs from, and `former`, in use until now: a turn just
+    /// given its file may not have started it yet.
     fn sweep(&self, client: Client, former: Option<Kept>) {
-        let Some(record) = self.shelf.read(client) else {
+        let (Some(record), Ok(root)) =
+            (self.shelf.read(client), self.shelf.dir.join(client.name()))
+        else {
             return;
         };
-        let keep: Vec<_> = [record.current, former]
-            .into_iter()
-            .flatten()
-            .map(|k| k.version)
-            .collect();
+        let held = app_platform::processes::held();
+        let versions = self.shelf.dir.list(client.name()).unwrap_or_default();
+        let running = versions
+            .iter()
+            .filter_map(|entry| entry.name.to_str())
+            .filter(|v| held.iter().any(|at| at.starts_with(root.join(v))))
+            .map(str::to_owned);
+        let given = [record.current, former].into_iter().flatten();
+        let keep: Vec<_> = running.chain(given.map(|k| k.version)).collect();
         self.shelf.keep_only(client, &keep);
     }
 

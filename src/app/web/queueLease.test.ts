@@ -61,7 +61,7 @@ describe("reopen uses real inbox associations for both officer and other agents"
     sanitizeProjectToolReply: (text) => text,
   });
 
-  it("restores read, delivered, and waiting messages, omitting cancelled drafts in chronological order", async () => {
+  it("restores read, delivered, and waiting messages and one taken off unanswered, in chronological order", async () => {
     const now = host({
       conversation: [
         { letterId: "l1", role: "user", text: "First", at: "2026-12-21T10:00:00Z" },
@@ -86,6 +86,8 @@ describe("reopen uses real inbox associations for both officer and other agents"
       expect(lines.map((l) => [l.who, l.body, l.receipt]), agent).toEqual([
         ["me", "First", "read"],
         ["mira", "Done first", undefined],
+        ["me", "Failed earlier", undefined],
+        ["mira", "The letter was taken off processing without a retry.", undefined],
         ["me", "Acked without reply", "delivered"],
         ["me", "Fourth", "read"],
         ["mira", "Done fourth", undefined],

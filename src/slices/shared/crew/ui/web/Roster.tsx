@@ -562,6 +562,9 @@ type RosterProps = {
   onAdd?: AddTo;
   selected?: string; // the member whose card is open beside the list
   computers?: ComputerMove;
+  /** How the subscriptions are sorted: the panel keeps it while a card is open. */
+  order?: Order;
+  sort?: (order: Order) => void;
 };
 export default function Roster({
   data,
@@ -579,19 +582,20 @@ export default function Roster({
   onAdd,
   computers,
   viewer,
+  order,
+  sort,
 }: RosterProps) {
   const words = useCrewCopy();
   // Who is not the captain changes their own subscriptions only.
   const closed = locked || !mayChange(data, viewer);
   const { language } = useLocale();
-  const [order, sort] = useState<Order>();
   const [opened, open] = useState("");
   // Every title that sorts wears its arrow, pointing where the next press would open it; faint until it sorts.
   const column = (key: Order["key"], label: ReactNode) => {
     const active = order?.key === key;
     const Arrow = (active ? order.down : press(undefined, key).down) ? ArrowDown : ArrowUp;
     return (
-      <button type="button" className={css.sort} aria-pressed={active} onClick={() => sort(press(order, key))}>
+      <button type="button" className={css.sort} aria-pressed={active} onClick={() => sort?.(press(order, key))}>
         {label}
         <Arrow aria-hidden />
       </button>

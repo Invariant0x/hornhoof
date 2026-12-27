@@ -149,7 +149,7 @@ fn a_server_run_keeps_the_agents_profiles() {
         {"id":"a", "name":"A", "role":"R", "kind":"agent", "profiles":["software"]}
     ]});
     let snapshot = crew_view(&View::new([("shared/crew", &crew)])).unwrap();
-    let text = super::instructions::compile(&snapshot.members[0], "en").unwrap();
+    let text = super::instructions::compile(&snapshot.members[0]).unwrap();
     assert!(text.starts_with("Software development\n"), "{text}");
 }
 

@@ -21,15 +21,18 @@ test("F45: a repeated sign-in goes into the same profile and writes nothing to t
   expect(renewedProfile(pending)).toBe("p");
   const close = vi.fn(),
     connect = vi.fn();
-  afterSignIn(pending, close, connect);
+  afterSignIn(pending, "p", close, connect);
   expect([close.mock.calls.length, connect.mock.calls.length]).toEqual([1, 0]);
+  // The profile was gone and the sign-in made a new one: the crew's record takes it.
+  afterSignIn(pending, "p2", close, connect);
+  expect([close.mock.calls.length, connect.mock.calls.length]).toEqual([1, 1]);
 });
 
 test("F45: a new connection gets its own profile and is written to the crew", () => {
   expect(renewedProfile(fresh)).toBeUndefined();
   const close = vi.fn(),
     connect = vi.fn();
-  afterSignIn(fresh, close, connect);
+  afterSignIn(fresh, "p", close, connect);
   expect([close.mock.calls.length, connect.mock.calls.length]).toEqual([0, 1]);
 });
 

@@ -13,12 +13,7 @@ export type FleetMachine = {
   ramPercent: number;
   online: boolean;
   revoked: boolean;
-  /** How much of what the machine gives is taken, in whole percent. */
-  used: { cpuPercent: number; ramPercent: number };
 };
-/** The line of how much is taken, from the words of the language with {cpu} and {ram} in them. */
-export const usedLine = (template: string, used: FleetMachine["used"]) =>
-  template.replace("{cpu}", String(used.cpuPercent)).replace("{ram}", String(used.ramPercent));
 
 export const SHARE_MIN = 10;
 export const SHARE_MAX = 100;

@@ -302,6 +302,49 @@ async fn an_unread_record_removes_no_version() {
     assert_eq!(shelf.dir.list("claude").unwrap().len(), 1);
 }
 
+/// A line runs for days, over more than one update: its version goes only after it.
+#[tokio::test]
+async fn a_version_a_line_still_runs_from_outlives_every_update() {
+    let temp = super::super::super::resources()
+        .temp_short("up-line")
+        .unwrap();
+    let shelf = Arc::new(Shelf::new(temp.sub_create("shelf", 0o700).unwrap()));
+    for version in ["1.0.0", "1.0.1", "1.0.2"] {
+        let folder = format!("claude/{version}");
+        shelf.dir.create_dir_all(folder, 0o700).unwrap();
+    }
+    let record = Record {
+        current: Some(Kept {
+            version: "1.0.2".into(),
+            sha256: [0; 32],
+            bytes: 0,
+            helper: None,
+        }),
+        ..Record::default()
+    };
+    shelf.save(Client::Claude, &record).unwrap();
+    let mut line = std::process::Command::new("sleep")
+        .arg("60")
+        .current_dir(shelf.dir.join("claude/1.0.0").unwrap())
+        .spawn()
+        .unwrap();
+    let updater = Updater {
+        shelf: shelf.clone(),
+        registry: String::new(),
+        room: |_| true,
+        trial: passes,
+        image,
+        node: "/bin/sh".into(),
+    };
+    updater.sweep(Client::Claude, None);
+    let running = shelf.dir.list("claude").unwrap().len();
+    line.kill().unwrap();
+    line.wait().unwrap();
+    updater.sweep(Client::Claude, None);
+    let after = shelf.dir.list("claude").unwrap().len();
+    assert_eq!((running, after), (2, 1));
+}
+
 /// A load would remove the folder a download is filling: it waits for the client's turn.
 #[tokio::test]
 async fn nothing_is_loaded_while_a_download_runs() {

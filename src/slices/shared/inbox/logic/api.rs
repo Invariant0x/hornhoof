@@ -751,6 +751,12 @@ impl LetterMeta {
         self.retry.cut || self.first_claimed_at_ms.is_some_and(|at| at < started_ms)
     }
 
+    /// A letter of the machinery in the captain's talk, never the captain's own words: an opening's label, or
+    /// why something of the officer's did not pass.
+    fn unsaid(&self) -> bool {
+        self.effective_kind() == DeliveryKind::Opening || self.request_id.starts_with(REPAIR)
+    }
+
     fn effective_kind(&self) -> DeliveryKind {
         infer_delivery_kind(Some(self.delivery_kind), &self.source, &self.scope)
     }
@@ -1348,12 +1354,8 @@ impl MailboxFile {
         while turns.first().is_some_and(|t| t.role != "user") {
             turns.remove(0);
         }
-        // A model-initiated opening has a routing label, never a captain utterance.
         turns.retain(|t| {
-            t.role != "user"
-                || !self.meta.get(&t.letter_id).is_some_and(|m| {
-                    m.effective_kind() == DeliveryKind::Opening || m.request_id.starts_with(REPAIR)
-                })
+            t.role != "user" || !self.meta.get(&t.letter_id).is_some_and(LetterMeta::unsaid)
         });
         turns
     }

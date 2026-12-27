@@ -85,7 +85,7 @@ export default function ProviderLink(props: ProviderLinkProps) {
 export function LinkForm({
   provider,
   name,
-  profileId,
+  profileId: asked,
   onConnected,
   onCancel,
   embedded,
@@ -104,6 +104,8 @@ export function LinkForm({
   const label = computer ? t.profileOn.replace("{name}", computer) : t.profile;
   const device=kind==="plan"||kind==="kimi";
   const [catalog, setCatalog] = useState<Catalog | undefined>(initialCatalog);
+  const [gone, setGone] = useState(false);
+  const profileId = gone ? undefined : asked;
   const [picked, select] = useState(() => initialProfile(initialCatalog, kind, name, profileId).choice);
   const [pending, show] = useState<Pending>();
   const [error, report] = useState("");
@@ -125,6 +127,8 @@ export function LinkForm({
   // A profile whose sign-in is gone is not listed: signing in again goes by its id.
   const unlisted = !!profileId && !options.some((p) => p.id === profileId);
   const choice = picked || (unlisted ? profileId : "");
+  const lost = (reason: unknown) =>
+    unlisted && canCreateProfile(endpoint, catalog) && reason instanceof ApiError && reason.status === 404;
   const blocked = !!catalog && !canCreate && !choice;
   const modelForm = canCreate && !choice && setupKind(kind) ? kind : undefined;
   const description=kind==="glm"?extra.fixed:kind==="custom_api"?extra.custom:kind==="local_model"?extra.local
@@ -286,7 +290,7 @@ export function LinkForm({
       onLocalModel(Object.fromEntries(new FormData(form)) as Typed);
       return;
     }
-    void run(async (signal) => {
+    const open = async (signal: AbortSignal, choice: string) => {
       let next: Catalog;
       if (choice) {
         // Another computer's selection is its owner's: the sign-in there names its profile itself.
@@ -295,14 +299,15 @@ export function LinkForm({
             ? { ...catalog, active: choice }
             : await request<Catalog>(profiles, { action: "select", id: choice }, signal);
       } else {
-        if (!canCreate) throw Error(t.denied);
-        const label = (form.elements.namedItem("profile") as HTMLInputElement).value.trim();
+        if (!canCreateProfile(endpoint, catalog)) throw Error(t.denied);
+        const field = form.elements.namedItem("profile") as HTMLInputElement | null;
+        const label = field ? field.value.trim() : (name.trim() || shown).slice(0, 40);
         if (!label) throw Error(t.invalid);
         const settings=modelForm?modelValues(form,modelForm):{};
         next=await request<Catalog>(profiles,{action:"add",kind,name:label,...settings},signal);
       }
       if (signal.aborted) return;
-      const active = unlisted ? { id: profileId, name } : selectedProfile(next, kind, choice || undefined);
+      const active = choice && unlisted ? { id: choice, name } : selectedProfile(next, kind, choice || undefined);
       // New subscription rows are private to the sign-in attempt. Only
       // publish the selection to the form once the server confirms it.
       if (choice || modelForm) {
@@ -328,11 +333,19 @@ export function LinkForm({
       } catch (e) {
         if (!signal.aborted && ticket.current === session) {
           ticket.current = undefined;
-          void request(endpoint + "/cancel", session).catch(() => {});
+          if (!lost(e)) void request(endpoint + "/cancel", session).catch(() => {});
         }
         throw e;
       }
-    });
+    };
+    // The profile was deleted since: the sign-in goes into a new one, and a model's settings are asked for anew.
+    void run((signal) =>
+      open(signal, choice).catch((reason) => {
+        if (!lost(reason)) throw reason;
+        if (setupKind(kind)) return setGone(true);
+        return open(signal, "");
+      }),
+    );
   }
 
   // Leaving the form ends its attempt at the server, with or without a connection to wait for.

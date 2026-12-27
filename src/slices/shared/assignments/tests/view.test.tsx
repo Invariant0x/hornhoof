@@ -273,7 +273,7 @@ test("staff without a subscription remain assignable and filterable without unlo
     "ag",
   ]);
   expect(availableAgents(assigned!, index)).toEqual([]);
-  const runHtml = renderToStaticMarkup(<TaskRun item={assigned!} index={index} run={() => {}} />);
+  const runHtml = renderToStaticMarkup(<TaskRun item={assigned!} index={index} run={async () => true} />);
   expect(runHtml).toContain("connect an assigned agent");
 });
 
@@ -448,7 +448,7 @@ test("cancelled tasks are excluded from execution, workloads and progress counte
 
   const index = directoryIndex(linked, items);
   expect(availableAgents(items[1]!, index)).toEqual([]);
-  const runHtml = renderToStaticMarkup(<TaskRun item={items[1]!} index={index} run={() => {}} />);
+  const runHtml = renderToStaticMarkup(<TaskRun item={items[1]!} index={index} run={async () => true} />);
   expect(runHtml).not.toContain("Run with");
   expect(runHtml).not.toContain("connect an assigned agent");
 

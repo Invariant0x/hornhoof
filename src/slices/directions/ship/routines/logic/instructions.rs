@@ -34,7 +34,7 @@ pub(super) fn headed(line: &str) -> String {
     }
 }
 
-pub(super) fn compile(member: &Value, _lang: &str) -> Result<String, &'static str> {
+pub(super) fn compile(member: &Value) -> Result<String, &'static str> {
     let id = member["id"].as_str().map(str::trim).unwrap_or("");
     let kind = member["kind"].as_str().unwrap_or("");
     Ok(if id.is_empty() {
@@ -77,30 +77,23 @@ mod tests {
             },
         ]);
         let agent = json!({"id": "agent-a", "kind": "agent"});
-        let en = compile(&agent, "en").unwrap();
+        let en = compile(&agent).unwrap();
         let (head, line) = en.split_once('\n').expect("header, newline, line");
         assert!(head.starts_with("Character aboard (manners and tone only;"));
         assert!(line.starts_with("Patience 2/5") && !line.contains('\n'));
-        for lang in ["ru-RU", "pt-BR", "de"] {
-            assert_eq!(compile(&agent, lang).unwrap(), en, "one text for agents");
-        }
         // Humans, strangers and missing ids get nothing, and never an error.
         assert_eq!(
-            compile(&json!({"id": "human-h", "kind": "human"}), "en"),
+            compile(&json!({"id": "human-h", "kind": "human"})),
             Ok(String::new())
         );
         assert_eq!(
-            compile(&json!({"id": "agent-nobody", "kind": "agent"}), "en"),
+            compile(&json!({"id": "agent-nobody", "kind": "agent"})),
             Ok(String::new())
         );
-        assert_eq!(compile(&json!({"kind": "agent"}), "en"), Ok(String::new()));
-        assert_eq!(compile(&Value::Null, "en"), Ok(String::new()));
+        assert_eq!(compile(&json!({"kind": "agent"})), Ok(String::new()));
+        assert_eq!(compile(&Value::Null), Ok(String::new()));
         publish(Vec::new());
-        assert_eq!(
-            compile(&agent, "en"),
-            Ok(String::new()),
-            "no character, no block"
-        );
+        assert_eq!(compile(&agent), Ok(String::new()), "no character, no block");
     }
 
     #[test]
@@ -110,7 +103,7 @@ mod tests {
             id: "agent-a".into(),
             lines: lines(),
         }]);
-        let text = compile(&json!({"id": "agent-a", "kind": "agent"}), "en").unwrap();
+        let text = compile(&json!({"id": "agent-a", "kind": "agent"})).unwrap();
         for line in lines() {
             let line = line.to_lowercase();
             for banned in [

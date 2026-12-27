@@ -81,29 +81,11 @@ test("a handed-off task is unfinished, shown under its own label and is not evid
     status: "handed-off" as const,
     handoff: { from: "b", to: "a", at: 1, letter: "handoff:b:h" },
   };
-  const onlyHanded = { ...project, facts: undefined, tasks: [handed] };
+  const onlyHanded = { ...project, tasks: [handed] };
   expect(summary(onlyHanded).groups["handed-off"]).toHaveLength(1);
   expect(hasActivity(onlyHanded)).toBe(false);
   const data = summary({ ...project, tasks: [...project.tasks, handed] });
   expect(reading(tasks, data)).toEqual({ value: 1, target: 5 });
-});
-
-test("progress needs an actual target and measurements can be zero or exceed a target", () => {
-  const progress: Block = { ...tasks, source: "fact", fact: "orders" };
-  const fact = { id: "orders", label: "Заказы", value: 125, target: 100, unit: "шт." };
-  expect(reading(progress, summary(project))).toBeUndefined();
-  expect(reading(progress, summary({ ...project, facts: [fact] }))).toMatchObject({
-    value: 125,
-    target: 100,
-    unit: "шт.",
-    label: "Заказы",
-  });
-  expect(reading(progress, summary({ ...project, facts: [{ ...fact, target: 0 }] }))).toBeUndefined();
-  expect(
-    reading({ ...progress, kind: "metric" }, summary({ ...project, facts: [{ ...fact, value: 0 }] }))
-      ?.value,
-  ).toBe(0);
-  expect(reading(progress, summary({ ...project, facts: [{ ...fact, value: NaN }] }))).toBeUndefined();
 });
 
 test("cancelled work neither opens the overview nor skews active and done work", () => {
@@ -168,7 +150,6 @@ test("a proposed board has no arbitrary data, markup, or ambiguous primary", () 
     { ...board, primary: "unknown" },
     { ...board, blocks: [tasks, tasks] },
     { ...board, blocks: [{ ...tasks, value: 123 }] },
-    { ...board, blocks: [{ ...tasks, source: "fact" }] },
     { ...board, blocks: [{ ...tasks, source: "active" }] },
     { ...board, blocks: [{ ...tasks, source: "__proto__" }] },
   ]) {
@@ -189,7 +170,7 @@ test("a model proposal may leave optional text empty and name its primary block 
     ...board,
     primary: "progress",
     blocks: [
-      { ...tasks, description: "", caption: "", fact: "" },
+      { ...tasks, description: "", caption: "" },
       { id: "issues", kind: "list", source: "blocked", title: "Нужна помощь", caption: "" },
     ],
   };
@@ -202,10 +183,9 @@ test("a model proposal may leave optional text empty and name its primary block 
   expect(normaliseBoard(raw)).toEqual(emptyBoard());
 });
 
-test("model tidying guesses nothing: unknown keys, empty facts, ambiguity and title lookups still fail", () => {
+test("model tidying guesses nothing: unknown keys, ambiguity and title lookups still fail", () => {
   for (const invalid of [
     { ...board, blocks: [{ ...tasks, value: 1, description: "" }] },
-    { ...board, blocks: [{ ...tasks, source: "fact", fact: "" }] },
     { ...board, primary: "progress", blocks: [tasks, { ...tasks, id: "more" }] },
     { ...board, primary: "metric" },
     { ...board, primary: "Принятые поручения" },

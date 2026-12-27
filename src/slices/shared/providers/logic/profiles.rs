@@ -201,12 +201,15 @@ pub(super) fn name_of(body: &Value) -> Result<String, &'static str> {
     Ok(n)
 }
 
+/// Why a change of a profile that is not in the file is refused.
+pub(super) const GONE: &str = "Profile not found";
+
 fn find<'a>(m: &'a mut Meta, body: &Value) -> Result<&'a mut Profile, String> {
     let id = body.get("id").and_then(Value::as_str).unwrap_or("");
     m.profiles
         .iter_mut()
         .find(|p| p.id == id)
-        .ok_or_else(|| "Profile not found".to_string())
+        .ok_or_else(|| GONE.to_string())
 }
 
 /// One more subscription fits: a profile that is signed out takes no place.

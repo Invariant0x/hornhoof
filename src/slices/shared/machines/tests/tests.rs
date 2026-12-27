@@ -715,72 +715,6 @@ async fn there_is_no_route_that_puts_an_agent_on_a_machine_the_crew_is_the_only_
 }
 
 #[tokio::test]
-async fn the_fleet_reports_capacity_and_use_relative_to_the_project_share() {
-    let root = Fixture::new();
-    let source = root.source();
-    let [a, b, c] = stocked(&source);
-    // Every machine of the fixture gives 4 cores and 4096 MB. A box on a (1.5; 1000.5), on b two boxes over what it gives, none on c.
-    // d and e give nothing: nothing booked on d, a box on e.
-    let (d, e) = ("d".repeat(64), "e".repeat(64));
-    source
-        .update(|book| {
-            for id in ['d', 'e'] {
-                let mut machine = fleet_machine(id, "bob");
-                machine.cores = 0;
-                machine.memory_mb = 0;
-                book.fleet.machines.insert(machine.id.clone(), machine);
-            }
-            for (box_id, machine, cores, memory_mb) in [
-                ("box-a", &a, 1.5, 1000.5),
-                ("box-b1", &b, 3.0, 3000.0),
-                ("box-b2", &b, 2.0, 2000.0),
-                ("box-e", &e, 0.5, 1.0),
-            ] {
-                book.fleet.boxes.insert(
-                    box_id.into(),
-                    fleet::Booking {
-                        machine: machine.clone(),
-                        agent: box_id.into(),
-                        need: fleet::Need { cores, memory_mb },
-                    },
-                );
-            }
-            Ok(())
-        })
-        .unwrap();
-    let app = fleet_app(&source, crew_source(&[]));
-    for viewer in [person_access("bob", false), person_access("captain", true)] {
-        let (status, listing) = call(&app, viewer, false, "GET", "/", None).await;
-        assert_eq!(status, StatusCode::OK, "{listing}");
-        let machines = listing["machines"].as_array().unwrap();
-        let used = |id: &str| {
-            let machine = machines.iter().find(|m| m["id"] == id).unwrap();
-            let keys: BTreeSet<_> = machine["used"]
-                .as_object()
-                .unwrap()
-                .keys()
-                .cloned()
-                .collect();
-            assert_eq!(
-                keys,
-                BTreeSet::from(["cpuPercent".to_string(), "ramPercent".to_string()])
-            );
-            (
-                machine["used"]["cpuPercent"].as_u64().unwrap(),
-                machine["used"]["ramPercent"].as_u64().unwrap(),
-            )
-        };
-        // 1.5 of 4 is 37.5 (37), 1000.5 of 4096 is 24.4 (24); over what it gives is 100; nothing booked is 0.
-        assert_eq!(used(&a), (37, 24));
-        assert_eq!(used(&b), (100, 100));
-        assert_eq!(used(&c), (0, 0));
-        // A machine that gives nothing: 0 with nothing booked, 100 with a box.
-        assert_eq!(used(&d), (0, 0));
-        assert_eq!(used(&e), (100, 100));
-    }
-}
-
-#[tokio::test]
 async fn the_list_of_the_fleet_shows_every_member_the_machines_and_none_of_their_system_data() {
     let root = Fixture::new();
     let source = root.source();
@@ -842,7 +776,6 @@ async fn the_list_of_the_fleet_shows_every_member_the_machines_and_none_of_their
                 "ramPercent",
                 "online",
                 "revoked",
-                "used",
                 "resources",
             ];
             assert_eq!(
@@ -1262,32 +1195,20 @@ async fn enrolled(server: &Shared, app: &Router, person: &str) -> (Fixture, Shar
     assert_eq!(status, 200, "{told}");
     (root, machine, told)
 }
-fn start_a_box(server: &Shared, crew: &CrewSource, box_id: &str, agent: &str, token: &str) {
+/// A call of the agent `a1`, queued for the machine the crew names.
+fn queue_a1(server: &Shared, crew: &CrewSource, machine: &str) -> String {
     let snapshot = crew.read().unwrap();
+    let lane = fleet::Lane {
+        kind: "api".into(),
+        protocol: "openai".into(),
+        model: None,
+    };
     server
         .update(|book| {
-            let placed = book.fleet.start_box(
-                &snapshot,
-                box_id,
-                &fleet::Agent {
-                    id: agent.into(),
-                    profile_id: "prof-1".into(),
-                },
-                fleet::Need {
-                    cores: 1.0,
-                    memory_mb: 512.0,
-                },
-                fleet::StartSpec {
-                    generation: 1,
-                    image: "sha256:abc".into(),
-                    bundle: "bundle-1".into(),
-                    gateway_token: token.into(),
-                },
-            );
-            assert!(matches!(placed, fleet::Placement::Run { .. }), "{placed:?}");
-            Ok(())
+            book.fleet
+                .queue_call(&snapshot, machine, "a1", None, lane, json!({}))
         })
-        .unwrap();
+        .unwrap()
 }
 fn kinds_of(value: &Value) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
@@ -1662,17 +1583,16 @@ async fn a_machine_that_leaves_is_revoked_from_its_own_side_and_the_fleet_shows_
 }
 
 #[tokio::test]
-async fn a_poll_gives_the_orders_of_a_box_only_to_the_machine_the_crew_names_for_its_agent_and_once()
- {
+async fn a_poll_gives_a_call_only_to_the_machine_the_crew_names_for_its_agent_and_once() {
     let (_root, server) = fleet_server();
     let app = fleet_app(&server, crew_source(&[]));
     let (_a, first, _) = enrolled(&server, &app, "alice").await;
     let (_b, second, _) = enrolled(&server, &app, "alice").await;
-    let (one, two) = (first.identity.id.clone(), second.identity.id.clone());
-    let crew = crew_source(&[("a1", Some(one.as_str())), ("a2", Some(two.as_str()))]);
+    let one = first.identity.id.clone();
+    let crew = crew_source(&[("a1", Some(one.as_str()))]);
     server.set_crew(crew.clone());
-    start_a_box(&server, &crew, "b1", "a1", "tok-1");
-    // The other machine polls and finds nothing; the machine of the agent finds the start, once.
+    let order = queue_a1(&server, &crew, &one);
+    // The other machine polls and finds nothing; the machine of the agent finds the call, once.
     assert_eq!(
         ask(&server, &second, poll(None)).await,
         (200, json!({"orders": []}))
@@ -1681,70 +1601,19 @@ async fn a_poll_gives_the_orders_of_a_box_only_to_the_machine_the_crew_names_for
     assert_eq!(status, 200, "{told}");
     let orders = told["orders"].as_array().unwrap();
     assert_eq!(orders.len(), 1, "{told}");
-    let start = &orders[0];
-    assert_eq!(start["op"], "box.start");
     assert_eq!(
         (
-            start["machineId"].as_str(),
-            start["box"].as_str(),
-            start["agent"].as_str(),
-            start["gatewayToken"].as_str()
+            orders[0]["op"].as_str(),
+            orders[0]["order"].as_str(),
+            orders[0]["machineId"].as_str()
         ),
-        (Some(one.as_str()), Some("b1"), Some("a1"), Some("tok-1"))
+        (Some("call"), Some(order.as_str()), Some(one.as_str()))
     );
-    assert!(start["order"].as_str().is_some_and(|id| !id.is_empty()));
-    assert!(start["cpus"].as_f64().unwrap() > 0.0 && start["memoryBytes"].as_u64().unwrap() > 0);
     nothing_of_phones(&told, &[]);
     assert_eq!(
         ask(&server, &first, poll(None)).await.1,
         json!({"orders": []})
     );
-    // A stop and a status ask go the same way: to the machine of the box and to nobody else.
-    let (stop, status_order) = server
-        .update(|book| {
-            let snapshot = crew.read().unwrap();
-            Ok((
-                book.fleet.stop_box(&snapshot, "b1", "done")?,
-                book.fleet.status_box(&snapshot, "b1")?,
-            ))
-        })
-        .unwrap();
-    assert_eq!(
-        ask(&server, &second, poll(None)).await.1,
-        json!({"orders": []})
-    );
-    let told = ask(&server, &first, poll(None)).await.1;
-    let ids: Vec<_> = told["orders"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|o| (o["op"].as_str().unwrap(), o["order"].as_str().unwrap()))
-        .collect();
-    assert_eq!(
-        ids,
-        [
-            ("box.stop", stop.as_str()),
-            ("box.status", status_order.as_str())
-        ]
-    );
-    assert_eq!(told["orders"][0]["reason"], "done");
-    // The crew puts the agent on the other machine: no order for the box of the first goes to either (the box stays where it was booked).
-    start_a_box(&server, &crew, "b2", "a2", "tok-2");
-    let moved = crew_source(&[("a1", Some(two.as_str())), ("a2", Some(two.as_str()))]);
-    server.set_crew(moved.clone());
-    let refused = server.update(|book| book.fleet.stop_box(&moved.read().unwrap(), "b1", "done"));
-    assert_eq!(refused.err().map(|e| e.0.as_u16()), Some(403));
-    assert_eq!(
-        ask(&server, &first, poll(None)).await.1,
-        json!({"orders": []})
-    );
-    let told = ask(&server, &second, poll(None)).await.1;
-    assert_eq!(
-        told["orders"].as_array().unwrap().len(),
-        1,
-        "only the box of its own agent: {told}"
-    );
-    assert_eq!(told["orders"][0]["box"], "b2");
 }
 
 #[tokio::test]
@@ -1775,7 +1644,7 @@ async fn a_poll_with_nothing_for_it_is_held_and_let_go_at_once_when_an_order_com
     let later = server.clone();
     let adder = tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        start_a_box(&later, &crew, "b1", "a1", "tok-1");
+        queue_a1(&later, &crew, &id);
     });
     let began = std::time::Instant::now();
     let (status, told) = ask(&server, &machine, poll(None)).await;
@@ -1888,244 +1757,6 @@ async fn the_fingerprint_of_a_phone_has_no_route_for_a_member_to_ask_and_the_lis
             }
         }
     }
-}
-
-/// Two machines of alice; the agent a1 is on the first and has a box b1 there; the second has the agent a2.
-struct Boxed {
-    _roots: [Fixture; 3],
-    server: Shared,
-    first: Shared,
-    second: Shared,
-    crew: CrewSource,
-    /// The order that started b1 and the one that stops it, both given to the first.
-    start: String,
-    stop: String,
-}
-async fn boxed() -> Boxed {
-    let (root, server) = fleet_server();
-    let app = fleet_app(&server, crew_source(&[]));
-    let (a, first, _) = enrolled(&server, &app, "alice").await;
-    let (b, second, _) = enrolled(&server, &app, "alice").await;
-    let (one, two) = (first.identity.id.clone(), second.identity.id.clone());
-    let crew = crew_source(&[("a1", Some(one.as_str())), ("a2", Some(two.as_str()))]);
-    server.set_crew(crew.clone());
-    start_a_box(&server, &crew, "b1", "a1", "tok-1");
-    let orders = ask(&server, &first, poll(None)).await.1;
-    let start = orders["orders"][0]["order"].as_str().unwrap().to_owned();
-    let stop = server
-        .update(|book| book.fleet.stop_box(&crew.read().unwrap(), "b1", "done"))
-        .unwrap();
-    ask(&server, &first, poll(None)).await;
-    Boxed {
-        _roots: [root, a, b],
-        server,
-        first,
-        second,
-        crew,
-        start,
-        stop,
-    }
-}
-
-fn still_given(b: &Boxed, order: &str) -> bool {
-    b.server
-        .read(|book| book.fleet.given.contains_key(order))
-        .unwrap()
-}
-fn still_booked(b: &Boxed) -> bool {
-    b.server
-        .read(|book| book.fleet.boxes.contains_key("b1"))
-        .unwrap()
-}
-/// The ways a machine can ask for a box that is not its own: the crew gives the agent to the other machine, takes it from the crew,
-/// or makes it a person; nothing of the three is known to the machine that holds the box.
-fn crews_without_the_binding(b: &Boxed) -> Vec<(&'static str, CrewSource)> {
-    let two = b.second.identity.id.clone();
-    vec![
-        (
-            "moved to the other machine",
-            crew_source(&[("a1", Some(two.as_str())), ("a2", Some(two.as_str()))]),
-        ),
-        (
-            "no longer in the crew",
-            crew_source(&[("a2", Some(two.as_str()))]),
-        ),
-        (
-            "on this installation",
-            crew_source(&[("a1", None), ("a2", Some(two.as_str()))]),
-        ),
-        ("a person now", {
-            let mut snapshot = crew_source(&[("a2", Some(two.as_str()))]).read().unwrap();
-            snapshot
-                .members
-                .push(json!({"id":"a1","name":"Mira","role":"Owner","kind":"human"}));
-            CrewSource(Arc::new(move || Some(snapshot.clone())))
-        }),
-    ]
-}
-
-#[tokio::test]
-async fn an_output_is_refused_for_a_box_that_is_not_this_machines_before_it_is_told_that_output_is_not_connected()
- {
-    let b = boxed().await;
-    let say = |text: &str| Command::Output {
-        r#box: "b1".into(),
-        data: text.into(),
-    };
-    // Another machine; a box nobody booked; the agent no longer bound to this machine, whatever the crew says now.
-    assert_eq!(
-        ask(&b.server, &b.second, say("x")).await,
-        (403, json!({"error": "denied"}))
-    );
-    let ghost = Command::Output {
-        r#box: "ghost".into(),
-        data: "x".into(),
-    };
-    assert_eq!(ask(&b.server, &b.first, ghost).await.0, 403);
-    for (why, crew) in crews_without_the_binding(&b) {
-        b.server.set_crew(crew);
-        assert_eq!(ask(&b.server, &b.first, say("x")).await.0, 403, "{why}");
-    }
-    // No crew to read at all: the same, it is not a reason to let anything through.
-    b.server.set_crew(CrewSource(Arc::new(|| None)));
-    assert_eq!(ask(&b.server, &b.first, say("x")).await.0, 403);
-    assert!(still_booked(&b));
-    // Its own box, bound: the rule is passed, and there is nothing yet that reads what a box prints, so it is said and nothing is kept.
-    b.server.set_crew(b.crew.clone());
-    assert_eq!(
-        ask(&b.server, &b.first, say("hello")).await,
-        (503, json!({"error": "output-not-connected"}))
-    );
-    // At most `MAX_BYTES` at a time, and only after the box is known to be its own.
-    let big = "x".repeat(fleet::MAX_BYTES + 1);
-    let at = |text: &str| Command::Output {
-        r#box: "b1".into(),
-        data: text.into(),
-    };
-    assert_eq!(ask(&b.server, &b.first, at(&big)).await.0, 400);
-    assert_eq!(
-        ask(&b.server, &b.second, at(&big)).await.0,
-        403,
-        "not its box: refused before the size is looked at"
-    );
-    assert_eq!(
-        ask(&b.server, &b.first, at(&"x".repeat(fleet::MAX_BYTES)))
-            .await
-            .0,
-        503
-    );
-}
-
-#[tokio::test]
-async fn a_model_call_is_let_through_the_rule_of_the_box_first_and_then_told_that_the_gateway_is_not_connected()
- {
-    let b = boxed().await;
-    // A gateway that is not connected is put here: the whole build has `relay_model` of `shared/providers`, which answers for itself.
-    let (relay, _) = relay_saying(Err(fleet::NoRuntime));
-    b.server.set_relay(relay);
-    let call_for = |box_id: &str, token: &str| Command::Model {
-        r#box: box_id.into(),
-        token: token.into(),
-        ask: "a".into(),
-        offset: 0,
-        data: "e30=".into(),
-        done: true,
-    };
-    // Not this machine's box, with the right token: the rule of the box comes before the gateway, so it is a refusal and not «not connected».
-    assert_eq!(
-        ask(&b.server, &b.second, call_for("b1", "tok-1")).await,
-        (403, json!({"error": "denied"}))
-    );
-    assert_eq!(
-        ask(&b.server, &b.first, call_for("ghost", "tok-1")).await.0,
-        403
-    );
-    for (why, crew) in crews_without_the_binding(&b) {
-        b.server.set_crew(crew);
-        assert_eq!(
-            ask(&b.server, &b.first, call_for("b1", "tok-1")).await.0,
-            403,
-            "{why}"
-        );
-    }
-    b.server.set_crew(CrewSource(Arc::new(|| None)));
-    assert_eq!(
-        ask(&b.server, &b.first, call_for("b1", "tok-1")).await.0,
-        403
-    );
-    b.server.set_crew(b.crew.clone());
-    // Its own box, bound, but not the token of that box (or none): the same refusal.
-    for token in ["tok-2", "", "tok-1 "] {
-        assert_eq!(
-            ask(&b.server, &b.first, call_for("b1", token)).await.0,
-            403,
-            "{token:?}"
-        );
-    }
-    // Everything agrees: the model is asked for, and there is no gateway to answer: said so, as for a call of an agent (`runtime-not-ready`;
-    // it was `gateway-not-connected` before 4C.2).
-    let (status, told) = ask(&b.server, &b.first, call_for("b1", "tok-1")).await;
-    assert_eq!((status, told), (503, json!({"error": "runtime-not-ready"})));
-    // The token goes with the box: after its stop is answered nothing is let to the gateway, not even this answer.
-    assert_eq!(
-        ask(
-            &b.server,
-            &b.first,
-            Command::Reply {
-                order: b.stop.clone(),
-                status: "ok".into(),
-                data: json!({})
-            }
-        )
-        .await
-        .0,
-        200
-    );
-    assert_eq!(
-        ask(&b.server, &b.first, call_for("b1", "tok-1")).await.0,
-        403
-    );
-}
-
-#[tokio::test]
-async fn a_reply_is_taken_only_from_the_machine_that_was_given_the_order_for_an_agent_still_bound_to_it()
- {
-    let b = boxed().await;
-    let reply = |order: &str| Command::Reply {
-        order: order.into(),
-        status: "ok".into(),
-        data: json!({}),
-    };
-    // Another machine answering the order of the first; an order nobody gave.
-    assert_eq!(
-        ask(&b.server, &b.second, reply(&b.stop)).await,
-        (403, json!({"error": "denied"}))
-    );
-    assert_eq!(ask(&b.server, &b.first, reply("never-given")).await.0, 403);
-    assert_eq!(ask(&b.server, &b.second, reply(&b.start)).await.0, 403);
-    for (why, crew) in crews_without_the_binding(&b) {
-        b.server.set_crew(crew);
-        assert_eq!(
-            ask(&b.server, &b.first, reply(&b.stop)).await.0,
-            403,
-            "{why}"
-        );
-    }
-    b.server.set_crew(CrewSource(Arc::new(|| None)));
-    assert_eq!(ask(&b.server, &b.first, reply(&b.stop)).await.0, 403);
-    // Nothing was done: the box is booked, the orders wait for their answers.
-    assert!(still_booked(&b));
-    assert!(still_given(&b, &b.stop) && still_given(&b, &b.start));
-    // Its own: taken; a start leaves the box booked, a stop gives its room back; an order is answered once.
-    b.server.set_crew(b.crew.clone());
-    assert_eq!(
-        ask(&b.server, &b.first, reply(&b.start)).await,
-        (200, json!({"ok": true}))
-    );
-    assert!(still_booked(&b) && !still_given(&b, &b.start));
-    assert_eq!(ask(&b.server, &b.first, reply(&b.stop)).await.0, 200);
-    assert!(!still_booked(&b) && !still_given(&b, &b.stop));
-    assert_eq!(ask(&b.server, &b.first, reply(&b.stop)).await.0, 403);
 }
 
 fn owner_app(source: &Shared, port: &Port, publication: &Publication) -> Router {

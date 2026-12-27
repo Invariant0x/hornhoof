@@ -16,8 +16,8 @@ const attemptStoreKey = (scope: string, kind: Attempt["kind"], recipient: string
 /**
  * The turn key of this attempt. The same attempt again (after a refusal, a lost answer or a reload; the text counts
  * after trim) gets the key it had, so its letter has one request id and the queue holds it once; a changed text,
- * addressee, kind or scope is a new attempt. The key is kept with the draft until the attempt is answered or saved in
- * the inbox.
+ * addressee, kind or scope is a new attempt. The key is kept until the inbox has the letter: written again after
+ * that, the same text is a new letter.
  */
 export function attemptTurnKey(io: Store, attempt: Attempt, makeKey: () => string): string {
   const storeKey = attemptStoreKey(attempt.scope, attempt.kind, attempt.recipient);
@@ -30,7 +30,7 @@ export function attemptTurnKey(io: Store, attempt: Attempt, makeKey: () => strin
   return key;
 }
 
-/** The attempt was answered or confirmed saved: its key goes, so the same text again is a new attempt. */
+/** The attempt was answered or is in the inbox: its key goes, so the same text again is a new attempt. */
 export function attemptAnswered(io: Store, attempt: Pick<Attempt, "scope" | "kind" | "recipient">): void {
   io.save(attemptStoreKey(attempt.scope, attempt.kind, attempt.recipient), null);
 }

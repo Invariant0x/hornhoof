@@ -1,11 +1,9 @@
 //! The fleet of the company: computers that people add to give power, never a subscription.
 //!
 //! A person gets a code for their own computer (24 hours, one use, the book keeps only its digest); the computer that
-//! uses it is the person's. Its share of cores and memory is the budget of the agents assigned to it, nobody else's.
-//! An agent runs on the computer assigned to it, with the profile assigned to the agent: there is no choice of a machine,
-//! no fallback, no other profile. When the machine cannot take the box the agent waits, and the reason is told.
-//! The pure rules; where an agent runs is not kept here: the crew names it, and the fleet only tells whether that machine can take
-//! the box. The routes that use them are in fleet_api.rs, a machine joining and the order to start a box are later steps.
+//! uses it is the person's. An agent runs on the computer the crew names for it, with the profile assigned to the agent:
+//! there is no choice of a machine, no fallback, no other profile.
+//! The rules of the machines and of the orders given to them. The routes that use them are in fleet_api.rs and api.rs.
 use super::{
     Error, Result,
     directory::online,
@@ -17,7 +15,7 @@ use super::{
 use app_core::access::Principal;
 use app_platform::{
     documents::CrewSnapshot,
-    work::{Liveness, MachineOfMember, Refusal, machine_of_member, run_allowed},
+    work::{Liveness, MachineOfMember, Refusal, run_allowed},
 };
 use ring::{hmac, rand::SystemRandom};
 use serde::{Deserialize, Serialize};
@@ -32,14 +30,11 @@ pub const CODE_LIFETIME: u64 = 86_400;
 /// The share of a computer that may be given, in percent, both ends allowed.
 pub const SHARE_MIN: u8 = 10;
 pub const SHARE_MAX: u8 = 100;
-/// The most orders that wait for one machine, and the most a box prints or a reply carries at a time (bytes).
+/// The most orders that wait for one machine, and the most a reply carries at a time (bytes).
 const MAX_WAITING: usize = 64;
 pub const MAX_BYTES: usize = 4 * app_platform::TEXT_BYTES;
 /// The most a request of the model, and its answer, are (bytes).
 pub const MODEL_MOST: usize = app_platform::ports::door::MAX_BODY;
-/// Why a box is stopped.
-const STOP_REASONS: [&str; 3] = ["done", "revoked", "machine_disconnected"];
-
 /// The work of an agent, as against a question about a machine: what has no limit of time and may be stopped.
 pub fn is_turn(order: &WireOrder) -> bool {
     match order {
@@ -54,9 +49,6 @@ pub struct Fleet {
     /// The one active code of a person, by the person's id: only its digest and its end.
     pub codes: BTreeMap<String, JoinCode>,
     pub machines: BTreeMap<String, FleetMachine>,
-    /// The boxes running now, by box id; they do not outlive the process.
-    #[serde(skip)]
-    pub boxes: BTreeMap<String, Booking>,
     /// The key of the project that phones are fingerprinted with: made here once, given to a machine in the answer to its `Join`
     /// and to nothing else, never told by any route.
     #[serde(default)]
@@ -76,14 +68,14 @@ pub struct Fleet {
     /// this server still knows of them.
     #[serde(skip)]
     pub held: BTreeMap<String, Vec<String>>,
-    /// The tag of the token of a box for the model gateway (HMAC under the key of this process), by box id: the token itself is only in
+    /// The tag of the token of a session for the model gateway (HMAC under the key of this process), by session id: the token itself is only in
     /// the order to the machine, never here.
     #[serde(skip)]
     pub tokens: BTreeMap<String, Vec<u8>>,
     /// The calls for agents on machines, by order id: the proxy waits on its slot, the reply of the machine fills it.
     #[serde(skip)]
     pub calls: BTreeMap<String, CallSlot>,
-    /// The requests of the model that are still coming in parts, and the answers that are still being taken, by the session or box and the id the
+    /// The requests of the model that are still coming in parts, and the answers that are still being taken, by the session and the id the
     /// machine gave the request. Behind `Arc`, so that a change of the book does not copy megabytes.
     #[serde(skip)]
     pub asks: BTreeMap<(String, String), Arc<Vec<u8>>>,
@@ -281,24 +273,6 @@ pub struct Listing {
     pub owner: String,
     pub revoked: bool,
 }
-#[derive(Clone)]
-pub struct Booking {
-    pub machine: String,
-    pub agent: String,
-    pub need: Need,
-}
-/// What a box needs: whole or fractional cores, and megabytes.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Need {
-    pub cores: f64,
-    pub memory_mb: f64,
-}
-/// What a machine gives all the boxes of its agents together.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Budget {
-    pub cores: f64,
-    pub memory_mb: f64,
-}
 pub struct IssuedCode {
     pub code: String,
     pub expires: u64,
@@ -315,64 +289,6 @@ pub struct Join {
     /// The address of the project the computer is joining by.
     pub origin: String,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Agent {
-    pub id: String,
-    /// The profile assigned to the agent: it pays, on any machine.
-    pub profile_id: String,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WaitReason {
-    Unassigned,
-    /// The member is not an agent (a person).
-    NotAnAgent,
-    /// The crew names a machine that is not in the fleet (an earlier pair).
-    NotInFleet,
-    Offline,
-    Revoked,
-    Cores,
-    Memory,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Placement {
-    /// The crew names no machine: the agent runs on this installation, outside the budget of the fleet.
-    Local {
-        profile_id: String,
-    },
-    Run {
-        machine_id: String,
-        profile_id: String,
-    },
-    Wait {
-        reason: WaitReason,
-    },
-}
-/// The order to start a box, as it goes to a machine.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Order {
-    pub machine_id: String,
-    pub box_id: String,
-    pub agent_id: String,
-}
-/// Room is counted in fractions of a core and of a megabyte: sums of those can differ from the exact sum by less than this.
-const SLACK: f64 = 1e-9;
-
-/// How much of what a machine gives is taken, in whole percent rounded down, never above 100: a machine that gives nothing is 0 while
-/// nothing is booked on it and 100 when something is.
-pub fn used_percent(given: f64, taken: f64) -> u8 {
-    if given <= 0.0 {
-        return if taken > 0.0 { 100 } else { 0 };
-    }
-    ((taken * 100.0 / given + SLACK).floor()).clamp(0.0, 100.0) as u8
-}
-
-/// The budget of a machine: its share of the cores and of the memory.
-pub fn budget(machine: &FleetMachine) -> Budget {
-    Budget {
-        cores: f64::from(machine.cores) * f64::from(machine.cpu_percent) / 100.0,
-        memory_mb: machine.memory_mb as f64 * f64::from(machine.ram_percent) / 100.0,
-    }
-}
 /// What the fleet knows of a machine now, in the words of the contract of the platform.
 fn liveness(machine: &FleetMachine) -> Liveness {
     if machine.revoked {
@@ -383,16 +299,6 @@ fn liveness(machine: &FleetMachine) -> Liveness {
         Liveness::Online
     }
 }
-fn reason_of(refusal: Refusal) -> WaitReason {
-    match refusal {
-        Refusal::Offline => WaitReason::Offline,
-        Refusal::Revoked => WaitReason::Revoked,
-        Refusal::NotAnAgent => WaitReason::NotAnAgent,
-        // Not reached here: the machine asked about is the one the crew names for the agent.
-        Refusal::Unbound | Refusal::Foreign => WaitReason::Unassigned,
-    }
-}
-
 impl Fleet {
     /// A code for the person's own computer; a new one ends the person's old one. The code is shown once, to the person.
     pub fn issue_code(&mut self, person: &str, origin: &str) -> Result<IssuedCode> {
@@ -474,73 +380,11 @@ impl Fleet {
             project_key,
         })
     }
-    /// Where the box of an agent would run: on its machine, or a wait with the reason. Never on another machine.
-    pub fn place(&self, crew: &CrewSnapshot, agent: &Agent, need: Need) -> Placement {
-        self.place_without(crew, agent, need, None)
-    }
-    /// `place`, and when it runs the box is booked on the machine.
-    pub fn reserve(
-        &mut self,
-        crew: &CrewSnapshot,
-        box_id: &str,
-        agent: &Agent,
-        need: Need,
-    ) -> Placement {
-        let placement = self.place_without(crew, agent, need, Some(box_id));
-        if let Placement::Run { machine_id, .. } = &placement {
-            self.boxes.insert(
-                box_id.to_owned(),
-                Booking {
-                    machine: machine_id.clone(),
-                    agent: agent.id.clone(),
-                    need,
-                },
-            );
-        }
-        placement
-    }
-    /// The box stopped: its booking is released.
-    pub fn release(&mut self, box_id: &str) {
-        self.boxes.remove(box_id);
-        self.tokens.remove(box_id);
-        self.drop_model(box_id);
-    }
-    /// What the boxes booked on a machine need together, a box left out when it is the one being placed (it is not counted against itself).
-    pub fn taken_on(&self, machine: &str, except: Option<&str>) -> Need {
-        let mut sum = Need {
-            cores: 0.0,
-            memory_mb: 0.0,
-        };
-        for (id, booked) in &self.boxes {
-            if booked.machine == machine && except != Some(id.as_str()) {
-                sum.cores += booked.need.cores;
-                sum.memory_mb += booked.need.memory_mb;
-            }
-        }
-        sum
-    }
     /// What the fleet knows of a machine now; none for an id that is not a machine of the fleet.
     pub fn liveness_of(&self, machine: &str) -> Option<Liveness> {
         self.machines.get(machine).map(liveness)
     }
-    pub fn boxes_on(&self, machine: &str) -> usize {
-        self.boxes.values().filter(|b| b.machine == machine).count()
-    }
-    /// The order to start a booked box, only for the machine its agent is assigned to.
-    pub fn order_for(&self, crew: &CrewSnapshot, machine: &str, box_id: &str) -> Result<Order> {
-        let booked = self.boxes.get(box_id).ok_or(Error::INVALID)?;
-        let named =
-            machine_of_member(crew, &booked.agent) == MachineOfMember::Machine(machine.to_owned());
-        if booked.machine != machine || !named {
-            return Err(Error::DENIED);
-        }
-        Ok(Order {
-            machine_id: machine.to_owned(),
-            box_id: box_id.to_owned(),
-            agent_id: booked.agent.clone(),
-        })
-    }
-    /// Any team member can disconnect a machine; its boxes are released. The crew still names it for its agents,
+    /// Any team member can disconnect a machine. The crew still names it for its agents,
     /// so that they wait with the reason «revoked» and nothing moves them to another machine.
     pub fn revoke(&mut self, machine: &str) -> Result<()> {
         if !self.machines.contains_key(machine) {
@@ -549,19 +393,10 @@ impl Fleet {
         self.end_machine(machine);
         Ok(())
     }
-    /// A machine that is ended has no boxes, no orders waiting or given, and its boxes' tokens are void.
+    /// A machine that is ended has no orders waiting or given, and no calls.
     fn end_machine(&mut self, machine: &str) {
         if let Some(target) = self.machines.get_mut(machine) {
             target.revoked = true;
-        }
-        let ended: Vec<String> = self
-            .boxes
-            .iter()
-            .filter(|(_, booked)| booked.machine == machine)
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in ended {
-            self.release(&id);
         }
         self.queue.remove(machine);
         // Before the orders go: what was out on its phones is told to phones.
@@ -832,12 +667,6 @@ impl Fleet {
         }
         Ok(found)
     }
-    /// The box of this machine, for an agent the crew binds to it: anything else, an unknown box included, is a refusal.
-    fn bound(&self, crew: &CrewSnapshot, machine: &str, box_id: &str) -> Result<Order> {
-        self.live(machine)?;
-        self.order_for(crew, machine, box_id)
-            .map_err(|_| Error::DENIED)
-    }
     fn enqueue(&mut self, order: WireOrder) -> Result<()> {
         // What one answer cannot carry even alone is never queued: the head of a queue can always be taken.
         if go_together([&order]) == 0 {
@@ -850,50 +679,8 @@ impl Fleet {
         waiting.push(order);
         Ok(())
     }
-
-    /// The placement, not counting the booking of `own_box` (the box that asks again must not wait for itself).
-    fn place_without(
-        &self,
-        crew: &CrewSnapshot,
-        agent: &Agent,
-        need: Need,
-        own_box: Option<&str>,
-    ) -> Placement {
-        let wait = |reason| Placement::Wait { reason };
-        let id = match machine_of_member(crew, &agent.id) {
-            MachineOfMember::Unbound => return wait(WaitReason::Unassigned),
-            MachineOfMember::NotAnAgent => return wait(WaitReason::NotAnAgent),
-            MachineOfMember::Local => {
-                return Placement::Local {
-                    profile_id: agent.profile_id.clone(),
-                };
-            }
-            MachineOfMember::Machine(id) => id,
-        };
-        let Some(machine) = self.machines.get(&id) else {
-            return wait(WaitReason::NotInFleet);
-        };
-        // The one rule of where an agent may run, with what the fleet knows of the machine now.
-        let here = MachineOfMember::Machine(id);
-        if let Err(refusal) = run_allowed(crew, &agent.id, &here, |_| liveness(machine)) {
-            return wait(reason_of(refusal));
-        }
-        let room = budget(machine);
-        let booked = self.taken_on(&machine.id, own_box);
-        if booked.cores + need.cores > room.cores + SLACK {
-            return wait(WaitReason::Cores);
-        }
-        if booked.memory_mb + need.memory_mb > room.memory_mb + SLACK {
-            return wait(WaitReason::Memory);
-        }
-        Placement::Run {
-            machine_id: machine.id.clone(),
-            profile_id: agent.profile_id.clone(),
-        }
-    }
 }
-
-/// The key the tags of box tokens are made under: of this process only (the tags are not kept anywhere), never told.
+/// The key the tags of session tokens are made under: of this process only (the tags are not kept anywhere), never told.
 static TOKEN_KEY: OnceLock<hmac::Key> = OnceLock::new();
 fn token_key() -> Result<&'static hmac::Key> {
     if let Some(key) = TOKEN_KEY.get() {
@@ -911,49 +698,10 @@ pub(super) fn tag_holds(token: &str, tag: &[u8]) -> Result<bool> {
     Ok(!token.is_empty() && hmac::verify(token_key()?, token.as_bytes(), tag).is_ok())
 }
 
-/// What a box needs to start besides its room.
-#[derive(Clone, Debug)]
-pub struct StartSpec {
-    pub generation: u64,
-    pub image: String,
-    pub bundle: String,
-    pub gateway_token: String,
-}
 /// An order as it goes to a machine in the answer to its poll. `machine_id` and `agent` are in every one: the machine checks them.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(tag = "op", rename_all_fields = "camelCase")]
 pub enum WireOrder {
-    #[serde(rename = "box.start")]
-    BoxStart {
-        order: String,
-        machine_id: String,
-        #[serde(rename = "box")]
-        box_id: String,
-        agent: String,
-        generation: u64,
-        cpus: f64,
-        memory_bytes: u64,
-        image: String,
-        bundle: String,
-        gateway_token: String,
-    },
-    #[serde(rename = "box.stop")]
-    BoxStop {
-        order: String,
-        machine_id: String,
-        #[serde(rename = "box")]
-        box_id: String,
-        agent: String,
-        reason: String,
-    },
-    #[serde(rename = "box.status")]
-    BoxStatus {
-        order: String,
-        machine_id: String,
-        #[serde(rename = "box")]
-        box_id: String,
-        agent: String,
-    },
     /// The work of an agent on this machine: `session` and `token` are of this call (the machine asks the model by them), `request` is the
     /// body of the chat as the work slice made it, `lane` what it runs on, `task` the task whose copy it works on, when it has one.
     #[serde(rename = "call")]
@@ -995,32 +743,16 @@ pub enum WireOrder {
 impl WireOrder {
     pub fn id(&self) -> &str {
         match self {
-            Self::BoxStart { order, .. }
-            | Self::BoxStop { order, .. }
-            | Self::BoxStatus { order, .. }
-            | Self::Call { order, .. }
-            | Self::Provider { order, .. }
-            | Self::Phone { order, .. } => order,
+            Self::Call { order, .. } | Self::Provider { order, .. } | Self::Phone { order, .. } => {
+                order
+            }
         }
     }
     pub fn machine_id(&self) -> &str {
         match self {
-            Self::BoxStart { machine_id, .. }
-            | Self::BoxStop { machine_id, .. }
-            | Self::BoxStatus { machine_id, .. }
-            | Self::Call { machine_id, .. }
+            Self::Call { machine_id, .. }
             | Self::Provider { machine_id, .. }
             | Self::Phone { machine_id, .. } => machine_id,
-        }
-    }
-    pub fn box_id(&self) -> &str {
-        match self {
-            Self::BoxStart { box_id, .. }
-            | Self::BoxStop { box_id, .. }
-            | Self::BoxStatus { box_id, .. } => box_id,
-            // A call has no box: its session stands where a box is read, and a phone order's own id.
-            Self::Call { session, .. } => session,
-            Self::Provider { order, .. } | Self::Phone { order, .. } => order,
         }
     }
 }
@@ -1194,96 +926,7 @@ impl Fleet {
         self.end_machine(machine);
         Ok(())
     }
-    /// Start a box: booked and ordered on the machine the crew names for its agent, or told why it waits.
-    pub fn start_box(
-        &mut self,
-        crew: &CrewSnapshot,
-        box_id: &str,
-        agent: &Agent,
-        need: Need,
-        spec: StartSpec,
-    ) -> Placement {
-        let before = self.boxes.get(box_id).map(|booked| booked.machine.clone());
-        let placement = self.reserve(crew, box_id, agent, need);
-        let Placement::Run { machine_id, .. } = &placement else {
-            return placement;
-        };
-        if before.as_deref() == Some(machine_id.as_str()) {
-            return placement;
-        }
-        // The crew moved the agent: what waited on the machine before is not for it any more.
-        if let Some(old) = before
-            && let Some(waiting) = self.queue.get_mut(&old)
-        {
-            waiting.retain(|order| order.box_id() != box_id);
-        }
-        let ordered = nonce().and_then(|order| {
-            self.tokens
-                .insert(box_id.to_owned(), token_tag(&spec.gateway_token)?);
-            self.enqueue(WireOrder::BoxStart {
-                order,
-                machine_id: machine_id.clone(),
-                box_id: box_id.to_owned(),
-                agent: agent.id.clone(),
-                generation: spec.generation,
-                cpus: need.cores,
-                memory_bytes: (need.memory_mb * 1_048_576.0) as u64,
-                image: spec.image,
-                bundle: spec.bundle,
-                gateway_token: spec.gateway_token,
-            })
-        });
-        if ordered.is_err() {
-            self.release(box_id);
-            return Placement::Wait {
-                reason: WaitReason::Unassigned,
-            };
-        }
-        placement
-    }
-    /// The machine and the agent of a booked box, if the crew still names that machine for the agent.
-    fn booked_on(&self, crew: &CrewSnapshot, box_id: &str) -> Result<Order> {
-        let booked = self.boxes.get(box_id).ok_or(Error::INVALID)?;
-        self.order_for(crew, &booked.machine, box_id)
-    }
-    /// Stop a booked box: the order goes to its machine, and only if the crew still names that machine for its agent.
-    pub fn stop_box(&mut self, crew: &CrewSnapshot, box_id: &str, reason: &str) -> Result<String> {
-        if !STOP_REASONS.contains(&reason) {
-            return Err(Error::INVALID);
-        }
-        let Order {
-            machine_id,
-            box_id,
-            agent_id,
-        } = self.booked_on(crew, box_id)?;
-        let order = nonce()?;
-        self.enqueue(WireOrder::BoxStop {
-            order: order.clone(),
-            machine_id,
-            box_id,
-            agent: agent_id,
-            reason: reason.to_owned(),
-        })?;
-        Ok(order)
-    }
-    /// Ask a machine how a booked box is, by the same rule.
-    pub fn status_box(&mut self, crew: &CrewSnapshot, box_id: &str) -> Result<String> {
-        let Order {
-            machine_id,
-            box_id,
-            agent_id,
-        } = self.booked_on(crew, box_id)?;
-        let order = nonce()?;
-        self.enqueue(WireOrder::BoxStatus {
-            order: order.clone(),
-            machine_id,
-            box_id,
-            agent: agent_id,
-        })?;
-        Ok(order)
-    }
-    /// The answer of a machine to an order it was given. A box that is not booked on this machine for an agent the crew binds to it
-    /// is refused before anything is done; an order is answered once, by the machine it was given to. F98: the answer of a turn is taken
+    /// The answer of a machine to an order it was given; an order is answered once, by the machine it was given to. F98: the answer of a turn is taken
     /// from that machine also when the agent was moved off it meanwhile: the turn is paid for.
     pub fn reply(
         &mut self,
@@ -1325,13 +968,6 @@ impl Fleet {
             self.fill_call(order, status, data.clone());
             return Ok(());
         }
-        let stops = matches!(given, WireOrder::BoxStop { .. });
-        let box_id = given.box_id().to_owned();
-        // A call has no box: its answer goes to the slot the proxy waits on.
-        let call = matches!(given, WireOrder::Call { .. });
-        if !call {
-            self.bound(crew, machine, &box_id)?;
-        }
         let word = !status.is_empty()
             && status.len() <= 24
             && status.bytes().all(|c| c.is_ascii_lowercase() || c == b'_');
@@ -1339,32 +975,22 @@ impl Fleet {
             return Err(Error::INVALID);
         }
         self.given.remove(order);
-        if call {
-            self.fill_call(order, status, data.clone());
-            return Ok(());
-        }
-        if stops && status == "ok" {
-            self.release(&box_id);
-        }
+        self.fill_call(order, status, data.clone());
         Ok(())
     }
-    /// May this output go on: from the machine the box is booked on, for an agent the crew binds to it, at most [`MAX_BYTES`] at a time. Nothing
-    /// is kept: the door answers «output-not-connected» to a passed output until the work slice reads it (step 4).
+    /// Nothing on a machine has output to send: refused.
     pub fn output(
         &self,
-        crew: &CrewSnapshot,
+        _crew: &CrewSnapshot,
         machine: &str,
-        box_id: &str,
-        data: &str,
+        _box_id: &str,
+        _data: &str,
     ) -> Result<()> {
-        self.bound(crew, machine, box_id)?;
-        if data.len() > MAX_BYTES {
-            return Err(Error::INVALID);
-        }
-        Ok(())
+        self.live(machine)?;
+        Err(Error::DENIED)
     }
     /// May this machine ask the model with this id and token, and for which agent: the session of a call it was given (its agent must still be the
-    /// machine's own, and the machine online) or its own box (as `model_gate`), with the token of it. The profile is never one the machine names:
+    /// machine's own, and the machine online), with the token of it. The profile is never one the machine names:
     /// the work slice finds it by the agent in this server's crew.
     pub fn model_ask(
         &self,
@@ -1379,8 +1005,8 @@ impl Fleet {
                 Ok(agent)
             }
             None => {
-                self.model_gate(crew, machine, id, token)?;
-                Ok(self.boxes.get(id).ok_or(Error::DENIED)?.agent.clone())
+                self.live(machine)?;
+                Err(Error::DENIED)
             }
         }
     }
@@ -1480,24 +1106,13 @@ impl Fleet {
         self.check_call(crew, machine, &agent, session, token)?;
         Ok((agent, task.ok_or(Error::NO_TASK)?))
     }
-    /// Does this token hold for this id (a box, or the session of a call): the tag the book keeps, and only that.
+    /// Does this token hold for the session of a call: the tag the book keeps, and only that.
     fn token_holds(&self, id: &str, token: &str) -> Result<()> {
         let held = self.tokens.get(id).ok_or(Error::DENIED)?;
         if !tag_holds(token, held)? {
             return Err(Error::DENIED);
         }
         Ok(())
-    }
-    /// May this machine use the model gateway for this box: its own box, of an agent the crew binds to it, with the box's token.
-    pub fn model_gate(
-        &self,
-        crew: &CrewSnapshot,
-        machine: &str,
-        box_id: &str,
-        token: &str,
-    ) -> Result<()> {
-        self.bound(crew, machine, box_id)?;
-        self.token_holds(box_id, token)
     }
 }
 

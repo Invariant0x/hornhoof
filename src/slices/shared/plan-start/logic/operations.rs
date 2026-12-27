@@ -59,7 +59,7 @@ fn approve(
         // First: with nobody to hire on the start is refused before anything is written for the newcomers.
         (
             CREW,
-            json!({ "roles": planned.roles, "software": planned.software, "seed": seed(id) }),
+            json!({ "roles": planned.roles, "members": planned.members, "software": planned.software, "seed": seed(id) }),
         ),
         // Before the tasks: the first letter of a task names its files.
         (MEDIA, json!({ "agent": officer, "tasks": tasks })),
@@ -99,6 +99,8 @@ struct Planned {
     tasks: Vec<Value>,
     /// The roles nobody aboard has, one newcomer each.
     roles: Vec<Value>,
+    /// Who of those there already has work in a department of the plan.
+    members: Vec<Value>,
     departments: Vec<Value>,
     software: bool,
 }
@@ -235,26 +237,35 @@ fn planned(plan: &Value, crew: &Value, officer: &str, seed: &str) -> Planned {
             draft
         })
         .collect();
-    // A newcomer joins in the first department that names a task of theirs.
-    for role in &mut roles {
+    // An agent joins in the first department that names a task of theirs.
+    let department = |agent: &Value| {
         let theirs = |n: u64| {
             let task = usize::try_from(n)
                 .ok()
                 .and_then(|n| tasks.get(n.checked_sub(1)?));
-            task.is_some_and(|t| t["ownerIds"][0] == role["id"])
+            task.is_some_and(|t| t["ownerIds"][0] == *agent)
         };
         let mut named = rows(plan, "departments").filter(|d| {
             let tasks = rows(d, "tasks").chain([&d["lead"]]);
             tasks.filter_map(number).any(theirs)
         });
-        if let Some(department) = named.next() {
-            role["department"] = department["name"].clone();
+        named.next().map(|d| d["name"].clone())
+    };
+    for role in &mut roles {
+        if let Some(name) = department(&role["id"]) {
+            role["department"] = name;
         }
     }
+    let members = rows(crew, "members")
+        .chain(rows(crew, "hiring").map(|q| &q["person"]))
+        .filter(|m| m["kind"] == "agent" && m["id"] != officer)
+        .filter_map(|m| Some(json!({ "id": m["id"], "department": department(&m["id"])? })))
+        .collect();
     Planned {
         subgoals,
         tasks,
         roles,
+        members,
         departments,
         software,
     }

@@ -45,7 +45,7 @@ export function cliVersion(kind: TerminalLaneKind | undefined, updates: ClientUp
   const phase = updates?.pressed?.client === row.client ? updates.pressed.phase : undefined;
   const newer = !!next && next !== inUse && row.state !== "unsupported";
   // An unfit version is not tried again until a newer one appears.
-  const offered = !phase && newer && (row.state === "available" || (row.state === "failed" && row.error !== "client_update_unfit"));
+  const offered = (!phase || phase === "failed") && newer && (row.state === "available" || (row.state === "failed" && row.error !== "client_update_unfit"));
   let note: string | undefined;
   if (phase === "downloading" || (!phase && !version && row.state === "downloading")) note = downloadingLine(words.updateDownloading, row.client, next ?? "");
   else if (phase === "after_turn") note = words.updateAfterTurn.replace("{v}", next ?? "");

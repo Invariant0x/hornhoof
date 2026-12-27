@@ -38,6 +38,7 @@ test("a group's lines come in the shape of the chat, a person always with the se
           line("g-0000000003", { who: "person", personId: "eve", name: "Eve" }, { via: "telegram" }),
           line("g-0000000033", { who: "person", name: "Nobody" }),
           line("g-0000000004", { who: "robot" }),
+          line("g-0000000005", { who: "agent", agentId: "bo" }, { status: "failed", body: "" }),
         ],
         more: false,
         waiting: [],
@@ -48,6 +49,7 @@ test("a group's lines come in the shape of the chat, a person always with the se
     { who: "me", body: "text g-0000000001", id: "g-0000000001", at: 1 },
     { who: "agent", agentId: "ada", body: "text g-0000000002", id: "g-0000000002", at: 1 },
     { who: "person", personId: "eve", name: "Eve", body: "text g-0000000003", id: "g-0000000003", via: "telegram", at: 1 },
+    { who: "agent", agentId: "bo", body: "The letter was taken off processing without a retry.", id: "g-0000000005", at: 1 },
   ]);
   expect(seen[0]?.url).toBe("/api/shared/inbox/groups/eng/messages");
 });

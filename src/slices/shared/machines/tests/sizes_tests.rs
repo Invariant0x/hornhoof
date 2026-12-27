@@ -34,6 +34,17 @@ fn answer_part_to(session: &str, token: &str, ask: &str, offset: usize) -> Comma
 fn session_of(order: &Value) -> String {
     order["session"].as_str().unwrap().to_owned()
 }
+/// A call of the agent `a1` that its machine has taken: the id of the order, the session and its token.
+async fn opened(work: &Work) -> (String, String, String) {
+    queued(work, 1).unwrap();
+    let order = next_order(&work.server, &work.machine).await;
+    let token = order["token"].as_str().unwrap().to_owned();
+    (
+        order["order"].as_str().unwrap().to_owned(),
+        session_of(&order),
+        token,
+    )
+}
 /// What the server holds of model requests and answers.
 fn model_held(server: &Shared) -> (usize, usize) {
     server
@@ -315,16 +326,16 @@ async fn an_answer_of_the_model_bigger_than_one_piece_is_held_and_taken_by_offse
 }
 
 #[tokio::test]
-async fn what_is_held_of_the_model_goes_with_the_call_the_box_and_the_machine() {
+async fn what_is_held_of_the_model_goes_with_the_call_and_the_machine() {
     let work = work(lane_of(Ok(Some(lane())))).await;
     let (relay, _) = relay_saying(Ok(
         json!({"status": 200, "contentType": "text/plain", "body": "y".repeat(600_000)}),
     ));
     work.server.set_relay(relay);
-    let crew = crew_source(&[("a1", Some(work.id.as_str()))]);
-    let send = |ask_id: &str, done: bool| model_part_to("b1", "tok-1", ask_id, 0, b"{}", done);
     for by_leave in [false, true] {
-        start_a_box(&work.server, &crew, "b1", "a1", "tok-1");
+        let (order, session, token) = opened(&work).await;
+        let send =
+            |ask_id: &str, done: bool| model_part_to(&session, &token, ask_id, 0, b"{}", done);
         assert_eq!(
             ask(&work.server, &work.machine, send("a-1", false)).await.0,
             200
@@ -339,7 +350,7 @@ async fn what_is_held_of_the_model_goes_with_the_call_the_box_and_the_machine() 
                 if by_leave {
                     book.fleet.leave(&work.id)
                 } else {
-                    book.fleet.release("b1");
+                    book.fleet.finish_call(&order);
                     Ok(())
                 }
             })
@@ -491,8 +502,7 @@ async fn room_for_an_answer_is_taken_before_the_gateway_is_asked_and_the_last_pa
     let work = work(lane_of(Ok(Some(lane())))).await;
     let (relay, asked) = relay_saying(Ok(model_ok()));
     work.server.set_relay(relay);
-    let crew = crew_source(&[("a1", Some(work.id.as_str()))]);
-    start_a_box(&work.server, &crew, "b1", "a1", "tok-1");
+    let (_, session, token) = opened(&work).await;
     // 30 MiB and one byte are held: 2 MiB more for an answer do not fit 32 MiB.
     work.server.forget(|book| {
         for n in 0..15 {
@@ -505,7 +515,7 @@ async fn room_for_an_answer_is_taken_before_the_gateway_is_asked_and_the_last_pa
             .answers
             .insert(("s15".into(), "a".into()), vec![0].into());
     });
-    let send = || model_part_to("b1", "tok-1", "a-1", 0, b"{}", true);
+    let send = || model_part_to(&session, &token, "a-1", 0, b"{}", true);
     assert_eq!(
         ask(&work.server, &work.machine, send()).await,
         (429, json!({"error": "limit"}))
@@ -529,9 +539,8 @@ async fn while_the_gateway_answers_the_same_request_is_409_and_the_room_goes_how
     let work = work(lane_of(Ok(Some(lane())))).await;
     let (relay, started, release, asked) = relay_held();
     work.server.set_relay(relay);
-    let crew = crew_source(&[("a1", Some(work.id.as_str()))]);
-    start_a_box(&work.server, &crew, "b1", "a1", "tok-1");
-    let send = |ask_id: &str| model_part_to("b1", "tok-1", ask_id, 0, b"{}", true);
+    let (order, session, token) = opened(&work).await;
+    let send = |ask_id: &str| model_part_to(&session, &token, ask_id, 0, b"{}", true);
     let first = ask(&work.server, &work.machine, send("a-1"));
     let second = async {
         soon(started.notified()).await;
@@ -552,13 +561,13 @@ async fn while_the_gateway_answers_the_same_request_is_409_and_the_room_goes_how
     }
     assert_eq!(room_held(&work.server), 0);
     release.send(()).unwrap();
-    // The box goes while the gateway answers: its room goes with it.
+    // The call ends while the gateway answers: its room goes with it.
     let third = ask(&work.server, &work.machine, send("a-3"));
     let gone = async {
         soon(started.notified()).await;
         work.server
             .update(|book| {
-                book.fleet.release("b1");
+                book.fleet.finish_call(&order);
                 Ok(())
             })
             .unwrap();

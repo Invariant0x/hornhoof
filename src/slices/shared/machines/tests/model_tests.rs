@@ -251,33 +251,6 @@ async fn an_agent_the_crew_has_moved_off_the_machine_has_no_model_through_its_ca
 }
 
 #[tokio::test]
-async fn the_box_of_a_machine_asks_the_model_for_its_agent_the_same_way() {
-    let work = work(lane_of(Ok(Some(lane())))).await;
-    let (relay, asked) = relay_saying(Ok(model_ok()));
-    work.server.set_relay(relay);
-    let crew = crew_source(&[("a1", Some(work.id.as_str()))]);
-    start_a_box(&work.server, &crew, "b1", "a1", "tok-1");
-    let ask_for =
-        |box_id: &str, token: &str| model_part_to(box_id, token, "a-1", 0, br#"{"q":1}"#, true);
-    let (status, told) = ask(&work.server, &work.machine, ask_for("b1", "tok-1")).await;
-    assert_eq!((status, told), (200, told_whole(&model_ok())));
-    assert_eq!(
-        asked.lock().unwrap()[0].1,
-        json!({"agent": "a1", "request": {"q": 1}})
-    );
-    for command in [ask_for("b1", "tok-2"), ask_for("never", "tok-1")] {
-        assert_eq!(ask(&work.server, &work.machine, command).await.0, 403);
-    }
-    assert_eq!(
-        ask(&work.server, &work.other, ask_for("b1", "tok-1"))
-            .await
-            .0,
-        403
-    );
-    assert_eq!(asked.lock().unwrap().len(), 1);
-}
-
-#[tokio::test]
 async fn what_relay_model_refuses_is_told_to_the_machine_by_its_status_and_word() {
     let _pause_guard = app_platform::work::pause_test_guard().await;
     let work = work(lane_of(Ok(Some(lane())))).await;

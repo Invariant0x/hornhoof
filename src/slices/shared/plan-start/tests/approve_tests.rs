@@ -40,6 +40,10 @@ fn people_aboard_are_used_and_a_new_role_is_one_newcomer() {
             json!({ "id": "x-r1", "role": "Developer", "skills": ["web", "tests"], "department": "Build" })
         ]
     );
+    assert_eq!(
+        planned.members,
+        [json!({ "id": "a1", "department": "Sales" })]
+    );
     assert_eq!(planned.departments[1]["leadId"], "a1");
     assert_eq!(planned.tasks[2]["after"], json!(["x-t1", "x-t2"]));
     assert!(planned.tasks[0].get("after").is_none());

@@ -403,6 +403,17 @@ async fn matrix(root: &Path, kind: &'static str) -> Vec<String> {
     let again = Body::from(removed.to_string());
     let (status, _, _) = call(profiles_change(State(run.state.clone()), None, again).await).await;
     assert_eq!(status, StatusCode::OK);
+    // A sign-in into it, here or asked by another computer, is told that it is gone: the form makes a new one.
+    let choice = Body::from(json!({"action":"select","id":fourth}).to_string());
+    let (status, _, _) = call(profiles_change(State(run.state.clone()), None, choice).await).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let start = operate(
+        run.state.clone(),
+        ticket(&fourth, "six"),
+        Operation::Start,
+        true,
+    );
+    assert_eq!(call(start.await).await.0, StatusCode::NOT_FOUND);
     run.quiet
 }
 

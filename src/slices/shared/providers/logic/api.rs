@@ -607,6 +607,9 @@ async fn operate(state: Shared, mut value: Value, mut task: Operation, named: bo
     };
     let Ok(target) = selected else {
         provider.discard(expected);
+        if expected.is_some_and(|id| !profiles::exists(id)) {
+            return fail(StatusCode::NOT_FOUND, profiles::GONE);
+        }
         return upstream("The profile is unavailable".into());
     };
     if scope
@@ -794,7 +797,7 @@ async fn models_read(State(state): State<Shared>, headers: HeaderMap) -> Respons
 /// The models a confirmed profile names, or the answer that none are known.
 async fn listed(target: &profiles::Target) -> Value {
     let data = match target.kind.as_str() {
-        "plan" => rates::models(target).await.ok(),
+        "plan" => rates::models(target).await,
         "antigravity" => native::query_antigravity(target, true).await,
         "claude" => Some(json!({ "models": lane::assignment::claude_listed() })),
         _ => None,
@@ -911,6 +914,7 @@ async fn profiles_change(
         Err(error) if error == profiles::DELEGATED_DENIED => {
             return fail(StatusCode::FORBIDDEN, error);
         }
+        Err(error) if error == profiles::GONE => return fail(StatusCode::NOT_FOUND, error),
         Err(error) => return upstream(error),
     };
     if let Some(id) = left {

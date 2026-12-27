@@ -195,7 +195,7 @@ describe("the host wiring", () => {
     expect(previewSrc).toMatch(/chances\.take\(\{ held: true, canLink, connected, paused, busy:/);
     expect(previewSrc).toMatch(/scope: "held:" \+ sendingAt\.current/);
     // The goal approved meanwhile (from Telegram, or by the answer it waited for): it goes as a plain letter.
-    expect(previewSrc).toMatch(/askRef\.current = confirmed\s+\? async \(text, idOf, _told, onSaved\) => \{\s+const answer = await sendChat\(officerId, text, \[\], idOf\(text\)\)/);
+    expect(previewSrc).toMatch(/askRef\.current = confirmed\s+\? \(text, idOf\) => sendChat\(officerId, text, \[\], idOf\(text\)\)/);
     expect(previewSrc).not.toMatch(/if \(!canLink \|\| !subscription\) throw Error\(t\.unavailable\)/);
   });
 });
@@ -266,6 +266,8 @@ describe("one attempt of the captain is one request id", () => {
     expect(previewSrc.match(/attemptTurnKey\(/g)?.length).toBeGreaterThanOrEqual(3);
     expect(previewSrc.match(/attemptAnswered\(/g)?.length).toBeGreaterThanOrEqual(4);
     expect(previewSrc).toMatch(/deliverLetter\(/);
+    // What is held goes again after a reload, so its key outlives the taking of the letter.
+    expect(previewSrc).toMatch(/\.current\(text, \(\) => id\)\s/);
   });
 });
 

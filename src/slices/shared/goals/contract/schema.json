@@ -47,10 +47,6 @@
     ],
     "status": [
       "group"
-    ],
-    "fact": [
-      "metric",
-      "progress"
     ]
   },
   "limits": {

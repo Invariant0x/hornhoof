@@ -454,7 +454,8 @@ describe("host structured actions and consent", () => {
     }
   });
 
-  it("keeps the files of the captain's letter at the end of the officer's prompt", async () => {
+  it("keeps the files of the captain's letter at the end of the officer's prompt, and tells when the inbox has it", async () => {
+    const onTaken = vi.fn();
     stubInbox(1, "CREW_CONTEXT");
     const execution = {
       ask: vi.fn(async (..._args: unknown[]) => "asked"),
@@ -469,7 +470,8 @@ describe("host structured actions and consent", () => {
     // The model's server takes a file from the last lines only; anything written after them hides it.
     const prompt = `PROMPT\n\n[[hh-file:${"a".repeat(32)}:806:application%2Fpdf:brief.pdf]]`;
     try {
-      await host.deliverOfficerMission({ recipientId: "mira", history: [], senderId: "captain", id: "plan", prompt, visible: "Бриф", dialogue: true });
+      await host.deliverOfficerMission({ recipientId: "mira", history: [], senderId: "captain", id: "plan", prompt, visible: "Бриф", dialogue: true, onTaken });
+      expect(onTaken).toHaveBeenCalledTimes(1);
       expect(execution.call.mock.calls[0]![2]).toBe(`CREW_CONTEXT\n\n${prompt}`);
     } finally {
       host.inbox?.dispose();

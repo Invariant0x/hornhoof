@@ -22,7 +22,7 @@ const done: WorkItem = {
 };
 
 const card = (item: WorkItem) =>
-  renderToStaticMarkup(<TaskRun item={item} index={directoryIndex(directory, [item])} run={() => undefined} />);
+  renderToStaticMarkup(<TaskRun item={item} index={directoryIndex(directory, [item])} run={async () => true} />);
 
 test("a task with a result can be returned with a remark", () => {
   expect(card(done)).toContain("<textarea");

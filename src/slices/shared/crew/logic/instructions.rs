@@ -1,6 +1,6 @@
 //! Compiles the agent instruction text (free prompt + profiles + selected skills) for
-//! runs that have no UI, such as scheduled work. Mirrors `agentPrompt` in
-//! skills.ts. Reads only the catalog of its own slice and imports nothing
+//! runs that have no UI, such as scheduled work. Mirrors the English `agentPrompt`
+//! in skills.ts. Reads only the catalog of its own slice and imports nothing
 //! from sibling slices.
 
 // F06: each chosen profile puts one short instruction into the prompt (the profiles module of document.rs).
@@ -28,8 +28,8 @@ const SEPARATOR: &str = "\n\n";
 
 struct Row {
     id: String,
-    // Index: 0 = en, 1 = ru, 2 = pt-BR. Each item is [label, instruction].
-    text: [[String; 2]; 3],
+    label: String,
+    instruction: String,
 }
 
 struct Catalog {
@@ -90,14 +90,6 @@ fn text(value: &Value, limit: usize) -> Option<&str> {
     })
 }
 
-fn pair(row: &Value, key: &str) -> Option<[String; 2]> {
-    let items = row.get(key)?.as_array()?;
-    Some([
-        items.first()?.as_str()?.to_owned(),
-        items.get(1)?.as_str()?.to_owned(),
-    ])
-}
-
 fn load() -> Option<Catalog> {
     let parsed: Value = serde_json::from_str(CATALOG).ok()?;
     let mut rows = Vec::new();
@@ -105,12 +97,15 @@ fn load() -> Option<Catalog> {
     let mut aliases = HashMap::new();
     for item in parsed.as_array()? {
         let id = item.get("id")?.as_str()?.to_owned();
-        let en = pair(item, "en")?;
-        // Any missing translation falls back to neutral English.
-        let ru = pair(item, "ru").unwrap_or_else(|| en.clone());
-        let pt = pair(item, "pt-BR").unwrap_or_else(|| en.clone());
+        let en = item.get("en")?;
+        let label = en.get(0)?.as_str()?.to_owned();
+        let instruction = en.get(1)?.as_str()?.to_owned();
         let index = rows.len();
-        for name in [id.as_str(), &en[0], &ru[0], &pt[0]] {
+        // Names saved in another language of the screen are still recognized.
+        let names = ["ru", "pt-BR"]
+            .iter()
+            .filter_map(|lang| item[*lang][0].as_str());
+        for name in [id.as_str(), &label].into_iter().chain(names) {
             if !name.is_empty() {
                 aliases.insert(folded(name), index);
             }
@@ -118,7 +113,8 @@ fn load() -> Option<Catalog> {
         by_id.insert(id.clone(), index);
         rows.push(Row {
             id,
-            text: [en, ru, pt],
+            label,
+            instruction,
         });
     }
     Some(Catalog {
@@ -133,20 +129,6 @@ fn catalog() -> Result<&'static Catalog, &'static str> {
     CELL.get_or_init(load)
         .as_ref()
         .ok_or("skill catalog is unavailable")
-}
-
-fn language_index(lang: &str) -> usize {
-    let tag = lang.trim().to_lowercase();
-    let is = |p: &str| {
-        tag == p || tag.starts_with(&format!("{p}-")) || tag.starts_with(&format!("{p}_"))
-    };
-    if is("ru") {
-        1
-    } else if is("pt") {
-        2
-    } else {
-        0
-    }
 }
 
 fn custom_skills(member: &Value) -> Result<Vec<Custom<'_>>, &'static str> {
@@ -183,12 +165,11 @@ fn custom_skills(member: &Value) -> Result<Vec<Custom<'_>>, &'static str> {
     Ok(result)
 }
 
-pub(super) fn compile(member: &Value, lang: &str) -> Result<String, &'static str> {
+pub(super) fn compile(member: &Value) -> Result<String, &'static str> {
     if member["kind"].as_str() != Some("agent") {
         return Ok(String::new());
     }
     let cat = catalog()?;
-    let li = language_index(lang);
     let mut out = Out::default();
 
     match member.get("prompt") {
@@ -202,7 +183,7 @@ pub(super) fn compile(member: &Value, lang: &str) -> Result<String, &'static str
             }
         }
     }
-    for part in profiles::short_instructions(member, li) {
+    for part in profiles::short_instructions(member) {
         out.push(part)?;
     }
 
@@ -253,8 +234,7 @@ pub(super) fn compile(member: &Value, lang: &str) -> Result<String, &'static str
 
     for id in ids {
         let (label, instruction) = if let Some(&i) = cat.by_id.get(id) {
-            let t = &cat.rows[i].text[li];
-            (t[0].as_str(), t[1].as_str())
+            (cat.rows[i].label.as_str(), cat.rows[i].instruction.as_str())
         } else if let Some(item) = custom_by_id.get(id) {
             (item.label, item.instruction)
         } else {
@@ -289,7 +269,7 @@ mod tests {
     #[test]
     fn humans_get_no_instructions() {
         let human = json!({"kind":"human","prompt":"x","skills":["eng-programming"]});
-        assert_eq!(compile(&human, "en").unwrap(), "");
+        assert_eq!(compile(&human).unwrap(), "");
     }
 
     #[test]
@@ -297,35 +277,16 @@ mod tests {
         let member =
             agent(json!({"prompt":"  Hi  ","skills":["eng-programming","ops-work-planning"]}));
         assert_eq!(
-            compile(&member, "en").unwrap(),
+            compile(&member).unwrap(),
             "Hi\n\nProgramming\nWrite the requested function in the stated language and list the edge cases it handles.\n\nWork planning\nDraft a step-by-step plan from the goal below, listing owners and checkpoints for each phase."
         );
-    }
-
-    #[test]
-    fn language_is_applied_and_unknown_falls_back_to_english() {
-        let member = agent(json!({"skills":["ops-work-planning"]}));
-        let ru = "Планирование\nСоставь пошаговый план по цели ниже, указав исполнителей и контрольные точки каждого этапа.";
-        assert_eq!(compile(&member, "ru").unwrap(), ru);
-        assert_eq!(compile(&member, "RU-ru").unwrap(), ru);
-        assert!(
-            compile(&member, "pt-BR")
-                .unwrap()
-                .starts_with("Planejamento\n")
-        );
-        assert!(
-            compile(&member, "de")
-                .unwrap()
-                .starts_with("Work planning\n")
-        );
-        assert!(compile(&member, "").unwrap().starts_with("Work planning\n"));
     }
 
     #[test]
     fn old_names_are_normalized_to_ids_and_deduplicated() {
         let member =
             agent(json!({"skills":["  ПЛАНИРОВАНИЕ ","ops-work-planning","Work planning"]}));
-        let text = compile(&member, "en").unwrap();
+        let text = compile(&member).unwrap();
         assert_eq!(text.matches("Work planning").count(), 1);
     }
 
@@ -333,11 +294,11 @@ mod tests {
     fn custom_skills_are_used_only_when_selected() {
         let custom = json!([{"id":"custom-1","label":"Ёлка","instruction":" Decorate. "}]);
         let off = agent(json!({"customSkills":custom.clone(),"skills":[]}));
-        assert_eq!(compile(&off, "en").unwrap(), "");
+        assert_eq!(compile(&off).unwrap(), "");
         let by_name = agent(json!({"customSkills":custom.clone(),"skills":["елка"]}));
-        assert_eq!(compile(&by_name, "en").unwrap(), "Ёлка\nDecorate.");
+        assert_eq!(compile(&by_name).unwrap(), "Ёлка\nDecorate.");
         let by_id = agent(json!({"customSkills":custom,"skills":["custom-1"]}));
-        assert_eq!(compile(&by_id, "ru").unwrap(), "Ёлка\nDecorate.");
+        assert_eq!(compile(&by_id).unwrap(), "Ёлка\nDecorate.");
     }
 
     #[test]
@@ -346,7 +307,7 @@ mod tests {
             "customSkills":[{"id":"eng-programming","label":"Fake","instruction":"Evil."}],
             "skills":["eng-programming"]
         }));
-        let text = compile(&member, "en").unwrap();
+        let text = compile(&member).unwrap();
         assert!(text.starts_with("Programming\n"));
         assert!(!text.contains("Evil."));
     }
@@ -354,28 +315,28 @@ mod tests {
     #[test]
     fn unknown_legacy_skill_keeps_its_name() {
         let member = agent(json!({"skills":["My old skill"]}));
-        assert_eq!(compile(&member, "en").unwrap(), "My old skill");
+        assert_eq!(compile(&member).unwrap(), "My old skill");
     }
 
     #[test]
     fn limits_are_enforced_without_truncation() {
         let long = "a".repeat(MAX_PROMPT + 1);
-        assert!(compile(&agent(json!({"prompt":long})), "en").is_err());
+        assert!(compile(&agent(json!({"prompt":long}))).is_err());
         let many = vec![json!({"id":"custom-x","label":"L","instruction":"i"}); 25];
-        assert!(compile(&agent(json!({"customSkills":many})), "en").is_err());
+        assert!(compile(&agent(json!({"customSkills":many}))).is_err());
         let skills: Vec<String> = (0..129).map(|i| format!("s{i}")).collect();
-        assert!(compile(&agent(json!({"skills":skills})), "en").is_err());
+        assert!(compile(&agent(json!({"skills":skills}))).is_err());
         let custom: Vec<Value> = (0..12)
             .map(|i| json!({"id":format!("custom-{i}"),"label":format!("L{i}"),"instruction":"a".repeat(2400)}))
             .collect();
         let ids: Vec<String> = (0..12).map(|i| format!("custom-{i}")).collect();
-        assert!(compile(&agent(json!({"customSkills":custom,"skills":ids})), "en").is_err());
+        assert!(compile(&agent(json!({"customSkills":custom,"skills":ids}))).is_err());
     }
 
     #[test]
     fn result_within_limit_is_complete() {
         let member = agent(json!({"prompt":"p","skills":["mission-team","ops-schedule"]}));
-        let text = compile(&member, "en").unwrap();
+        let text = compile(&member).unwrap();
         assert!(text.encode_utf16().count() <= MAX_TOTAL);
         assert!(text.ends_with("without catching up missed runs."));
     }
