@@ -588,9 +588,6 @@ export default function View({
     if (screen === "detail" && !current && shown.current === selected) navigate(tab);
     shown.current = current?.id;
   });
-  useFollowAddress(startAdding ? openCard : initialMemberId, openCard, directory, (id) =>
-    navigate("members", id, id ? "detail" : "list"),
-  );
   // The lists where an agent is dragged: the answer to a drag is seen there.
   const dragLists = tab === "machines" || tab === "subscriptions";
   useEffect(() => {
@@ -607,6 +604,10 @@ export default function View({
     if (!hostTab || startAdding || hostTab === tab || (hostTab !== "members" && !!initialMemberId)) return;
     navigate(hostTab, "", "list", true);
   }, [hostTab]);
+  // After the effect above, which shows the list: the card the address names stays.
+  useFollowAddress(startAdding ? openCard : initialMemberId, openCard, directory, (id) =>
+    navigate("members", id, id ? "detail" : "list"),
+  );
   // The same for the card of a subscription or computer; after the effect above, which shows the list.
   useEffect(() => {
     if (!hostTab || hostTab === "members" || startAdding) return;

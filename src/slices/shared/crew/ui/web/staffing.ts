@@ -243,6 +243,7 @@ export function canReportTo(directory: Directory, person: string, manager: strin
   if (person === officerOf(directory)?.id || person === manager) return false;
   const visited = new Set([person]);
   const people = new Map(members.map((member) => [member.id, member]));
+  if (people.get(manager)?.excluded) return false;
   let current: string | undefined = manager;
   while (current) {
     const member = people.get(current);

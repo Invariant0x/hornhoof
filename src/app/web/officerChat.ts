@@ -24,6 +24,8 @@ export type ChatNow = {
   server?: { session: { user: { id: string } | null } };
   mission: { thread: Parameters<typeof mayShowConversation>[1]; serial: number; restore(lines: HistoryEntry[], serial: number): void };
   sanitizeProjectToolReply(text: string): string;
+  /** Asks the server for the modules these replies speak of, so that a lost one is not called prepared. */
+  checkModules?: (replies: readonly string[]) => Promise<void>;
   /**
    * The officer's own first turn: asked of the selected model when its chat is empty and nothing stands in the way,
    * answered with the line the inbox saved, or "" when it did not speak. Nothing is shown in its place.
@@ -71,6 +73,7 @@ export async function loadChatOf(id: string, current: () => ChatNow): Promise<Ch
   const waits = (page.pendingCount ?? 0) > 0;
   const listed = waits ? await first.inbox.page(id, { queue: true, limit: 20 }) : undefined;
   const queue: QueueState = officer && first.canLink && waits && listed ? queueOf(listed, user.id, scope) : { waiting: [], due: [] };
+  if (officer) await current().checkModules?.(page.conversation.flatMap((row) => (row.role === "assistant" ? [row.text] : [])));
   const now = current();
   if (!stillCurrent(first, now, id, user.id, serial)) return loadChatOf(id, current);
   if (officer && now.canLink) now.queue?.(queue);

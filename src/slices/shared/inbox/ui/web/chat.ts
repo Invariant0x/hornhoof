@@ -1,8 +1,8 @@
 import type { Receipt } from "@contract";
-import { cleanText, told } from "#api";
+import { cleanText } from "#api";
 import type { HistoryEntry } from "./delivery";
 import { publicLine } from "./read";
-import { repairLetter, receiptOfLetter, type StoredLetter } from "./receipts";
+import { repairLetter, receiptOfLetter, takenOff, type StoredLetter } from "./receipts";
 
 // How the saved conversation and the letters of the inbox become the lines of a chat.
 
@@ -73,7 +73,7 @@ export function savedDirectLines(
     const own = { line: { who: "me" as const, body, id: letter.id, ...timed(letter.receivedAt), ...(receipt ? { receipt } : {}) }, at };
     if (letter.deliveryState !== "abandoned") return [own];
     // Taken off unanswered: the words stay, and what became of them is told below as in a group.
-    return [own, { line: { who: "mira" as const, body: told("The letter was taken off processing without a retry.") }, at }];
+    return [own, { line: { who: "mira" as const, body: takenOff() }, at }];
   });
 }
 

@@ -28,13 +28,13 @@ pub fn file_of(line: &str) -> Option<(&str, u64, &str, &str)> {
     Some((id, size.parse().ok()?, mime, name))
 }
 
-/// The file lines at the end of a message (at most four, as inbox allows) and the text before them.
+/// The file lines at the end of a message and the text before them. An answer may name more than a letter takes.
 /// Only lines that parse count; the first line that does not ends the block. A text with no such line comes back
 /// untouched.
 pub fn trailing(text: &str) -> (&str, Vec<&str>) {
     let mut lines = Vec::new();
     let mut rest = text.trim_end();
-    while lines.len() < 4 {
+    loop {
         let (before, last) = rest.rsplit_once('\n').unwrap_or(("", rest));
         if file_of(last.trim()).is_none() {
             break;

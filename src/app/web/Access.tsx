@@ -52,10 +52,10 @@ export function Access({ children }: { children: (project?: Project, logout?: ()
   const [session, update] = useState<Session>();
   const [project, setProject] = useState<Project>();
   const [pinRecovery, setPinRecovery] = useState<PendingPinRecovery>();
-  const [error, fail] = useState<"failed" | "invalid" | "leave" | Error>();
+  const [error, fail] = useState<"failed" | "invalid" | Error>();
   const [retry, refresh] = useState(0);
   const text = useCopy(copy);
-  const [asked, ask] = useState<"asked" | "leaving">();
+  const [asked, ask] = useState<"asked" | "leaving" | "refused">();
 
   const [token, setToken] = useState(() => inviteToken(location.hash));
   const ticket = useRef(loginTicket(location.hash));
@@ -170,8 +170,7 @@ export function Access({ children }: { children: (project?: Project, logout?: ()
       project?.stop();
       location.replace(location.pathname + location.search);
     } catch {
-      ask(undefined);
-      fail("leave");
+      ask("refused");
     }
   }
   if (error)
@@ -198,6 +197,7 @@ export function Access({ children }: { children: (project?: Project, logout?: ()
             email={user!.email}
             here={here}
             busy={asked === "leaving"}
+            refusal={asked === "refused" ? text.leave : undefined}
             onCancel={() => ask(undefined)}
             onConfirm={() => {
               ask("leaving");

@@ -2,7 +2,7 @@ import { tr } from "./labels";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { DayLabel, Markdown, MessageFoot, Notice, ReceiptMark, Typing, dayStarts } from "#controls";
-import type { BridgeVoice, Receipt } from "@contract";
+import type { BridgeBody, BridgeVoice, Receipt } from "@contract";
 import panel from "../assets/bridge/panel.svg";
 import type { Contact, Transcript } from "./communications";
 import { latestReply, readThrough, useReadThrough } from "./radioPreview";
@@ -14,7 +14,6 @@ export type Mode = "note" | "chat" | "hidden";
 
 /** The voice reply of this dialog: the host's components, and the way to send one recording to this person. */
 export type DialogVoice = BridgeVoice & {
-  agentId: string;
   send: (file: File, told?: (r: Receipt) => void) => Promise<{ body: string; answer: string }>;
 };
 
@@ -105,6 +104,8 @@ export function Dialog({
   messages,
   preview,
   signal = false,
+  Body,
+  agentId = "",
   voice,
   onRead,
   add,
@@ -126,6 +127,9 @@ export function Dialog({
   messages: Transcript;
   preview?: string;
   signal?: boolean;
+  /** Draws a line with its files; a guest's window has none and names them. */
+  Body?: BridgeBody;
+  agentId?: string;
   /** Without it (a guest, a build without voice) the button is the arrow whatever is typed. */
   voice?: DialogVoice;
   onRead?: (id: string) => void;
@@ -282,7 +286,7 @@ export function Dialog({
             <Fragment key={i}>
               <DayLabel at={days[i]} />
               <div data-who={who}>
-                {voice ? <voice.Body body={body} agentId={voice.agentId} /> : <Markdown text={letterWords(body)} />}
+                {Body ? <Body body={body} agentId={agentId} /> : <Markdown text={letterWords(body)} />}
                 <MessageFoot at={at}>{who === "me" && receipt && <ReceiptMark receipt={receipt} />}</MessageFoot>
               </div>
             </Fragment>

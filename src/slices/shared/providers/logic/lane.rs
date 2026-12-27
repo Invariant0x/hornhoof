@@ -89,7 +89,7 @@ const END_SETTLE: Duration = Duration::from_secs(2);
 /// An interrupted CLI that keeps writing is not waited for longer than this.
 const INTERRUPTED: Duration = Duration::from_secs(15);
 /// How long any client may take to start: its server, its session or its first screen. Generous, for
-/// a slow computer; a limit of the start only, never of thinking.
+/// a slow computer, and as long to take a letter; never a limit of thinking.
 pub(super) const CLIENT_START: Duration = Duration::from_secs(180);
 /// How long a screen may keep changing before it is the owner's to look at; short in tests, which have a
 /// stand-in that draws later than that.
@@ -2187,6 +2187,8 @@ impl NativeLane {
                 abandon.armed = false;
                 #[cfg(test)]
                 eprintln!("{}", self.explain().await);
+                // The words may still be taken later: as after a failed paste, the next letter is not for this CLI.
+                self.stop().await;
                 return Err(self.failed("the CLI took no message in 3 min"));
             }
             if pause::is_paused() {

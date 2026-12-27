@@ -72,11 +72,15 @@ fn own(old: &Value, sent: &Value, user: &Principal, computers: &[(String, String
     let mut next = old.clone();
     next["members"] = Value::Array(members);
     next["machines"] = Value::Array(machines);
-    // As on the captain's screen: a hire that waits on a subscription taken away has nothing to be hired onto.
+    // As on the captain's screen: a hire goes with its subscription to the sign-in it has now, and one that waits
+    // on a subscription taken away has nothing to be hired onto.
     for hire in next["hiring"].as_array_mut().into_iter().flatten() {
         let on = &hire["person"]["subscriptionId"];
-        if had(on) && !subscriptions.iter().any(|s| s["id"] == *on) {
-            hire["unfit"] = json!(true);
+        if had(on) {
+            match subscriptions.iter().find(|s| s["id"] == *on) {
+                Some(row) => hire["profileId"] = row["profileId"].clone(),
+                None => hire["unfit"] = json!(true),
+            }
         }
     }
     next["subscriptions"] = Value::Array(subscriptions);

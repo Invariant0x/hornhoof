@@ -1,5 +1,6 @@
 import { api, apiWrite, ApiError, told } from "#api";
 import type { Connection, Directory, Member } from "@contract";
+import { takenOff } from "./receipts";
 
 export type HistoryEntry = {
   role: "user" | "assistant";
@@ -767,9 +768,7 @@ export function createInbox(options: InboxOptions): InboxController {
         } else if (st.deliveryState === "abandoned") {
           settleWaiters(recipientId, [lid], {
             ok: false,
-            error: new Error(
-              told("The letter was taken off processing without a retry."),
-            ),
+            error: new Error(takenOff()),
           });
         } else {
           stillPending = true;

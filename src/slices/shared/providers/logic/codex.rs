@@ -2490,7 +2490,7 @@ mod tests {
         // `open` holds `live` while Codex and the TUI start: starting, and no pane yet.
         let held = lane.live.lock().await;
         assert!(manager.starting("p1", "mira"));
-        assert!(manager.pane("p1", "mira").is_none());
+        assert!(manager.pane("p1", "mira", false).is_none());
         // Another agent or profile is not starting.
         assert!(!manager.starting("p1", "hugo"));
         assert!(!manager.starting("p2", "mira"));

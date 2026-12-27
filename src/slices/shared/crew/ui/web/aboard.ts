@@ -90,11 +90,6 @@ export function captainOf(directory: Directory): Member | undefined {
   return directory.members.find((m) => m.id === "captain");
 }
 
-/** The local machine of the crew, if listed. */
-export function localMachine(directory: Directory) {
-  return directory.machines.find((m) => m.id === "local");
-}
-
 /** Member names by id. */
 export function namesById(directory: Directory): Record<string, string> {
   return Object.fromEntries(directory.members.map((m) => [m.id, m.name]));

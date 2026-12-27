@@ -1,4 +1,5 @@
 import type { Receipt } from "@contract";
+import { told } from "#api";
 
 /** A letter of the recipient's queue as the inbox page lists it: only what the chat and the officer's queue rule read. */
 export type QueueLetter = {
@@ -40,6 +41,9 @@ export const isQueuedError = (
   error: unknown,
 ): error is Error & { code?: string; queued: true; letterId?: string; requestId?: string } =>
   (error as { queued?: unknown } | null | undefined)?.queued === true;
+
+/** What a chat, a group and a waiting sender are told of a letter given up unanswered. */
+export const takenOff = (): string => told("The letter was taken off processing without a retry.");
 
 /** What the server's own letter record proves: two marks only for a confirmed reply, one for actual delivery, a clock while the letter waits. */
 export function receiptOfLetter(

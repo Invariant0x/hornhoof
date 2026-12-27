@@ -192,9 +192,12 @@ async fn retext(
     let _guard = state.locks.lock(agent).await.map_err(failed)?;
     let mut doc = state.load_doc(agent).await.map_err(failed)?;
     let mut mailbox = doc.load_mailbox().map_err(failed)?;
+    // A turn that may have begun is asked about by the words it was given.
     let taken = |letter: &str| {
-        doc.leases()
-            .any(|lease| lease.letter_ids.iter().any(|id| id == letter))
+        doc.meta.get(letter).is_some_and(|m| m.retry.check)
+            || doc
+                .leases()
+                .any(|lease| lease.letter_ids.iter().any(|id| id == letter))
     };
     if !mailbox.retext(id, text, taken) {
         return Ok(());
@@ -536,7 +539,7 @@ async fn withdraw(
         })
         .map(|(id, _)| id.clone())
         .collect();
-    if doc.waiting_owner_action.is_some() || ids.is_empty() {
+    if ids.is_empty() {
         return Ok(0);
     }
     let mut mailbox = doc.load_mailbox().map_err(failed)?;

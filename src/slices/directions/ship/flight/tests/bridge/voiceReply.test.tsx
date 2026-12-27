@@ -3,6 +3,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
+import type { BridgeBody } from "@contract";
 import { Dialog, sendVoiceReply, showsMicrophone, type DialogVoice, type Mode } from "../../ui/web/bridge/Dialog";
 import { tr } from "../../ui/web/bridge/labels";
 import type { Transcript } from "../../ui/web/bridge/communications";
@@ -13,12 +14,11 @@ const person = { name: "Мира", role: "Координатор", subscription:
 
 const voice = (send: DialogVoice["send"] = async () => ({ body: MARK, answer: "ok" })): DialogVoice => ({
   Record: () => createElement("i", { "data-slot": "record" }),
-  Body: ({ body, agentId }) => createElement("b", { "data-slot": "body", "data-agent": agentId }, body.slice(0, 4)),
-  agentId: "mira",
   send,
 });
+const Body: BridgeBody = ({ body, agentId }) => createElement("b", { "data-slot": "body", "data-agent": agentId }, body.slice(0, 4));
 
-function show(over: { voice?: DialogVoice; mode?: Mode; messages?: Transcript } = {}) {
+function show(over: { Body?: BridgeBody; voice?: DialogVoice; mode?: Mode; messages?: Transcript } = {}) {
   return renderToStaticMarkup(
     createElement(Dialog, {
       mode: over.mode ?? "chat",
@@ -31,6 +31,8 @@ function show(over: { voice?: DialogVoice; mode?: Mode; messages?: Transcript } 
       greeting: false,
       messages: over.messages ?? [],
       add: () => undefined,
+      Body: over.Body,
+      agentId: "mira",
       voice: over.voice,
     }),
   );
@@ -74,7 +76,7 @@ test("a folded or hidden chat does not hold the recorder, so the microphone goes
 
 test("the lines of both sides go through the host's body, so a recording plays and a file of the agent is drawn", () => {
   const out = show({
-    voice: voice(),
+    Body,
     messages: [
       { who: "me", body: MARK },
       { who: "me", body: "hello  " },

@@ -114,6 +114,34 @@ test("the chat line of a module claims no saved draft when nothing was saved", a
   expect((await chat(false).handleAssistantReply(after, asked)).text).toBe(`Looked.\n\n${said}`);
 });
 
+test("a module lost with a reload is said to be unsaved once the server is asked, and only then", async () => {
+  const lost = "The module was not saved. Please ask again.";
+  const prepared = 'The first officer prepared module "Release tracker".';
+  expect(chat().sanitizeAssistantMessage(reply)).toBe(prepared);
+  vi.mocked(fetchProjectTools).mockRejectedValueOnce(new Error("offline"));
+  await chat().checkSaved([reply]);
+  expect(chat().sanitizeAssistantMessage(reply)).toBe(prepared);
+  await chat(false).checkSaved([reply]);
+  expect(chat().sanitizeAssistantMessage(reply)).toBe(prepared);
+  await chat().checkSaved(["Hello", reply]);
+  expect(chat().sanitizeAssistantMessage(reply)).toBe(lost);
+  // Made after all, it is told as it is.
+  await chat().handleAssistantReply(reply, "hello");
+  expect(chat().sanitizeAssistantMessage(reply)).toContain("(v1)");
+});
+
+test("the officer's own module is tried by the button only", async () => {
+  const untried = tool([version(1, { status: "draft", lastTrial: undefined })]);
+  vi.mocked(createProjectTool).mockResolvedValue({ revision: 2, tool: untried });
+  const { text } = await chat().handleAssistantReply(reply, "hello");
+  expect(text).toBe('The first officer prepared module "Release tracker".');
+  expect(runToolTrial).not.toHaveBeenCalled();
+  expect(chat().pending).toMatchObject({ initiator: "officer", tool: untried });
+  await chat().retryTrial();
+  expect(runToolTrial).toHaveBeenCalledTimes(1);
+  expect(activateToolVersion).not.toHaveBeenCalled();
+});
+
 test("the same reply after a page reload reports its own version and sends nothing", async () => {
   await chat().handleAssistantReply(reply, asked);
   const requestId = vi.mocked(createProjectTool).mock.calls[0]![1].requestId;
@@ -171,7 +199,6 @@ test("an answer that comes after the window was closed neither reopens it nor re
         chat().dismissPending();
         if (newer) {
           vi.mocked(createProjectTool).mockResolvedValueOnce({ revision: 5, tool: tool([version(1)], "Other") });
-          vi.mocked(runToolTrial).mockResolvedValueOnce({ revision: 6, tool: tool([version(1)], "Other"), trial: version(1).lastTrial });
           await chat().handleAssistantReply(reply.replace("Release tracker", "Other"), "hello");
         }
         release!();

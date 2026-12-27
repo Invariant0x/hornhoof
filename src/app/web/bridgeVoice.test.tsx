@@ -4,7 +4,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "#locale";
-import { bridgeVoice, voiceTo } from "./bridgeVoice";
+import { bridgeBody, voiceTo } from "./bridgeVoice";
 import previewSrc from "./preview.tsx?raw";
 
 const ref = { id: "b".repeat(32), name: "voice-20261221-021500.webm", type: "audio/webm", size: 4096 };
@@ -94,7 +94,7 @@ describe("a voice reply of the bridge chat", () => {
   });
 
   it("is played from the thread the Communications centre uses for that person", () => {
-    const Body = bridgeVoice.Body;
+    const Body = bridgeBody;
     const out = renderToStaticMarkup(
       <LocaleProvider initial="en">
         <Body body={MARK} agentId="kai" />
@@ -105,7 +105,8 @@ describe("a voice reply of the bridge chat", () => {
     expect(out).not.toContain("hh-file");
   });
 
-  it("is given to the bridge only for a connected user, and the preview adds nothing but the two props", () => {
+  it("is given to the bridge only for a connected user, and the preview adds nothing but the props", () => {
+    expect(previewSrc).toContain("Body={server?.session.user ? bridgeBody : undefined}");
     expect(previewSrc).toContain("voice={canLink && server?.session.user ? bridgeVoice : undefined}");
     expect(previewSrc).toContain("sendVoice={voiceTo({ officerId: mira?.id, officerReply, reply: comms.reply })}");
   });

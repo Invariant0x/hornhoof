@@ -2,17 +2,18 @@
 // team-log's own (the chat's composer uses the same), the file goes up through message-media's ports like every other
 // file of a direct dialog, and the letter is the ordinary reply of the chat: the officer's through his turn, anyone
 // else's through the chat's reply, with the file's marker as the whole text. The bridge only places what it is given.
-import type { BridgeVoice, BridgeVoiceSend, Receipt } from "@contract";
-import { MAX_MEDIA_BYTES, mediaDelivery, mediaUrl, removeMedia, uploadMedia } from "../../slices/shared/message-media/ui/web";
+import type { BridgeBody, BridgeVoice, BridgeVoiceSend, Receipt } from "@contract";
+import { uploadMedia } from "../../slices/shared/message-media/ui/web";
 import { FileBody, VoiceReply, marker, type MediaFile } from "../../slices/shared/team-log/ui/web";
 import { directConversation, wasSavedError } from "../../slices/shared/inbox/ui/web";
+import { memberMedia } from "./delivery";
 
-const media = { upload: uploadMedia, remove: removeMedia, url: mediaUrl, delivery: mediaDelivery, maxBytes: MAX_MEDIA_BYTES };
+export const bridgeVoice: BridgeVoice = { Record: VoiceReply };
 
-export const bridgeVoice: BridgeVoice = {
-  Record: VoiceReply,
-  Body: ({ body, agentId }) => <FileBody body={body} thread={directConversation(agentId)} media={media} />,
-};
+/** Whoever reads the chat sees its files as in the Communications centre, the captain or not. */
+export const bridgeBody: BridgeBody = ({ body, agentId }) => (
+  <FileBody body={body} thread={directConversation(agentId)} media={memberMedia} />
+);
 
 type Log = Array<{ who: "me" | "mira"; body: string }>;
 

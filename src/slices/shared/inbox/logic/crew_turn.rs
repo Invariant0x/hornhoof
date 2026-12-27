@@ -471,8 +471,14 @@ fn with_files(
     thread: &str,
     text: &str,
 ) -> String {
-    super::super::attachments::passed(call, who, agent, files, thread, text.to_owned())
-        .unwrap_or_else(|file| format!("{text}\n(no file «{file}»)"))
+    let (mut text, mut lines) = (text.to_owned(), String::new());
+    for file in files.chunks(1) {
+        match super::super::attachments::passed(call, who, agent, file, thread, String::new()) {
+            Ok(line) => lines.push_str(&line),
+            Err(file) => text.push_str(&format!("\n(no file «{file}»)")),
+        }
+    }
+    text + &lines
 }
 
 /// A letter of the board about no one task: it is the officer's.
@@ -702,6 +708,12 @@ pub(in super::super) fn split(
     // sender's own line keeps the whole.
     let field = |v: &Value| plain(v).map(cut);
     let joined = |parts: Vec<String>| (!parts.is_empty()).then(|| parts.join("\n\n"));
+    // Files sent to the captain without a word go under their names.
+    let told = |c: &Value| {
+        let named = Some(files(c)).filter(|named| !named.is_empty());
+        plain(&c["text"]).or_else(|| named.map(|named| named.join(", ")))
+    };
+    let to_captain = joined(of("captain").filter_map(told).collect());
     // Whom, what goes to them, what the sender's line keeps, and the files.
     let questions: Vec<_> = of("direct")
         .filter_map(|c| {
@@ -760,7 +772,7 @@ pub(in super::super) fn split(
         // What goes back, and what the sender's own line keeps of it.
         let (mut back, mut mine) = (Vec::new(), Vec::new());
         // Words to the captain go from this turn too, and who asked hears that they went: they ask no second time.
-        let said = joined(of("captain").filter_map(|c| plain(&c["text"])).collect());
+        let said = to_captain;
         if let Some(said) = &said {
             post.tell(doc, said, room, false, colleague);
         }
@@ -826,7 +838,7 @@ pub(in super::super) fn split(
     let said = if words {
         plain(&Value::String(answer.to_owned()))
     } else {
-        joined(of("captain").filter_map(|c| plain(&c["text"])).collect())
+        to_captain
     };
     if said.is_some() || !questions.is_empty() || vote.is_some() || shares {
         let mut shown = Vec::new();
@@ -1390,6 +1402,26 @@ mod vote_tests {
         ] {
             assert_eq!(public_answer(&words), words);
         }
+    }
+}
+
+#[cfg(test)]
+mod files_tests {
+    use super::*;
+    use app_platform::operations::OperationError;
+    #[test]
+    fn a_file_that_is_not_there_is_named_and_the_others_go() {
+        fn hand(_: &Principal, _: &str, input: Value) -> Result<Value, OperationError> {
+            let name = input["file"].as_str().filter(|name| *name != "b.png");
+            let name = name.ok_or(OperationError::Invalid("file"))?;
+            Ok(json!({ "id": "a".repeat(32), "size": 5, "type": "image/png", "name": name }))
+        }
+        let who = crew_principal("mira", "mira");
+        let files = ["a.png", "b.png", "c.png"].map(str::to_owned);
+        let said = with_files(hand, &who, "mira", &files, "direct:mira", "Here");
+        let (words, lines) = app_platform::ports::incoming::trailing(&said);
+        assert_eq!(words, "Here\n(no file «b.png»)");
+        assert_eq!(lines.len(), 2);
     }
 }
 

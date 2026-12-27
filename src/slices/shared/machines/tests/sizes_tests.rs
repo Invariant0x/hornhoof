@@ -369,12 +369,14 @@ async fn a_packet_is_admitted_once_without_writing_the_book_and_8192_of_a_machin
     let written = || root.own().stat("links.json").unwrap().modified;
     let before = written();
     tokio::time::sleep(std::time::Duration::from_millis(30)).await;
-    // A command that changes nothing (no such box): it is admitted, then refused.
-    let output = Command::Output {
+    // A command that changes nothing (no such call): it is admitted, then refused.
+    let answer_of_none = Command::Answer {
         r#box: "none".into(),
-        data: "x".into(),
+        token: "x".into(),
+        ask: "x".into(),
+        offset: 0,
     };
-    assert_eq!(ask(&server, &machine, output).await.0, 403);
+    assert_eq!(ask(&server, &machine, answer_of_none).await.0, 403);
     assert_eq!(server.read(|book| book.fleet.replay[&id].len()).unwrap(), 1);
     assert_eq!(written(), before, "admitting a packet writes nothing");
     // The same packet again is refused, the protection stands in memory.
