@@ -1669,24 +1669,14 @@ async fn a_messenger_gets_the_plan_under_the_words() {
     }
 }
 
-/// A second yes starts nothing and the officer is told not to show the plan again.
+/// A second yes starts nothing.
 #[tokio::test]
-async fn a_second_yes_is_told_the_plan_is_started_already() {
+async fn a_second_yes_starts_nothing() {
     let (fx, runner, asked) = planning("approve-twice");
     say(&fx, &runner, "r1", "A").await;
     say(&fx, &runner, "r2", "GO").await;
     say(&fx, &runner, "r3", "GO").await;
     assert_eq!(asked.lock().unwrap().len(), 1);
-    // The letter is written by a task of its own, and its words go as the turn's instructions.
-    for _ in 0..200 {
-        run_tick(&fx, runner.clone()).await;
-        let contexts = runner.contexts.lock().unwrap().join("\n");
-        if contexts.contains("is started already") {
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
-    panic!("the officer was not told that the plan is started already");
 }
 
 /// The captain's yes with a wish: the officer's answer changes the plan and starts that one, once.

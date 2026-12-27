@@ -191,7 +191,9 @@ pub(super) async fn name_repositories(
         match done {
             Ok(None) => {}
             Ok(Some(note)) => told.push(note),
-            Err(why) => told.push(format!("A repository block of your last answer was not taken: {why}. Send only that one again.")),
+            Err(why) => told.push(format!(
+                "A repository block of your last answer was not taken: {why}."
+            )),
         }
     }
     Some((words, (!told.is_empty()).then(|| told.join(" "))))
@@ -241,7 +243,7 @@ async fn name_repository(
         );
     });
     Ok((said["outcome"] == "keyless").then(|| format!(
-        "The address for {name} has no key, so it is not taken up: until then the department works in the repository it had, or in one of its own on the ship. The captain adds the key: then name the address again with the id of the vault entry."
+        "The address for {name} has no key, so it is not taken up: the department works in the repository it had, or in one of its own on the ship."
     )))
 }
 

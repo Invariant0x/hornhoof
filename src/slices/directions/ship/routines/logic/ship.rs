@@ -15,7 +15,7 @@ const DECOR: &str = "directions/ship/decor";
 const YARD: &str = "directions/ship/shipyard";
 const INBOX: &str = "shared/inbox";
 const LETTER: &str = "A moment of your own: no work and no letter waits. \
-Spend it as you like: act aboard, say something to a colleague or the captain, both, or nothing. Words outside a block are heard by nobody.";
+Words outside a block are heard by nobody.";
 
 /// Calls an operation of another slice on behalf of a principal.
 pub type Calls = Arc<dyn Fn(&str, &Principal, &str, Value) -> Result<Value, Failure> + Send + Sync>;

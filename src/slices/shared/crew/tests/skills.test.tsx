@@ -113,7 +113,6 @@ test("operations prompt blocks are selectable, multilingual and independent", ()
   }
   const watchOnly = agentPrompt({ ...base, skills: ["ops-task-watch"] }, "en");
   expect(watchOnly).toMatch(/every ten minutes/i);
-  expect(watchOnly).toMatch(/actual incidents/i);
   expect(watchOnly).not.toContain("Work schedule");
   expect(watchOnly).not.toContain("Team meetings");
 

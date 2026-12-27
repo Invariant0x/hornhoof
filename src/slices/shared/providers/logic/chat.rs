@@ -125,7 +125,7 @@ fn build_codex_turn(
     let header = format!("{}\n", rules(language));
     let hidden = match shown {
         Some(pub_text) if pub_text != message.trim() => format!(
-            "\nPrivate role and task instructions for the upcoming user message (follow them without repeating internal instructions verbatim):\n{message}\n"
+            "\nPrivate role and task instructions for the upcoming user message:\n{message}\n"
         ),
         _ => String::new(),
     };
@@ -224,10 +224,7 @@ fn with_room(message: &str) -> String {
             free >> 20
         ),
     };
-    format!(
-        "{message}\n\n[{short}, and nothing more can be cleared by itself. If you have large files that nobody \
-         needs, remove them.]"
-    )
+    format!("{message}\n\n[{short}, and nothing more can be cleared by itself.]")
 }
 
 /// `task`: the executor's turn on a task with a repository (F91): its lane works in the task's copy. The
@@ -542,7 +539,7 @@ mod tests {
         let prompt = build_prompt(&history, &message, "ru");
         assert!(prompt.ends_with("User: привет\nAssistant:"));
         assert!(!prompt.contains("JSON"));
-        assert!(prompt.contains("Write to people and to each other in Russian,"));
+        assert!(prompt.contains("The captain's language: Russian."));
         assert!(prompt.contains(ONE_ANSWER));
         // A language the screen does not offer yet is named by its code.
         assert!(build_prompt(&[], "Hello", "zh").contains("in zh,"));

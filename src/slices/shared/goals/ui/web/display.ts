@@ -122,12 +122,12 @@ export function decodeBoard(text: string): { answer: string; board: Board } {
 
 export function boardInstructions(): string {
   return [
-    "Answer ordinary messages in plain text. To propose a dashboard or revise one at the user's request, return one JSON object with keys answer and board. No markdown.",
-    "answer: short message asking for approval. The change applies after approval.",
+    "Ordinary messages are answered in plain text. A dashboard or a revision of one is one JSON object with keys answer and board, no markdown.",
+    "answer: the message the user reads. The change applies after their approval.",
     "board: {v:2,label:string,glyph:string,primary?:string,blocks:Block[]}. Block: {id:string,title:string,kind:string,source:string,description?:string,caption?:string}. Required: v, label, glyph, blocks, and in every block id, title, kind, source. No other keys.",
-    "Pick the relevant sources. Allowed source → kinds: " + JSON.stringify(schema.sources) + ".",
+    "Allowed source → kinds: " + JSON.stringify(schema.sources) + ".",
     "metric counts the source rows. tasks progress is completed / total. results are tasks with saved output. owners are assigned people and agents. Groups use actual membership.",
-    "Optional keys description, caption and primary: leave them out when not needed. Never return empty strings or placeholders for them. primary, if present, is the exact id of one metric or progress block of this board, not a kind name or a title. Use unique lowercase IDs matching [a-z][a-z0-9_-]{0,31}. Glyphs: " +
+    "Optional keys description, caption and primary are never empty strings. primary, if present, is the exact id of one metric or progress block of this board, not a kind name or a title. Use unique lowercase IDs matching [a-z][a-z0-9_-]{0,31}. Glyphs: " +
       Object.keys(schema.glyphs).join(", ") +
       ".",
     "From 1 to 8 blocks. Limits: " +

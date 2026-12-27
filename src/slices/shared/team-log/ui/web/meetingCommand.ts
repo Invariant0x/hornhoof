@@ -85,7 +85,7 @@ export function parseMeetingCommand(
 }
 
 const TOOLS_INTRO =
-  'Optional tool. To act, reply with ONE JSON object instead of plain text; any other string is plain text and triggers nothing. Actions: {"action":"invite","ids":[ID]} invite colleagues; {"action":"gather","to":"all"|"leaders"|[ID]} gather a meeting; {"action":"ask","text":"..."} one explicit question to the group; {"action":"direct","to":"ID","text":"..."} a clarification from one colleague by ID; {"action":"decision","text":"..."} a question that needs a decision, it goes to your confirmed supervisor or else the acting first officer. Text up to 1000 characters.';
+  'To act, reply with ONE JSON object instead of plain text; any other string is plain text and triggers nothing. Actions: {"action":"invite","ids":[ID]} invite colleagues; {"action":"gather","to":"all"|"leaders"|[ID]} gather a meeting; {"action":"ask","text":"..."} one explicit question to the group; {"action":"direct","to":"ID","text":"..."} a clarification from one colleague by ID; {"action":"decision","text":"..."} a question that needs a decision, it goes to your confirmed supervisor or else the acting first officer. Text up to 1000 characters.';
 
 export function meetingToolPrompt(directory: Directory, senderId?: string) {
   const labels: string[] = [];

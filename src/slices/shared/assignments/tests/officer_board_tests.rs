@@ -55,7 +55,7 @@ fn a_letter_is_written_for_an_empty_queue_under_agreed_sub_goals() {
     let text = letter(&board(), &[&dev]).unwrap().1;
     // With nothing to do no word is asked for: the captain's talk gets none.
     assert!(
-        text.ends_with(r#"answer with only {"action":"silent"}."#),
+        text.ends_with(r#"{"action":"silent"} alone sends nothing."#),
         "{text}"
     );
     // What was finished goes to the captain with its files, not as words about where they lie.

@@ -3,7 +3,7 @@ import type { Directory } from "@contract";
 import { useLocale, type Language } from "#locale";
 import { officerOf } from "../../../crew/ui/web";
 import { decodeChat } from "./decode";
-import { dialoguePrompt, GOAL_CONTINUATION_RULE, openingPrompt, type Discussion, type Line } from "./protocol";
+import { dialoguePrompt, openingPrompt, type Discussion, type Line } from "./protocol";
 import { mission } from "./missionCopy";
 
 type Reply = { message: string; next?: Discussion };
@@ -14,25 +14,6 @@ type Send = (prompt: string, history: readonly Line[], displayMessage: string) =
 const size = (s: string) => [...s].length;
 const HISTORY_LINES = 12;
 const HISTORY_CHARS = 32_000;
-const fold = (s: string) => s.trim().toLocaleLowerCase();
-
-// Stable skill ID of the goal dialogue; "goal-discovery" is its older alias.
-export const MISSION_DIALOGUE = "mission-dialogue";
-const dialogueIds = [MISSION_DIALOGUE, "goal-discovery"];
-
-// An explicit skills list is the switchboard: only the IDs it names are on.
-// A record without one predates the list, so its rules stay as written.
-function goalDiscovery(team: Directory, profile: string) {
-  const skills = officerOf(team)?.skills;
-  if (skills) return skills.some((sk) => dialogueIds.includes(fold(sk)));
-  return /goal[\s_-]?discovery/iu.test(profile);
-}
-
-/** Infinite-flight continuation rule, active only when the goal-setting skill is enabled on the first officer. */
-export function goalContinuationRule(team: Directory): string {
-  return goalDiscovery(team, "") ? GOAL_CONTINUATION_RULE : "";
-}
-
 /**
  * One ordinary turn for each waiting letter, all asked before any is answered: `send` is called for every letter in
  * this same pass, so each has its sender before the inbox reaches it. A later letter's history holds the earlier ones.
@@ -42,12 +23,11 @@ export function handOverTurns(
   letters: readonly Waiting[],
   send: HandOver,
   profile: string,
-  team: Directory,
   language: Language,
 ): Array<Promise<Reply>> {
   let seen = thread;
   return letters.map((letter) => {
-    const turn = discuss(seen, letter.text, (prompt, history, visible) => send(letter, prompt, history, visible), profile, team, language);
+    const turn = discuss(seen, letter.text, (prompt, history, visible) => send(letter, prompt, history, visible), profile, language);
     seen = { ...seen, history: [...(seen.history ?? []), { role: "user", text: letter.text }] };
     return turn;
   });
@@ -99,14 +79,13 @@ export async function discuss(
   raw: string,
   send: Send,
   profile: string,
-  team: Directory,
   language: Language,
   files: readonly string[] = [],
 ): Promise<Reply> {
   const t = mission[language];
   const input = raw.trim().replace(/\r\n?/g, "\n");
   if (!input && !files.length) return { message: "" };
-  const prompt = dialoguePrompt(input, profile, goalDiscovery(team, profile));
+  const prompt = dialoguePrompt(input, profile);
   if (size(prompt) > 1 << 20) return { message: t.longPrompt };
   let answer: string;
   try {
@@ -134,12 +113,11 @@ export async function openConversation(
   thread: Discussion,
   send: Send,
   profile: string,
-  team: Directory,
   language: Language,
 ): Promise<Reply> {
   const t = mission[language];
   if (thread.history?.length) return { message: "" };
-  const prompt = openingPrompt(profile, goalDiscovery(team, profile));
+  const prompt = openingPrompt(profile);
   if (size(prompt) > 1 << 20) return { message: t.longPrompt };
   let answer: string;
   try {
@@ -301,7 +279,7 @@ export function useMission(team: Directory) {
     if (raw.trim()) touched.current = true;
     active.current = true;
     try {
-      const result = await discuss(current, raw, send, profile, team, language, files);
+      const result = await discuss(current, raw, send, profile, language, files);
       return settle(result, token, currentSerial);
     } finally {
       if (token === epoch.current) active.current = false;
@@ -312,7 +290,7 @@ export function useMission(team: Directory) {
     if (!letters.length) return;
     // After the goal is approved no thread is open: the letters are asked from the saved lines and join no thread.
     if (!threadRef.current) {
-      const results = await Promise.all(handOverTurns({ kind: "main", history: [...said] }, letters, send, profile, team, language));
+      const results = await Promise.all(handOverTurns({ kind: "main", history: [...said] }, letters, send, profile, language));
       const failed = results.find((result) => !result.next && result.message);
       if (failed) throw new Error(failed.message);
       return;
@@ -322,7 +300,7 @@ export function useMission(team: Directory) {
     const currentSerial = serialRef.current;
     active.current = true;
     try {
-      const results = await Promise.all(handOverTurns(current, letters, send, profile, team, language));
+      const results = await Promise.all(handOverTurns(current, letters, send, profile, language));
       const answered = results.flatMap((result, i) => (result.next ? [{ input: letters[i]!.text, answer: result.message }] : []));
       const joined = answered.reduce((thread, turn) => append(thread, turn.input, turn.answer), current);
       settle({ message: "", next: joined }, token, currentSerial);
@@ -340,7 +318,7 @@ export function useMission(team: Directory) {
     const currentSerial = serialRef.current;
     active.current = true;
     try {
-      const result = await openConversation(current, send, profile, team, language);
+      const result = await openConversation(current, send, profile, language);
       return settle(result, token, currentSerial);
     } finally {
       if (token === epoch.current) active.current = false;

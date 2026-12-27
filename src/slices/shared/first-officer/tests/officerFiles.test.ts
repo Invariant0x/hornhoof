@@ -1,15 +1,9 @@
 // F08 MEDIA to the first officer: the files the captain sends go with the letter as a trailing block, the way
 // inbox binds them and providers hands them to the CLI; the goal, the prompt's own text and the records never see them.
 import { expect, test, vi } from "vitest";
-import type { Directory } from "@contract";
 import { discuss } from "../ui/web/mission";
 import type { Discussion, Line } from "../ui/web/protocol";
 
-const team: Directory = {
-  members: [{ id: "mira", name: "Mira", role: "First officer", kind: "agent", skills: [] }],
-  subscriptions: [],
-  machines: [],
-};
 const FILES = [
   "[[hh-file:0123456789abcdef0123456789abcdef:5:image%2Fpng:photo.png]]",
   "[[hh-file:fedcba9876543210fedcba9876543210:9:audio%2Fwebm:voice.webm]]",
@@ -17,7 +11,7 @@ const FILES = [
 
 async function turn(thread: Discussion, files?: readonly string[]) {
   const send = vi.fn(async (_prompt: string, _history: readonly Line[], _visible: string) => "Понял, смотрю.");
-  const reply = await discuss(thread, "Вот макет главной страницы", send, "", team, "ru", files);
+  const reply = await discuss(thread, "Вот макет главной страницы", send, "", "ru", files);
   const [prompt, history, visible] = send.mock.calls[0] ?? ["", [], ""];
   return { reply, prompt, history, visible };
 }

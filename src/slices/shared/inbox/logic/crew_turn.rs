@@ -12,10 +12,10 @@ use std::collections::HashMap;
 const BOARD: &str = "task-turns";
 
 const BOARD_ACTS: &str = r#"
-An answer may carry several JSON blocks, one for each thing you do (a hire, another hire, a change of the board); each is taken by itself. Do everything asked in this very answer: another turn comes only with a new letter. What you say to people stands around the blocks, never inside them.
-You change the board as the captain does: answer with a JSON block {"action":"tasks","change":[{"id":"task id","status":"done or cancelled, only when it is so; a person's task is done only when that person, or the captain, says that exactly this was done","detail":"the whole new text, when what the task asks has changed","acceptanceCriteria":"the whole new criteria, then too","remark":"only when the doer has to redo or add something: what exactly, it sends them the task again","reason":"where it stands, in plain words, it sends nothing","responsible":"the person who answers for it from now on","after":["the whole new list, ids or numbers of tasks added here, when it now waits for other tasks: with those done or cancelled it goes out at once"],"files":["ID or name"]}],"add":[{"goalId":"sub-goal id","title":"…","detail":"…","acceptanceCriteria":"…","ownerIds":["member id"],"responsible":"person who answers for it, if not the usual one","after":["id of a task, or the number of one added here"],"code":false,"files":["ID or name"]}],"goals":[{"id":"…","title":"…","reason":"…"}],"lookInHours":24}. "lookInHours" brings the board back to its keeper then; goals are the first officer's. The ids are in "team"; a task shown there with its "detail" was written or changed by a person: new words replace the old whole, so write them from what stands there. Each added task has at least one of them in ownerIds, and code is true when it changes the project's code."#;
+An answer may carry several JSON blocks, one for each thing you do (a hire, another hire, a change of the board); each is taken by itself. Another turn comes only with a new letter. People read the words around the blocks, not inside them.
+You change the board as the captain does with the block {"action":"tasks","change":[{"id":"task id","status":"done or cancelled","detail":"the whole new text","acceptanceCriteria":"the whole new criteria","remark":"what to redo or add, it sends the doer the task again","reason":"where it stands, it sends nothing","responsible":"the person who answers for it","after":["the whole list, ids or numbers of tasks added here: with those done or cancelled it goes out at once"],"files":["ID or name"]}],"add":[{"goalId":"sub-goal id","title":"…","detail":"…","acceptanceCriteria":"…","ownerIds":["member id, at least one"],"responsible":"person who answers for it, if not the usual one","after":["id of a task, or the number of one added here"],"code":false,"files":["ID or name"]}],"goals":[{"id":"…","title":"…","reason":"…"}],"lookInHours":24}. "lookInHours" brings the board back to its keeper then; goals are the first officer's. The ids are in "team"; "code" is true for a task that changes the project's code."#;
 
-const LONG_LETTER: &str = "\n[The rest did not fit: a letter holds 16 KB, hand a long one over as a file (HORNHOOF_FILES).]";
+const LONG_LETTER: &str = "\n[The rest did not fit: a letter holds 16 KB.]";
 
 /// A letter as it can go: whole, or its beginning with the words about the rest and room for the files' lines.
 fn cut(mut text: String) -> String {
@@ -34,18 +34,10 @@ const IN_GROUP: &str = r#"
 This talk began with a person's words in a group. Words for them reach that group only as {"action":"captain","text":"…"}; plain words here do not."#;
 
 const VOTE: &str = r#"
-To vote on a colleague's work: {"action":"crew_vote","target":"peer id","round":0,"decision":"reset","text":"brief public decision and reason"}, with the peer's id and round from "peers"; decision is reset, exclude or keep. A strict majority of all other active agents takes effect at once."#;
+To vote on a colleague's work: {"action":"crew_vote","target":"peer id","round":0,"decision":"reset","text":"public decision and reason"}, with the peer's id and round from "peers"; decision is reset, exclude or keep. A strict majority of all other active agents takes effect at once."#;
 
 const SHARE: &str = r#"
 Crew lounge. To share something with the whole crew, end your answer with {"action":"crew","text":"a line for everybody"}: what you write before it stays in this chat; "files":["ID or name"] beside "text" adds files."#;
-
-/// How every agent writes to people, whatever the chat came by; `voice` puts the name and role before it.
-const WRITING: &str = "Write to people as that living person in a messenger, in that voice, noticing first what your role answers for.
-Speak as one who works here, never about records, data, summaries or what you have not checked. If you do not know something, say so in a few words and ask one question.
-Plain and first person, at most six lines, one thought, at most one question. Address the person as they address you (in Russian ты or вы, ты if it does not show).
-Greet or ask how they are only when they greet you. An emoji only rarely, most messages have none.
-No em or en dashes (use a comma or a period), no angle quotation marks, no headings, bold, lists or official phrases unless asked, no retelling or praising the question.
-This is about messages to people, not about code, documents or files.";
 
 fn voice(crew: &Value, agent: &str) -> String {
     let me = crew["members"]
@@ -54,14 +46,15 @@ fn voice(crew: &Value, agent: &str) -> String {
         .flatten()
         .find(|m| m["id"] == agent);
     let said = |key| me.and_then(|m| m[key].as_str()).unwrap_or("").trim();
-    match (said("name"), said("role")) {
-        ("", _) => WRITING.to_owned(),
-        (name, "") => format!("You are {name}. {WRITING}"),
-        (name, role) => format!("You are {name}, {role}. {WRITING}"),
-    }
+    let who = match (said("name"), said("role")) {
+        ("", _) => String::new(),
+        (name, "") => format!("{name}, "),
+        (name, role) => format!("{name}, {role}, "),
+    };
+    format!("You are {who}on the crew of a Hornhoof ship.")
 }
 
-pub(in super::super) const PUBLIC_REPLY: &str = "Public crew lounge. Everyone in the crew reads your answer. The line you answer went to everybody here, or to those it names, and \"groups\" shows what has been said since: stay silent unless you add something. Write a line, not a page, in the language that line is written in.";
+pub(in super::super) const PUBLIC_REPLY: &str = "Public crew lounge. Everyone in the crew reads your answer. The line you answer went to everybody here, or to those it names; \"groups\" shows what has been said since.";
 
 fn direct(scope: &str, source: &str, sender: &str, kind: DeliveryKind) -> bool {
     matches!(kind, DeliveryKind::Plain | DeliveryKind::Dialogue)
@@ -316,7 +309,7 @@ pub(in super::super) async fn context(
         }
         if private {
             let amounts = json!({"quota":room.quota_bytes,"project":room.data_used_bytes,"private":room.private_used_bytes,"available":room.available_bytes,"requested":needed});
-            context.push_str(&format!("\nAn operation could not fit after automatic storage cleanup. Measured bytes: {amounts}. Tell the captain in readable units what did not fit, discuss safe cleanup or a larger quota. Deleting data or changing the quota is the captain's decision. Sizes of single Docker packages are not measured."));
+            context.push_str(&format!("\nAn operation could not fit after automatic storage cleanup. Measured bytes: {amounts}. Deleting data and changing the quota are the captain's decisions. Sizes of single Docker packages are not measured."));
         }
     }
     if let Some(id) = batch.scope.strip_prefix("group:")
@@ -324,7 +317,7 @@ pub(in super::super) async fn context(
     {
         let others = names(&crew, &super::roster::agents(&room, &crew), agent);
         if !others.is_empty() {
-            context.push_str(&format!("\nColleagues in this chat: {others}. To ask one, write @Name in your answer; an answer without @ wakes nobody."));
+            context.push_str(&format!("\nColleagues in this chat: {others}. @Name in your answer asks one; an answer without @ wakes nobody."));
         }
     }
     let (step, asked_for, held, asked_in) = state.load_doc(agent).await.ok().map_or_else(
@@ -1301,9 +1294,7 @@ pub(in super::super) async fn bounce(state: &InboxState, reader: &str) {
             files: Vec::new(),
             quiet: false,
         };
-        let text = format!(
-            "Your message did not reach «{name}»: their turn could not be done. Go on without the answer or ask another."
-        );
+        let text = format!("Your message did not reach «{name}»: their turn could not be done.");
         // Once: a letter of this id is never put again.
         let request = format!("no-{id}");
         if !ask
@@ -1364,21 +1355,17 @@ fn names(crew: &Value, ids: &[String], but: &str) -> String {
 const TIMERS: &str = r#"For a reminder or a timer, a block beside your words: {"action":"schedule","order":"what to do then","minutes":15}, or "at":"09:00" in place of minutes; "once":true for one time, without it it repeats; "for":"name" for a colleague. "at" is the captain's local time of day."#;
 
 fn acts(crew: &Value) -> String {
-    let chosen = crew["locale"].as_str().filter(|l| !l.is_empty());
-    let chosen = chosen.map_or(String::new(), |l| format!(" (the captain's: {l})"));
     let acts = "To say something to the captain from any turn: {\"action\":\"captain\",\"text\":\"…\"}.
 To write to anybody privately, a colleague or a person: {\"action\":\"direct\",\"to\":\"name, several names or @all\",\"text\":\"…\"}; a colleague's answer comes back to you, a person writes when they do.
-What only a person can do goes on the board as their task: {\"action\":\"tasks\",\"add\":[{\"title\":\"…\",\"detail\":\"…\",\"ownerIds\":[\"the person's name\"]}]}, and their word that it is done closes it: {\"action\":\"tasks\",\"change\":[{\"id\":\"id from peopleTasks\",\"status\":\"done\"}]}; both go beside your words.
-When the captain tells you to take an agent off the crew: {\"action\":\"dismiss\",\"member\":\"name\"}. It is done at once on their word to you in their private talk with you, nowhere else: no vote, no confirmation.
-The head of a department, or the first officer, may give it a git repository of its own: {\"action\":\"repository\",\"department\":\"name\"} keeps one on the ship; \"url\" with \"entry\" (the id of the vault entry with its key) and \"branch\" puts it at an address.
-Where nothing needs saying (a reaction, a thanks, a line others have answered), answer with only {\"action\":\"silent\"} and nobody gets a message.";
+A person's task on the board: {\"action\":\"tasks\",\"add\":[{\"title\":\"…\",\"detail\":\"…\",\"ownerIds\":[\"the person's name\"]}]}; {\"action\":\"tasks\",\"change\":[{\"id\":\"id from peopleTasks\",\"status\":\"done\"}]} closes it.
+To take an agent off the crew: {\"action\":\"dismiss\",\"member\":\"name\"}. It is done at once, and works only on the captain's own word to you in their private talk with you.
+A git repository of its own for a department, from its head or the first officer: {\"action\":\"repository\",\"department\":\"name\"} keeps one on the ship; \"url\" with \"entry\" (the id of the vault entry with its key) and \"branch\" puts it at an address.
+{\"action\":\"silent\"} alone sends nobody a message.";
     let zone = match crew["timeZone"].as_str() {
         Some(_) => "",
-        None => " Their time zone is not known yet: give it in UTC.",
+        None => " The captain's time zone is not known: \"at\" is in UTC.",
     };
-    format!(
-        "{acts}\n{TIMERS}{zone}\nWords for a person, a task's title and detail included, are in that person's language{chosen}."
-    )
+    format!("{acts}\n{TIMERS}{zone}")
 }
 
 /// What this letter is in an exchange between colleagues; nothing for a letter that starts one.
@@ -1389,7 +1376,7 @@ fn talk(batch: &ClaimedBatch, step: u8, asked_for: bool, held: bool, agent: &str
     match step {
         0 => String::new(),
         s if s % 2 == 1 => format!(
-            "\n{} writes to you privately. Your answer goes back to them. Only if the letter asks nothing of you (a report, thanks, agreement) answer with only {{\"action\":\"silent\"}}, and nothing is sent. A file reaches them only as {{\"action\":\"direct\",\"to\":\"name\",\"text\":\"…\",\"files\":[\"ID or name\"]}}: naming it in words sends nothing.",
+            "\n{} writes to you privately. Your answer goes back to them. {{\"action\":\"silent\"}} sends nothing back. A file reaches them only as {{\"action\":\"direct\",\"to\":\"name\",\"text\":\"…\",\"files\":[\"ID or name\"]}}: naming it in words sends nothing.",
             first.sender.name
         ),
         _ => {
@@ -1397,12 +1384,12 @@ fn talk(batch: &ClaimedBatch, step: u8, asked_for: bool, held: bool, agent: &str
                 "\nYour message did not reach the colleague.".to_owned()
             } else {
                 format!(
-                    "\nThis is the answer of {} to your question. Write to them again only if you need something from them.",
+                    "\nThis is the answer of {} to your question.",
                     first.sender.name
                 )
             };
             if held {
-                told.push_str(" Finish now what you were asked: your answer is its result.");
+                told.push_str(" Your answer is the result of what you were asked.");
             } else if asked_for {
                 told.push_str(" What you say now is added to your answer to the person who asked.");
             }
@@ -1503,9 +1490,9 @@ mod files_tests {
 mod voice_tests {
     use super::*;
     #[test]
-    fn an_agent_is_told_who_they_are_and_how_people_are_written_to() {
+    fn an_agent_is_told_who_they_are() {
         let crew = json!({"members":[{"id":"a","name":"Мира","role":"Координатор"},{"id":"b"}]});
-        assert!(voice(&crew, "a").starts_with("You are Мира, Координатор. Write to people"));
-        assert_eq!(voice(&crew, "b"), WRITING);
+        assert!(voice(&crew, "a").starts_with("You are Мира, Координатор, "));
+        assert_eq!(voice(&crew, "b"), "You are on the crew of a Hornhoof ship.");
     }
 }

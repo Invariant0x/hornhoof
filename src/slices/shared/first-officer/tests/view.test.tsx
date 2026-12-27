@@ -84,7 +84,7 @@ test("the first message and short follow-ups stay plain text with no JSON prompt
     async (_prompt: string, _history: readonly Line[], _display: string) => "Привет! Конечно, говорим по-русски.",
   );
   const style = "Identity: Nova (first officer). Captain nickname: Alex.\nUse a conversational tone.";
-  const initial = await discuss(thread, "привет, по русски давай говорить", send, style, team, "en");
+  const initial = await discuss(thread, "привет, по русски давай говорить", send, style, "en");
   expect(send).toHaveBeenCalledTimes(1);
   const firstPrompt = send.mock.calls[0]![0];
   expect(firstPrompt).toContain(style);
@@ -100,7 +100,7 @@ test("the first message and short follow-ups stay plain text with no JSON prompt
   send.mockResolvedValueOnce(
     '\x60\x60\x60json\n{"title":"Hidden","analysis":"secret","branches":[],"message":"Конечно, говорим по-русски."}\n\x60\x60\x60',
   );
-  const wrapped = await discuss(initial.next!, "что?", send, style, team, "en");
+  const wrapped = await discuss(initial.next!, "что?", send, style, "en");
   expect(send).toHaveBeenCalledTimes(2);
   expect(send.mock.calls[1]![1]).toEqual([
     { role: "user", text: "привет, по русски давай говорить" },
@@ -119,7 +119,7 @@ test("the first message and short follow-ups stay plain text with no JSON prompt
   ]) {
     expect(() => decodeChat(bad)).toThrow();
   }
-  const unsolicited = await discuss(thread, "привет", async () => json, "", team, "ru");
+  const unsolicited = await discuss(thread, "привет", async () => json, "", "ru");
   expect(unsolicited.message).toBe(mission.ru.invalid);
   expect(unsolicited.next).toBeUndefined();
 });
@@ -145,7 +145,7 @@ test("useMission keeps host compatibility and localizes its words", () => {
 test("each successful exchange keeps one complete pair and errors do not invent replies", async () => {
   let current = thread;
   for (let n = 0; n < 10; n++) {
-    const next = await discuss(current, "question " + n, async () => "answer " + n, "", team, "en");
+    const next = await discuss(current, "question " + n, async () => "answer " + n, "", "en");
     current = next.next!;
   }
   expect(current.history).toHaveLength(12);
@@ -153,7 +153,7 @@ test("each successful exchange keeps one complete pair and errors do not invent 
   const send = vi.fn(async () => {
     throw { status: 429 };
   });
-  const failed = await discuss(current, "ask", send, "", team, "en");
+  const failed = await discuss(current, "ask", send, "", "en");
   expect(failed).toEqual({ message: mission.en.limit });
   expect(send).toHaveBeenCalledTimes(1);
 });
@@ -170,11 +170,11 @@ test("a failed turn rejects with a localized reason, mutates nothing and is neve
   const send = vi.fn(async () => {
     throw { status: 401 };
   });
-  const denied = await discuss(open, "Ask", send, "", team, "pt-BR");
+  const denied = await discuss(open, "Ask", send, "", "pt-BR");
   expect(send).toHaveBeenCalledTimes(1);
   expect(denied.next).toBeUndefined();
   expect(() => delivered(denied)).toThrow(mission["pt-BR"].access);
-  const garbled = await discuss(open, "Ask", async () => '{"branches":[]}', "", team, "ru");
+  const garbled = await discuss(open, "Ask", async () => '{"branches":[]}', "", "ru");
   expect(garbled.next).toBeUndefined();
   expect(() => delivered(garbled)).toThrow(mission.ru.invalid);
   expect(open).toEqual(snapshot);
@@ -207,7 +207,7 @@ test("what the captain writes goes to the officer as written, the history too", 
   const words =
     "пароль: secret, alex@example.com, https://server.internal/api/x, 127.0.0.1, +7 999 123-45-67, sk-0123456789xyz";
   const history: Line[] = [{ role: "user", text: words }];
-  const result = await discuss({ ...thread, history }, words, send, words, team, "ru");
+  const result = await discuss({ ...thread, history }, words, send, words, "ru");
   expect(result.message).toBe("Понял.");
   expect(send.mock.calls[0]![0]).toContain(words);
   expect(send.mock.calls[0]![1]).toEqual(history);
@@ -233,41 +233,28 @@ test("a plan's text is kept as written, and a long one is read without stalling"
 test("operator instructions are sent whole or the request is stopped, never silently shortened", async () => {
   const send = vi.fn(async (_prompt: string) => "Understood.");
   const style = "x".repeat(100_000) + "final";
-  const result = await discuss(thread, "Publish", send, style, team, "en");
+  const result = await discuss(thread, "Publish", send, style, "en");
   expect(result.message).toBe("Understood.");
   expect(send.mock.calls[0]![0]).toContain(style);
-  expect((await discuss(thread, "y".repeat(1 << 20), send, style, team, "en")).message).toBe(
+  expect((await discuss(thread, "y".repeat(1 << 20), send, style, "en")).message).toBe(
     mission.en.longPrompt,
   );
   expect(send).toHaveBeenCalledTimes(1);
 });
 
-test("public addresses stay text, and goal discovery guides the model", async () => {
+test("public addresses stay text", async () => {
   // Harmless public source URLs pass safely as plain text in chat, the prompt carries no JSON.
-  const discoveryTeam: Directory = {
-    ...team,
-    members: team.members.map((m) =>
-      m.id === "mira"
-        ? {
-            ...m,
-            skills: ["goal-discovery"],
-          }
-        : m,
-    ),
-  };
   const send = vi.fn(async (_prompt: string) => "Понял, учту https://example.com/guide как текст.");
   const chat = await discuss(
     thread,
     "Привет! Наш сайт https://example.com/guide",
     send,
     "",
-    discoveryTeam,
     "ru",
   );
   expect(send).toHaveBeenCalledTimes(1);
   expect(chat.message).toContain("https://example.com/guide");
   const prompt = send.mock.calls[0]![0];
-  expect(prompt).toContain("Infinite voyage rule");
   expect(prompt).not.toMatch(/\bjson\b/i);
   expect(prompt).not.toContain("Captain and Mira");
 });
@@ -319,7 +306,7 @@ test("useMission exposes restore and restoreThread only seeds a fresh main threa
   });
   // Restored history travels to the model on follow-up chat.
   const send = vi.fn(async (_prompt: string, _history: readonly Line[]) => "Учту бюджет.");
-  await discuss(seeded!, "Бюджет небольшой", send, "", team, "ru");
+  await discuss(seeded!, "Бюджет небольшой", send, "", "ru");
   expect(send.mock.calls[0]![1]).toEqual(seeded!.history);
 
   // Bounds: newest 12 lines and <= 32 000 chars.

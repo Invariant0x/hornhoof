@@ -149,7 +149,7 @@ fn a_yes_beside_a_plan_that_cannot_be_read_starts_nothing() {
         );
         assert_eq!(said["go"], false, "{said}");
         let why = said["refused"].as_str().unwrap();
-        assert!(why.contains("your yes started nothing"), "{why}");
+        assert!(why.contains("the yes beside it started nothing"), "{why}");
     }
     // A broken block that is no plan holds nothing back.
     let hire = r#"Go. {"action":"hire","role": {"approve":true}"#;
@@ -522,8 +522,7 @@ fn a_choice_joins_the_hire_as_it_waits_now() {
 #[test]
 fn the_officer_is_told_how_to_order_a_hire_on_the_listed_subscriptions() {
     let told = instruction();
-    assert!(told.starts_with("You are here to find out what the captain wants"));
-    assert!(told.contains("A wish for people is hires"));
+    assert!(told.starts_with("You are the first officer of the ship"));
     assert!(told.contains(r#"{"action":"hire","role":"job title"#));
     let now = news(&crew());
     let listed: Value = serde_json::from_str(now.lines().last().unwrap()).unwrap();
@@ -613,7 +612,7 @@ fn nobody_is_hired_as_a_second_first_officer() {
         let shown = said(&format!("Look. {answer}"), false, false, "en");
         assert_eq!(shown["text"], "Look.");
         let why = shown["refused"].as_str().unwrap();
-        assert!(why.contains("another role"), "{why}");
+        assert!(why.contains("aboard already"), "{why}");
     }
 }
 
@@ -691,7 +690,7 @@ fn the_word_of_a_member_hires_on_their_own_subscription_or_not_at_all() {
     let mut crew = crew();
     // Nothing of theirs: the captain's subscription is not taken, named or not, and they are told why.
     assert_eq!(order(&crew, ORDER, "hire-r1", Some("anna")), None);
-    assert!(members_word(&crew, "anna").contains("order no hire"));
+    assert!(members_word(&crew, "anna").contains("no subscription that works now"));
     let shown = said(&format!("I take them on. {ORDER}"), false, true, "en");
     let text = shown["text"].as_str().unwrap();
     assert!(text.ends_with("(Settings, Subscriptions)."), "{text}");

@@ -85,7 +85,7 @@ test("a summary asks for a summary, and the prompt names no language of its own"
   const summary: Line = { ...question!, id: "ask", mode: "summary", text: "Summarize the meeting." };
   const response: Line = { ...answer!, id: "out", mode: "summary", replyTo: summary.id };
   room.lines.push(summary, response);
-  expect(request(room, response).entry).toContain("Summarize the discussion");
+  expect(request(room, response).entry).toContain("summary of the discussion");
   expect(request(room, answer!).entry).not.toMatch(/answer in|language/i);
 });
 
