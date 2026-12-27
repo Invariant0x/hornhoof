@@ -22,7 +22,9 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use model::{DepartmentDraft, DepartmentsStore, ModelError, ensure_department, fold_name};
+use model::{
+    Department, DepartmentDraft, DepartmentsStore, ModelError, ensure_department, fold_name,
+};
 
 const SLICE_ID: &str = "shared/departments";
 const STORE_PATH: &str = "state/departments.json";
@@ -193,10 +195,10 @@ pub(super) fn planned(input: &Value) -> Option<Value> {
         let lead = draft.lead_id.clone();
         let done = mutate(&deps, revision, |data| {
             let found = ensure_department(data, draft, (deps.clock)())?;
-            // A head hired into a department that has none, or whose head is gone.
+            // A head hired into a department that has none, or whose head is gone or works in another.
             let row = data.departments.iter_mut().find(|d| d.id == found.0.id);
             if let Some(row) =
-                row.filter(|d| lead.is_some() && headless(&crew, d.lead_id.as_deref()))
+                row.filter(|d| lead.is_some() && d.lead_id != lead && headless(&crew, d))
             {
                 row.lead_id = lead;
                 data.revision += 1;
@@ -211,16 +213,26 @@ pub(super) fn planned(input: &Value) -> Option<Value> {
     Some(json!({}))
 }
 
-/// Whether nobody heads a department: no head is written, or the crew has them neither aboard nor on the way.
+/// Whether nobody heads a department: no head is written, or the crew has them neither aboard nor on the way,
+/// or in another department.
 /// A crew that was not read says nothing about anybody.
-fn headless(crew: &Value, lead: Option<&str>) -> bool {
-    let Some(lead) = lead else {
+fn headless(crew: &Value, dept: &Department) -> bool {
+    let Some(lead) = dept.lead_id.as_deref() else {
         return true;
     };
     let rows = |key: &str| crew[key].as_array().into_iter().flatten();
-    let aboard = rows("members").any(|m| m["id"] == lead && m["excluded"].is_null());
+    let aboard =
+        rows("members").any(|m| m["id"] == lead && m["excluded"].is_null() && !elsewhere(m, dept));
     let coming = rows("hiring").any(|q| q["person"]["id"] == lead && q["unfit"] != true);
     crew["members"].is_array() && !aboard && !coming
+}
+
+/// Whether the crew record of a member names another department.
+fn elsewhere(member: &Value, dept: &Department) -> bool {
+    let place = member["department"]
+        .as_str()
+        .map_or(String::new(), fold_name);
+    !place.is_empty() && place != fold_name(&dept.name)
 }
 
 fn crew() -> Value {
@@ -243,26 +255,22 @@ pub(super) fn roster() -> Option<Value> {
 
 /// Only who is in each group: ids and the department's name. An agent is in the department its crew record
 /// names, and nowhere else is that written.
-/// The lead, when the crew knows it as an agent, is always in the group. No repositories or anything else
-/// about a person.
+/// The lead, when the crew knows it as an agent, is in the group too, until they are moved to another
+/// department: then they are neither its lead nor in it. No repositories or anything else about a person.
 fn roster_answer(data: &DepartmentsStore, crew: &Value) -> Value {
-    // Every agent of the crew with the name of its department, when it has one.
-    let crew: Vec<(&str, Option<String>)> = crew["members"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|m| m["kind"] == "agent")
-        .filter_map(|m| Some((m["id"].as_str()?, m["department"].as_str().map(fold_name))))
-        .collect();
+    let members = || crew["members"].as_array().into_iter().flatten();
     let rows: Vec<Value> = data
         .departments
         .iter()
         .map(|dept| {
             let here = Some(fold_name(&dept.name));
-            let agents: Vec<&str> = crew
-                .iter()
-                .filter(|(id, place)| *place == here || dept.lead_id.as_deref() == Some(*id))
-                .map(|(id, _)| *id)
+            let lead = dept.lead_id.as_deref();
+            let lead = lead.filter(|id| !members().any(|m| m["id"] == *id && elsewhere(m, dept)));
+            let agents: Vec<&str> = members()
+                .filter(|m| m["kind"] == "agent")
+                .filter_map(|m| Some((m["id"].as_str()?, m["department"].as_str().map(fold_name))))
+                .filter(|(id, place)| *place == here || lead == Some(*id))
+                .map(|(id, _)| id)
                 .collect();
             let mut row = json!({
                 "id": dept.id,
@@ -270,7 +278,7 @@ fn roster_answer(data: &DepartmentsStore, crew: &Value) -> Value {
                 "agentIds": agents,
                 "personIds": dept.person_ids,
             });
-            if let Some(lead) = &dept.lead_id {
+            if let Some(lead) = lead {
                 row["leadId"] = json!(lead);
             }
             row

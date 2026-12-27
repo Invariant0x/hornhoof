@@ -916,6 +916,45 @@ describe.each([
 });
 
 describe("the window of a resume that did not go through", () => {
+  it("shows the server's state though its number went back: a pause the disk did not take is gone after a restart", async () => {
+    const server = new FakeServer(() => 0);
+    server.generation = 1;
+    server.paused = true;
+    const ctrl = createCompanyClockController(
+      { hosted: true, owner: true, initialElapsed: 0 },
+      { transport: server.transport(true), now: () => 0, timers: new FakeTimers().api, hostEvents: new FakeHostEvents(), syncBus: new MemorySyncBus() },
+    );
+    await flushMicrotasks();
+    server.generation = 0;
+    server.paused = false;
+    ctrl.request(false);
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(ctrl.getState()).toMatchObject({ paused: false, error: null, busy: false });
+    ctrl.dispose();
+  });
+
+  it("shows it to a window nobody touched as well, at its next look", async () => {
+    const server = new FakeServer(() => 0);
+    server.generation = 1;
+    server.paused = true;
+    const host = new FakeHostEvents();
+    let time = 0;
+    const ctrl = createCompanyClockController(
+      { hosted: true, owner: true, initialElapsed: 0 },
+      { transport: server.transport(true), now: () => time, timers: new FakeTimers().api, hostEvents: host, syncBus: new MemorySyncBus() },
+    );
+    await flushMicrotasks();
+    expect(ctrl.getState().paused).toBe(true);
+    server.generation = 0;
+    server.paused = false;
+    time = 60_000;
+    host.triggerFocusOrVisible();
+    await flushMicrotasks();
+    expect(ctrl.getState()).toMatchObject({ paused: false, ready: true });
+    ctrl.dispose();
+  });
+
   async function failed() {
     const s = await scene(false);
     s.fail.mutation = answers(500);

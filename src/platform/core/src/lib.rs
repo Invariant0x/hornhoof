@@ -51,10 +51,6 @@ impl FeatureId {
             .replace('/', "-")
     }
 
-    pub fn is_direction(&self) -> bool {
-        self.0.split('/').next() == Some(Self::DIRECTIONS)
-    }
-
     pub fn parse(value: &str) -> Option<Self> {
         let parts: Vec<_> = value.split('/').collect();
         match parts.as_slice() {

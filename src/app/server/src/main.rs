@@ -120,7 +120,6 @@ fn ready_seat(
 /// Fallbacks for installations from before canonical state names. Only used on a missing file.
 fn legacy_storage() -> Vec<(&'static str, &'static str)> {
     vec![
-        ("shared/welcome", "state/ship.json"),
         ("directions/ship/hulls", "state/ship-hull.json"),
         ("directions/ship/routines", "state/routines.json"),
     ]

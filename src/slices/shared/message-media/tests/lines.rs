@@ -8,13 +8,20 @@ use app_platform::{
     storage::{SliceStore, Store},
 };
 use serde_json::{Value, json};
-use std::rc::Rc;
+use std::{
+    rc::Rc,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR a picture";
+
+/// The pieces of a file on its way are kept once for the whole program, by agent and name: one test at a time.
+static ALONE: Mutex<()> = Mutex::new(());
 
 struct Rig {
     dir: std::path::PathBuf,
     store: SliceStore,
+    _alone: MutexGuard<'static, ()>,
 }
 impl Drop for Rig {
     fn drop(&mut self) {
@@ -22,12 +29,17 @@ impl Drop for Rig {
     }
 }
 fn rig(name: &str) -> Rig {
+    let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     let dir = std::env::temp_dir().join(format!("hornhoof-files-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let store = Store::new(dir.clone(), 1 << 20)
         .for_slice("shared/message-media")
         .unwrap();
-    Rig { dir, store }
+    Rig {
+        dir,
+        store,
+        _alone: alone,
+    }
 }
 
 fn ask(rig: &Rig, agent: &str, task: Option<&str>, file: Value) -> Value {
@@ -102,6 +114,21 @@ fn a_piece_out_of_order_keeps_nothing() {
     let file = json!({ "do": "put", "name": "plan.png", "from": 5, "data": "AAAA", "done": true });
     assert_eq!(ask(&rig, "mira", None, file)["status"], 409);
     assert!(seen(&rig, "mira", None).is_empty());
+}
+
+#[test]
+fn two_tasks_send_files_of_one_name_apart() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let rig = rig("apart");
+    let send = |task: &str, from: usize, piece: &[u8], done: bool| {
+        let file = json!({ "do": "put", "name": "plan.png", "from": from, "data": STANDARD.encode(piece), "done": done });
+        ask(&rig, "mira", Some(task), file)["status"].clone()
+    };
+    let (first, rest) = PNG.split_at(10);
+    assert_eq!(send("t1", 0, first, false), 200);
+    assert_eq!(send("t2", 0, first, false), 200);
+    assert_eq!(send("t1", 10, rest, true), 200);
+    assert_eq!(send("t2", 10, rest, true), 200);
 }
 
 /// What an agent made is kept: it is small beside the copies, and they are what gives way.

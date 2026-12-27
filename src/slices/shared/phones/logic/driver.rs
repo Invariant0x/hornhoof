@@ -68,7 +68,11 @@ pub(super) fn message(code: &str) -> &'static str {
 /// from another computer is found so, and the taking goes by what is there now and by the name adb has for it now.
 /// The devices of that look come with the record.
 pub(super) async fn take(bridge: &Bridge, agent: &str, id: &str) -> Result<(Phone, Vec<Device>)> {
+    let epoch = bridge.pause.epoch();
     let devices = view::listed(bridge, true).await.devices;
+    if bridge.pause.paused_since(epoch) {
+        return Err(Error::Gone);
+    }
     Ok((bridge.lending.take(agent, id)?, devices))
 }
 

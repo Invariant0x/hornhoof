@@ -125,3 +125,11 @@ async fn an_order_says_timeout_when_nothing_went_to_the_phone_and_timeout_delive
     assert_eq!(late, refused("timeout"));
     assert_eq!(p.inputs(), 1, "nothing more went to the phone");
 }
+
+#[tokio::test]
+async fn pair_timeout_before_pairing_returns_timeout_not_paired_unseen() {
+    let p = way();
+    let nobody = "0".repeat(64);
+    let said = act(&p, &nobody, "pair", json!({"code": "123456"}), 500).await;
+    assert_eq!(said, refused("timeout"));
+}

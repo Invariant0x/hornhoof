@@ -339,13 +339,8 @@
 
 .meta {
   display: flex;
-  flex: 1;
   gap: 0;
   min-width: 0;
-  overflow: hidden;
-  font:
-    var(--ui-medium) var(--ui-size-note)/var(--ui-leading-text) var(--ui-font);
-  color: var(--ui-muted);
 }
 .meta span {
   white-space: nowrap;

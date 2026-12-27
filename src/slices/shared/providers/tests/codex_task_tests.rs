@@ -928,6 +928,31 @@ async fn a_thread_whose_first_turn_failed_counts_as_briefed() {
     assert!(super::super::failure::of(&error).is_none(), "{error}");
 }
 
+/// The captain names a repository in the middle of the talk: the next turn starts a line anew, so the thread of
+/// now does not count as one that knows the talk.
+#[tokio::test]
+async fn a_thread_whose_line_is_to_be_started_anew_does_not_know_the_talk() {
+    let Some(stage) = stage().await else {
+        return;
+    };
+    let name = |url: &str| {
+        super::super::vault_line::ADDRESSES
+            .lock()
+            .unwrap()
+            .insert("mira".to_owned(), url.to_owned())
+    };
+    let mgr = managed();
+    name("/own.git");
+    turn(&mgr, &stage, None).await.unwrap();
+    assert!(mgr.has_live_thread_in("main", "mira", None));
+    let (first, _) = line(&mgr, "mira", None);
+    name("https://example.com/ship.git");
+    assert!(!mgr.has_live_thread_in("main", "mira", None));
+    turn(&mgr, &stage, None).await.unwrap();
+    assert!(mgr.has_live_thread_in("main", "mira", None));
+    assert_ne!(line(&mgr, "mira", None).0, first);
+}
+
 /// F54: with no limit on a turn the pause is what ends one: Codex's turn of a silent model ends by it.
 #[tokio::test]
 async fn f54_a_pause_ends_a_codex_turn_of_a_silent_model() {

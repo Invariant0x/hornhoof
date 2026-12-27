@@ -288,7 +288,10 @@ async fn carry_spent(dir: &Shared, machine: &str, profile: &str) -> bool {
     }
     let add = json!({"action": "add-spent", "id": id, "spent": spent});
     let added = on(dir, &to, add).await;
-    matches!(&added, Ok((status, _)) if status.is_success()) || earlier(&added)
+    // A new computer that was disconnected takes no sums: there is nowhere to carry to.
+    matches!(&added, Ok((status, _)) if status.is_success())
+        || matches!(&added, Err(e) if *e == Error::REVOKED)
+        || earlier(&added)
 }
 
 /// The computer, other than `left`, where a subscription of the crew is on the profile `id`.

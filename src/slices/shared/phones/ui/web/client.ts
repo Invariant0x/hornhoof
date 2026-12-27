@@ -26,7 +26,6 @@ const errors = [
   "phone_key_unavailable",
   "phone_adb_down",
   "phone_busy",
-  "phone_not_allowed",
   "code",
   "not_seen",
   "paired_unseen",
@@ -34,8 +33,6 @@ const errors = [
 export type Problem = (typeof errors)[number];
 export function problem(error: unknown): Problem {
   if (error instanceof ApiError) {
-    // A 403 about the phone, not about who is at this computer: it is asked before the rule for 403.
-    if (error.message === "phone_not_allowed") return "phone_not_allowed";
     if (error.status === 401 || error.status === 403) return "denied";
     if (error.status === 504) return "timeout";
     const known = errors.find((k) => k === error.message);
@@ -46,6 +43,9 @@ export function problem(error: unknown): Problem {
   }
   return "unavailable";
 }
+
+/** The screen stays open: the word is about one action, and the server keeps the session (`Lease::run`). */
+export const goesOn = (code: Problem) => ["invalid", "timeout", "text", "photo", "share"].includes(code);
 
 const REQUEST_TIMEOUT_MS = 12000;
 export const open = (device: string, draft: boolean, signal: AbortSignal) =>
@@ -156,17 +156,24 @@ export const registered = (signal: AbortSignal) =>
 export const offered = (signal: AbortSignal) =>
   api<Offered[]>(registry + "/reported", { signal: bounded(signal, 8000) });
 export const add = (device: string, name: string) =>
-  api<Registered>(registry, { method: "POST", body: JSON.stringify({ device, name }) });
+  api<Registered>(registry, {
+    method: "POST",
+    body: JSON.stringify({ device, name }),
+    signal: AbortSignal.timeout(30000),
+  });
 export const lend = (id: string, lending: boolean) =>
-  api<Registered>(at(id) + (lending ? "/resume" : "/stop"), { method: "POST" });
+  api<Registered>(at(id) + (lending ? "/resume" : "/stop"), {
+    method: "POST",
+    signal: AbortSignal.timeout(30000),
+  });
 /** `code` is the six digits of the phone or the password of the QR, `service` the name the QR gave the phone. */
 export type Pairing = { code?: string; address?: string; service?: string };
 /** Pairs a phone over Wi-Fi, or only connects to an address, and adds it. */
-export const pair = (body: Pairing) =>
+export const pair = (body: Pairing, signal?: AbortSignal) =>
   api<Registered>(registry + "/pair", {
     method: "POST",
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(60000),
+    signal: bounded(signal, 60000),
   });
 export function validInput(text: string) {
   return text.length > 0 && text.length <= 512 && [...text].every((c) => c >= " ");

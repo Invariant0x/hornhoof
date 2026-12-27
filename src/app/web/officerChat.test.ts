@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Directory } from "@contract";
 import { confirmSubscription, initialTeam, officer } from "../../slices/shared/crew/ui/web";
-import { withOfficer, heldChances, holdMore, openingRequestId, resumesOfficerThread, heldDelivery, heldKey, opensOfficerChat, releaseHeld } from "../../slices/shared/first-officer/ui/web";
+import { withOfficer, heldChances, holdMore, openingRequestId, resumesOfficerThread, heldDelivery, opensOfficerChat, releaseHeld } from "../../slices/shared/first-officer/ui/web";
 import { directScope } from "../../slices/shared/inbox/ui/web";
 import { loadChatOf, type ChatNow } from "./officerChat";
 import previewSrc from "./preview.tsx?raw";
@@ -158,7 +158,7 @@ describe("written while the officer's first turn runs", () => {
     expect(previewSrc).toMatch(/if \(!canLink \|\| !subscription \|\| \(officerBusyRef\.current && !confirmed\)\) return hold\(input\);/);
     const chances = heldChances();
     chances.observe(true);
-    const state = { held: true, canLink: true, connected: true, paused: false, confirmed: false };
+    const state = { held: true, canLink: true, connected: true, paused: false };
     expect(chances.take({ ...state, busy: true })).toBe(false);
     expect(chances.take({ ...state, busy: false })).toBe(true);
     expect(chances.take({ ...state, busy: false })).toBe(false);
@@ -192,15 +192,17 @@ describe("the host wiring", () => {
   });
 
   it("holds an answer without a model and sends it once when the officer can answer", () => {
-    expect(previewSrc).toMatch(/chances\.take\(\{ held: true, canLink, connected, paused, confirmed, busy:/);
+    expect(previewSrc).toMatch(/chances\.take\(\{ held: true, canLink, connected, paused, busy:/);
     expect(previewSrc).toMatch(/scope: "held:" \+ sendingAt\.current/);
+    // The goal approved meanwhile (from Telegram, or by the answer it waited for): it goes as a plain letter.
+    expect(previewSrc).toMatch(/askRef\.current = confirmed\s+\? async \(text, idOf, _told, onSaved\) => \{\s+const answer = await sendChat\(officerId, text, \[\], idOf\(text\)\)/);
     expect(previewSrc).not.toMatch(/if \(!canLink \|\| !subscription\) throw Error\(t\.unavailable\)/);
   });
 });
 
 describe("a held answer after a refusal, a new thread start and another captain", () => {
   it("the host gives a held answer its chance on the model becoming available, not on the officer's busy flag", () => {
-    expect(previewSrc).toMatch(/heldKey\(server\?\.session\.user\?\.id, mission\.thread\)/);
+    expect(previewSrc).toMatch(/heldKey\(server\?\.session\.user\?\.id\)/);
     expect(previewSrc).toMatch(/chances\.observe\(/);
     expect(previewSrc).toMatch(/chances\.take\(/);
     expect(previewSrc).toMatch(/releaseHeld\(/);
@@ -241,9 +243,8 @@ describe("a skipped welcome still has its officer to talk to", () => {
     expect(officers).toHaveLength(1);
     expect(officers[0]!.name).toBe(before.members.find((m) => m.id === "mira")!.name);
     expect(officers[0]!.subscriptionId).toBe("s");
-    expect(heldKey("u", { kind: "main" })).toBe(heldKey("u", { kind: "main" }));
     const chances = heldChances();
-    const state = { held: true, canLink: true, paused: false, confirmed: false, busy: false };
+    const state = { held: true, canLink: true, paused: false, busy: false };
     chances.observe(false);
     expect(chances.take({ ...state, connected: false })).toBe(false);
     chances.observe(true);

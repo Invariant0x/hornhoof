@@ -159,7 +159,9 @@ const KEY_FILE: &str = "public-link.key";
 /// Docker keeps the wrapping key on a separate private volume. Never
 /// overwrite a key, including a malformed file or a concurrent creation.
 pub fn installation_key(granted: super::super::Access) -> Option<String> {
-    if let Ok(Some(value)) = granted.env("HORNHOOF_LINK_WRAP_KEY") {
+    if let Ok(Some(value)) = granted.env("HORNHOOF_LINK_WRAP_KEY")
+        && !value.trim().is_empty()
+    {
         return Some(value);
     }
     // Without HORNHOOF_PRIVATE_DIR the grant is not found: no key, as before.

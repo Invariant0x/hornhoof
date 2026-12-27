@@ -75,6 +75,8 @@ const kinds: ReadonlySet<string> = new Set<TerminalLaneKind>([
   "custom_api",
   "local_model",
 ]);
+/** How long the server holds a console whose window went silent (`VIEWER_IDLE_TTL` of its mirror). */
+const heldMs = 15_000;
 /** Lane states in which the server serves no frames. */
 const ended: ReadonlySet<TerminalLaneState> = new Set(["busy-elsewhere", "revoked", "stopped", "unavailable"]);
 
@@ -108,7 +110,7 @@ function defaultActivation(assignment: Assignment) {
 const integer = (value: unknown, min: number, max: number): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
 const text = (value: unknown) => (typeof value === "string" && value.trim() ? value : undefined);
-/** A machine code (`model_required`, `cli_missing`…); anything else is not shown. */
+/** A machine code (`cli_missing`, `start_failed`…); anything else is not shown. */
 const code = (value: unknown) => (typeof value === "string" && /^[a-z0-9_.-]{1,64}$/.test(value) ? value : undefined);
 
 function parse(raw: unknown, profile: string, agentId: string, kind: string | undefined): Parsed {
@@ -138,7 +140,6 @@ function parse(raw: unknown, profile: string, agentId: string, kind: string | un
         kind: r.kind as TerminalLaneKind,
         model: text(r.model),
         effort: text(r.effort),
-        machineId: text(r.machineId),
         busy: r.busy,
         write: r.write,
         reason: code(r.reason),
@@ -297,6 +298,7 @@ export function createLiveChannel(request: LiveRequest, options?: LiveOptions): 
             } else if (why === "paused") {
               // Paused: the console stays, typing waits for the lane to be live again.
               state = "paused";
+              lastKey = "";
               if (lastScreen) emit({ type: "mirror", state: "paused", screen: lastScreen });
             } else if (why === "limit") {
               // F45: only a new turn is refused; the console keeps taking keys, and the next one through clears this.
@@ -339,7 +341,7 @@ export function createLiveChannel(request: LiveRequest, options?: LiveOptions): 
           const s = m.screen;
           lastScreen = s;
           state = m.state;
-          const key = [m.state, s.cols, s.rows, s.historyLines, s.kind, s.model, s.effort, s.machineId, s.busy, s.write, s.reason, s.ownerAction].join("|");
+          const key = [m.state, s.cols, s.rows, s.historyLines, s.kind, s.model, s.effort, s.busy, s.write, s.reason, s.ownerAction].join("|");
           if (key === lastKey) return;
           lastKey = key;
           emit({ type: "mirror", state: m.state, screen: s });
@@ -481,7 +483,8 @@ export function createLiveChannel(request: LiveRequest, options?: LiveOptions): 
               stale = false;
               return "lost";
             }
-            const next = take();
+            // A paused console keeps its size: the new one waits for the lane to be live again.
+            const next = state === "paused" ? undefined : take();
             if (next) {
               // Known at once: a connection lost meanwhile is attached again with this size.
               sentSize = next;
@@ -492,6 +495,7 @@ export function createLiveChannel(request: LiveRequest, options?: LiveOptions): 
               if (typeof result === "string") return result;
               cursor = result.cursor;
               if (result.final) return "final";
+              if (state === "paused") pendingSize ??= next;
               empty = 0;
               continue;
             }
@@ -520,6 +524,7 @@ export function createLiveChannel(request: LiveRequest, options?: LiveOptions): 
         async function main() {
           let takeover = attachOptions?.takeover === true;
           let attempt = 0;
+          let ownUntil = 0;
           while (alive) {
             let outcome: "retry" | "lost" | "again" | "final";
             try {
@@ -537,9 +542,10 @@ export function createLiveChannel(request: LiveRequest, options?: LiveOptions): 
             }
             // The link broke: the server's lane may be fine, so let go of this view and try again.
             detach();
-            // Our own link broke while we held the console: take it back from our own stale
-            // connection. If the server lost us (another view has it), request it without force instead.
-            takeover = outcome === "retry" && held;
+            // Our own link broke while we held the console: take it back from our own stale connection, for as
+            // long as the server holds that. If the server lost us (another view has it), request it without force instead.
+            if (held) ownUntil = outcome === "retry" ? Date.now() + heldMs : 0;
+            takeover = Date.now() < ownUntil;
             attempt += 1;
             const delayMs = Math.min(maxBackoffMs, backoffMs * 2 ** (attempt - 1));
             lastKey = "";

@@ -23,7 +23,7 @@ const directory: Directory = {
   ],
   machines: ["x", "y"].map((id) => ({ id, name: "Mac " + id, online: true, platform: "macOS" })),
 };
-const screen: Screen = { cols: 120, rows: 36, historyLines: 300, kind: "claude", model: "opus", effort: "high", machineId: "x", busy: false };
+const screen: Screen = { cols: 120, rows: 36, historyLines: 300, kind: "claude", model: "opus", effort: "high", busy: false };
 const phases: Phase[] = [
   "opening",
   "reconnecting",

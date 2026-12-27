@@ -28,7 +28,7 @@ const CMD_TIMEOUT: Duration = Duration::from_secs(8);
 const SHELL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// The shell of the phone reads the command of an agent from stdin, so that nothing of it is quoted; what it prints is
 /// cut at what a reply can carry, and its exit code follows on a line of its own.
-const SHELL: &str = "sh 2>&1 | head -c 40000; code=${PIPESTATUS[0]}; echo; echo exit $code";
+pub(super) const SHELL: &str = "exec 4>&1; code=$({ { sh 2>&1 3>&- 4>&-; echo $? >&3; } | head -c 40000 >&4 3>&-; } 3>&1); echo; echo exit $code";
 const SHELL_LIMIT: usize = 64 * 1024;
 /// `Type.java` of this folder, built.
 const TYPER: &[u8] = include_bytes!("type.dex");
@@ -238,8 +238,13 @@ impl Adb {
         let mut bytes = Vec::new();
         let work = async {
             let send = async move {
-                sink.write_all(stdin).await.map_err(failed)?;
-                sink.shutdown().await.map_err(failed)
+                // An early exit (such as a refused large APK) closes stdin while stdout carries the reason.
+                let ignore_broken = |err: std::io::Error| match err.kind() {
+                    std::io::ErrorKind::BrokenPipe => Ok(()),
+                    _ => Err(Error::Unavailable),
+                };
+                sink.write_all(stdin).await.or_else(ignore_broken)?;
+                sink.shutdown().await.or_else(ignore_broken)
             };
             let read = async {
                 stream

@@ -1,4 +1,5 @@
 import { expect, test, vi } from "vitest";
+import { ApiError } from "#api";
 import { MAX_LANES, MeetingEngine, empty, type Journal, type Snapshot } from "../ui/web/engine";
 import {
   MAX_PARTICIPANTS,
@@ -157,7 +158,10 @@ test("restoring a pending line costs nothing, changing profile aborts one explic
   engine.dispose();
 });
 
-test("a failed write retries only the reply, not the model", async () => {
+test.each([
+  ["a failed write", () => new Error("disconnected")],
+  ["a write of another window", () => new ApiError(409, "changed")],
+])("%s retries only the reply, not the model", async (_, refusal) => {
   const runtime = fixture();
   const room = await initial(runtime);
   runtime.ask = vi.fn().mockResolvedValue("Actual answer");
@@ -170,7 +174,7 @@ test("a failed write retries only the reply, not the model", async () => {
       if (event.type === "answer") {
         if (fail) {
           fail = false;
-          throw Error("disconnected");
+          throw refusal();
         }
         next.lines = previous.lines.map((l) =>
           l.id === event.id ? { ...l, status: "answered", text: event.text } : l,
@@ -194,6 +198,77 @@ test("a failed write retries only the reply, not the model", async () => {
   expect(runtime.ask).toHaveBeenCalledOnce();
   expect(state?.meeting.lines[1]?.text).toBe("Actual answer");
   expect(state?.unsaved).toBe(false);
+  engine.dispose();
+});
+
+test("an answer that came during a pause is written after a failed write, too", async () => {
+  const runtime = fixture();
+  const room = await initial(runtime);
+  let answer!: (text: string) => void;
+  runtime.ask = vi.fn(() => new Promise<string>((done) => (answer = done)));
+  let state: Snapshot | undefined;
+  let saved = room;
+  let fail = true;
+  const store: Journal = {
+    read: async () => saved,
+    write: async (previous, event) => {
+      if (event.type === "answer" && fail) {
+        fail = false;
+        throw Error("disconnected");
+      }
+      const status = event.type === "stop" ? "paused" : event.type === "answer" ? "answered" : "pending";
+      const text = event.type === "answer" ? event.text : "";
+      saved = { ...previous, version: previous.version + 1, lines: previous.lines.map((l) => (l.id === "a" ? { ...l, status, text } : l)) };
+      return saved;
+    },
+  };
+  const engine = new MeetingEngine(room.scope, () => runtime, (s) => void (state = s), store);
+  await engine.load();
+  await engine.send({ type: "retry", id: "a" });
+  runtime.paused = true;
+  engine.observe();
+  answer("Paid answer");
+  await vi.waitFor(() => expect(state?.meeting.lines[1]?.status).toBe("paused"));
+  await new Promise((r) => setTimeout(r, 0));
+  runtime.paused = false;
+  engine.observe();
+  await vi.waitFor(() => expect(state?.unsaved).toBe(true));
+  await engine.load();
+  expect(state?.meeting.lines[1]?.text).toBe("Paid answer");
+  engine.dispose();
+});
+
+test("a line that was written though the answer was lost is not written again", async () => {
+  const runtime = fixture();
+  const room = await initial(runtime);
+  runtime.ask = vi.fn().mockResolvedValue("Answer");
+  let saved = room;
+  let lost = true;
+  const requests: unknown[] = [];
+  const store: Journal = {
+    read: async () => saved,
+    write: async (previous, event) => {
+      if (event.type !== "send") return previous;
+      requests.push(event.request);
+      saved = { ...previous, version: previous.version + 1, applied: [...(previous.applied ?? []), event.request!] };
+      if (lost) {
+        lost = false;
+        throw Error("disconnected");
+      }
+      return saved;
+    },
+  };
+  const engine = new MeetingEngine(room.scope, () => runtime, () => {}, store);
+  await engine.load();
+  const line = { type: "send", mode: "chat", text: "Hello", to: ["mira"] } as const;
+  const say = () => engine.send({ ...line, to: [...line.to] });
+  expect(await say()).toBe(false);
+  await engine.load();
+  expect(await say()).toBe(true);
+  expect(requests).toHaveLength(1);
+  // The same words said once more are another line.
+  expect(await say()).toBe(true);
+  expect(new Set(requests).size).toBe(2);
   engine.dispose();
 });
 
@@ -373,7 +448,6 @@ test("a crew member excluded on the server is not a participant and their runnin
 test("an access error of one agent does not cut the replies of the others", async () => {
   const runtime = fixture();
   const events: Change[] = [];
-  const { ApiError } = await import("#api");
   runtime.deliver = vi.fn(async (d) => {
     if (d.recipientId === "mira") throw new ApiError(403, "denied");
     return "Fine";
@@ -406,6 +480,22 @@ test("an answer that arrives during a pause is kept and written after the resume
   await vi.waitFor(() => expect(events.map((e) => e.type)).toEqual(["retry", "stop", "answer"]));
   expect(runtime.deliver).toHaveBeenCalledTimes(1);
   engine.dispose();
+});
+
+test("an answer that arrived during a pause is written when the meeting is left before the resume", async () => {
+  const runtime = fixture();
+  const events: Change[] = [];
+  let finish!: (text: string) => void;
+  runtime.deliver = vi.fn(() => new Promise<string>((resolve) => (finish = resolve)));
+  const engine = new MeetingEngine("task/t", () => runtime, () => {}, memory(events));
+  await engine.load();
+  await engine.send({ type: "retry", id: "a" });
+  runtime.paused = true;
+  engine.observe();
+  finish("Paid answer");
+  await new Promise((r) => setTimeout(r, 20));
+  engine.dispose();
+  await vi.waitFor(() => expect(events.map((e) => e.type)).toEqual(["retry", "stop", "answer"]));
 });
 
 test("a pause while a reply is under way writes one stop, though every render observes the engine", async () => {

@@ -175,6 +175,41 @@ async fn a_copy_that_went_its_own_way_keeps_its_work() {
     assert_eq!(git(&copy, &["rev-parse", "refs/ship/task-t1"]), theirs);
 }
 
+/// A copy left on another branch: the ship's new commits come to the task's branch, and that one stays.
+#[tokio::test]
+async fn a_copy_left_on_main_gets_the_ships_commits_on_the_tasks_branch() {
+    let (scene, ship, copy, lent) = scene("package-main");
+    let home = scene.path().join("home");
+    git(&ship, &["branch", "main"]);
+    let main = git(&ship, &["rev-parse", "main"]);
+    apply(&lent, &home, "t1", &own_package(&ship))
+        .await
+        .unwrap();
+    git(&copy, &["switch", "-q", "main"]);
+    let next = commit(&ship, "c.txt");
+    apply(&lent, &home, "t1", &own_package(&ship))
+        .await
+        .unwrap();
+    assert_eq!(git(&copy, &["rev-parse", "main"]), main);
+    assert_eq!(git(&copy, &["rev-parse", "task-t1"]), next);
+    assert_eq!(git(&copy, &["symbolic-ref", "HEAD"]), "refs/heads/main");
+}
+
+/// The server went down before the copy was marked as made: the next turn makes it again.
+#[tokio::test]
+async fn a_copy_whose_making_was_torn_is_made_again() {
+    let (scene, ship, copy, lent) = scene("package-torn");
+    let home = scene.path().join("home");
+    git(&ship, &["branch", "main"]);
+    let head = git(&ship, &["rev-parse", "HEAD"]);
+    let package = own_package(&ship);
+    apply(&lent, &home, "t1", &package).await.unwrap();
+    std::fs::remove_file(copy.join(SHIP_HEAD)).unwrap();
+    apply(&lent, &home, "t1", &package).await.unwrap();
+    assert_eq!(have(&lent), Some(head));
+    git(&copy, &["fetch", "-q", "origin"]);
+}
+
 /// `git gc`, its own run after a commit too, moves the refs into `packed-refs`: the copy is still the one
 /// that stands, and the next package takes nothing from it.
 #[tokio::test]

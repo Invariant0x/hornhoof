@@ -129,3 +129,44 @@ async fn a_task_has_one_live_call_at_a_time_and_another_task_or_none_is_not_in_i
     );
     assert_eq!(held(&work.server), (0, 0, 0));
 }
+
+// F101: what a disconnected computer hands back goes into the branch of its task by the agent the ship gave the task to.
+#[tokio::test]
+async fn a_task_turn_on_the_computers_own_subscription_is_remembered_over_a_restart() {
+    let _pause_guard = app_platform::work::pause_test_guard().await;
+    let w = work(lane_of(Ok(Some(lane())))).await;
+    let crew = app_platform::documents::CrewSnapshot {
+        members: vec![
+            json!({"id":"a1","name":"Mira","role":"Scout","kind":"agent",
+            "subscriptionId":"sub","machineId":w.id}),
+        ],
+        subscriptions: vec![
+            json!({"id":"sub","profileId":"prof-1","machineId":w.id,"enabled":true}),
+        ],
+        locale: None,
+    };
+    let crew = CrewSource(Arc::new(move || Some(crew.clone())));
+    w.server.set_crew(crew.clone());
+    w.server.set_tasks(received::Tasks {
+        ready: |_, _| Ok(()),
+        ..Default::default()
+    });
+    let turn = proxy(
+        w.server.clone(),
+        w.id.clone(),
+        "chat".into(),
+        Some(chat_for_task("t-1", Some("work"))),
+        Some(crew),
+        FleetCall::none(),
+    );
+    let (told, ()) = tokio::join!(turn, answers(&w, ok_reply("done")));
+    assert_eq!(told.unwrap().0, StatusCode::OK);
+    let started_again = w._roots.0.source();
+    let left = started_again
+        .update(|book| {
+            book.fleet.revoke(&w.id)?;
+            book.fleet.left(&w.id, "t-1")
+        })
+        .unwrap();
+    assert_eq!(left.agent, "a1");
+}

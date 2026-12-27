@@ -97,6 +97,17 @@ impl PauseGate {
     }
 }
 
+/// Revokes and clears an unfinished open lease if `Bridge::open` returns early or is dropped.
+struct Pending<'a>(&'a Bridge, Option<Arc<Lease>>);
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        if let Some(lease) = self.1.take() {
+            lease.revoke();
+            self.0.clear_lease(&lease.id);
+        }
+    }
+}
+
 /// The one place for the screen a person has open.
 pub(super) type Slot = Arc<Mutex<Option<Arc<Lease>>>>;
 
@@ -305,43 +316,30 @@ impl Bridge {
             }
             *current = Some(lease.clone());
         }
+        let mut pending = Pending(self, Some(lease.clone()));
         let mut state = lease.state.lock().await;
-        let devices = match lease
+        let devices = lease
             .run(state.expires, &self.pause, self.adb.list(&self.salt))
-            .await
-        {
-            Ok(devices) => devices,
-            Err(err) => {
-                self.clear_lease(&lease.id);
-                return Err(err);
-            }
-        };
+            .await?;
         let Some(current) = devices
             .into_iter()
             .find(|d| d.id == device && d.status == "device")
         else {
-            lease.revoke();
-            self.clear_lease(&lease.id);
             return Err(Error::Changed);
         };
-        let binding = match lease
+        let binding = lease
             .run(state.expires, &self.pause, self.adb.bind_device(current))
-            .await
-        {
-            Ok(binding) => binding,
-            Err(err) => {
-                self.clear_lease(&lease.id);
-                return Err(err);
-            }
-        };
+            .await?;
         // A dozing phone gives no video, and its display takes a moment to come on.
-        let _ = self.adb.shell(binding.device.transport, WAKE, &[]).await;
-        if lease.is_revoked(&self.pause) {
-            self.clear_lease(&lease.id);
-            return Err(Error::Gone);
-        }
+        lease
+            .run(state.expires, &self.pause, async {
+                let _ = self.adb.shell(binding.device.transport, WAKE, &[]).await;
+                Ok(())
+            })
+            .await?;
         state.bound = Some(binding.clone());
         state.expires = Instant::now() + TTL;
+        pending.1 = None;
         Ok(Opened {
             session: lease.id.clone(),
             binding,
@@ -433,18 +431,30 @@ impl Bridge {
         owner: &str,
         id: &str,
     ) -> Result<((u32, u32), mpsc::Receiver<Vec<u8>>)> {
-        let (lease, binding, ..) = self.screen(owner, id).await?;
-        let binding = self.rebind(&lease, binding).await.map_err(|err| {
-            // Another phone, or none, is behind the transport now: nothing more goes to it.
-            if err == Error::Changed {
-                lease.revoke();
-                return self.failed(&lease, err);
-            }
-            err
-        })?;
+        let (lease, binding, _, expires) = self.screen(owner, id).await?;
+        let binding = lease
+            .run(expires, &self.pause, self.rebind(&lease, binding))
+            .await
+            .map_err(|err| self.failed(&lease, err))?;
         let transport = binding.device.transport;
-        let size = self.adb.screen_size(transport).await?;
-        let out = self.adb.video(transport, size).await?;
+        // `Error::Screen` falls back to PNG frames and must not revoke the lease.
+        let size = lease
+            .run(expires, &self.pause, async {
+                match self.adb.screen_size(transport).await {
+                    Err(Error::Screen) => Ok(Err(Error::Screen)),
+                    other => other.map(Ok),
+                }
+            })
+            .await
+            .map_err(|err| self.failed(&lease, err))??;
+        let out = lease
+            .run(expires, &self.pause, self.adb.video(transport, size))
+            .await
+            .map_err(|err| self.failed(&lease, err))?;
+        if lease.is_revoked(&self.pause) {
+            self.clear_lease(&lease.id);
+            return Err(Error::Gone);
+        }
         let (tx, rx) = mpsc::channel(8);
         let bridge = self.clone();
         tokio::spawn(async move {

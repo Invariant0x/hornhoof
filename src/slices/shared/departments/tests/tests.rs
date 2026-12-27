@@ -250,6 +250,13 @@ async fn the_roster_follows_the_department_an_agent_was_moved_to() {
     let roster = read_roster(&rig, &crew);
     assert_eq!(roster[0]["agentIds"], json!(["lead", "stays", "new"]));
     assert_eq!(roster[1]["agentIds"], json!(["old"]));
+    // The head moved too: they are in the new department alone and head the former one no more.
+    let mut moved = crew;
+    moved["members"][0]["department"] = json!("Учёт");
+    let roster = read_roster(&rig, &moved);
+    assert_eq!(roster[0]["agentIds"], json!(["stays", "new"]));
+    assert!(roster[0].get("leadId").is_none(), "{roster}");
+    assert_eq!(roster[1]["agentIds"], json!(["lead", "old"]));
 }
 
 #[tokio::test]

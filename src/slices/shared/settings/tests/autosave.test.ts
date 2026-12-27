@@ -66,3 +66,15 @@ test("a refusal leaves the edit available for Enter and an older result never re
   expect(onSave.mock.calls).toEqual([[named("Nova")], [named("Nova")]]);
   expect(report).toHaveBeenLastCalledWith(undefined);
 });
+
+test("a name the server did not take holds back only itself: the switch is kept", async () => {
+  const { saver, onSave, report } = setup(vi.fn<SaveSettings>((value) => value.name === "Keel"));
+  saver.change(named("Nova"));
+  await saver.flush();
+  saver.change({ name: "Nova", motion: false }, true);
+  await vi.runAllTimersAsync();
+  expect(onSave).toHaveBeenLastCalledWith({ name: "Keel", motion: false });
+  expect(report).toHaveBeenLastCalledWith("failed");
+  await saver.flush();
+  expect(onSave).toHaveBeenLastCalledWith({ name: "Nova", motion: false });
+});

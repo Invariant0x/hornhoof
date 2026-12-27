@@ -35,8 +35,13 @@ export function autosave(
     const changed = saved.name !== next.name || saved.motion !== next.motion;
     busy = true;
     const ok = !changed || (await saveResult(onSave, next)) === "saved";
-    busy = false;
     if (ok) saved = next;
+    else if (saved.name !== next.name && saved.motion !== next.motion) {
+      // Nor does a name that was not saved.
+      const local = { ...saved, motion: next.motion };
+      if ((await saveResult(onSave, local)) === "saved") saved = local;
+    }
+    busy = false;
     if (pending) {
       if (timer === undefined) void flush();
       return;

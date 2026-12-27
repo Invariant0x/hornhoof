@@ -1211,7 +1211,6 @@ async fn serve(state: &Shared, t: &Target, req: Request, caller: Caller) -> Repl
     }
 }
 
-/// A crew where the given employees work with `profile`.
 /// The open view of a work whose profile or crew place is gone: the slot closes, the answer is
 /// `revoked` (200). `None` when nothing was open: that is a stranger, not a revocation.
 async fn revoked_view(state: &Shared, req: &Request) -> Option<Value> {

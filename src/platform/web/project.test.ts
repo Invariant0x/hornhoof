@@ -318,6 +318,49 @@ it("what the server stored differently is told to the screen, unless another wri
   expect(told).toEqual([["b"]]);
 });
 
+it("what the server stored differently is told while a write of another record waits", async () => {
+  const log = held();
+  const { project } = client();
+  const told: string[][] = [];
+  project.listen((keys) => told.push([...keys]));
+  log.length = 0;
+  const writes = [project.put("a", 2), project.put("b", 3)];
+  await settle();
+  log[0]!.answer({ credits: 0, revision: 1, value: 7 });
+  await settle();
+  log[1]!.answer(saved);
+  await Promise.all(writes);
+  expect(told).toEqual([["a"]]);
+});
+
+it("a poll that hangs is given up, says the line is down, and the next one goes out; one left with the page says nothing", async () => {
+  vi.useFakeTimers();
+  const page = Object.assign(new EventTarget(), { hidden: false });
+  vi.stubGlobal("document", page);
+  let asked = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: unknown, init?: RequestInit) => {
+      if (String(input).startsWith("/api/p?")) asked++;
+      return new Promise((_, no) => init?.signal?.addEventListener("abort", () => no(init.signal!.reason)));
+    }),
+  );
+  const project = new ProjectClient<R>(named("old"), () => undefined, wiring);
+  const unlisten = project.listen(() => undefined);
+  page.hidden = true;
+  page.dispatchEvent(new Event("visibilitychange"));
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(project.lost).toBeUndefined();
+  page.hidden = false;
+  page.dispatchEvent(new Event("visibilitychange"));
+  expect(asked).toBe(2);
+  await vi.advanceTimersByTimeAsync(40_000);
+  expect(project.lost).toBe("The connection to the server is lost");
+  expect(asked).toBe(3);
+  unlisten();
+  vi.useRealTimers();
+});
+
 it("a batch receipt names only the records the server stored differently", async () => {
   const owner = new ProjectClient<R>(session(true), () => undefined, wiring);
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ credits: 0, revisions: { a: 1, b: 1 }, values: { a: 9 } })));

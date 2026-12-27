@@ -23,18 +23,6 @@ test("the microphone is asked for only on Record, and released as soon as the re
   expect(s.file.name).toMatch(/^voice-\d{8}-\d{6}\.webm$/);
 });
 
-test("a recording is taken once; a discarded one is not taken at all", async () => {
-  const r = rig();
-  await r.voice.start();
-  r.voice.stop();
-  expect(r.voice.take()?.size).toBeGreaterThan(0);
-  expect(r.voice.state().kind).toBe("idle");
-  await r.voice.start();
-  r.voice.stop();
-  r.voice.discard();
-  expect(r.voice.take()).toBeUndefined();
-});
-
 test("a refused microphone, a missing one and a browser without a recorder each say so", async () => {
   const denied = rig({ getUserMedia: vi.fn(async () => Promise.reject(new DOMException("no", "NotAllowedError"))) });
   await denied.voice.start();

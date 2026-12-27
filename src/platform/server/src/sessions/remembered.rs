@@ -108,10 +108,12 @@ impl Sessions {
         store.write_json(PATH, &rows).is_ok()
     }
 
-    /// Never reload a session that was signed out: a table that cannot be replaced is emptied.
+    /// Never reload a session that was signed out: a table that cannot be replaced goes, which a full disk allows.
     pub(super) fn drop_saved(&self) {
-        if let Some(store) = &self.store {
-            let _ = store.write_json(PATH, &Vec::<Saved>::new());
+        if let Some(store) = &self.store
+            && let Err(error) = store.remove_file(PATH)
+        {
+            eprintln!("The saved sign-ins stay, one that ended among them: {error}");
         }
     }
 }
@@ -240,6 +242,30 @@ mod tests {
         assert!(sign_in().is_none());
         disk_takes(&root, true);
         assert_eq!(std::fs::read(root.join(PATH)).unwrap(), saved);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_full_disk_neither_keeps_a_sign_in_that_ended_nor_the_owner_out() {
+        let root = std::env::temp_dir().join(format!("hh-session-ended-{}", std::process::id()));
+        let store = Store::new(root.clone(), 1024 * 1024);
+        let owner = Principal {
+            id: "u".into(),
+            name: "Mira".into(),
+            email: "mira@example.test".into(),
+            owner: true,
+        };
+        let sessions = Sessions::restore(store, vec![owner.clone()]);
+        let sign_in = || (sessions.context(&HeaderMap::new(), false).begin)(owner.clone());
+        assert!(sign_in().is_some());
+        for session in super::super::lock_live(&sessions.live).values_mut() {
+            session.expiry = SystemTime::UNIX_EPOCH;
+        }
+        disk_takes(&root, false);
+        assert!(sign_in().is_some());
+        disk_takes(&root, true);
+        sessions.drop_saved();
+        assert!(!root.join(PATH).exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 

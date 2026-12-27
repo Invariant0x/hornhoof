@@ -495,3 +495,47 @@ fn a_binding_sealed_by_the_old_code_still_opens() {
         ("team-8", SECRET)
     );
 }
+
+#[test]
+fn empty_wrap_key_env_falls_back_to_private_key_file() {
+    const MARKER: &str = "HORNHOOF_PUBLIC_LINK_KEY_FALLBACK";
+    let Some(root) = std::env::var_os(MARKER).map(PathBuf::from) else {
+        let data = Data::new();
+        let root = data.0.join("key-fallback");
+        fs::create_dir_all(&root).unwrap();
+        let name = std::thread::current().name().unwrap().to_string();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(&name)
+            .env_clear()
+            .env(MARKER, &root)
+            .env("HOME", &root)
+            .env("APP_DATA_DIR", root.join("data"))
+            .env("HORNHOOF_PRIVATE_DIR", root.join("private"))
+            .env("HORNHOOF_LINK_WRAP_KEY", "")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(root.join("passed").exists());
+        return;
+    };
+    let private = root.join("private");
+    fs::create_dir_all(&private).unwrap();
+    let expected = STANDARD.encode([42; 32]);
+    fs::write(private.join("public-link.key"), &expected).unwrap();
+    let key = vault::installation_key(super::super::resources());
+    assert_eq!(key.as_deref(), Some(expected.as_str()));
+    let vault = Vault::new(
+        Store::new(root.join("data"), 1_048_576)
+            .for_slice(SLICE_ID)
+            .unwrap(),
+        key,
+    );
+    assert!(vault.load().is_ok());
+    fs::write(root.join("passed"), []).unwrap();
+}

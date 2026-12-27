@@ -195,8 +195,18 @@ impl Engine {
             .map_err(|_| ())
     }
 
-    /// The refusals of a workspace that was left are not shown for the next one.
-    pub(super) fn forget_refused(&self) {
+    /// Resets in-memory runtime state tied to the workspace connection.
+    pub(super) fn reset_runtime(&self) {
+        self.set_status("idle");
+        self.cut.store(0, Ordering::Relaxed);
+        self.brought.store(0, Ordering::Relaxed);
+        self.react_after.store(0, Ordering::Relaxed);
+        if let Ok(mut holds) = self.holds.lock() {
+            holds.clear();
+        }
+        if let Ok(mut answered) = self.answered.lock() {
+            answered.clear();
+        }
         if let Ok(mut refused) = self.refused.lock() {
             refused.clear();
         }

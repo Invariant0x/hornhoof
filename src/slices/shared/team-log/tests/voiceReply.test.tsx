@@ -4,7 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { LocaleProvider } from "#locale";
 import { FileBody, VoiceReply } from "../ui/web";
-import { holds, sendRecorded } from "../ui/web/VoiceReply";
+import { holds } from "../ui/web/VoiceReply";
+import { sendRecorded } from "../ui/web/sendRecorded";
 import { marker, type MediaPorts } from "../ui/web/attachments";
 import { voiceRig } from "./voiceRig";
 

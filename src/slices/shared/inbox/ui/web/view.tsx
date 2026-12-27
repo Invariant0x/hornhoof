@@ -1,20 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "#api";
-import { Button, Notice, Select, Loading, clockTime } from "#controls";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Button, Notice, Loading, clockTime } from "#controls";
 import { useCopy, useLocale } from "#locale";
-import type { Directory, Feature } from "@contract";
 import type { InboxController, InboxLetter, InboxPage } from "./delivery";
 import { split } from "../../../team-log/ui/web";
 import { inboxCopy, type InboxCopy } from "./locale";
 import styles from "./view.module.css";
 
-export { createInbox } from "./delivery";
-
-export type InboxProps = Partial<Feature> & {
-  directory?: Directory;
-  recipientId?: string;
-  inbox?: InboxController;
-};
+export type InboxProps = { recipientId: string; inbox?: InboxController };
 
 const PAGE_LIMIT = 20;
 
@@ -53,59 +45,27 @@ export function waitingWords(body: string) {
 }
 
 export default function InboxView({
-  endpoint = "/api/shared/inbox",
-  directory,
   recipientId,
   inbox,
 }: InboxProps) {
   const copy = useCopy(inboxCopy);
   const { language } = useLocale();
-  const agents = useMemo(
-    () => (directory?.members ?? []).filter((m) => m.kind === "agent"),
-    [directory],
-  );
-  const [selectedId, setSelectedId] = useState<string>(() => recipientId ?? agents[0]?.id ?? "");
-  const activeId = recipientId ?? selectedId;
-
-  useEffect(() => {
-    if (recipientId !== undefined) return;
-    if (!selectedId && agents[0]) setSelectedId(agents[0].id);
-    else if (selectedId && agents.length > 0 && !agents.some((a) => a.id === selectedId)) {
-      setSelectedId(agents[0]?.id ?? "");
-    }
-  }, [agents, recipientId, selectedId]);
-
   const [data, setData] = useState<InboxPage | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const request = useRef(0);
 
-  const base = endpoint.replace(/\/+$/, "");
-  const fetchPage = useCallback(
-    async (id: string, before?: string): Promise<InboxPage> => {
-      if (inbox) return inbox.page(id, { before, limit: PAGE_LIMIT, queue: true });
-      const params = new URLSearchParams({ limit: String(PAGE_LIMIT), queue: "true" });
-      if (before) params.set("before", before);
-      return api<InboxPage>(`${base}/${encodeURIComponent(id)}/page?${params.toString()}`);
-    },
-    [base, inbox],
-  );
-
   const load = useCallback(
     async (before?: string) => {
+      if (!inbox) return;
       const serial = ++request.current;
-      if (!activeId) {
-        setData(null);
-        setError(null);
-        return;
-      }
       setLoading(true);
       setError(null);
       try {
-        const next = await fetchPage(activeId, before);
+        const next = await inbox.page(recipientId, { before, limit: PAGE_LIMIT, queue: true });
         if (serial !== request.current) return;
         setData((prev) =>
-          before && prev && prev.recipientId === activeId
+          before && prev && prev.recipientId === recipientId
             ? { ...next, letters: mergeUniqueLetters(prev.letters, next.letters) }
             : next,
         );
@@ -116,7 +76,7 @@ export default function InboxView({
         if (serial === request.current) setLoading(false);
       }
     },
-    [activeId, fetchPage, copy.loadError],
+    [recipientId, inbox, copy.loadError],
   );
 
   useEffect(() => {
@@ -126,25 +86,18 @@ export default function InboxView({
   }, [load]);
 
   useEffect(() => {
-    if (!inbox || !activeId) return;
+    if (!inbox) return;
     return inbox.subscribe((changedId) => {
-      if (changedId === activeId) void load();
+      if (changedId === recipientId) void load();
     });
-  }, [activeId, inbox, load]);
+  }, [recipientId, inbox, load]);
 
   const lastLetter = data?.letters[data.letters.length - 1];
-  const showSelect = recipientId === undefined && agents.length > 1;
 
   return (
     <section className={styles.root} aria-label={copy.title}>
-      {showSelect && (
-        <Select
-          className={styles.pick} aria-label={copy.selectAgent} value={activeId} onChange={setSelectedId}
-          options={agents.map((agent) => ({ value: agent.id, label: agent.name }))} />
-      )}
-      {!activeId && <p className={styles.empty}>{copy.emptyDirectory}</p>}
       {data && error && <Notice error>{error}</Notice>}
-      {activeId && !data && (loading || error) && <Loading text={copy.loading} error={!loading && error} onRetry={() => void load()} />}
+      {!data && (loading || error) && <Loading text={copy.loading} error={!loading && error} onRetry={() => void load()} />}
       {data && data.letters.length === 0 && <p className={styles.empty}>{copy.emptyLetters}</p>}
       {data && data.letters.length > 0 && (
         <ul className={styles.list}>

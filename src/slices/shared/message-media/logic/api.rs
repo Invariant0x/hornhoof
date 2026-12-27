@@ -737,7 +737,7 @@ async fn of_thread(
 }
 
 /// Made by an agent, not brought by a person.
-fn made(a: &Attachment) -> bool {
+pub(crate) fn made(a: &Attachment) -> bool {
     a.attached_to
         .as_deref()
         .is_some_and(|m| m.starts_with(lines::MADE))

@@ -8,6 +8,8 @@ export function Modal({ onClose, ...rest }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  // A selection drawn from inside to outside ends in a click on the window: only a press begun there closes it.
+  const outside = useRef(false);
   // A prevented Escape never reaches the browser's own close, which a second press could not be refused.
   const escape = (event: KeyboardEvent | ReactKeyboardEvent) => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -39,8 +41,12 @@ export function Modal({ onClose, ...rest }: Props) {
         event.stopPropagation();
         close.current();
       }}
+      onPointerDown={(event) => {
+        outside.current = event.target === ref.current;
+      }}
       onClick={(event) => {
-        if (event.target === ref.current) close.current();
+        if (outside.current && event.target === ref.current) close.current();
+        outside.current = false;
       }}
     />
   );

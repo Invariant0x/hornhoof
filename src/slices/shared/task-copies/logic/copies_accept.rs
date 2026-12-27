@@ -201,7 +201,7 @@ impl Place {
         }
         #[cfg(test)]
         kept::seam("before_branch_move");
-        if let Err(failed) = self.must(&mirror, &["update-ref", &branch_ref, commit, &before]) {
+        if let Err(failed) = self.move_branch(target, &mirror_rel, commit, &before) {
             // Git says of a head that is not the old one no more than of any failure: the head is looked at.
             let moved = way == Way::Kept
                 && self.commit_of(&mirror, &branch_ref)?.unwrap_or_default() != before;

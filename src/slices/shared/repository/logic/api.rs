@@ -214,7 +214,9 @@ fn link(url: &str) -> Option<reqwest::Url> {
         && parsed.username().is_empty()
         && parsed.password().is_none()
         && parsed.query().is_none()
-        && parsed.fragment().is_none();
+        && parsed.fragment().is_none()
+        // Either breaks the settings every git of the line is given, not only this repository's.
+        && !parsed.as_str().contains(['\'', '=']);
     fits.then_some(parsed)
 }
 
@@ -310,9 +312,7 @@ fn formed(record: Record) -> Result<(Record, reqwest::Url), Failure> {
         aside: None,
         refused: None,
     };
-    let branch = &record.branch;
-    if branch.is_empty() || branch.len() > 200 || branch.chars().any(|c| c.is_control() || c == ' ')
-    {
+    if !app_core::git_ref::valid_branch(&record.branch) {
         return Err(refused("Give the branch"));
     }
     Ok((record, parsed))
@@ -357,10 +357,12 @@ async fn name(ship: &Ship, department: &str, mut record: Record) -> Result<bool,
             return Ok(true);
         }
         record.url.clear();
-        // The branch was the address's; the ship starts its own repositories on main.
-        record.branch = "main".to_owned();
     } else if !record.url.is_empty() {
         record = checked(ship, record).await?.0;
+    }
+    if record.url.is_empty() {
+        // Whatever branch was named, the ship starts its own repositories on main.
+        record.branch = "main".to_owned();
     }
     all.insert(department.to_owned(), record);
     ship.store
@@ -502,13 +504,7 @@ fn source_in(
             let agents = row["agentIds"].as_array();
             agents.is_some_and(|a| a.iter().any(|id| id == agent))
         };
-        // A head who moved is still listed where they head: the department of their crew record goes first.
-        let mine = rows
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(in_it)
-            .min_by_key(|row| row["leadId"] == agent);
+        let mine = rows.as_array().into_iter().flatten().find(in_it);
         if let Some(found) = mine.and_then(|row| told(row["id"].as_str()?)) {
             return Some(found);
         }

@@ -2,7 +2,6 @@ import { api } from "#api";
 import { BrandMark, Button, CopyButton, Field, LanguageMenu, Notice, Loading, Switch } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { Feature } from "@contract";
 import {
   ArrowUpRight,
   Cpu,
@@ -29,7 +28,7 @@ import {
 } from "./model";
 import s from "./settings.module.css";
 
-type Props = Partial<Feature> & {
+type Props = {
   externalLink?: ReactNode;
   accountEmail?: ReactNode;
   /** The person's own messenger accounts, from the slices that keep them. */
@@ -102,10 +101,16 @@ export function AboutSheet({ state, onRetry, check }: { state: AboutState; onRet
   );
 }
 
-function About() {
+function useVersion() {
   const { result, retry } = useDetails<{ version: string }>(address + "/version");
-  const check = useCheck();
-  return <AboutSheet state={aboutState(result)} onRetry={retry} check={check} />;
+  return { state: aboutState(result), onRetry: retry };
+}
+function About() {
+  return <AboutSheet {...useVersion()} check={useCheck()} />;
+}
+/** A member may not ask about updates, so nothing is polled for them. */
+function MemberAbout() {
+  return <AboutSheet {...useVersion()} />;
 }
 
 function Docker() {
@@ -226,6 +231,8 @@ export default function Settings({
   const t = useCopy(copy);
   const [draft, edit] = useState(value);
   const [savingChoice, setSavingChoice] = useState(false);
+  // Apart from the name's: a choice that was kept says nothing of a name that was not.
+  const [choiceRefused, refuseChoice] = useState(false);
   const [error, notify] = useState<SettingsError>();
   const host = useRef({ participant, onSave });
   host.current = { participant, onSave };
@@ -241,7 +248,7 @@ export default function Settings({
     edit(next);
     saver.change(next, next.motion !== draft.motion);
   }
-  if (about) return <About />;
+  if (about) return participant ? <MemberAbout /> : <About />;
   const mayRead = hosted && !participant;
   return (
     <section className={s.sheet}>
@@ -290,16 +297,14 @@ export default function Settings({
               <Switch checked={characterDecisions} icon={<Fingerprint aria-hidden />} disabled={savingChoice}
                 onClick={async () => {
                   setSavingChoice(true);
-                  try {
-                    if (!await onCharacterDecisions(!characterDecisions)) notify("failed");
-                    else notify(undefined);
-                  } catch { notify("failed"); }
+                  try { refuseChoice(!await onCharacterDecisions(!characterDecisions)); }
+                  catch { refuseChoice(true); }
                   finally { setSavingChoice(false); }
                 }}>
                 {t.personality}
               </Switch>
             )}
-            {error && <Notice error>{t[error]}</Notice>}
+            {(error || choiceRefused) && <Notice error>{t[error ?? "failed"]}</Notice>}
           </form>
           {mayRead && <UpdateSettings />}
           {accountEmail}

@@ -169,17 +169,51 @@ impl Room {
         let live = self.live.try_lock().ok()?;
         let session = live.session.as_ref().filter(|s| !s.exited())?;
         let free = self.busy.try_lock().is_ok() && !terminal::watched(session.as_ref());
-        Some(free.then(|| self.last_used().elapsed()))
+        let since = self.idle_since(&live).filter(|_| free);
+        Some(since.map(|since| since.elapsed()))
     }
 
     async fn ends_for(&self, why: &'static str) {
-        if let Some(place) = &self.live.lock().await.place {
+        let live = self.live.lock().await;
+        self.keep(&live).await;
+        if let Some(place) = &live.place {
             place.ends_for(why);
         }
     }
 
-    fn last_used(&self) -> Instant {
-        *self.last.lock().unwrap_or_else(|e| e.into_inner())
+    /// What was typed into the terminal is in no letter: the next session goes on from it.
+    async fn keep(&self, live: &Live) {
+        let Some(session) = live.session.as_ref().filter(|s| !s.exited()) else {
+            return;
+        };
+        if *self.life.borrow() || self.idle_since(live).is_none() {
+            return;
+        }
+        // A server that hangs holds neither the clearing of the others nor the ship's stop.
+        match timeout(super::lane::OPENCODE_RUN, session.export()).await {
+            Ok(Ok(mut snapshot)) => {
+                if let Err(why) = self.archive.write(&snapshot) {
+                    lost("checkpoint", why);
+                }
+                wipe(&mut snapshot);
+            }
+            Ok(Err(why)) => {
+                lost("export", why);
+            }
+            Err(late) => {
+                lost("export", late);
+            }
+        }
+    }
+
+    /// Since the last letter or the last request of a turn typed into the terminal; `None`: one is being
+    /// answered.
+    fn idle_since(&self, live: &Live) -> Option<Instant> {
+        let last = *self.last.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(gateway) = &live.gateway else {
+            return Some(last);
+        };
+        Some(gateway.idle_since()?.max(last))
     }
 
     async fn alive(&self) -> bool {
@@ -240,7 +274,6 @@ impl Room {
         gw.count_for(&self.spent);
         let mut model = gw.model_for(&self.agent);
         model.limits = gw.limits().await;
-        let life_check = self.life.subscribe();
         let mut life_rx = self.life.subscribe();
         let tag = rt.tags.line((self.profile.clone(), self.agent.clone()));
         let open_res = tokio::select! {
@@ -248,11 +281,9 @@ impl Room {
                 super::lane::CLIENT_START,
                 Session::open(
                     &bin,
-                    self.archive.id(),
                     model,
                     &self.archive,
                     work,
-                    &life_check,
                     &tag,
                 ),
             ) => Some(res),
@@ -482,6 +513,7 @@ impl Room {
         };
         let mut live = self.live.lock().await;
         if live.client.as_ref().is_some_and(|was| *was != now) {
+            self.keep(&live).await;
             Self::end(&mut live).await;
         }
     }
@@ -1132,13 +1164,8 @@ impl Runtime {
         }
         // Codex seam: of a profile OpenCode does not run, only its endpoint is kept here. Its chat and its
         // lane are refused (a user's path answers `profile_not_supported` before this).
-        if !handles(&target.kind)
-            && !matches!(op, "configure" | "status" | "forget" | "close" | "export")
-        {
+        if !handles(&target.kind) && !matches!(op, "configure" | "status" | "forget" | "export") {
             return Err(StatusCode::BAD_REQUEST);
-        }
-        if op == "input" {
-            return Err(StatusCode::FORBIDDEN);
         }
         if op != "configure" && has_disallowed_config_fields(&data) {
             return Err(StatusCode::BAD_REQUEST);
@@ -1187,7 +1214,7 @@ impl Runtime {
         };
         let work_fut = async {
             match op {
-                "configure" | "status" | "forget" | "close" | "export" => self.manage(&ctx).await,
+                "configure" | "status" | "forget" | "export" => self.manage(&ctx).await,
                 // Opening the terminal: the lane, and no prompt.
                 "open" => {
                     let room = self.bind(&ctx).await?;
@@ -1241,12 +1268,6 @@ impl Runtime {
             return Err(StatusCode::CONFLICT);
         };
         match ctx.op {
-            "close" => {
-                if let Some(room) = rooms.remove(ctx.agent) {
-                    room.stop().await;
-                }
-                Ok(json!({ "closed": true }))
-            }
             "forget" => {
                 ProfileRooms::shutdown_all(&mut rooms).await;
                 ctx.store
@@ -1323,13 +1344,6 @@ impl Runtime {
     async fn bind(&self, ctx: &OpCtx<'_>) -> Result<Arc<Room>, StatusCode> {
         let mut rooms = ctx.entry.rooms.lock().await;
         let previous = rooms.get(ctx.agent).cloned();
-        if !matches!(ctx.op, "chat" | "open") {
-            let Some(prev) = previous else {
-                return Err(StatusCode::NOT_FOUND);
-            };
-            prev.touch();
-            return Ok(prev);
-        }
         let mut model = match ctx.store.read(ctx.loc, true) {
             Ok(ep) => ep,
             Err(e) if e.kind() == ErrorKind::NotFound => {
@@ -1716,6 +1730,12 @@ impl Runtime {
             .collect();
         for entry in entries {
             let mut rooms = entry.rooms.lock().await;
+            for room in rooms.values() {
+                // A room that answers a letter is cut as it is.
+                if let Ok(_idle) = room.busy.try_lock() {
+                    room.keep(&*room.live.lock().await).await;
+                }
+            }
             ProfileRooms::shutdown_all(&mut rooms).await;
         }
     }
@@ -1741,11 +1761,12 @@ async fn reap_entries(entries: Vec<Arc<ProfileRooms>>, now: Instant) {
             let expired_ids: Vec<String> = rooms
                 .iter()
                 .filter_map(|(id, room)| {
-                    if now.saturating_duration_since(room.last_used()) < IDLE_TTL {
-                        return None;
-                    }
                     let _idle = room.busy.try_lock().ok()?;
                     let live = room.live.try_lock().ok()?;
+                    let since = room.idle_since(&live)?;
+                    if now.saturating_duration_since(since) < IDLE_TTL {
+                        return None;
+                    }
                     let session = live.session.as_ref();
                     if session.is_some_and(|s| terminal::watched(s.as_ref())) {
                         return None;

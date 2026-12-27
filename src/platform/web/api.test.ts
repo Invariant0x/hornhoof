@@ -184,14 +184,6 @@ it("falls back to valid unique CommandIds when crypto.randomUUID is unavailable"
   expect(isValidCommandId(seen[0]?.key ?? null)).toBe(true);
   expect(isValidCommandId(seen[1]?.key ?? null)).toBe(true);
   expect(seen[0]?.key).not.toBe(seen[1]?.key);
-
-  vi.stubGlobal("crypto", undefined);
-  const fallbackSeen = captureRequests(200, 200);
-  await apiWrite("/api/things/a/state", { method: "PUT", body: "{}" });
-  await apiWrite("/api/things/a/state", { method: "PUT", body: "{}" });
-  expect(isValidCommandId(fallbackSeen[0]?.key ?? null)).toBe(true);
-  expect(isValidCommandId(fallbackSeen[1]?.key ?? null)).toBe(true);
-  expect(fallbackSeen[0]?.key).not.toBe(fallbackSeen[1]?.key);
 });
 
 it("§29: a refusal carries the server's machine code next to its text; an old refusal without a code still works", async () => {

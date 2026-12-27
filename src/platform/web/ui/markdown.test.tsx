@@ -20,6 +20,14 @@ test("the signs of a result become headings, lists, a table, code and links", ()
   expect(out).toContain('href="https://example.org"');
 });
 
+test("an address named by an address is one link, and a pair of brackets belongs to the address", () => {
+  const named = html("[**https://a.com/r**](https://a.com/r/pull/12)");
+  expect(named.match(/href="[^"]*"/g)).toEqual(['href="https://a.com/r/pull/12"']);
+  expect(named).toContain("<strong>https://a.com/r</strong>");
+  expect(html("https://a.org/wiki/Python_(язык).")).toContain('href="https://a.org/wiki/Python_(язык)"');
+  expect(html("(см. https://a.com/x)")).toContain('href="https://a.com/x"');
+});
+
 test("nothing of the text is run: no tags, no links of other kinds; names with underscores stay whole", () => {
   const out = html('<img src=x onerror=alert(1)>\n[x](javascript:alert(1)) [y](data:text/html,z) file_name_here 2 * 3 * 4');
   expect(out).not.toContain("<img");
@@ -42,6 +50,8 @@ test("a long text of unpaired signs is laid out at once", () => {
     codes: of("`` a "),
     stars: of("*a "),
     links: of("[a]("),
+    addresses: of("https://a("),
+    pairs: "https://" + of("()") + "(",
     rule: "-" + of(" ") + "x",
     bold: of("**a "),
     underlined: of("__a "),

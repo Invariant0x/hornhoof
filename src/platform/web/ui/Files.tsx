@@ -65,25 +65,32 @@ async function shapeOf(href: string): Promise<Shape> {
 export const clock = (seconds: number) =>
   Math.floor(seconds / 60) + ":" + String(Math.floor(seconds % 60)).padStart(2, "0");
 
-/** What is said in a recording, as `src` answers: asked once, and again only while the server is still hearing it. */
+/** What is said in a recording, as `src` answers: asked once, and again only while the server is still hearing it,
+ * a server that does not answer meanwhile included. Returns the way to stop. */
+export function hear(src: string, show: (text: string) => void) {
+  const gone = new AbortController();
+  let again: ReturnType<typeof setTimeout> | undefined;
+  let hearing = false;
+  const ask = async () => {
+    const res = await fetch(src, { signal: gone.signal }).catch(() => undefined);
+    if (res && res.status < 500) {
+      const got = (res.ok ? await res.json().catch(() => ({})) : {}) as { text?: string | null; hearing?: boolean };
+      // Without words the recording stands as it is.
+      hearing = !got.text && !!got.hearing;
+      if (got.text && !gone.signal.aborted) show(got.text);
+    }
+    if (hearing && !gone.signal.aborted) again = setTimeout(() => void ask(), 3000);
+  };
+  void ask();
+  return () => {
+    gone.abort();
+    clearTimeout(again);
+  };
+}
+
 function Words({ src }: { src: string }) {
   const [text, show] = useState("");
-  useEffect(() => {
-    const gone = new AbortController();
-    let again: ReturnType<typeof setTimeout> | undefined;
-    const ask = async () => {
-      const res = await fetch(src, { signal: gone.signal });
-      const got = (res.ok ? await res.json() : undefined) as { text?: string | null; hearing?: boolean } | undefined;
-      if (got?.text) show(got.text);
-      else if (got?.hearing) again = setTimeout(() => void ask().catch(() => undefined), 3000);
-    };
-    // Without words the recording stands as it is.
-    ask().catch(() => undefined);
-    return () => {
-      gone.abort();
-      clearTimeout(again);
-    };
-  }, [src]);
+  useEffect(() => hear(src, show), [src]);
   return text ? <p className={s.words}>{text}</p> : null;
 }
 

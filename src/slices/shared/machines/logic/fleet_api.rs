@@ -2,9 +2,9 @@
 //! allow with them. For any signed-in person, whichever way they came in, acting for themselves: not an agent acting for a
 //! person. Who may revoke a machine is the roles' business; the way in adds nothing to them.
 use super::{
-    CrewSource, Error, Result, Service,
+    Error, Result, Service,
     directory::online,
-    fleet::{agents_by_machine, budget, used_percent},
+    fleet::{budget, used_percent},
 };
 use app_core::access::Publication;
 use app_core::access::{Access, Delegated, Principal};
@@ -183,20 +183,14 @@ fn local_resources(env: &super::client::HostEnv) -> Option<Value> {
     ))
 }
 
-/// The machines of the fleet, for every signed-in person: only public capacity and assignment data.
+/// The machines of the fleet, for every signed-in person: only public capacity data.
 pub(super) async fn list(
     State(dir): State<Service>,
     Extension(access): Extension<Access>,
     delegated: Option<Extension<Delegated>>,
-    crew: Option<Extension<CrewSource>>,
     publication: Option<Extension<Publication>>,
 ) -> Result<Json<Value>> {
-    let who = person(&access, &delegated)?;
-    // Where an agent runs is in the crew alone; with no crew to read, the machines are listed with no agents.
-    let by_machine = crew
-        .and_then(|Extension(source)| source.read())
-        .map(|crew| agents_by_machine(&crew))
-        .unwrap_or_default();
+    person(&access, &delegated)?;
     let dir = dir.ok_or(Error::STORAGE)?;
     let local = local_resources(&dir.host_env());
     let machines = dir.read(|book| {
@@ -204,10 +198,6 @@ pub(super) async fn list(
             .machines
             .values()
             .map(|machine| {
-                let agents: Vec<&str> = by_machine
-                    .get(&machine.id)
-                    .map(|set| set.iter().map(String::as_str).collect())
-                    .unwrap_or_default();
                 // Used percentages are relative to the share reserved for this project.
                 let given = budget(machine);
                 let taken = book.fleet.taken_on(&machine.id, None);
@@ -215,7 +205,7 @@ pub(super) async fn list(
                     "id": machine.id, "name": machine.name, "ownerId": machine.owner_id,
                     "cpuPercent": machine.cpu_percent, "ramPercent": machine.ram_percent,
                     "resources": resources(machine.cores,machine.memory_mb.saturating_mul(1<<20),machine.cpu_percent,machine.ram_percent,machine.hardware.as_ref()),
-                    "online": online(machine.seen), "revoked": machine.revoked, "agents": agents,
+                    "online": online(machine.seen), "revoked": machine.revoked,
                     "used": {
                         "cpuPercent": used_percent(given.cores, taken.cores),
                         "ramPercent": used_percent(given.memory_mb, taken.memory_mb)
@@ -225,7 +215,7 @@ pub(super) async fn list(
             .collect::<Vec<_>>()
     })?;
     // The id of this server and the published address: a joined computer's installation and installer are named by them.
-    let mut response = json!({"machines": machines, "you": {"id": who.id, "owner": who.owner}, "server": dir.identity.id});
+    let mut response = json!({"machines": machines, "server": dir.identity.id});
     if let Some(site) = publication.and_then(|Extension(publication)| publication.origin()) {
         response["installer"] = json!(site);
     }

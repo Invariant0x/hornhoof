@@ -335,7 +335,7 @@ pub(super) fn named(text: &str) -> Option<String> {
 
 /// An entry's key taken for the owner, written in its log like every taking.
 pub(super) fn secret_for_owner(entry: &str, reason: &str) -> Option<Value> {
-    lines::taken(&vault(), None, None, entry, reason).ok()
+    lines::for_owner(&vault(), entry, reason)
 }
 
 /// The list as a screen and an agent are told it: no entry carries its secret.

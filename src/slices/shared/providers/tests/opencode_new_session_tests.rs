@@ -65,10 +65,14 @@ async fn a_session_opened_new_gets_the_whole_history_and_the_next_turn_only_what
     };
     let sent = || last.lock().unwrap().clone();
 
-    // Turn 1 says the control word; the session answers.
-    let r1 = say("Control word ALBATROSS-42", json!([])).await;
+    // Turn 1 says the control word; the session answers. Its file line reaches the session as a note.
+    let first = format!(
+        "Control word ALBATROSS-42\n\n[[hh-file:{}:5:image/png:a.png]]",
+        "a".repeat(32)
+    );
+    let r1 = say(&first, json!([])).await;
     let h1 = json!([
-        {"role": "user", "text": "Control word ALBATROSS-42"},
+        {"role": "user", "text": first},
         {"role": "assistant", "text": r1},
     ]);
     // The same session goes on: only what is new is sent (the hub has seen turn 1).
@@ -76,11 +80,7 @@ async fn a_session_opened_new_gets_the_whole_history_and_the_next_turn_only_what
     assert!(!sent().contains("ALBATROSS-42"), "{}", sent());
 
     // The line is closed and its checkpoint is gone: the next session starts empty.
-    let target = profiles::target(Some(id.as_str())).unwrap();
-    app.runtime
-        .call(&target, "hugo", "close", json!({}))
-        .await
-        .unwrap();
+    app.runtime.forget_agent("hugo").await;
     forget_checkpoints(&root.join("private"), false);
     let h2 = json!([
         {"role": "user", "text": "Control word ALBATROSS-42"},
@@ -100,8 +100,25 @@ async fn a_session_opened_new_gets_the_whole_history_and_the_next_turn_only_what
     let mut h3 = h2.as_array().unwrap().clone();
     h3.push(json!({"role": "user", "text": "Third"}));
     h3.push(json!({"role": "assistant", "text": r3}));
-    say("Fourth", json!(h3)).await;
+    let r4 = say("Fourth", json!(h3.clone())).await;
     let body = sent();
     assert!(body.contains("Fourth"), "{body}");
     assert!(!body.contains("ALBATROSS-42"), "{body}");
+
+    // The line opened (its terminal, or a first turn cut off) and closed before any message: it still has
+    // seen nothing.
+    app.runtime.forget_agent("hugo").await;
+    forget_checkpoints(&root.join("private"), false);
+    let target = profiles::target(Some(&id)).unwrap();
+    app.runtime
+        .call(&target, "hugo", "open", json!({}))
+        .await
+        .unwrap();
+    app.runtime.shutdown().await;
+    h3.push(json!({"role": "user", "text": "Fourth"}));
+    h3.push(json!({"role": "assistant", "text": r4}));
+    say("Fifth", json!(h3)).await;
+    let body = sent();
+    assert!(body.contains("Fifth"), "{body}");
+    assert!(body.contains("ALBATROSS-42"), "{body}");
 }

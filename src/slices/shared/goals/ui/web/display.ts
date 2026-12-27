@@ -20,6 +20,8 @@ export function emptyBoard(): Board {
 const { limits } = schema;
 const blockKeys = ["id", "title", "description", "caption", "kind", "source", "fact"];
 const boardKeys = ["v", "label", "glyph", "primary", "blocks"];
+/** A board as text, the same whatever order its keys came in: the officer writes them one way, the server returns them another. */
+export const boardText = (board: Board) => JSON.stringify(board, [...boardKeys, ...blockKeys]);
 const identifier = (id: unknown): id is string =>
   typeof id === "string" && /^[a-z][a-z0-9_-]{0,31}$/.test(id);
 // Markup, control characters, lone surrogates and the invisible marks that reorder or hide text.

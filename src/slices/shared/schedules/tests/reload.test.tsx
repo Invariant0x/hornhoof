@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import { isValidElement, type ComponentProps, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 import { LocaleProvider } from "#locale";
@@ -13,6 +13,7 @@ const drawn = vi.hoisted(() => ({
   refAt: 0,
   effects: [] as (() => unknown)[],
   buttons: [] as { children?: unknown; onClick?: () => void }[],
+  submit: undefined as ((event: unknown) => void) | undefined,
 }));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
@@ -31,6 +32,11 @@ vi.mock("#controls", async (original) => {
   const real = await original<typeof import("#controls")>();
   return {
     ...real,
+    CutFrame: (props: ComponentProps<typeof real.CutFrame>) => {
+      for (const child of [props.children].flat() as ReactNode[])
+        if (isValidElement<{ onSubmit: (event: unknown) => void }>(child) && child.type === "form") drawn.submit = child.props.onSubmit;
+      return <real.CutFrame {...props} />;
+    },
     Button: (props: ComponentProps<typeof real.Button>) => {
       drawn.buttons.push(props as (typeof drawn.buttons)[number]);
       return <real.Button {...props} />;
@@ -131,4 +137,30 @@ test("F74: the failure of a read by itself goes away with the next read that suc
   tick();
   await settle();
   expect(draw()).not.toContain("Server is away");
+});
+
+test("F74: a schedule whose answer was lost and which was deleted can be made again from the same form", async () => {
+  const sent: string[] = [];
+  vi.stubGlobal("fetch", async (_: string, init?: RequestInit) => {
+    if (init?.method === "DELETE") return new Response(null, { status: 204 });
+    if (init?.method !== "POST") return json(snapshot([PLAN]));
+    sent.push(JSON.parse(init.body as string).requestId);
+    throw new TypeError("The answer was lost");
+  });
+  open();
+  drawn.states[drawn.states.lastIndexOf("")] = PLAN.order;
+  const submit = async () => {
+    draw();
+    drawn.submit!({ preventDefault: () => {} });
+    await settle();
+  };
+
+  await submit();
+  await submit();
+  expect(sent[1]).toBe(sent[0]);
+  draw();
+  press("Remove");
+  await settle();
+  await submit();
+  expect(sent[2]).not.toBe(sent[0]);
 });

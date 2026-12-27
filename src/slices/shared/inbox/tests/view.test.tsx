@@ -1,10 +1,8 @@
-import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { LocaleProvider } from "#locale";
 import { allowStorageWrites, ApiError } from "#api";
 import type { Directory, Member } from "@contract";
 import type { CrewReads, RouteIntent } from "../ui/web/routing";
-import InboxView, { formatTime, waitingWords } from "../ui/web/view";
+import { formatTime, waitingWords } from "../ui/web/view";
 import { createInbox, resolveBinding } from "../ui/web/delivery";
 import { resolveRecipient } from "../ui/web/routing";
 import { fakeInbox, makeDirectory } from "./fakeServer";
@@ -552,7 +550,6 @@ describe("inbox delivery controller", () => {
       responseText: null,
       completedAtMs: null,
       abandonedAtMs: null,
-      error: null,
       attempts: 0,
     });
 
@@ -907,30 +904,9 @@ describe("inbox pause", () => {
   });
 });
 
-describe("InboxView", () => {
-  test("a letter's time is written in the language of the screen, not of the browser", () => {
-    expect(formatTime("2026-12-23T23:32:00Z", "ru")).toMatch(/^\d\d:32$/);
-    expect(formatTime("2026-12-23T23:32:00Z", "en")).toMatch(/[AP]M$/);
-  });
-
-  test("renders compact empty state without demo messages", () => {
-    const html = renderToStaticMarkup(
-      <LocaleProvider initial="ru">
-        <InboxView />
-      </LocaleProvider>,
-    );
-    expect(html).toContain("Выберите агента");
-    expect(html).not.toContain("demo");
-  });
-
-  test("renders agent selector from directory without demo messages", () => {
-    const html = renderToStaticMarkup(
-      <LocaleProvider initial="ru">
-        <InboxView directory={makeDirectory()} />
-      </LocaleProvider>,
-    );
-    expect(html).toMatch(/<button[^>]*aria-haspopup="listbox"[^>]*><span[^>]*>(Старпом|Штурман)</);
-  });
+test("a letter's time is written in the language of the screen, not of the browser", () => {
+  expect(formatTime("2026-12-23T23:32:00Z", "ru")).toMatch(/^\d\d:32$/);
+  expect(formatTime("2026-12-23T23:32:00Z", "en")).toMatch(/[AP]M$/);
 });
 
 describe("inbox claims refused by the server (F72-b)", () => {
@@ -959,7 +935,6 @@ describe("inbox claims refused by the server (F72-b)", () => {
       responseText: null,
       completedAtMs: null,
       abandonedAtMs: null,
-      error: null,
       attempts: 0,
     });
     const claims = () =>
@@ -1034,7 +1009,6 @@ describe("inbox delivery while the agent's line waits for its owner (contract 3b
     expect(notifyOwner).toHaveBeenCalledExactlyOnceWith("nav");
     const box = server.boxes.get("nav");
     expect(box?.letters[0]?.deliveryState).toBe("pending");
-    expect(box?.letters[0]?.error ?? null).toBeNull();
     expect(ask).toHaveBeenCalledTimes(1);
 
     inbox.lineLive("nav");

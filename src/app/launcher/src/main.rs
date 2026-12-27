@@ -107,6 +107,16 @@ fn lock() -> Result<std::fs::File> {
     }
 }
 
+/// An update cut off after the rename left the container under another name: it is taken back before the size and
+/// the yes to full access are read from what stands.
+fn take_back(d: &dyn Docker) -> Result<()> {
+    if docker::owned(d, "container", docker::instance())? {
+        return Ok(());
+    }
+    let _lock = lock()?;
+    lifecycle::take_back_cut_off(d)
+}
+
 /// Looks at what the owner decided about the door of machines and, when it differs from the container and is
 /// allowed, makes the container again once. It never changes how the command ends: what it cannot do is one line
 /// on the error output.
@@ -476,6 +486,12 @@ fn run(args: &[String]) -> Result<()> {
     let d: &dyn Docker = &real;
     ensure_local_endpoint(d)?;
     let _kit = storage_cmd::hold_kit(&root);
+    if matches!(
+        args.as_slice(),
+        [] | ["install" | "restart" | "resources", ..]
+    ) {
+        take_back(d)?;
+    }
     match args.as_slice() {
         [] => interactive(d, &root),
         ["install", rest @ ..] => deploy(d, &root, &install_limits(d, rest)?),

@@ -5,7 +5,7 @@
 use super::engine::{Agent, Company, Engine, INBOX};
 use super::model::{Awaiting, Incoming, Link, Person, State};
 use super::queue::request_id;
-use super::structure::{Connection, connection};
+use super::structure::{Connection, connection, goes_on};
 use super::web::WebApi;
 use app_core::{
     access::Principal,
@@ -157,6 +157,15 @@ impl Engine {
         let Some(text) = self.compose(&item, &step).await else {
             return false;
         };
+        if matches!(step, Step::Letter { .. } | Step::Group { .. }) {
+            if !goes_on(self, &started) {
+                return false;
+            }
+            // The files took their time: a person revoked meanwhile is routed anew and told so.
+            if self.served(&item.user).is_err() {
+                return true;
+            }
+        }
         match step {
             Step::Link(code) => self.link_request(&item, &code, now),
             Step::Refuse(key) => {
@@ -325,8 +334,11 @@ impl Engine {
         if let Some(code) = code {
             // A code seen in a channel is spent and links nobody.
             let now = self.now();
-            let _ = self.change(|s| s.burn_code(&code, now));
-            return Step::Drop;
+            match self.change(|s| s.burn_code(&code, now)) {
+                Ok(true) => return Step::Drop,
+                Ok(false) => {}
+                Err(()) => return Step::Wait,
+            }
         }
         self.route_channel(item)
     }

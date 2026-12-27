@@ -222,4 +222,21 @@ describe("an answer that comes late", () => {
     expect(show()!.diff).toBeUndefined();
     expect(show()!.result).toBe(copy.en.declined);
   });
+
+  test("a decision whose answer was lost is not called a refusal, and the screen stays while it is read again", async () => {
+    const { show, answer } = await open();
+    show()!.onPick("first");
+    await answer("first", diff);
+    let reread: (answer: Response) => void = () => {};
+    vi.stubGlobal("fetch", (url: string) =>
+      url === BASE ? new Promise<Response>((done) => (reread = done)) : Promise.reject(new TypeError("Failed to fetch")),
+    );
+    show()!.onDecline();
+    await settle();
+    expect(show()?.result).toBeTruthy();
+    expect(show()!.result).not.toContain("refused");
+    reread(new Response(JSON.stringify(overview)));
+    await settle();
+    expect(show()!.busy).toBe(false);
+  });
 });

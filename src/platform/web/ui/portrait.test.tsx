@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { Portrait, SearchField, initials } from "./controls";
+import { Portrait, SearchField } from "./controls";
+import { initials } from "./Portrait";
 
 test("initials are the first letters of the first two words, and a dot when there is no name", () => {
   expect(initials("  ada  lovelace byron ")).toBe("AL");

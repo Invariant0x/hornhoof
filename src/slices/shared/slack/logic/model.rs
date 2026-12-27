@@ -223,7 +223,6 @@ pub(crate) struct State {
 
 /// What one person is by the server's records of this company (membership `person`).
 pub(crate) use app_core::relay::Person;
-pub(crate) use app_platform::ports::linking::hex;
 
 impl State {
     /// `link <code>` in a direct channel: a request the person confirms in the app. One Slack account belongs

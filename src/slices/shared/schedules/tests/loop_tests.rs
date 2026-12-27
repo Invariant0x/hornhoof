@@ -129,8 +129,9 @@ async fn an_absent_or_excluded_member_gets_no_letter() {
     h.clock.set(T0 + 5 * MIN);
     h.runtime.tick().await;
     assert_eq!(h.plan(0).next_due_at_ms, T0 + 10 * MIN);
-
     h.dispatch.set_staff(dev());
+    assert_eq!(listed(&h).await["plans"][0]["lastLetter"], "not_sent");
+
     h.excluded.lock().unwrap().push("dev-1".to_owned());
     h.clock.set(T0 + 10 * MIN);
     h.runtime.tick().await;

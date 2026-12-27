@@ -1,4 +1,4 @@
-import { api, apiWrite, ApiError, pollVisible, apiCode } from "./api";
+import { api, apiWrite, ApiError, left, pollVisible, apiCode } from "./api";
 import { currentLanguage, type Copy } from "./ui/locale";
 import type { Session } from "@contract";
 
@@ -47,6 +47,8 @@ export class ProjectClient<R extends Record<string, unknown>> {
   private data: Snapshot<R> = { revision: -1, credits: 0, records: {} };
   private queue = Promise.resolve();
   private writes = 0;
+  /** The keys of the writes not sent yet, in their order. */
+  private waiting: Key<R>[] = [];
   private polling = false;
   private generation = 0;
   private epoch = 0;
@@ -85,13 +87,17 @@ export class ProjectClient<R extends Record<string, unknown>> {
   async hydrate(signal?: AbortSignal) {
     this.data = await api<Snapshot<R>>(this.wiring.project, { signal });
   }
-  private async poll(force = false) {
+  /** A read's signal: it ends with the client, and with the tick of the poll that asked. */
+  private until(tick?: AbortSignal) {
+    return tick ? AbortSignal.any([this.pending.signal, tick]) : this.pending.signal;
+  }
+  private async poll(force = false, tick?: AbortSignal) {
     if (this.stopped || this.polling || this.writes || (!force && document.hidden)) return;
     this.polling = true;
     const generation = this.generation;
     try {
       const next = await api<Snapshot<R> | undefined>(this.wiring.project + "?since=" + this.data.revision, {
-        signal: this.pending.signal,
+        signal: this.until(tick),
       });
       if (this.stopped || generation !== this.generation) return;
       this.link(false);
@@ -105,7 +111,7 @@ export class ProjectClient<R extends Record<string, unknown>> {
       if (changed.size) this.subscriber?.(changed);
     } catch (error) {
       // A write or a session change started meanwhile: the request may have left with a cookie that is gone.
-      if (generation === this.generation) this.report(error);
+      if (generation === this.generation && !left(tick)) this.report(error);
     } finally {
       this.polling = false;
     }
@@ -123,11 +129,11 @@ export class ProjectClient<R extends Record<string, unknown>> {
   async refresh() {
     await this.poll(true);
   }
-  async refreshPeople() {
+  async refreshPeople(tick?: AbortSignal) {
     if (this.stopped || this.writes) return;
     const generation = this.generation;
     try {
-      const next = await api<Session>(this.wiring.people, { signal: this.pending.signal });
+      const next = await api<Session>(this.wiring.people, { signal: this.until(tick) });
       // As in poll: an answer overtaken by a write or a session change is dropped, a refusal included.
       if (this.stopped || generation !== this.generation) return;
       this.link(false);
@@ -142,7 +148,7 @@ export class ProjectClient<R extends Record<string, unknown>> {
         this.subscriber?.(new Set([this.wiring.crew]));
       }
     } catch (error) {
-      if (generation === this.generation) this.report(error);
+      if (generation === this.generation && !left(tick)) this.report(error);
     }
   }
   /**
@@ -166,7 +172,7 @@ export class ProjectClient<R extends Record<string, unknown>> {
   }
   listen(callback: (keys: Set<Key<R>>, message?: string) => void) {
     this.subscriber = callback;
-    const stops = [pollVisible(1800, () => this.poll()), pollVisible(5000, () => this.refreshPeople())];
+    const stops = [pollVisible(1800, (tick) => this.poll(false, tick)), pollVisible(5000, (tick) => this.refreshPeople(tick))];
     return () => {
       this.subscriber = undefined;
       for (const stop of stops) stop();
@@ -208,7 +214,9 @@ export class ProjectClient<R extends Record<string, unknown>> {
     const epoch = this.epoch;
     this.generation++;
     this.writes++;
+    this.waiting.push(...keys);
     const send = async () => {
+      this.waiting.splice(0, keys.length);
       try {
         if (this.stopped) return false;
         if (this.epoch !== epoch) {
@@ -259,8 +267,8 @@ export class ProjectClient<R extends Record<string, unknown>> {
             [key]: { revision: revisions[key], value: stored[key] ?? values[key] },
           };
         // What the server stored differently is shown as it is, or the next write from the screen would take it back.
-        // A write still waiting carries the screen as it is now and brings its own answer.
-        const differs = new Set(this.writes > 1 ? [] : keys.filter((key) => stored[key] !== undefined));
+        // A write of the same record still waiting carries the screen as it is now and brings its own answer.
+        const differs = new Set(keys.filter((key) => stored[key] !== undefined && !this.waiting.includes(key)));
         if (!this.stopped && (differs.size || previous !== credits)) this.subscriber?.(differs);
         return true;
       } catch (error) {

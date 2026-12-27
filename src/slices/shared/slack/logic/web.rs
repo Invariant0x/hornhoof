@@ -91,6 +91,7 @@ const BASE: &str = "https://slack.com/api";
 /// Methods that change something in Slack: sent as JSON. Everything else is a read with query parameters.
 const WRITES: &[&str] = &[
     "chat.postMessage",
+    "chat.postEphemeral",
     "conversations.kick",
     "conversations.create",
     "conversations.invite",

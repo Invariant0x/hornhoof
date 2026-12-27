@@ -63,9 +63,6 @@ fn stage(crew: &Value, order: &Value, id: &str, asker: Option<&str>) -> Option<V
     };
     let (avatar, name) = candidate(&taken, wanted, she)?;
     let mut person = newcomer(crew, &json!(id), order, (avatar, name), sub);
-    if let Some(department) = department(order) {
-        person["department"] = json!(department);
-    }
     if let Some(prompt) = order["instructions"].as_str() {
         person["prompt"] = json!(brief(prompt.trim(), 8000));
     }
@@ -76,7 +73,7 @@ fn stage(crew: &Value, order: &Value, id: &str, asker: Option<&str>) -> Option<V
     Some(Value::Object(next))
 }
 
-/// The department a hire names, as its record takes it.
+/// The department a hire or a plan names, as its record takes it.
 fn department(order: &Value) -> Option<&str> {
     let name = order["department"].as_str()?.trim();
     (!name.is_empty() && name.chars().count() <= 80).then_some(name)
@@ -143,6 +140,9 @@ fn newcomer(
         {
             person["managerId"] = json!(officer);
         }
+    }
+    if let Some(department) = department(ordered) {
+        person["department"] = json!(department);
     }
     person
 }

@@ -96,7 +96,7 @@ async fn a_chat_goes_to_the_relay_named_in_the_request_and_reads_nothing_of_this
         );
     }
     assert!(!answer.to_string().contains(TOKEN));
-    assert_eq!(app.fleet.folders_for_test(), 1);
+    assert_eq!(app.fleet.folders_for_test(), 0);
 
     // The crew was never read, and the profile state (held above) never waited for.
     assert_eq!(crew_reads.load(SeqCst), 0);
@@ -251,7 +251,7 @@ async fn a_chat_with_a_session_is_refused_before_the_line_and_the_model() {
 
     let answer = decoded(fleet_chat(&app, true, asked("http://127.0.0.1:4711")).await).await;
     assert_eq!(answer["reply"], "done", "{answer}");
-    assert_eq!(app.fleet.folders_for_test(), 1);
+    assert_eq!(app.fleet.folders_for_test(), 0);
 }
 
 /// A machine's chat through the platform's port, as `shared/machines` calls it.
@@ -350,7 +350,7 @@ async fn a_machines_request_larger_than_a_chats_is_read_and_its_letter_reaches_t
     );
 }
 
-// ---- a session's folder goes by itself, not only when the next turn comes ------------------------
+// ---- a session and its folder end with the turn --------------------------------------------------
 
 /// An installation whose fleet lines are answered by a relay that says when a request came and, while `gate` is
 /// open, holds its answer back.
@@ -403,23 +403,6 @@ fn leftovers(count: usize) {
 }
 
 #[tokio::test]
-async fn an_idle_fleet_session_goes_without_a_new_turn() {
-    if own_process("HORNHOOF_FLEET_IDLE").is_none() {
-        return;
-    }
-    let (app, _, gate) = held_back();
-    gate.close();
-    assert_eq!(turn(&app).await, StatusCode::OK);
-    app.fleet.tidy();
-    assert_eq!(app.fleet.folders_for_test(), 1, "a fresh session stays");
-    app.fleet.age_for_test();
-    app.fleet.tidy();
-    assert_eq!(app.fleet.folders_for_test(), 0);
-    assert_eq!(turn(&app).await, StatusCode::OK);
-    assert_eq!(app.fleet.folders_for_test(), 1);
-}
-
-#[tokio::test]
 async fn the_leftovers_of_an_earlier_process_go_without_a_turn() {
     if own_process("HORNHOOF_FLEET_LEFTOVERS").is_none() {
         return;
@@ -431,25 +414,37 @@ async fn the_leftovers_of_an_earlier_process_go_without_a_turn() {
     assert_eq!(app.fleet.folders_for_test(), 0);
 }
 
-/// A running turn keeps its session however old, and the idle time counts from the turn's end.
+/// The relay and its token are one turn's: no later turn could use the session, so it does not stay. An update
+/// waits for the turn as for any other.
 #[tokio::test]
-async fn a_running_turn_is_left_alone_and_is_idle_only_after_it_ends() {
+async fn a_fleet_session_ends_with_its_turn_and_the_turn_is_counted() {
     if own_process("HORNHOOF_FLEET_RUNNING").is_none() {
         return;
     }
     let (app, entered, gate) = held_back();
     let (status, ()) = tokio::join!(turn(&app), async {
         entered.notified().await;
-        app.fleet.age_for_test();
         app.fleet.tidy();
         assert_eq!(app.fleet.folders_for_test(), 1, "a turn is running");
+        assert_eq!(app_platform::activity::running(), 1);
         gate.close();
     });
     assert_eq!(status, StatusCode::OK);
-    app.fleet.tidy();
-    assert_eq!(app.fleet.folders_for_test(), 1, "the turn has just ended");
-    app.fleet.age_for_test();
-    app.fleet.tidy();
+    assert_eq!(app.fleet.folders_for_test(), 0);
+    assert_eq!(app_platform::activity::running(), 0);
+}
+
+/// The order is broken off: the turn goes, and its session with it.
+#[tokio::test]
+async fn a_fleet_turn_broken_off_leaves_no_session() {
+    if own_process("HORNHOOF_FLEET_BROKEN_OFF").is_none() {
+        return;
+    }
+    let (app, entered, _gate) = held_back();
+    tokio::select! {
+        _ = turn(&app) => panic!("the relay holds its answer back"),
+        _ = entered.notified() => {}
+    }
     assert_eq!(app.fleet.folders_for_test(), 0);
 }
 
@@ -466,80 +461,26 @@ async fn a_session_opened_during_the_first_sweep_keeps_its_folder() {
     let sweep = std::thread::spawn(move || other.fleet.tidy());
     assert_eq!(turn(&app).await, StatusCode::OK);
     sweep.join().unwrap();
-    assert_eq!(app.fleet.folders_for_test(), 1);
+    assert_eq!(app.fleet.folders_for_test(), 0);
 }
 
+/// A folder that cannot be removed goes at a later pass. While it stays it is one line of the log, not one a pass;
+/// after it went, a new failure is told again.
 #[tokio::test]
-async fn a_folder_that_cannot_be_removed_is_removed_by_a_later_pass() {
+async fn a_folder_that_cannot_be_removed_goes_later_and_is_told_of_once() {
     if own_process("HORNHOOF_FLEET_JAMMED").is_none() {
         return;
     }
     let (app, _, gate) = held_back();
     gate.close();
-    assert_eq!(turn(&app).await, StatusCode::OK);
-    app.fleet.age_for_test();
-    app.fleet.jam_for_test(true);
-    app.fleet.tidy();
-    assert_eq!(app.fleet.folders_for_test(), 1);
-    // A new session does not start over what could not be removed.
-    assert_eq!(turn(&app).await, StatusCode::INTERNAL_SERVER_ERROR);
-    app.fleet.jam_for_test(false);
-    app.fleet.tidy();
-    assert_eq!(app.fleet.folders_for_test(), 0);
-    assert_eq!(turn(&app).await, StatusCode::OK);
-}
-
-/// A folder that stays jammed is one line of the log, not one a pass; after it went, a new failure is told again.
-#[tokio::test]
-async fn a_folder_that_cannot_be_removed_is_written_to_the_log_once() {
-    if own_process("HORNHOOF_FLEET_JAMMED_LOG").is_none() {
-        return;
-    }
-    let (app, _, gate) = held_back();
-    gate.close();
-    assert_eq!(turn(&app).await, StatusCode::OK);
-    app.fleet.age_for_test();
-    app.fleet.jam_for_test(true);
-    app.fleet.tidy();
-    app.fleet.tidy();
-    assert_eq!(app.fleet.lines_for_test(), 1);
-    app.fleet.jam_for_test(false);
-    app.fleet.tidy();
-    assert_eq!(app.fleet.folders_for_test(), 0);
-    assert_eq!(turn(&app).await, StatusCode::OK);
-    app.fleet.age_for_test();
-    app.fleet.jam_for_test(true);
-    app.fleet.tidy();
-    assert_eq!(app.fleet.lines_for_test(), 2);
-}
-
-/// The same token with another point while a turn runs: its room and folder are not taken from under it.
-#[tokio::test]
-async fn another_point_of_a_running_session_is_refused_and_its_folder_stays() {
-    if own_process("HORNHOOF_FLEET_BUSY").is_none() {
-        return;
-    }
-    let (app, entered, gate) = held_back();
-    let moved = || fleet_chat(&app, true, asked("http://127.0.0.1:4712"));
-    let private = super::super::super::resources().dir("private").unwrap();
-    let marker = || {
-        let session = private.list("fleet").unwrap().remove(0).name;
-        std::path::Path::new("fleet").join(session).join("marker")
-    };
-    let (first, ()) = tokio::join!(turn(&app), async {
-        entered.notified().await;
-        private.write_with(marker(), 0o600, |_| Ok(())).unwrap();
-        // Refused at once, not after the running turn: a timeout means it went to the model.
-        let refused = timeout(std::time::Duration::from_secs(30), moved())
-            .await
-            .expect("answered while the first turn runs");
-        assert_eq!(refused.status(), StatusCode::CONFLICT);
+    for told in 1..=2 {
+        app.fleet.jam_for_test(true);
+        assert_eq!(turn(&app).await, StatusCode::OK);
+        app.fleet.tidy();
         assert_eq!(app.fleet.folders_for_test(), 1);
-        assert!(private.stat(marker()).is_ok(), "the same folder");
-        gate.close();
-    });
-    assert_eq!(first, StatusCode::OK);
-    assert_eq!(moved().await.status(), StatusCode::OK);
-    assert_eq!(app.fleet.folders_for_test(), 1);
-    assert!(private.stat(marker()).is_err(), "a new folder");
+        assert_eq!(app.fleet.lines_for_test(), told);
+        app.fleet.jam_for_test(false);
+        app.fleet.tidy();
+        assert_eq!(app.fleet.folders_for_test(), 0);
+    }
 }

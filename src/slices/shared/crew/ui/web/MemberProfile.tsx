@@ -20,7 +20,8 @@ import { Back, Button, Notice, Select, Window, Field } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import { connectionCopy } from "./connectCopy";
 import { officerOf } from "./aboard";
-import { uid, displayName } from "./catalog";
+import { randomId } from "#api";
+import { displayName } from "./catalog";
 import { bindMember, connectionFor, put } from "./directory";
 import { ReserveMark } from "./CapControl";
 import {
@@ -95,7 +96,7 @@ export default function Profile(props: Props) {
   const computer = binding && data.machines.find((m) => m.id === binding.machineId);
   const usable = operational(data, member, links);
   const stopped = unavailable(data, member);
-  const [newId] = useState(() => member?.id ?? uid());
+  const [newId] = useState(() => member?.id ?? randomId());
   const [suggestion] = useState(() => (member ? undefined : candidate(data)));
   const initial: Member = member
     ? compatibleMember(member, provider)

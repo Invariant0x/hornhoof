@@ -10,11 +10,13 @@ export function useQueue(inbox: InboxController | undefined, memberId: string): 
       return;
     }
     let active = true;
+    let asked = 0;
     const refresh = () => {
+      const ask = ++asked;
       void inbox
         .page(memberId, { limit: 1, queue: true })
         .then((page) => {
-          if (active) setQueue(page);
+          if (active && ask === asked) setQueue(page);
         })
         .catch(() => {
           /* Never invent queue stats if status cannot be read. */

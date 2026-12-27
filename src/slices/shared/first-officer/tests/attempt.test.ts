@@ -10,7 +10,7 @@ describe("one attempt of the captain is one request id", () => {
   };
   let n = 0;
   const makeKey = () => `turn${++n}`;
-  const attempt = { kind: "mission" as const, recipient: "mira", scope: heldKey("u", { kind: "main" }) };
+  const attempt = { kind: "mission" as const, recipient: "mira", scope: heldKey("u") };
   /** The host's sending, with a fake transport: refuses while `down`, and records the request ids it was given. */
   const sender = (io: ReturnType<typeof memory>, ids: string[], down: { on: boolean }) => async (text: string) => {
     const key = attemptTurnKey(io, { ...attempt, text }, makeKey);
@@ -53,7 +53,7 @@ describe("one attempt of the captain is one request id", () => {
     const base = attemptTurnKey(io, { ...attempt, text: "Hi" }, makeKey);
     expect(attemptTurnKey(io, { ...attempt, recipient: "dev", text: "Hi" }, makeKey)).not.toBe(base);
     expect(attemptTurnKey(io, { ...attempt, kind: "chat", text: "Hi" }, makeKey)).not.toBe(base);
-    expect(attemptTurnKey(io, { ...attempt, scope: heldKey("v", { kind: "main" }), text: "Hi" }, makeKey)).not.toBe(base);
+    expect(attemptTurnKey(io, { ...attempt, scope: heldKey("v"), text: "Hi" }, makeKey)).not.toBe(base);
     expect(attemptTurnKey(io, { ...attempt, text: "Hi" }, makeKey)).toBe(base);
   });
 });

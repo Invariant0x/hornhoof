@@ -78,6 +78,9 @@ function departmentLines(people: Map<string, Person>, departments: Department[])
   return [...groups.values(), ...(free.children.length ? [free] : [])];
 }
 
+/** One department whatever the case or the Russian yo, as the server counts them. */
+const fold = (name = "") => name.trim().toLowerCase().replaceAll("ё", "е");
+
 /** Pure projection. No requests, work scheduling, access decisions or changes to the roster. */
 export function teamGraph(
   directory: Directory,
@@ -94,7 +97,7 @@ export function teamGraph(
     const { id, name, role, kind, model, managerId, department } = member;
     const plan = member.subscriptionId ? plans.get(member.subscriptionId) : undefined;
     const ownerId = plan && owners.has(plan.ownerId) ? plan.ownerId : undefined;
-    let unit = units.find((d) => d.id === department) ?? units.find((d) => d.name === department);
+    let unit = units.find((d) => d.id === department) ?? units.find((d) => fold(d.name) === fold(department));
     if (!unit && department?.trim()) {
       unit = { id: department, name: department, leadId: undefined };
       units.push(unit);

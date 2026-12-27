@@ -129,7 +129,8 @@ impl Engine {
             let oldest = oldest.unwrap_or_else(|| root.clone());
             total += self
                 .thread(api, &dm, (&root, &oldest), true, &mut look)
-                .await?;
+                .await
+                .inspect_err(|_| self.cut_at(dialogs.len()))?;
         }
         let seen = seen(self).await?;
         for (id, conversation) in bound {
@@ -156,10 +157,30 @@ impl Engine {
                 else {
                     continue;
                 };
-                for link in s.links.values_mut() {
+                let mut moved = Vec::new();
+                for (member, link) in &mut s.links {
                     if link.slack_id == user && link.dm != id {
-                        link.dm = id.to_owned();
+                        moved.push((
+                            member.clone(),
+                            std::mem::replace(&mut link.dm, id.to_owned()),
+                        ));
                         link.threads.clear();
+                    }
+                }
+                for (member, old_dm) in moved {
+                    for awaiting in &mut s.awaiting {
+                        if awaiting.member_id == member && awaiting.channel == old_dm {
+                            awaiting.channel = id.to_owned();
+                            awaiting.thread_ts = None;
+                        }
+                    }
+                    for outgoing in &mut s.outgoing {
+                        if outgoing.member_id.as_deref() == Some(member.as_str())
+                            && outgoing.channel == old_dm
+                        {
+                            outgoing.channel = id.to_owned();
+                            outgoing.thread_ts = None;
+                        }
                     }
                 }
             }

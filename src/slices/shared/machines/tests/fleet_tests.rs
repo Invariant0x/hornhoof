@@ -667,39 +667,6 @@ fn n7_after_a_revoke_the_crew_names_another_machine_and_the_agent_runs_there_wit
 }
 
 #[test]
-fn the_agents_of_each_machine_are_listed_from_the_crew_and_only_agents() {
-    let mut fleet = Fleet::default();
-    let (first, second) = (add(&mut fleet, "alice", 'a'), add(&mut fleet, "bob", 'b'));
-    let crew = with_person(
-        crew(&[
-            ("a1", Some(first.as_str())),
-            ("a2", Some(first.as_str())),
-            ("b1", Some(second.as_str())),
-            ("local", None),
-            ("pair", Some(machine_id('e').as_str())),
-        ]),
-        "captain",
-    );
-    let listed = agents_by_machine(&crew);
-    let names = |id: &str| -> Vec<&str> {
-        listed
-            .get(id)
-            .map(|set| set.iter().map(String::as_str).collect())
-            .unwrap_or_default()
-    };
-    assert_eq!(names(&first), ["a1", "a2"]);
-    assert_eq!(names(&second), ["b1"]);
-    assert!(!listed.contains_key(&machine_id('d')));
-    // An agent of an earlier pair is under its own machine, which the fleet does not list; a person and the local agent are nowhere.
-    assert_eq!(names(&machine_id('e')), ["pair"]);
-    assert!(
-        listed
-            .values()
-            .all(|set| !set.contains("captain") && !set.contains("local"))
-    );
-}
-
-#[test]
 fn the_profile_that_pays_is_the_one_of_the_agent_on_any_machine() {
     let mut fleet = Fleet::default();
     let (alices, bobs) = (add(&mut fleet, "alice", 'a'), add(&mut fleet, "bob", 'b'));

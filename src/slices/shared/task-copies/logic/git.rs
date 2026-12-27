@@ -13,7 +13,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const MAX_OUTPUT: usize = 64 * 1024;
+/// Room for tens of thousands of branches: a list cut short would lose the rest of them in a move.
+const MAX_OUTPUT: usize = 4 << 20;
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(60);
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(600);
 

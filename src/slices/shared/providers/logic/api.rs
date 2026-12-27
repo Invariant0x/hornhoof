@@ -338,7 +338,7 @@ async fn keep_lines(
     // An exclusion made while the server was down or by another slice takes effect within a moment.
     loop {
         let Some(state) = weak.upgrade() else { return };
-        // F69: a fleet machine's idle sessions and leftovers go without waiting for a next turn.
+        // F69: folders that a fleet machine's sessions left.
         let fleet = state.clone();
         let _ = tokio::task::spawn_blocking(move || fleet.fleet.tidy()).await;
         state.stop_excluded().await;
@@ -1605,6 +1605,10 @@ pub(super) fn turn_outcome(
 /// for the machine asks it (403 otherwise); a point that is not the machine's loopback is 400, before anything is
 /// started.
 async fn fleet_chat(state: &Shared, delegated: bool, request: Value) -> Response {
+    // F96: as any turn, it is waited for by an update.
+    let Some(_turn) = app_platform::activity::turn() else {
+        return fail(StatusCode::CONFLICT, "Hornhoof is restarting for an update");
+    };
     if !delegated {
         return fail(
             StatusCode::FORBIDDEN,
@@ -1639,15 +1643,11 @@ async fn fleet_chat(state: &Shared, delegated: bool, request: Value) -> Response
             "no_copy",
         );
     }
-    let (prompt, whole, system) = match chat::fleet_prompts(&asked) {
+    let (prompt, system) = match chat::fleet_prompts(&asked) {
         Ok(prompts) => prompts,
         Err(message) => return fail(StatusCode::BAD_REQUEST, message),
     };
-    let answer = match state
-        .fleet
-        .chat(&point, agent, &prompt, &whole, &system)
-        .await
-    {
+    let answer = match state.fleet.chat(&point, agent, &prompt, &system).await {
         Ok(answer) => answer,
         Err(StatusCode::PAYLOAD_TOO_LARGE) => return upstream(chat::REPLY_TOO_LARGE.into()),
         Err(status) => return fail(status, "The fleet machine's line is unavailable"),
@@ -1805,7 +1805,15 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
     )
     .await;
     cancel_guard.active = false;
-    if let Some(refused) = copy_moved(&result) {
+    let refused = copy_moved(&result);
+    // A turn that never began, or that the client refused (its limit, its sign-in) with nothing done: the same
+    // letter may be given again.
+    if let (Some(guard), Err(error)) = (replay.as_mut(), result.as_ref())
+        && (refused.is_some() || failure::nothing_done(error, works))
+    {
+        guard.refused();
+    }
+    if let Some(refused) = refused {
         return refused;
     }
     // Decision B: the executor's work turn hands its clone's branch in, and says so in its answer.
@@ -1835,12 +1843,6 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
         },
         _ => None,
     };
-    // A turn the client refused (its limit, its sign-in) with nothing done: the same letter may be given again.
-    if let (Some(guard), Err(error)) = (replay.as_mut(), result.as_ref())
-        && failure::nothing_done(error, works)
-    {
-        guard.refused();
-    }
     // The reply is paid for even if a pause cancels the answer: a repeat of this letter gets it back.
     if let (Some(guard), Ok(reply)) = (replay.as_mut(), result.as_ref())
         && runtime::filters::reply_within_bounds(reply)

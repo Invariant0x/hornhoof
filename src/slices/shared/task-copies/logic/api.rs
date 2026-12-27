@@ -1072,7 +1072,7 @@ fn sweep(
             if *task == current.task_id
                 || !entry.target.is_own()
                 || entry.removed_at.is_some()
-                || !entry.turns.is_empty()
+                || turn_running(entry)
                 || !room::finished_in(board, task)
                 || !matches!(place.kept_of(task), Ok((0, _)))
                 || !place.merged(&entry.target)
@@ -1153,8 +1153,9 @@ pub(super) fn keep_result(input: &Value) -> Result<Value, OperationError> {
     let Some((kept, target)) = kept else {
         return Ok(json!({ "outcome": "none" }));
     };
-    // The network is asked outside the step, as after a hand-in.
-    place.push_task(&target);
+    // Beside the caller: it carries the letters of every task, and a repository that does not answer is waited
+    // for up to `NETWORK_TIMEOUT`.
+    std::thread::spawn(move || place.push_task(&target));
     Ok(json!({ "outcome": if kept { "kept" } else { "unchanged" } }))
 }
 

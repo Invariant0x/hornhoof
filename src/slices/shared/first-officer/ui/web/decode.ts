@@ -18,10 +18,10 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return Boolean(v && typeof v === "object" && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype);
 }
 
-// Whatever can be kept is taken: markup and signs out of place are dropped, a long text is cut.
+// Whatever can be kept is taken: signs out of place are dropped, a long text is cut.
 function text(v: unknown, max: number, multiline = false) {
   if (typeof v !== "string") bad();
-  let s = v.normalize("NFC").replace(/[<>\x60]/g, "").replace(hidden, "");
+  let s = v.normalize("NFC").replace(hidden, "");
   if (!multiline) s = s.replace(/[\n\t]+/g, " ");
   s = s.trim();
   if (!s) bad();

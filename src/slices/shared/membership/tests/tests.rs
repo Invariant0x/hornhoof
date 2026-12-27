@@ -369,7 +369,7 @@ async fn legacy_account_and_operator_link_survive_upgrade_but_old_logins_expire_
     let note = mail.try_recv().unwrap();
     assert_eq!(note.to, "mira@example.test");
     assert_eq!(note.subject, "Подтвердите новую почту в Hornhoof");
-    let ticket = note.text.split_once("/#login=").unwrap().1;
+    let ticket = note.text.split_once("/#email=").unwrap().1;
     assert_eq!(
         call(&app, &captain, "/", None).await.1["user"],
         renamed["user"]
@@ -459,6 +459,26 @@ fn expiration_scope_and_input_validation() {
 }
 
 #[tokio::test]
+async fn a_link_whose_answer_failed_is_good_for_another_try_and_then_spent() {
+    let f = Fixture::new();
+    let (app, outbox) = emulated(&f);
+    let local = access(None, false);
+    call(&app, &local, "/setup", Some(owner())).await;
+    let asked = json!({"email":"mira@example.test","language":"en"});
+    call(&app, &local, "/login", Some(asked)).await;
+    let letter = outbox.try_recv().unwrap();
+    let ticket = json!({"token": letter.text.split_once("#login=").unwrap().1});
+    let broken = Access {
+        begin: Arc::new(|_| None),
+        ..access(None, false)
+    };
+    let redeem = |access| call(&app, access, "/redeem", Some(ticket.clone()));
+    assert_eq!(redeem(&broken).await.0, 503);
+    assert_eq!(redeem(&local).await.0, 200);
+    assert_eq!(redeem(&local).await.0, 403);
+}
+
+#[tokio::test]
 async fn members_change_only_their_own_address_and_only_the_latest_link_works() {
     let f = Fixture::new();
     let (app, outbox) = emulated(&f);
@@ -488,7 +508,7 @@ async fn members_change_only_their_own_address_and_only_the_latest_link_works() 
         let note = outbox.try_recv().unwrap();
         let token = note
             .text
-            .split_once("https://team.example.test/#login=")
+            .split_once("https://team.example.test/#email=")
             .unwrap()
             .1;
         Some(json!({"token": token}))

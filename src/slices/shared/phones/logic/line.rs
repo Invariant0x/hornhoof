@@ -23,7 +23,7 @@ pub(super) const WAIT: Duration = Duration::from_secs(15);
 const WAITING: usize = 64;
 /// How much longer than the deadline of a job its caller waits: the answer is the worker's, which is the truth about
 /// whether the command went; the caller's own timeout is for a worker that is gone.
-pub(super) const SLACK: Duration = Duration::from_secs(1);
+const SLACK: Duration = Duration::from_secs(1);
 
 /// The line the handler of the operations uses; nothing until the routes were built inside a runtime.
 static LINE: OnceLock<Line> = OnceLock::new();

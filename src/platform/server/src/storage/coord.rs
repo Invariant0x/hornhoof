@@ -6,12 +6,8 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::SystemTime;
 
-use super::retention::{
-    CleanupReport, InodeId, MAX_WALK_ENTRIES, RetentionPolicy, measure_dir_usage,
-    measure_private_usage, run_bounded_cleanup,
-};
+use super::retention::{InodeId, measure_dir_usage, measure_private_usage};
 
 /// Default minimum reserve kept for one atomic replacement write in headroom
 /// calculations (4 MiB on production quotas, scaled down for tiny quotas).
@@ -21,7 +17,6 @@ pub(super) const DEFAULT_MIN_ATOMIC_RESERVE_BYTES: u64 = 4 * 1024 * 1024;
 pub(super) struct AccountingState {
     // What the last walk counted, with the private folder it was of.
     last: Option<(Option<PathBuf>, MeasuredTotals)>,
-    pub(super) last_cleanup: Option<CleanupReport>,
     // Set only when an actual operation could not fit. Shared by stores of this root.
     pub(super) pending_bytes: u64,
     // Who waits for that room and what holds it, when the one who asked told.
@@ -109,22 +104,6 @@ fn measure_private(
     }
     let walked = measure_private_usage(priv_path, Some(seen_inodes), Some(data_dir));
     (walked.bytes, walked.unreadable)
-}
-
-impl AccountingState {
-    pub(super) fn cleanup(
-        &mut self,
-        data_dir: &Path,
-        private_dir: Option<&Path>,
-        policy: &RetentionPolicy,
-        now: SystemTime,
-        need: Option<u64>,
-    ) -> io::Result<CleanupReport> {
-        let report =
-            run_bounded_cleanup(data_dir, private_dir, policy, now, MAX_WALK_ENTRIES, need)?;
-        self.last_cleanup = Some(report.clone());
-        Ok(report)
-    }
 }
 
 /// Upper bound for idle coordinator entries retained in `REGISTRY` after

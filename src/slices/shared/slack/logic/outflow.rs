@@ -71,8 +71,9 @@ impl Engine {
         let to = if channel.starts_with('D') {
             channel
         } else {
-            user
-        };
+            s.member_by_slack(user).map_or(user, |(_, l)| l.dm.as_str())
+        }
+        .to_owned();
         let base = format!("n-{user}-{now}");
         let mut id = base.clone();
         let mut n = 0;
@@ -82,7 +83,7 @@ impl Engine {
         }
         s.outgoing.push(Outgoing {
             id,
-            channel: to.to_owned(),
+            channel: to,
             text: text.to_owned(),
             kind: "notice".into(),
             ..Default::default()

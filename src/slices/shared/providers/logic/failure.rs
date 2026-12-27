@@ -75,6 +75,7 @@ pub(super) fn left(
 pub(super) fn nothing_done(error: &str, task: bool) -> bool {
     // A line that waits for its owner was given nothing.
     error == super::lane::BUSY
+        || super::codex::never_asked(error)
         || super::consent::refused(error).is_some()
         || waiting(error).is_some()
         || !task && of(error).is_some()

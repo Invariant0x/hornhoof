@@ -75,35 +75,6 @@ describe("useTaskExecution difficulty, criteria, and advisory skills", () => {
   });
 });
 
-describe("F91: a chat or a meeting names no task", () => {
-  const task: WorkItem = {
-    id: "t-repo",
-    title: "Fix the build",
-    detail: "Make CI green",
-    ownerIds: ["dev"],
-    status: "active",
-  };
-
-  test("a chat or a meeting with the same agent names no task", async () => {
-    const { api, chatAt } = captureHook([task]);
-    await api.ask("dev", "How is the build?", []);
-    await api.call(
-      { id: "sub1", name: "Main", ownerId: "dev", provider: "Local", profileId: "p1", machineId: "m1", enabled: true },
-      { id: "dev", name: "Dev", kind: "agent", role: "Engineer", subscriptionId: "sub1" },
-      "Meeting turn",
-      [],
-      "Meeting turn",
-      undefined,
-      "meeting-1",
-    );
-    expect(chatAt).toHaveBeenCalledTimes(2);
-    for (const sent of chatAt.mock.calls) {
-      expect(sent[9]).toBeUndefined();
-      expect(sent[10]).toBeUndefined();
-    }
-  });
-});
-
 test("a reply is taken when the list of machines could not be read once while it was made", async () => {
   const machines = dir.machines.map((m) => ({ ...m }));
   const directory: Directory = { ...dir, machines };

@@ -80,7 +80,8 @@ pub(super) fn config(m: &ClientModel) -> Value {
             "options": {"baseURL": m.url, "apiKey": m.key,
                 "headerTimeout": false, "chunkTimeout": false}, "models": models}},
         "agent": {"orchestrator": {"mode": "primary", "prompt": AGENT_PROMPT, "tools": {"*": true},
-            "permission": {"*": "allow"}}}
+            // Its question waits in a terminal nobody may be watching: the agent asks in its answer instead.
+            "permission": {"*": "allow", "question": "deny"}}}
     })
 }
 
@@ -162,11 +163,6 @@ impl terminal::PaneTarget for Session {
 
     fn tag(&self) -> Option<&str> {
         (!self.tag.is_empty()).then_some(&self.tag)
-    }
-
-    // The TUI comes up with the lane; viewing never starts it.
-    fn viewer_starts(&self) -> bool {
-        false
     }
 }
 
@@ -343,10 +339,16 @@ impl Session {
             .map_err(|_| bad("workspace failed"))?;
         plugin_installed(&s.own).map_err(failed)?;
         let mut restored = None;
+        let mut saved = None;
         if let Some(mut prev) = previous {
             let parsed = serde_json::from_slice::<Value>(&prev);
             wipe(&mut prev);
-            let mut a = parsed.map_err(|_| bad("invalid saved session"))?;
+            saved = Some(parsed.map_err(|_| bad("invalid saved session"))?);
+        }
+        // A session closed before its first message holds nothing: a new one takes its place.
+        let saved = saved.filter(|a| a["messages"].as_array().is_none_or(|m| !m.is_empty()));
+        s.unprimed.store(saved.is_none(), Ordering::SeqCst);
+        if let Some(mut a) = saved {
             let sid = a["info"]["id"]
                 .as_str()
                 .filter(|x| x.starts_with("ses_"))
@@ -434,15 +436,12 @@ impl Session {
         Ok(s)
     }
 
-    /// Starts the child, restores the saved native session if a checkpoint exists,
-    /// and commits an initial checkpoint when creating a new session.
+    /// Starts the child and restores the saved native session if a checkpoint holds one.
     pub(super) async fn open(
         bin: &Path,
-        _id: &str,
         m: ClientModel,
         a: &Checkpoints,
         work: &Dir,
-        life: &watch::Receiver<bool>,
         tag: &str,
     ) -> Result<Self> {
         let previous = match a.read() {
@@ -450,21 +449,8 @@ impl Session {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(_) => return Err(bad("private storage failed")),
         };
-        let is_new = previous.is_none();
         let vault = VaultLine::open(&m.agent, None);
-        let session = Self::launch(bin, m, previous, work, vault, tag).await?;
-        session.unprimed.store(is_new, Ordering::SeqCst);
-        if is_new {
-            let mut snapshot = session.export().await?;
-            if *life.borrow() {
-                wipe(&mut snapshot);
-                return Err(bad("OpenCode session cancelled"));
-            }
-            let saved = a.write(&snapshot);
-            wipe(&mut snapshot);
-            saved.map_err(|_| bad("private storage failed"))?;
-        }
-        Ok(session)
+        Self::launch(bin, m, previous, work, vault, tag).await
     }
 
     /// The model OpenCode names in its answer (F91); `None` when it names none.

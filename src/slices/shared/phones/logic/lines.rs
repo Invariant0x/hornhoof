@@ -194,7 +194,12 @@ pub(super) async fn say(bridge: &Bridge, agent: &str, body: Value) -> Answer {
         Ask::Take { phone } => {
             let id = found(bridge, &phone)?;
             let taken = driver::take(bridge, agent, &id).await;
-            taken.map_err(|err| refused(bridge, &id, driver::code(err)))?;
+            taken.map_err(|err| {
+                if err == super::Error::Gone && bridge.pause.is_paused() {
+                    return no("paused");
+                }
+                refused(bridge, &id, driver::code(err))
+            })?;
             done()
         }
         ask => {
@@ -227,8 +232,10 @@ pub(super) fn order(verb: &str, mut args: Value) -> Option<Verb> {
 pub(super) fn app(bridge: Bridge) -> Router {
     Router::new()
         .route("/", post(asked))
-        .route("/install", post(install))
-        .layer(DefaultBodyLimit::max(APK_MAX))
+        .route(
+            "/install",
+            post(install).layer(DefaultBodyLimit::max(APK_MAX)),
+        )
         .with_state(bridge)
 }
 
@@ -261,6 +268,20 @@ async fn asked(
     respond(say(&bridge, &agent, body).await)
 }
 
+/// Why the ship did not say yes. With no answer from it (503) a command may have been carried out all the same.
+pub(super) fn unsaid(ask: &Value, status: u16, said: &Value) -> No {
+    let words = said["error"].as_str().unwrap_or("The ship did not answer");
+    if status == 503 && matches!(ask["do"].as_str(), Some("shell" | "type")) {
+        let code = "outcome_unknown";
+        let words = format!("{words}. {}", driver::message(code));
+        return No { code, words };
+    }
+    No {
+        code: "unavailable",
+        words: words.to_owned(),
+    }
+}
+
 /// The same asked of the ship this computer joined; `None`: it joined none. A picture comes in pieces.
 async fn far(agent: &str, token: &str, body: &Value) -> Option<Answer> {
     let mut picture = Vec::new();
@@ -273,12 +294,7 @@ async fn far(agent: &str, token: &str, body: &Value) -> Option<Answer> {
         let input = json!({ "agent": agent, "phone": phone });
         let (status, said) = app_platform::ports::ship_vault::ask(input)?.await;
         if status != 200 {
-            let words = said["error"].as_str().unwrap_or("The ship did not answer.");
-            let words = words.to_owned();
-            return Some(Err(No {
-                code: "unavailable",
-                words,
-            }));
+            return Some(Err(unsaid(body, status, &said)));
         }
         let Some(piece) = said["png"].as_str() else {
             return Some(Ok(Said::Json(said)));

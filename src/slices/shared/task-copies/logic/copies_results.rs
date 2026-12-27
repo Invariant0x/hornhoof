@@ -39,39 +39,103 @@ impl Place {
             return Ok(false);
         };
         let work = self.work_head(target, &mirror, tip.clone())?;
-        let before = self.commit_of(&mirror, &results_ref(target))?;
         let part_rel = mirror_rel.join("result-part");
         let part = self.abs(&part_rel)?.to_string_lossy().into_owned();
-        self.must(&mirror, &["read-tree", &work])?;
+        let mut entries = Vec::new();
         for (name, bytes) in files {
             self.root
                 .write(&part_rel, bytes, 0o600)
                 .map_err(|_| refuse("storage", "a result cannot be written"))?;
             let blob = self.must(&mirror, &["hash-object", "-w", "--no-filters", &part])?;
-            let entry = format!("100644,{blob},runs/{}/{name}", target.task_id);
+            entries.push(format!("100644,{blob},runs/{}/{name}", target.task_id));
+        }
+        let _ = self.root.remove_file(&part_rel);
+        let Some(commit) = self.commit_results(target, &mirror_rel, &work, &tip, &entries)? else {
+            return Ok(false);
+        };
+        self.must(&mirror, &["update-ref", &branch_ref, &commit, &tip])?;
+        self.must(&mirror, &["update-ref", &results_ref(target), &commit])?;
+        Ok(true)
+    }
+
+    /// Moves the task's branch from `before` to the work `commit` handed in. Results that lay on the branch come
+    /// along on top of it: without them the branch would go back for the repository, which refuses that.
+    pub(super) fn move_branch(
+        &self,
+        target: &Target,
+        mirror_rel: &Path,
+        commit: &str,
+        before: &str,
+    ) -> Result<(), Refusal> {
+        let mirror = self.abs(mirror_rel)?;
+        // The same work handed in again: its results stay where they are.
+        if self.work_head(target, &mirror, before.to_owned())? == commit {
+            return Ok(());
+        }
+        let results = self.commit_of(&mirror, &results_ref(target))?;
+        let carried =
+            if results.as_deref() == Some(before) && !self.is_ancestor(&mirror, before, commit)? {
+                let folder = format!("runs/{}/", target.task_id);
+                // Only what the results added to the work: the agent's own files there are as it left them now.
+                let work = format!("{before}^1");
+                let added = ["diff-tree", "-r", "-z", &work, before, "--", &folder];
+                let listed = self.must(&mirror, &added)?;
+                let fields: Vec<_> = listed.split('\0').collect();
+                // `:mode mode object object letter`, then the path.
+                let entries: Vec<_> = fields
+                    .chunks_exact(2)
+                    .filter_map(|pair| {
+                        Some(format!("100644,{},{}", pair[0].split(' ').nth(3)?, pair[1]))
+                    })
+                    .collect();
+                self.commit_results(target, mirror_rel, commit, commit, &entries)?
+            } else {
+                None
+            };
+        let head = carried.as_deref().unwrap_or(commit);
+        let branch_ref = format!("refs/heads/{}", target.branch());
+        self.must(&mirror, &["update-ref", &branch_ref, head, before])?;
+        if carried.is_some() {
+            self.must(&mirror, &["update-ref", &results_ref(target), head])?;
+        }
+        Ok(())
+    }
+
+    /// The commit of the results `entries` (`mode,object,path`) on top of `work`; `None` when `tip` is that already.
+    fn commit_results(
+        &self,
+        target: &Target,
+        mirror_rel: &Path,
+        work: &str,
+        tip: &str,
+        entries: &[String],
+    ) -> Result<Option<String>, Refusal> {
+        let mirror = self.abs(mirror_rel)?;
+        let before = self.commit_of(&mirror, &results_ref(target))?;
+        // Left by a Git killed here: only a step uses this index, and this is the only step running.
+        let _ = self.root.remove_file(mirror_rel.join("index.lock"));
+        self.must(&mirror, &["read-tree", work])?;
+        for entry in entries {
             self.must(
                 &mirror,
-                &["update-index", "--add", "--replace", "--cacheinfo", &entry],
+                &["update-index", "--add", "--replace", "--cacheinfo", entry],
             )?;
         }
         let tree = self.must(&mirror, &["write-tree"])?;
-        let _ = self.root.remove_file(&part_rel);
         let _ = self.root.remove_file(mirror_rel.join("index"));
         if tip != work && tree == self.must(&mirror, &["rev-parse", &format!("{tip}^{{tree}}")])? {
-            return Ok(false);
+            return Ok(None);
         }
         let message = format!("Result of task {}", target.task_id);
-        let mut commit = vec!["commit-tree", &tree, "-p", &work];
+        let mut commit = vec!["commit-tree", &tree, "-p", work];
         if let Some(before) = before.as_deref()
-            && !self.is_ancestor(&mirror, before, &work)?
+            && !self.is_ancestor(&mirror, before, work)?
         {
             commit.extend(["-p", before]);
         }
         commit.extend(["-m", &message]);
-        let commit = self.signing(&commit, |args| self.must(&mirror, args))?;
-        self.must(&mirror, &["update-ref", &branch_ref, &commit, &tip])?;
-        self.must(&mirror, &["update-ref", &results_ref(target), &commit])?;
-        Ok(true)
+        self.signing(&commit, |args| self.must(&mirror, args))
+            .map(Some)
     }
 }
 

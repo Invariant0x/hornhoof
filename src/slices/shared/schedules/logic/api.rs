@@ -243,7 +243,12 @@ async fn patch_schedule(
             Ok(parsed) => parsed,
             Err(err) => return fail(err),
         };
-    let staff = load_staff(&runtime).unwrap_or_default();
+    let staff = match load_staff(&runtime) {
+        Ok(list) => list,
+        // Without the staff there is nothing to bind to; the rest of a change needs none.
+        Err(err) if input.rebind => return fail(err),
+        Err(_) => Vec::new(),
+    };
     let now_ms = runtime.now_ms();
 
     let result = runtime.with_store(|data| {

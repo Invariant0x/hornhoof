@@ -50,8 +50,8 @@ use serde::de::DeserializeOwned;
 
 use coord::{MeasuredTotals, coordinator_for, is_space_error};
 pub(crate) use retention::store_temp_target;
-#[allow(unused_imports)]
 pub use retention::{CleanupReport, RetentionPolicy};
+use retention::{MAX_WALK_ENTRIES, run_bounded_cleanup};
 pub use room::CACHE_TAG;
 
 static TMP_COUNTER: OnceLock<AtomicU64> = OnceLock::new();
@@ -86,12 +86,7 @@ pub const DEFAULT_QUOTA_BYTES: u64 = 20 * 1024 * 1024 * 1024;
 /// Upper bound for `APP_DATA_QUOTA_BYTES` (4096 GiB).
 pub const MAX_QUOTA_BYTES: u64 = 4096 * 1024 * 1024 * 1024;
 
-/// Explicit boundary statement exposed in maintenance diagnostics.
-#[allow(dead_code)]
-pub const LOGICAL_QUOTA_LIMITATION: &str = "The application keeps a logical quota of the records Store manages and counts the space they take, but it does not replace a hard quota of the OS volume and does not limit other files on the Docker host.";
-
 /// Stable machine-readable error classification for storage failures.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoreErrorCode {
     QuotaExceeded,
@@ -111,12 +106,10 @@ pub enum StoreError {
 }
 
 impl StoreError {
-    #[allow(dead_code)]
     pub fn is_quota(&self) -> bool {
         matches!(self, StoreError::Quota)
     }
 
-    #[allow(dead_code)]
     pub fn code(&self) -> StoreErrorCode {
         match self {
             StoreError::Quota => StoreErrorCode::QuotaExceeded,
@@ -172,7 +165,6 @@ impl From<io::Error> for StoreError {
 }
 
 /// Snapshot of remaining storage headroom before starting a provider or write.
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageHeadroom {
     pub quota_bytes: u64,
@@ -183,7 +175,6 @@ pub struct StorageHeadroom {
     pub available_bytes: u64,
 }
 
-#[allow(dead_code)]
 impl StorageHeadroom {
     pub fn can_fit(&self, required_bytes: u64) -> bool {
         self.available_bytes >= required_bytes
@@ -214,7 +205,6 @@ impl StorageHeadroom {
 
 /// Non-sensitive storage status summary for maintenance and diagnostics.
 /// Never includes file names or paths from `HORNHOOF_PRIVATE_DIR`.
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MaintenanceInfo {
     pub quota_bytes: u64,
@@ -228,8 +218,6 @@ pub struct MaintenanceInfo {
     pub available_headroom_bytes: u64,
     /// What the disk itself can still take, whoever filled it; `None` when it cannot be read.
     pub physical_free_bytes: Option<u64>,
-    pub last_cleanup: Option<CleanupReport>,
-    pub limitation: &'static str,
 }
 
 #[derive(Debug, Clone)]
@@ -237,7 +225,6 @@ pub struct Store {
     dir: PathBuf,
     quota_bytes: u64,
     private_dir: Option<PathBuf>,
-    retention: RetentionPolicy,
 }
 
 impl Store {
@@ -279,7 +266,6 @@ impl Store {
             dir,
             quota_bytes,
             private_dir,
-            retention: RetentionPolicy::default(),
         }
     }
 
@@ -288,11 +274,9 @@ impl Store {
             dir,
             quota_bytes,
             private_dir: None,
-            retention: RetentionPolicy::default(),
         }
     }
 
-    #[allow(dead_code)]
     pub fn data_dir(&self) -> &Path {
         &self.dir
     }
@@ -300,7 +284,6 @@ impl Store {
     /// Claims exclusive ownership of the project directory via an advisory
     /// lock. Creates the root if needed, never follows a symlinked root. The
     /// caller must keep the returned `File` alive for the server lifetime.
-    #[allow(dead_code)]
     pub fn claim_server(&self) -> io::Result<File> {
         self.ensure_root()?;
         let file = File::open(&self.dir)?;
@@ -329,21 +312,12 @@ impl Store {
     }
 
     /// Attaches a separate private directory whose occupied bytes count against
-    /// `quota_bytes`. Files in `private_dir` are never read, logged, or purged.
-    #[allow(dead_code)]
+    /// `quota_bytes`. Of `private_dir` only what can be fetched again is ever removed.
     pub fn with_private_dir(mut self, private_dir: PathBuf) -> Self {
         self.private_dir = Some(private_dir);
         self
     }
 
-    /// Overrides retention thresholds (useful for tests and tuned deployments).
-    #[allow(dead_code)]
-    pub fn with_retention_policy(mut self, policy: RetentionPolicy) -> Self {
-        self.retention = policy;
-        self
-    }
-
-    #[allow(dead_code)]
     pub fn used_bytes(&self) -> io::Result<u64> {
         let coord = coordinator_for(&self.dir);
         let totals = coord.measure(&self.dir, self.private_dir.as_deref())?;
@@ -360,7 +334,6 @@ impl Store {
 
     /// Measures current headroom under the logical quota after reserving room
     /// for one atomic replacement write.
-    #[allow(dead_code)]
     pub fn headroom(&self) -> io::Result<StorageHeadroom> {
         let coord = coordinator_for(&self.dir);
         let totals = coord.measure(&self.dir, self.private_dir.as_deref())?;
@@ -421,19 +394,19 @@ impl Store {
     /// One retention pass that stops once `need` bytes are free; `None` removes all that may go.
     fn cleanup_until(&self, need: Option<u64>) -> io::Result<CleanupReport> {
         let coord = coordinator_for(&self.dir);
-        let mut state = coord.lock();
-        state.cleanup(
+        let _state = coord.lock();
+        run_bounded_cleanup(
             &self.dir,
             self.private_dir.as_deref(),
-            &self.retention,
+            &RetentionPolicy::default(),
             SystemTime::now(),
+            MAX_WALK_ENTRIES,
             need,
         )
     }
 
     /// Returns maintenance and quota diagnostics without exposing any file
     /// names or contents from `HORNHOOF_PRIVATE_DIR`.
-    #[allow(dead_code)]
     pub fn maintenance_info(&self) -> io::Result<MaintenanceInfo> {
         let coord = coordinator_for(&self.dir);
         let totals = coord.measure(&self.dir, self.private_dir.as_deref())?;
@@ -449,8 +422,6 @@ impl Store {
             atomic_write_reserve_bytes: room.atomic_write_reserve_bytes,
             available_headroom_bytes: room.available_bytes,
             physical_free_bytes: free,
-            last_cleanup: coord.lock().last_cleanup.clone(),
-            limitation: LOGICAL_QUOTA_LIMITATION,
         })
     }
 
@@ -628,11 +599,12 @@ impl Store {
                         if !retried_after_enospc {
                             retried_after_enospc = true;
                             // The disk is full by more than anyone measured.
-                            let report = state.cleanup(
+                            let report = run_bounded_cleanup(
                                 &self.dir,
                                 self.private_dir.as_deref(),
-                                &self.retention,
+                                &RetentionPolicy::default(),
                                 SystemTime::now(),
+                                MAX_WALK_ENTRIES,
                                 None,
                             )?;
                             if report.removed_any() {
@@ -852,7 +824,6 @@ pub struct SliceStore {
     private: bool,
 }
 
-#[allow(dead_code)]
 impl SliceStore {
     pub fn short_of_room(&self, short_by: u64, waits: Option<String>) {
         self.store.short_of_room(short_by, waits);
@@ -876,30 +847,12 @@ impl SliceStore {
         &self.store
     }
 
-    pub fn with_private_dir(mut self, private_dir: PathBuf) -> Self {
-        self.store = self.store.with_private_dir(private_dir);
-        self
-    }
-
-    pub fn with_retention_policy(mut self, policy: RetentionPolicy) -> Self {
-        self.store = self.store.with_retention_policy(policy);
-        self
-    }
-
     pub fn scoped<T>(&self, f: impl FnOnce() -> T) -> T {
         self.store.scoped(f)
     }
 
     pub fn used_bytes(&self) -> io::Result<u64> {
         self.store.used_bytes()
-    }
-
-    pub fn headroom(&self) -> io::Result<StorageHeadroom> {
-        self.store.headroom()
-    }
-
-    pub fn maintenance_info(&self) -> io::Result<MaintenanceInfo> {
-        self.store.maintenance_info()
     }
 
     pub fn read_json<T: DeserializeOwned>(&self, rel: &str) -> io::Result<Option<T>> {

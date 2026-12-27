@@ -399,6 +399,12 @@ export function createCompanyClockController(
     error = null;
   }
 
+  /** A read asked after `asked` was shown may be behind it: a pause the disk did not take is gone after a restart. */
+  function applyRead(snapshot: ControlSnapshot, asked: number) {
+    if (generation === asked) ready = false;
+    applyAuthoritativeSnapshot(snapshot);
+  }
+
   function applyAuthoritativeSnapshot(snapshot: ControlSnapshot): boolean {
     if (ready && snapshot.generation < generation) {
       return false;
@@ -430,13 +436,14 @@ export function createCompanyClockController(
     inflightGet = ctrl;
     const seqAtStart = mutationSeq;
     const session = sessionSeq;
+    const asked = generation;
 
     try {
       const snap = await transport.status(ctrl.signal);
       if (!isRunning() || session !== sessionSeq || ctrl.signal.aborted || seqAtStart !== mutationSeq) {
         return;
       }
-      applyAuthoritativeSnapshot(snap);
+      applyRead(snap, asked);
     } catch {
       /* Transient read failure keeps last known state until next reconciliation. */
     } finally {
@@ -519,13 +526,14 @@ export function createCompanyClockController(
   async function explainFailure(wantPause: boolean, cause: ClockError, session: number): Promise<void> {
     mutationSeq += 1;
     abortInflightGet();
+    const asked = generation;
     let read = false;
     try {
       // A read of its own: a poll or a focus cancels the shared one, and this answer is waited for. It is bounded,
       // as the window's buttons are off until it ends.
       const snap = await transport.status(AbortSignal.timeout(POLL_INTERVAL_MS));
       if (!isRunning() || session !== sessionSeq) return;
-      applyAuthoritativeSnapshot(snap);
+      applyRead(snap, asked);
       read = true;
     } catch {
       if (!isRunning() || session !== sessionSeq) return;

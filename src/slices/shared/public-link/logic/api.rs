@@ -209,6 +209,23 @@ impl<G: Gateway> Controller<G> {
             .ok_or(Failure::START)
     }
 
+    async fn maintain_once(&self, publication: &Publication) {
+        let Ok(Some(primary)) = self.vault.load() else {
+            return;
+        };
+        let primary_url = primary.url();
+        let expected = match self.vault.alias().load() {
+            Ok(Some(alias)) => alias.url(),
+            Ok(None) => primary_url.clone(),
+            Err(_) => return,
+        };
+        let down = publication.origin().as_deref() != Some(expected.as_str())
+            || publication.transport().origin().as_deref() != Some(primary_url.as_str());
+        if down {
+            let _ = self.apply(publication.clone(), Action::Restore).await;
+        }
+    }
+
     // The permanent host keeps every already paired machine online. Replace only the web name.
     async fn switch(
         &self,
@@ -301,10 +318,7 @@ pub(super) async fn maintain(publication: Publication) {
     let service = installed();
     // An address is taken when somebody first needs one; here only a taken one is kept up.
     loop {
-        let down = publication.origin().is_none() || publication.transport().origin().is_none();
-        if down && service.vault.load().is_ok_and(|taken| taken.is_some()) {
-            let _ = service.apply(publication.clone(), Action::Restore).await;
-        }
+        service.maintain_once(&publication).await;
         tokio::time::sleep(std::time::Duration::from_secs(15)).await;
     }
 }

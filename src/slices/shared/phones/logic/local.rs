@@ -127,26 +127,32 @@ async fn ordered(bridge: &Bridge, input: Value) -> Result<Reached, &'static str>
         .scope(until, on_phone(bridge, &order.hardware_key, verb))
         .await
 }
-/// Pairs a phone with this computer for the server: its key and model, or the word of why not. What has not arrived
-/// a second before the order is over is said to be unseen, so the answer is in time.
+/// Pairs a phone with this computer for the server: its key and model, or the word of why not.
 async fn pair(bridge: &Bridge, asked: Pairing, until: Instant) -> Result<Reached, &'static str> {
     if bridge.pause.is_paused() {
         return Err("not_connected");
     }
-    let last = until - Duration::from_secs(1);
-    let joined = tokio::time::timeout_at(last.into(), pairing::join(bridge, &asked)).await;
-    let said = match joined.unwrap_or(Err(Error::PairedUnseen)) {
-        Ok(device) => {
-            let model = device.model.clone();
-            let (key, who) = key_of(bridge, device).await.ok_or("not_connected")?;
-            format!("{key} {}", who.name.or(model).unwrap_or_default())
+    let work = async {
+        match pairing::join(bridge, &asked).await {
+            Ok(device) => {
+                let model = device.model.clone();
+                let (key, who) = key_of(bridge, device).await.ok_or("not_connected")?;
+                Ok(Reached::Output(format!(
+                    "{key} {}",
+                    who.name.or(model).unwrap_or_default()
+                )))
+            }
+            Err(Error::Code) => Ok(Reached::Output("code".to_owned())),
+            Err(Error::PairedUnseen) => Ok(Reached::Output("paired_unseen".to_owned())),
+            Err(Error::Unavailable | Error::NotThere(_)) => {
+                Ok(Reached::Output("cannot".to_owned()))
+            }
+            Err(_) => Err("not_connected"),
         }
-        Err(Error::Code) => "code".to_owned(),
-        Err(Error::PairedUnseen) => "paired_unseen".to_owned(),
-        Err(Error::Unavailable | Error::NotThere(_)) => "cannot".to_owned(),
-        Err(_) => return Err("not_connected"),
     };
-    Ok(Reached::Output(said))
+    tokio::time::timeout_at(until.into(), work)
+        .await
+        .map_err(|_| "timeout")?
 }
 /// The phone with this key, unless it is stopped here; then the one command.
 async fn on_phone(bridge: &Bridge, key: &str, verb: Verb) -> Result<Reached, &'static str> {

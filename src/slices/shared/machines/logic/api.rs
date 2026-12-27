@@ -1302,13 +1302,12 @@ async fn ask_node(dir: &Shared, id: &str, path: &str, body: Value) -> DataResult
             }
         }
     }
-    let (order, session) = dir
-        .forget(|book| {
-            let order = book.fleet.queue_provider(id, path, body, task)?;
-            let session = book.fleet.session_of(&order);
-            Ok::<_, Error>((order, session))
-        })
-        .ok_or(Error::STORAGE)??;
+    // Kept, as for a call: the task given to the computer is what its farewell is judged by after a restart.
+    let (order, session) = dir.update(|book| {
+        let order = book.fleet.queue_provider(id, path, body, task)?;
+        let session = book.fleet.session_of(&order);
+        Ok((order, session))
+    })?;
     let _over = CallGuard {
         dir: dir.clone(),
         order: order.clone(),

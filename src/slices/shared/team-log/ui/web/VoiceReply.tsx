@@ -1,7 +1,6 @@
 // The one voice recorder of every composer: the work chat, the meeting and, handed over by the host through the
 // contract, a small chat that is not this slice's own. Its button stands where that composer's send arrow does and is
-// held to record; a row with the live wave covers the field meanwhile. No text is sent with a recording and nothing is
-// transcribed.
+// held to record; a row with the live wave covers the field meanwhile. No text is sent with a recording.
 import {
   useCallback,
   useEffect,
@@ -24,8 +23,6 @@ import { isRecording, type VoiceState } from "./voice";
 import { Wave } from "./Wave";
 import { Files, useSeconds, useVoice } from "./WorkChatMedia";
 import s from "./workChatMedia.module.css";
-
-export { sendRecorded } from "./sendRecorded";
 
 /** There is something to lose: the microphone is being asked for or records, or a recording is not sent yet. */
 export const holds = (kind: VoiceState["kind"]) => isRecording(kind) || kind === "recorded";

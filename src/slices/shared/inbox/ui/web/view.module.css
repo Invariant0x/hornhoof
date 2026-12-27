@@ -7,10 +7,6 @@
     var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
 }
 
-button.pick[aria-haspopup][type] {
-  min-height: 36px;
-}
-
 .list {
   display: grid;
   gap: var(--ui-space-8);

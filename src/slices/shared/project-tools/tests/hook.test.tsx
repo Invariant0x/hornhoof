@@ -131,6 +131,17 @@ test("the same reply after a page reload reports its own version and sends nothi
   }
 });
 
+test.each(["disabled", "rolled_back", "rejected"] as const)("a %s version is not said to await confirmation", async (status) => {
+  await chat().handleAssistantReply(reply, asked);
+  const requestId = vi.mocked(createProjectTool).mock.calls[0]![1].requestId;
+  hooks.cells = [];
+  vi.mocked(fetchProjectTools).mockResolvedValue({ revision: 9, tools: [tool([version(1, { requestId, status: "tested" }), version(2)])] });
+  expect((await chat().handleAssistantReply(reply, asked)).text).toContain("(v1)");
+  hooks.cells = [];
+  vi.mocked(fetchProjectTools).mockResolvedValue({ revision: 10, tools: [tool([version(1, { requestId, status }), version(2)])] });
+  expect((await chat().handleAssistantReply(reply, asked)).text).toBe('The first officer prepared module "Release tracker".');
+});
+
 test("a refused activation or rejection is shown in the proposal", async () => {
   await chat().handleAssistantReply(reply, "hello");
   vi.mocked(activateToolVersion).mockRejectedValue(new Error("consent refused"));
@@ -194,4 +205,76 @@ test("a draft whose trial request failed is not called saved because of a pause"
 test("copy: the Russian and Portuguese lines name the first officer", () => {
   expect(copy.ru.proposalChat).toBe("Старпом подготовил модуль «{name}».");
   expect(copy["pt-BR"].proposalChat).toBe('O imediato preparou o módulo "{name}".');
+});
+
+test("stale refresh response after applyTool does not overwrite newer tools or revision", async () => {
+  let resolveStale: ((v: { revision: number; tools: ProjectTool[] }) => void) | undefined;
+  vi.mocked(fetchProjectTools)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStale = resolve;
+        }),
+    )
+    .mockResolvedValue({ revision: 2, tools: [] });
+  let capturedRequestId: string | undefined;
+  vi.mocked(createProjectTool).mockImplementationOnce(async (_rev, input) => {
+    capturedRequestId = input.requestId;
+    return { revision: 3, tool: tool([version(1, { requestId: input.requestId })]) };
+  });
+  vi.mocked(runToolTrial).mockImplementationOnce(async () => {
+    const saved = tool([version(1, { requestId: capturedRequestId })]);
+    return { revision: 4, tool: saved, trial: version(1).lastTrial };
+  });
+
+  const refreshing = chat().refresh();
+  await vi.waitFor(() => expect(resolveStale).toBeDefined());
+  await chat().handleAssistantReply(reply, "hello");
+  resolveStale!({ revision: 1, tools: [] });
+  await refreshing;
+
+  expect(chat().promptBlock).toContain("Release tracker");
+  expect(chat().sanitizeAssistantMessage(reply)).toContain("trial 1");
+});
+
+test("fetchProjectTools failure in onPending reports error without activating on stale revision", async () => {
+  await chat().handleAssistantReply(reply, "hello");
+  vi.mocked(fetchProjectTools).mockRejectedValueOnce(new Error("network down"));
+
+  await chat().activatePending(true);
+
+  expect(activateToolVersion).not.toHaveBeenCalled();
+  expect(chat().pending).toMatchObject({ error: "network down" });
+});
+
+test("overlapping activatePending and handleAssistantReply keep busy true until all finish", async () => {
+  await chat().handleAssistantReply(reply, "hello");
+  let resolveActivate: (() => void) | undefined;
+  let resolveCreate: (() => void) | undefined;
+  vi.mocked(activateToolVersion).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveActivate = () => resolve({ revision: 5, tool: tool() });
+      }),
+  );
+  vi.mocked(createProjectTool).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveCreate = () => resolve({ revision: 6, tool: tool([version(1)], "Other") });
+      }),
+  );
+
+  const p1 = chat().activatePending(true);
+  const p2 = chat().handleAssistantReply(reply.replace("Release tracker", "Other"), "hello");
+  await vi.waitFor(() => expect(resolveActivate).toBeDefined());
+  await vi.waitFor(() => expect(resolveCreate).toBeDefined());
+  expect(chat().busy).toBe(true);
+
+  resolveActivate!();
+  await p1;
+  expect(chat().busy).toBe(true);
+
+  resolveCreate!();
+  await p2;
+  expect(chat().busy).toBe(false);
 });

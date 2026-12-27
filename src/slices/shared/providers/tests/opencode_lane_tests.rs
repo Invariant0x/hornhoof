@@ -36,13 +36,8 @@ const SWITCHES: [&str; 4] = [
 ];
 
 /// The line that starts the TUI in the copy: `Lent::enter` first, the TUI last.
-fn launch_line(
-    copy: &Lent,
-    bin: &Path,
-    session: Option<&str>,
-    model: &str,
-) -> io::Result<Vec<OsString>> {
-    copy.enter(bin, &args(session, model))
+fn launch_line(copy: &Lent, bin: &Path, model: &str) -> io::Result<Vec<OsString>> {
+    copy.enter(bin, &args(model))
 }
 
 /// Says what it was given into `$HOME/standin-<first argument>.txt`, then answers `export` and `session` from
@@ -157,13 +152,12 @@ fn no_forbidden(words: &[String]) {
 
 // ---- 1. The TUI starts through the copy's entry, as the very process in the copy ---------------------
 
-/// The line is the copy's entry with the TUI at its end: `--session` (when the lane has one) and the
-/// gateway's model, nothing that starts a server, attaches to one or approves on its own.
+/// The line is the copy's entry with the TUI at its end: the gateway's model, nothing that starts a server, attaches to one or approves on its own.
 #[test]
 fn the_tui_line_is_the_copys_entry_with_the_tui_and_no_server() {
     let scene = Scene::new("oc-line");
     let copy = scene.copy();
-    let line = strings(&launch_line(&copy, &scene.bin, Some("ses_1"), "kimi-k2").unwrap());
+    let line = strings(&launch_line(&copy, &scene.bin, "kimi-k2").unwrap());
     let entry = strings(&copy.enter(&scene.bin, &[] as &[&str]).unwrap());
     assert!(line.len() > entry.len(), "{line:?}");
     assert_eq!(
@@ -173,13 +167,10 @@ fn the_tui_line_is_the_copys_entry_with_the_tui_and_no_server() {
     );
     assert_eq!(
         line[entry.len()..],
-        ["--session", "ses_1", "--model", "project/kimi-k2"],
+        ["--model", "project/kimi-k2"],
         "the TUI comes last"
     );
     no_forbidden(&line);
-    // A lane before its first turn has no session yet: the TUI starts without one.
-    assert_eq!(args(None, "kimi-k2"), ["--model", "project/kimi-k2"]);
-    no_forbidden(&args(Some("s"), "m"));
 }
 
 /// Run as the lane runs it, the TUI is the process the entry started (`$$` is the child itself, nothing
@@ -188,7 +179,7 @@ fn the_tui_line_is_the_copys_entry_with_the_tui_and_no_server() {
 fn the_tui_runs_in_the_copy_as_the_entrys_own_process() {
     let scene = Scene::new("oc-cwd");
     seed(&scene.lane).unwrap();
-    let line = launch_line(&scene.copy(), &scene.bin, Some("ses_1"), "kimi-k2").unwrap();
+    let line = launch_line(&scene.copy(), &scene.bin, "kimi-k2").unwrap();
     let mut child = Command::new(&line[0])
         .args(&line[1..])
         .env_clear()
@@ -198,16 +189,13 @@ fn the_tui_runs_in_the_copy_as_the_entrys_own_process() {
         .unwrap();
     let pid = child.id();
     assert!(child.wait().unwrap().success());
-    let said = scene.said("--session");
+    let said = scene.said("--model");
     assert_eq!(said.pid, Some(pid), "the entry execs the TUI itself");
     assert_eq!(
         said.cwd,
         fs::canonicalize(scene.root.path().join("copy")).unwrap()
     );
-    assert_eq!(
-        said.args,
-        ["--session", "ses_1", "--model", "project/kimi-k2"]
-    );
+    assert_eq!(said.args, ["--model", "project/kimi-k2"]);
 }
 
 // ---- 2. A copy swapped before the start: 124, nothing runs ----------------------------------------------
@@ -224,7 +212,7 @@ fn a_swapped_copy_starts_nothing() {
     fs::rename(&path, scene.root.path().join("moved")).unwrap();
     std::os::unix::fs::symlink(scene.root.path().join("outside"), &path).unwrap();
     for line in [
-        launch_line(&copy, &scene.bin, Some("ses_1"), "kimi-k2").unwrap(),
+        launch_line(&copy, &scene.bin, "kimi-k2").unwrap(),
         export_line(&copy, &scene.bin, "ses_1").unwrap(),
         session_line(&copy, &scene.bin).unwrap(),
     ] {
@@ -234,7 +222,7 @@ fn a_swapped_copy_starts_nothing() {
         assert!(String::from_utf8_lossy(&out.stderr).contains("unsafe_path"));
     }
     let here = folder(scene.lane.path());
-    for mode in ["--session", "export", "session"] {
+    for mode in ["--model", "export", "session"] {
         assert!(
             !here.join(format!("standin-{mode}.txt")).exists(),
             "{mode} ran"
@@ -337,7 +325,7 @@ fn export_and_session_list_run_with_the_tuis_environment_in_the_copy() {
     seed(&scene.lane).unwrap();
     let copy = scene.copy();
     for line in [
-        launch_line(&copy, &scene.bin, Some("ses_1"), "kimi-k2").unwrap(),
+        launch_line(&copy, &scene.bin, "kimi-k2").unwrap(),
         export_line(&copy, &scene.bin, "ses_1").unwrap(),
         session_line(&copy, &scene.bin).unwrap(),
     ] {
@@ -346,7 +334,7 @@ fn export_and_session_list_run_with_the_tuis_environment_in_the_copy() {
         assert!(scene.run(&line).status.success());
     }
     let (tui, export, list) = (
-        scene.said("--session"),
+        scene.said("--model"),
         scene.said("export"),
         scene.said("session"),
     );
@@ -389,6 +377,8 @@ fn the_config_allows_everything_and_knows_no_server_or_snapshot() {
     }
     let agent = &c["agent"][c["default_agent"].as_str().unwrap()];
     assert_eq!(agent["permission"]["*"], "allow");
+    // A question in the terminal would hold the turn until someone looks there.
+    assert_eq!(agent["permission"]["question"], "deny");
     assert_eq!(agent["tools"]["*"], true);
     // The gateway is the only provider, with the lane's token: never the provider's key.
     assert_eq!(c["enabled_providers"], json!(["project"]));
@@ -462,6 +452,24 @@ fn the_reply_is_that_of_the_last_completed_answer() {
         assistant("x", 9, json!({"name": "APIError"}))
     ]));
     assert_eq!(reply_of(&failed), None);
+    // OpenCode goes on after a message that called a tool and after its own summary.
+    let mut called = assistant("I will look", 9, Value::Null);
+    called["parts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type": "tool"}));
+    let mut summary = assistant("## Goal", 9, Value::Null);
+    summary["info"]["summary"] = json!(true);
+    for on in [called, summary] {
+        assert_eq!(reply_of(&export(json!([user, on]))), None);
+    }
+    // An answer that ended with no words is one all the same.
+    let mut silent = assistant("", 9, Value::Null);
+    silent["parts"] = json!([]);
+    assert_eq!(
+        reply_of(&export(json!([user, silent]))).as_deref(),
+        Some("")
+    );
     // Nothing made up from what is not an export.
     assert_eq!(reply_of(b"not json"), None);
     assert_eq!(reply_of(b"{}"), None);
@@ -753,7 +761,7 @@ async fn opencode_runs_in_the_lane_pane_in_the_copy_and_ends_with_it() {
         .expect("entered through the copy's entry");
     assert!(entered.iter().any(|a| a == "hornhoof-enter"), "{entered:?}");
     // O5: the model its gateway lets through, not the spec's.
-    assert_eq!(said.args, args(None, "lane-model"));
+    assert_eq!(said.args, args("lane-model"));
     no_forbidden(&said.args);
 
     // The lane's folder, exactly OpenCode's variables.
@@ -989,7 +997,7 @@ async fn an_opencode_lanes_gateway_token_is_its_own_and_ends_with_the_lane() {
     let (said, _) = tui_of(&a).await.expect("the TUI stand-in never ran");
     assert_eq!(
         said.args,
-        args(None, "lane-model"),
+        args("lane-model"),
         "the TUI runs another model than its gateway's"
     );
     let model = "lane-model";
@@ -1043,7 +1051,9 @@ async fn an_opencode_lane_without_a_gateway_does_not_start() {
 /// gateway from its config (only a test upstream answers behind it): for a new session's first message
 /// its title first, as OpenCode does, and a message with TWICE twice; it keeps the session as `export`
 /// shows it, an answer running then completed (or failed); as `session list` and `export` it prints that
-/// session. Every run says its kind, arguments, variable names and folder into `calls.jsonl` in its home.
+/// session. As OpenCode, each start of the TUI opens a session of its own, the list names the newest, a
+/// message with STEP is answered in two messages, the first with a tool in it, and one with EMPTY with no
+/// words. Every run says its kind, arguments, variable names and folder into `calls.jsonl` in its home.
 const TURN_TUI: &str = r#"#!/usr/bin/python3
 import os, sys, json, time, tty, urllib.request
 args = sys.argv[1:]
@@ -1051,12 +1061,12 @@ home = os.environ["HOME"]
 def log(kind):
     with open(home + "/calls.jsonl", "a") as f:
         f.write(json.dumps({"kind": kind, "argv": args, "env": sorted(os.environ.keys()), "cwd": os.getcwd()}) + "\n")
-state = home + "/session.json"
+import glob
 def load():
-    try:
-        return json.load(open(state))
-    except Exception:
-        return None
+    found = sorted(glob.glob(home + "/session-*.json"), key=os.path.getmtime)
+    return json.load(open(found[-1])) if found else None
+own = {"info": {"id": "ses_%d" % os.getpid()}, "messages": []}
+state = home + "/session-%s.json" % own["info"]["id"]
 def keep(s):
     json.dump(s, open(state + ".new", "w"))
     os.replace(state + ".new", state)
@@ -1069,6 +1079,8 @@ if args[:1] == ["export"]:
     sys.exit(0)
 if args[:2] == ["session", "list"]:
     log("session")
+    if os.path.exists(home + "/list-fails"):
+        sys.exit(1)
     s = load()
     print(json.dumps([] if s is None else [{"id": s["info"]["id"]}]))
     sys.exit(0)
@@ -1095,7 +1107,7 @@ while True:
         buf = tail.split(b"\r", 1)[1]
         prompt = body.decode()
         n += 1
-        s = load() or {"info": {"id": "ses_standin"}, "messages": []}
+        s = own
         s["messages"].append({"info": {"id": "msg_u%d" % n, "role": "user"}, "parts": [{"type": "text", "text": prompt}]})
         info = {"id": "msg_a%d" % n, "role": "assistant", "time": {"created": int(time.time() * 1000)}}
         info.update(providerID="project", modelID="answered-model")
@@ -1120,7 +1132,18 @@ while True:
                 text = ask(prompt)
             if "TWICE" in prompt:
                 ask(prompt)
-            s["messages"][-1]["parts"] = [{"type": "text", "text": text}]
+            if "STEP" in prompt:
+                s["messages"][-1]["parts"] = [{"type": "text", "text": "I will look"}, {"type": "tool"}]
+                info["time"]["completed"] = int(time.time() * 1000)
+                info["finish"] = "tool-calls"
+                keep(s)
+                time.sleep(3)
+                info = dict(info, id="msg_b%d" % n, time={"created": int(time.time() * 1000)})
+                s["messages"].append({"info": info, "parts": []})
+                keep(s)
+                text = ask(prompt)
+            info["finish"] = "stop"
+            s["messages"][-1]["parts"] = [] if "EMPTY" in prompt else [{"type": "text", "text": text}]
         except Exception:
             info["error"] = {"name": "APIError"}
         info["time"]["completed"] = int(time.time() * 1000)
@@ -1256,6 +1279,66 @@ async fn a_long_tool_step_costs_few_reads_of_the_session() {
         .count();
     assert!((1..=9).contains(&exports), "{exports} reads");
     lanes.revoke_profile(&target.id).await;
+}
+
+/// A line started again opens a session of its own beside the old one: its answers are those of the new one.
+/// A step with a tool is no answer yet, and an answer with no
+/// words ends the turn as a failure.
+#[tokio::test]
+async fn a_line_started_again_answers_from_its_new_session() {
+    let (rig, target) = opencode_turn_rig("oc-again");
+    let (scene, _copy) = lent_scene("oc-again-copy");
+    let lanes = gateway_lanes();
+    let start = || {
+        lanes.ensure_in(
+            &target,
+            "mira",
+            opencode_spec(&rig),
+            Some(work(&scene, "t-again")),
+        )
+    };
+    let ask = async |lane: &super::super::NativeLane, text: &str| {
+        tokio::time::timeout(Duration::from_secs(40), lane.ask(text))
+            .await
+            .expect("the turn ends")
+    };
+    let (old, _) = start()
+        .await
+        .expect("an OpenCode lane in a lent copy starts");
+    assert_eq!(ask(&old, "Первый вопрос").await, Ok("OK".to_owned()));
+    old.stop().await;
+
+    let (new, started) = start().await.unwrap();
+    assert!(started);
+    assert_eq!(ask(&new, "STEP: посмотри").await, Ok("OK".to_owned()));
+    assert!(ask(&new, "EMPTY").await.is_err());
+    assert_eq!(ask(&new, "Ещё вопрос").await, Ok("OK".to_owned()));
+    let folder = folder(new.own.path());
+    // The sessions could not be listed: nothing was pasted, so the letter is not counted as sent.
+    fs::write(folder.join("list-fails"), "").unwrap();
+    let mut sent = false;
+    let mut mark = |_| {
+        sent = true;
+        Ok(())
+    };
+    let turn = new.ask_marked("Не дошло", &mut mark);
+    assert!(turn.await.is_err());
+    assert!(!sent);
+    fs::remove_file(folder.join("list-fails")).unwrap();
+    let sessions = fs::read_dir(&folder)
+        .unwrap()
+        .filter(|f| {
+            let name = f.as_ref().unwrap().file_name();
+            name.to_string_lossy().starts_with("session-")
+        })
+        .count();
+    assert_eq!(sessions, 2);
+
+    // The line ended by itself before its task did: its folder goes with the task all the same.
+    lanes.end_where("idle", |_, _| true).await;
+    assert!(folder.exists());
+    lanes.close_task("mira", "t-again").await;
+    assert!(!folder.exists());
 }
 
 /// The upstream's status a turn's message asks for by its word; 200 without one.

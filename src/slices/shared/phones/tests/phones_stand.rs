@@ -146,7 +146,7 @@ impl Stand {
                         Ok(identity_of(transport))
                     }
                     // The shell of an agent reads its command from stdin.
-                    ["-t", _, "shell", "-T", command] if command.starts_with("sh ") => {
+                    ["-t", _, "shell", "-T", command] if *command == adb::SHELL => {
                         changed(String::from_utf8_lossy(stdin).into_owned())
                     }
                     ["-t", _, "shell", "-T", command]

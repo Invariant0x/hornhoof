@@ -95,7 +95,6 @@ const machine = (over: Partial<FleetMachine> = {}): FleetMachine => ({
   ramPercent: 50,
   online: true,
   revoked: false,
-  agents: [],
   used: { cpuPercent: 0, ramPercent: 0 },
   ...over,
 });
@@ -108,7 +107,7 @@ test("F69: any participant can disconnect a live machine", () => {
 });
 
 test("F69: the fleet calls are same-origin POSTs with exactly the agent, the machine or nothing", async () => {
-  const fetch = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ machines: [], you: { id: "x", owner: false }, code, origin: "https://studio.example", expiresAt: 5 }));
+  const fetch = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ machines: [], code, origin: "https://studio.example", expiresAt: 5 }));
   vi.stubGlobal("fetch", fetch);
   const base = "/api/shared/machines/fleet";
   const id = "a".repeat(64);

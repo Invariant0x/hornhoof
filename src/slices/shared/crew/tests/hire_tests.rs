@@ -19,7 +19,7 @@ const ORDER: &str =
 #[test]
 fn the_newcomers_of_a_plan_wait_once_and_a_duty_is_not_doubled() {
     let input = json!({ "software": true, "seed": "x", "roles": [
-        { "id": "x-r1", "role": "Developer", "skills": ["web"] },
+        { "id": "x-r1", "role": "Developer", "skills": ["web"], "department": "Build" },
         { "id": "x-r2", "role": "Architecture reviewer", "skills": [] },
     ] });
     let next = joined(&crew(), &input, "en")
@@ -37,6 +37,7 @@ fn the_newcomers_of_a_plan_wait_once_and_a_duty_is_not_doubled() {
         ]
     );
     assert_eq!(next["members"], crew()["members"]);
+    assert_eq!(next["hiring"][0]["person"]["department"], "Build");
     assert_eq!(
         next["hiring"][1]["person"]["skills"],
         json!(["eng-architecture-check"])

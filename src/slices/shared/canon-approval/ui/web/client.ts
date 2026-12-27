@@ -34,8 +34,8 @@ export type Diff = {
 export type Decision = { already: boolean };
 
 export const fetchOverview = (signal?: AbortSignal) => api<Overview>(BASE, { signal });
-export const fetchDiff = (releaseId: string, signal?: AbortSignal) =>
-  api<Diff>(`${BASE}/diff?release=${encodeURIComponent(releaseId)}`, { signal });
+export const fetchDiff = (releaseId: string) =>
+  api<Diff>(`${BASE}/diff?release=${encodeURIComponent(releaseId)}`);
 
 const post = <T>(path: string, body: unknown) =>
   api<T>(BASE + path, { method: "POST", body: JSON.stringify(body) });

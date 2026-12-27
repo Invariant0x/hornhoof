@@ -140,6 +140,26 @@ test("the group feed shows an agent outside the group without its name", async (
   expect(out).not.toMatch(/Leo<\/small><div[^>]*><p>From Leo/);
 });
 
+test("the group feed signs the lines of an agent who left by its name, and the list does not offer it", async () => {
+  const { leo, ...crew } = contacts;
+  const p = host({
+    contacts: crew,
+    profiles: { ...crew, leo: { ...leo!, left: true } },
+    selected: { kind: "group", id: "dept-1" },
+    loadGroup: async () => [{ who: "agent", agentId: "leo", body: "From Leo" }],
+  });
+  const store = new ChatStore(hostPorts(() => p));
+  store.open("group:dept-1");
+  await flush();
+  const out = renderToStaticMarkup(
+    <LocaleProvider initial="en">
+      <Dialog {...p} open={{ kind: "group", id: "dept-1" }} store={store} onBack={vi.fn()} />
+    </LocaleProvider>,
+  );
+  expect(out).toMatch(/Leo<\/small><div[^>]*><p>From Leo/);
+  expect(html(p)).not.toContain("Leo");
+});
+
 test("groups appear only with onSelectThread; a selected group shows its members and no terminal", () => {
   const first = html(host({ onSelectThread: undefined, selectedId: "mira" }));
   expect(first).not.toContain("Groups");

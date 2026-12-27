@@ -55,6 +55,9 @@ async function run() {
 
 /** Opens a sign-in link against a server that answers each request with the next of `answers`. */
 async function opened(...answers: (() => Response)[]) {
+  return openedAt("#login=" + token, ...answers);
+}
+async function openedAt(hash: string, ...answers: (() => Response)[]) {
   drawn.states = [];
   drawn.refs = [];
   const sent: string[] = [];
@@ -62,7 +65,7 @@ async function opened(...answers: (() => Response)[]) {
     sent.push(path.split("/").at(-1)! + (typeof init?.body === "string" ? init.body : ""));
     return answers.shift()!();
   });
-  vi.stubGlobal("location", { hash: "#login=" + token, protocol: "https:", pathname: "/", search: "" });
+  vi.stubGlobal("location", { hash, protocol: "https:", pathname: "/", search: "", reload: () => sent.push("reload") });
   return { shown: await run(), sent };
 }
 const again = () => {
@@ -116,4 +119,35 @@ test("a used link opens the project of someone signed in, and a taken address is
   const taken = await opened(conflict("This address is already in use."));
   expect(taken.shown).toContain("This address is already in use.");
   expect(taken.sent).toEqual([redeem]);
+});
+
+test("a dead link to a new address is called dead to someone signed in, and the next try opens the project", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", globalThis);
+  vi.stubGlobal("history", { state: null, replaceState() {} });
+  const { shown, sent } = await openedAt(
+    "#email=" + token,
+    () => Response.json({ error: "Sign out of the current profile first.", code: "signed_in" }, { status: 409 }),
+    () => Response.json({ user, members: [user] }),
+    down,
+  );
+  expect(shown).toContain("This sign-in link is invalid or has expired.");
+  await again();
+  expect(sent).toEqual([redeem, "membership", "project"]);
+});
+
+test("a link pasted into the open page starts the page anew, and another fragment does not", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", globalThis);
+  vi.stubGlobal("history", { state: null, replaceState() {} });
+  let change = () => {};
+  vi.stubGlobal("addEventListener", (_: string, listener: () => void) => (change = listener));
+  const { sent } = await openedAt("", down);
+  drawn.effects[1]!();
+  location.hash = "#canon";
+  change();
+  expect(sent).toEqual(["membership"]);
+  location.hash = "#invite=" + token;
+  change();
+  expect(sent).toEqual(["membership", "reload"]);
 });

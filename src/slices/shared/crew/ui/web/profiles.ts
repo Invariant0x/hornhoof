@@ -8,7 +8,9 @@ import catalog from "../../contract/profile-catalog.json";
  */
 export type Profile = (typeof catalog)[number];
 
-const fold = (s: string) => s.normalize("NFKC").trim().toLowerCase().replaceAll("ё", "е");
+export const fold = (s: string) => s.normalize("NFKC").trim().toLowerCase().replaceAll("ё", "е");
+/** A department's name as the first of `known` that is the same whatever the case or the Russian yo writes it. */
+export const spelled = (name: string, known: readonly string[]) => known.find((k) => fold(k) === fold(name)) ?? name.trim();
 /** The words a profile answers to in one language: its name first, then its aliases. */
 function words(profile: Profile, language: Language): string[] {
   return [profile[language][0] ?? profile.id, ...profile.aliases[language]].map(fold);

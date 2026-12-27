@@ -27,14 +27,11 @@ import css from "./machines.module.css";
 
 type Message = keyof typeof copy.en;
 type Issued = Awaited<ReturnType<typeof issueCode>>;
-/** What the host knows and the screen does not: the names of agents and of people. */
 type Props = MachinesProps & {
   detailId?: string;
   onResources?: OnResources;
   installerOrigin?: string;
   ensureAddress?: () => Promise<unknown>;
-  agents?: { id: string; name: string }[];
-  people?: { id: string; name: string }[];
 };
 
 function errorFor(e: unknown): Message {
@@ -202,16 +199,16 @@ function useFleet() {
 function MachineCard(props: {
   machine: FleetMachine;
   busy: boolean;
-  act: (action: () => Promise<void>, done: Message) => void;
+  revoke: () => void;
 }) {
-  const { machine, busy, act } = props;
+  const { machine, busy, revoke } = props;
   const t = useCopy(copy);
   return (
     <div className={css.footer}>
       <span>{usedLine(t.taken, machine.used)}</span>
       {canRevoke(machine) && (
         <div className={css.row}>
-          <ConfirmInline confirm={t.confirm} busy={busy} onConfirm={() => act(() => revokeMachine(machine.id), "machineRevoked")}>
+          <ConfirmInline confirm={t.confirm} busy={busy} onConfirm={revoke}>
             {(ask) => (
               <Button disabled={busy} onClick={ask}>
                 <Unlink />
@@ -233,7 +230,7 @@ export default function View({ detailId, onChange, onResources, installerOrigin,
   const [ram, setRam] = useState(String(SHARE_DEFAULT));
   const [issued, setIssued] = useState<Issued>();
   const [windows, setWindows] = useState(false);
-  const [notice, setNotice] = useState<Message>();
+  const [copied, setCopied] = useState(false);
   const [warning, setWarning] = useState<Message>();
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
@@ -258,7 +255,7 @@ export default function View({ detailId, onChange, onResources, installerOrigin,
       const current = await fleetCode(signal).catch(() => undefined);
       if (signal.aborted || !current || current.expiresAt === issued.expiresAt) return;
       setIssued(undefined);
-      setNotice(undefined);
+      setCopied(false);
       setWarning(undefined);
       setAdding(false);
     });
@@ -268,7 +265,7 @@ export default function View({ detailId, onChange, onResources, installerOrigin,
   function toggle() {
     setAdding(!adding);
     setWarning(undefined);
-    setNotice(undefined);
+    setCopied(false);
     if (adding) return;
     prepareCommand(issued);
   }
@@ -284,19 +281,17 @@ export default function View({ detailId, onChange, onResources, installerOrigin,
       setIssued(installerOrigin ? { ...current, installer: installerOrigin } : current);
     });
   }
-  async function run(action: () => Promise<void>, done?: Message) {
+  async function run(action: () => Promise<void>) {
     if (running.current) return;
     running.current = true;
     setBusy(true);
     setWarning(undefined);
-    setNotice(undefined);
+    setCopied(false);
     try {
       await action();
-      if (done) setNotice(done);
     } catch (e) {
       setWarning(errorFor(e));
     } finally {
-      if (done === "machineRevoked") mine.refresh();
       running.current = false;
       setBusy(false);
     }
@@ -304,19 +299,20 @@ export default function View({ detailId, onChange, onResources, installerOrigin,
   async function copyCommand(line: string) {
     try {
       await navigator.clipboard.writeText(line);
-      setNotice("copied");
+      setCopied(true);
       setWarning(undefined);
     } catch {
-      setNotice(undefined);
+      setCopied(false);
       setWarning("manual");
     }
   }
   if (detailId) {
     const machine = list?.machines.find((m) => m.id === detailId);
-    if (!list || !machine) return null;
+    if (!machine && !(alert && !list)) return null;
+    const revoke = () => void run(() => revokeMachine(detailId).finally(mine.refresh));
     return (
       <section className={css.panel}>
-        <MachineCard machine={machine} busy={busy} act={(action, done) => void run(action, done)} />
+        {machine && <MachineCard machine={machine} busy={busy} revoke={revoke} />}
         <Notice error>{alert ? t[alert] : null}</Notice>
       </section>
     );
@@ -333,24 +329,19 @@ export default function View({ detailId, onChange, onResources, installerOrigin,
         <AddPanel
           cpu={cpu}
           ram={ram}
-          setCpu={(value) => { setCpu(value); setNotice(undefined); }}
-          setRam={(value) => { setRam(value); setNotice(undefined); }}
+          setCpu={(value) => { setCpu(value); setCopied(false); }}
+          setRam={(value) => { setRam(value); setCopied(false); }}
           issued={issued}
           retry={() => prepareCommand()}
           warning={warning}
           busy={busy}
-          copied={notice === "copied"}
+          copied={copied}
           windows={windows}
-          setWindows={(value) => { setWindows(value); setNotice(undefined); }}
+          setWindows={(value) => { setWindows(value); setCopied(false); }}
           copyCommand={copyCommand}
         />
       )}
-      {!adding && (
-        <>
-          <Notice error>{alert ? t[alert] : null}</Notice>
-          <Notice>{busy ? t.busy : notice && notice !== "copied" ? t[notice] : null}</Notice>
-        </>
-      )}
+      {!adding && <Notice error>{alert ? t[alert] : null}</Notice>}
     </section>
   );
 }

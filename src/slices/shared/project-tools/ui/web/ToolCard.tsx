@@ -26,7 +26,7 @@ async function nextVersion(
 ): Promise<ProposeVersionPayload> {
   const same = {
     initiator: "captain" as const,
-    purpose: `${latest.purpose} (v${latest.version + 1})`,
+    purpose: latest.purpose,
     inputs: latest.inputs,
     permissions: latest.permissions,
     verificationHint: latest.verificationHint,

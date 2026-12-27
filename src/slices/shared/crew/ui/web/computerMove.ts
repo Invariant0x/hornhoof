@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { api, apiCode } from "#api";
+import { api, apiCode, randomId } from "#api";
 import type { Connection, CrewPanelProps, Directory, Member } from "@contract";
-import { providerId, PROVIDER_NAMES, uid } from "./catalog";
+import { providerId, PROVIDER_NAMES } from "./catalog";
 import { isOwn, submit } from "./connectionFlow";
 import { assignedTo, bindMember, connectionFor, machineFor, put, resetSettings } from "./directory";
 import { useCrewCopy, type CrewWords } from "./crewCopy";
@@ -173,7 +173,7 @@ async function settle(move: Move, memberId: string, from: Connection, to: string
   const own = { name: sub.name, provider: sub.provider, ownerId: sub.ownerId, enabled: sub.enabled };
   const found: Connection = twin
     ? { ...twin, enabled: twin.enabled || sub.enabled }
-    : { ...(alone ? sub : own), id: alone ? sub.id : uid(), machineId: to, profileId };
+    : { ...(alone ? sub : own), id: alone ? sub.id : randomId(), machineId: to, profileId };
   // F100: a sign-in that stays on both computers is one subscription.
   const group = alone ? undefined : groupOf(sub);
   const next = group ? { ...found, group } : found;
@@ -204,6 +204,8 @@ export async function moveAgent(move: Move, person: Member, to: string) {
   // Only a subscription that goes as a whole takes its reserve along, and the record wants both on one computer.
   const paired = !!sub.reserveId || data.subscriptions.some((s) => s.reserveId === sub.id);
   if (paired && assignedTo(data, sub.id).length === 1) return say(words.moveReserve);
+  // A copy for one of several is another record, and nobody is put onto one that is off.
+  if (!sub.enabled && !leaves(data, sub, person.id, viewer)) return say(words.subOff);
   if (ROTATES.includes(sub.provider) && !leaves(data, sub, person.id, viewer))
     return signInThere(move, sub, to, computer, person.id);
   move.mark(person.id, { to, waiting: false });
@@ -234,7 +236,7 @@ export async function addComputer(move: Move, from: Connection, to: string) {
     const group = groupOf(sub);
     const own = { name: sub.name, provider: sub.provider, ownerId: sub.ownerId, enabled: sub.enabled };
     const there = data.subscriptions.find((s) => s.machineId === to && s.profileId === profileId);
-    const next = { ...(there ?? { ...own, id: uid(), machineId: to, profileId }), group };
+    const next = { ...(there ?? { ...own, id: randomId(), machineId: to, profileId }), group };
     next.enabled ||= sub.enabled;
     const said = words.added + " · " + computer;
     const subscriptions = put(joined(data.subscriptions, sub, group), next);

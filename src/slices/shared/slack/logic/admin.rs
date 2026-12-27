@@ -27,7 +27,7 @@ use std::{
 
 /// The messages Slack could not say anything about, while they are still held with their mark: to whom and
 /// when. The start of the text is given only for a group channel and the owner's own direct one, never for another person's private talk.
-fn unknown(s: &model::State) -> Vec<Value> {
+fn unknown(s: &model::State, owners: &BTreeSet<String>) -> Vec<Value> {
     s.failed
         .iter()
         .filter(|f| f.code == UNKNOWN)
@@ -39,14 +39,14 @@ fn unknown(s: &model::State) -> Vec<Value> {
             let channel = s.channels.get(&f.channel);
             let person = s
                 .links
-                .values()
-                .find(|l| l.dm == f.channel || l.slack_id == f.channel);
+                .iter()
+                .find(|(_, l)| l.dm == f.channel || l.slack_id == f.channel);
             let to = match (channel, person) {
                 (Some(c), _) => format!("#{}", c.name),
-                (None, Some(l)) => l.name.clone(),
+                (None, Some((_, l))) => l.name.clone(),
                 (None, None) => f.channel.clone(),
             };
-            let readable = channel.is_some() || person.is_some_and(|l| l.owner);
+            let readable = channel.is_some() || person.is_some_and(|(m, _)| owners.contains(m));
             let text = readable.then(|| {
                 incoming::named(&item.text)
                     .chars()
@@ -66,9 +66,19 @@ pub(super) fn panel(engine: &Engine) -> Result<Value, ()> {
         .iter()
         .map(|r| json!({ "name": r.name, "reason": r.reason }))
         .collect();
-    // Who was excluded from the ship is not among the connected.
+    // Who was excluded from the ship is not among the connected; owners come from live records.
     let linked = engine.read(|s| s.links.keys().cloned().collect::<Vec<_>>())?;
-    let gone: BTreeSet<String> = linked.into_iter().filter(|m| engine.excluded(m)).collect();
+    let mut gone = BTreeSet::new();
+    let mut owners = BTreeSet::new();
+    for member in linked {
+        if let Some(person) = engine.person(&member) {
+            if !person.active {
+                gone.insert(member);
+            } else if person.owner {
+                owners.insert(member);
+            }
+        }
+    }
     engine.read(|s| {
         let links = s.links.iter().filter(|(m, _)| !gone.contains(*m));
         json!({
@@ -85,7 +95,7 @@ pub(super) fn panel(engine: &Engine) -> Result<Value, ()> {
                 "incoming": s.incoming.iter().filter(|i| i.attempts > 0).count(),
                 "outgoing": s.outgoing.iter().filter(|o| o.attempts > 0).count(),
             },
-            "unknown": unknown(s),
+            "unknown": unknown(s, &owners),
             "refused": refused,
         })
     })
@@ -126,11 +136,12 @@ pub(super) async fn connect(
     );
     let replaced = token_with_state(&engine, Some(&token), refused, |s| s.set_app(app, now))?;
     if replaced {
-        engine.forget_refused();
+        engine.reset_runtime();
+    } else {
+        // The new token may have the right to read reactions that the earlier one was left alone for.
+        engine.react_after.store(0, Ordering::Relaxed);
+        engine.set_status("idle");
     }
-    // The new token may have the right to read reactions that the earlier one was left alone for.
-    engine.react_after.store(0, Ordering::Relaxed);
-    engine.set_status("idle");
     Ok(Json(json!({})))
 }
 
@@ -160,7 +171,7 @@ pub(super) async fn disconnect(
         s.app = None;
         s.forget_workspace();
     })?;
-    engine.forget_refused();
+    engine.reset_runtime();
     Ok(Json(json!({})))
 }
 

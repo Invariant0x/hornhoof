@@ -1,6 +1,6 @@
 import { api } from "#api";
 import type { Machine, MachineResources } from "@contract";
-import type { FleetMachine, You } from "./model";
+import type { FleetMachine } from "./model";
 export const endpoint = "/api/shared/machines";
 
 export function machinesOf(list: Fleet): Machine[] {
@@ -23,7 +23,7 @@ export async function listMachines(signal?: AbortSignal, onResources?: OnResourc
 }
 
 const fleetPath = endpoint + "/fleet";
-export type Fleet = { local?: MachineResources; machines: FleetMachine[]; you: You; server?: string; installer?: string };
+export type Fleet = { local?: MachineResources; machines: FleetMachine[]; server?: string; installer?: string };
 export const fleet = (signal?: AbortSignal) => api<Fleet>(endpoint, { signal });
 /** The end of the person's own code, never the code. */
 export const fleetCode = (signal?: AbortSignal) => api<{ expiresAt: number | null }>(fleetPath + "/code", { signal });

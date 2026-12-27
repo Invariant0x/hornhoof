@@ -50,7 +50,7 @@ export function AccountEmail({ session }: { session: Session }) {
         </form>
       )}
       {error && <Notice error>{t[error]}</Notice>}
-      {sent && !editing && <small role="status">{fillTemplate(t.confirmEmail, { email: sent })}</small>}
+      {sent && sent.toLowerCase() !== session.user.email && !editing && <small role="status">{fillTemplate(t.confirmEmail, { email: sent })}</small>}
     </section>
   );
 }

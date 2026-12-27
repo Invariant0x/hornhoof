@@ -153,3 +153,65 @@ async fn a_release_by_another_line_is_not_said_to_be_the_persons_stop() {
     let lost = "The phone is not yours any more. Take it again.";
     assert_eq!((status, words(&answer).as_str()), (409, lost));
 }
+
+#[test]
+fn a_command_whose_answer_the_ship_did_not_give_is_not_said_undone() {
+    let unsaid = |verb: &str, status: u16| {
+        let said = json!({ "error": "The ship does not answer" });
+        lines::unsaid(&of_phone(verb), status, &said)
+    };
+    for verb in ["shell", "type"] {
+        let no = unsaid(verb, 503);
+        assert_eq!(no.code, "outcome_unknown");
+        assert!(no.words.ends_with("look before you repeat it."));
+        // The ship's own refusal is an answer: nothing was done.
+        assert_eq!(unsaid(verb, 409).words, "The ship does not answer");
+    }
+    assert_eq!(unsaid("screen", 503).words, "The ship does not answer");
+}
+
+#[tokio::test]
+async fn take_refuses_when_machine_turns_offline_during_link_check() {
+    struct Flip(std::sync::atomic::AtomicUsize);
+    impl lending::Work for Flip {
+        fn machine(&self, _: &str) -> lending::Machine {
+            match self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => lending::Machine::Online,
+                _ => lending::Machine::Offline,
+            }
+        }
+    }
+    let rig = rig();
+    let work = std::sync::Arc::new(Flip(std::sync::atomic::AtomicUsize::new(0)));
+    let lending = rig.lending_over(registry::LOCAL, work);
+    let remote = registry::Found {
+        machine: Some("m1".to_owned()),
+        serial: String::new(),
+        hardware_key: "a".repeat(64),
+    };
+    let phone = lending
+        .registry
+        .register(&principal("captain", true), remote, "Remote")
+        .unwrap();
+    let _bridge = rig.bridge_on(&lending);
+    assert_eq!(
+        lending.take("a1", &phone.id).err(),
+        Some(Error::Unavailable)
+    );
+    assert_eq!(lending.holder(&phone.id), None);
+}
+
+#[tokio::test]
+async fn oversized_post_root_is_rejected_with_payload_too_large() {
+    let (_rig, bridge, [chat, _, _]) = lines_of();
+    let oversized = vec![b'x'; 2 * 1024 * 1024 + 1];
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/")
+        .header("authorization", format!("Bearer {chat}"))
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(oversized))
+        .unwrap();
+    let answer = lines::app(bridge).oneshot(req).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::PAYLOAD_TOO_LARGE);
+}

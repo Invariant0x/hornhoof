@@ -6,7 +6,7 @@ import s from "./markdown.module.css";
 
 // A text may be a megabyte: every sign that waits for its pair gives up within a line and a bounded length.
 const INLINE =
-  /(`+)([\s\S]+?)\1|\[([^[\]\n]{1,500})\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+"[^"]*")?\)|\*\*(?=\S)([^\n]{0,1000}?\S)\*\*|__(?=\S)([^\n]{0,1000}?\S)__(?![\p{L}\p{N}])|~~(?=\S)([^\n]{0,1000}?\S)~~|\*(?=[^\s*])([^*\n]*?[^\s*])\*|(?<![\p{L}\p{N}])_(?=\S)([^_\n]*?\S)_(?![\p{L}\p{N}])|(https?:\/\/[^\s<>()]*[^\s<>().,:;!?'"»])/u;
+  /(`+)([\s\S]+?)\1|\[([^[\]\n]{1,500})\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+"[^"]*")?\)|\*\*(?=\S)([^\n]{0,1000}?\S)\*\*|__(?=\S)([^\n]{0,1000}?\S)__(?![\p{L}\p{N}])|~~(?=\S)([^\n]{0,1000}?\S)~~|\*(?=[^\s*])([^*\n]*?[^\s*])\*|(?<![\p{L}\p{N}])_(?=\S)([^_\n]*?\S)_(?![\p{L}\p{N}])|(https?:\/\/[^\s<>()]*(?:\([^\s<>()]*\)[^\s<>()]*)*(?<=[^.,:;!?'"»])(?<!:\/\/))/u;
 
 const link = (href: string, body: ReactNode) =>
   /^(https?:|mailto:)/i.test(href) ? (
@@ -17,7 +17,8 @@ const link = (href: string, body: ReactNode) =>
     body
   );
 
-function inline(text: string): ReactNode[] {
+/** `linked`: the text is a link already, and an address in it opens nothing of its own. */
+function inline(text: string, linked = false): ReactNode[] {
   const out: ReactNode[] = [];
   let rest = text;
   for (let m = INLINE.exec(rest); m; m = INLINE.exec(rest)) {
@@ -25,11 +26,11 @@ function inline(text: string): ReactNode[] {
     out.push(rest.slice(0, m.index));
     const key = out.length;
     if (code !== undefined) out.push(<code key={key}>{code}</code>);
-    else if (label !== undefined) out.push(<Fragment key={key}>{link(href!, inline(label))}</Fragment>);
-    else if (url !== undefined) out.push(<Fragment key={key}>{link(url, url)}</Fragment>);
-    else if (gone !== undefined) out.push(<del key={key}>{inline(gone)}</del>);
-    else if (em !== undefined || em2 !== undefined) out.push(<em key={key}>{inline(em ?? em2!)}</em>);
-    else out.push(<strong key={key}>{inline(strong ?? strong2!)}</strong>);
+    else if (label !== undefined) out.push(<Fragment key={key}>{link(href!, inline(label, true))}</Fragment>);
+    else if (url !== undefined) out.push(<Fragment key={key}>{linked ? url : link(url, url)}</Fragment>);
+    else if (gone !== undefined) out.push(<del key={key}>{inline(gone, linked)}</del>);
+    else if (em !== undefined || em2 !== undefined) out.push(<em key={key}>{inline(em ?? em2!, linked)}</em>);
+    else out.push(<strong key={key}>{inline(strong ?? strong2!, linked)}</strong>);
     rest = rest.slice(m.index + all.length);
   }
   out.push(rest);

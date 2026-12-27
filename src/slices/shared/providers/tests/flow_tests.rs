@@ -492,6 +492,13 @@ async fn isolated_clients_and_attached_sessions() {
     .await;
     let fresh = staged["active"].as_str().unwrap().to_owned();
     assert!(fresh != kimi && fresh != extra);
+    // Signed out, Kimi keeps its folder and not its sign-in.
+    let home = profiles::target(Some(&kimi)).unwrap().home;
+    fs::create_dir_all(home.join("credentials")).unwrap();
+    fs::write(home.join("credentials/kimi-code.json"), "{}").unwrap();
+    let former = Body::from(json!({"action":"sign-out","id":kimi}).to_string());
+    decoded(profiles_change(State(app.clone()), None, former).await).await;
+    assert!(home.exists() && !home.join("credentials").exists());
     assert_eq!(profiles::target(None).unwrap().id, extra);
     let listed = profiles::list(&app.runtime).await.unwrap();
     assert_eq!(listed["active"], extra);

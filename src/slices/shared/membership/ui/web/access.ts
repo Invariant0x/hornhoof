@@ -79,7 +79,7 @@ export const updateProfile = (profile: { name: string; email: string }) => post<
 export const mayLeave = (session: Session) => !!session.mailReady;
 /** Signs the browser out. */
 export const signOut = () => post("logout");
-/** The one-time login ticket in the address, if any. */
-export const loginTicket = (hash: string) => /^#login=(.+)$/.exec(hash)?.[1];
+/** The one-time login ticket in the address, if any; `#email=` is the ticket that also changes the address. */
+export const loginTicket = (hash: string) => /^#(?:login|email)=(.+)$/.exec(hash)?.[1];
 /** The invitation token in the address, if any. */
 export const inviteToken = (hash: string) => /^#invite=(.+)$/.exec(hash)?.[1];

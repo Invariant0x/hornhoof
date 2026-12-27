@@ -92,7 +92,16 @@ async fn saving_asks_the_repository_and_says_what_is_wrong() {
             record("https://u:p@host/y", "main", "a"),
             "A link like https://… is needed",
         ),
+        (
+            record("https://git.example/o/a'b", "main", "a"),
+            "A link like https://… is needed",
+        ),
+        (
+            record("https://git.example/o/a=b", "main", "a"),
+            "A link like https://… is needed",
+        ),
         (record(&good, "", "a"), "Give the branch"),
+        (record(&good, "--upload-pack=sh", "a"), "Give the branch"),
         (
             record(&good, "main", "none"),
             "Choose a vault entry with the key",
@@ -266,7 +275,12 @@ async fn a_department_keeps_a_repository_of_its_own_on_the_ship_or_at_an_address
         aside: None,
         refused: None,
     };
-    assert!(name(&ship, "d-1", record("")).await.is_ok());
+    // On the ship it starts on main, whatever branch was named.
+    let on_ship = Record {
+        branch: "dev".to_owned(),
+        ..record("")
+    };
+    assert!(name(&ship, "d-1", on_ship).await.is_ok());
     // No entry, none put in; the same address keeps the one it had.
     let keyless = |url: &str| Record {
         entry: String::new(),
@@ -288,7 +302,7 @@ async fn a_department_keeps_a_repository_of_its_own_on_the_ship_or_at_an_address
     let asked = |input: Value| {
         source_in(&ship.store, &input, || {
             Some(json!([
-                { "id": "d-1", "name": "Sales", "agentIds": ["mira"], "leadId": "mira" },
+                { "id": "d-1", "name": "Sales", "agentIds": [] },
                 { "id": "d-2", "name": "Marketing", "agentIds": ["mira"] },
             ]))
         })
@@ -296,7 +310,6 @@ async fn a_department_keeps_a_repository_of_its_own_on_the_ship_or_at_an_address
     };
     let kept = json!({ "url": "", "branch": "main", "entry": "", "department": "d-1" });
     assert_eq!(asked(json!({ "department": "d-1" })), kept);
-    // The head of the first one was moved into the second.
     assert_eq!(asked(json!({ "agent": "mira" }))["url"], good.as_str());
     // A department with none of its own, and an agent of no department, work in the ship's.
     assert_eq!(asked(json!({ "department": "d-3" })), json!({}));

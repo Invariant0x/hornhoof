@@ -187,14 +187,16 @@ fn ensure_backup_root_in(base: &Path, instance: &str) -> crate::Result<PathBuf> 
     Ok(root)
 }
 
-/// A snapshot with an unfinished archive is what a run that was cut off left: it can restore nothing, and it
-/// goes before another one is written. The launcher's lock keeps a run at work away from here.
+/// A snapshot with an unfinished archive, or with archives and no manifest, is what a run that was cut off left:
+/// it can restore nothing, and it goes before another one is written. The launcher's lock keeps a run at work away from here.
 fn drop_cut_off(root: &Path) {
     for prefix in ["backup-", "pre-update-", "pre-restore-"] {
         for (_, path) in auto_snapshots(root, prefix) {
+            let has = |name: &str| path.join(name).is_file();
+            let ended = has(MANIFEST_FILE) || has(PRIVATE_SAFETY_MANIFEST);
             let cut_off = [DATA_ARCHIVE, PRIVATE_ARCHIVE]
                 .iter()
-                .any(|name| path.join(format!("{name}.tmp")).is_file());
+                .any(|name| has(&format!("{name}.tmp")) || (has(name) && !ended));
             if cut_off {
                 let _ = fs::remove_dir_all(path);
             }
@@ -210,10 +212,12 @@ fn ensure_backup_root(instance: &str) -> crate::Result<PathBuf> {
 /// Validate an explicit backup destination before stopping a running container.
 pub fn validate_target_dir(target_dir: &Path) -> crate::Result<()> {
     if check_real_dir_opt(target_dir)?
-        && fs::symlink_metadata(target_dir.join(MANIFEST_FILE)).is_ok()
+        && let Some(name) = [MANIFEST_FILE, DATA_ARCHIVE, PRIVATE_ARCHIVE]
+            .into_iter()
+            .find(|name| fs::symlink_metadata(target_dir.join(name)).is_ok())
     {
         return Err(format!(
-            "Backup directory {} already contains {MANIFEST_FILE}. Choose a new directory.",
+            "Backup directory {} already contains {name}. Choose a new directory.",
             target_dir.display()
         ));
     }
@@ -413,7 +417,6 @@ pub fn create_in_dir(
             }
         }
     } else {
-        let _ = fs::remove_file(&private_path);
         (None, 0)
     };
 
@@ -583,7 +586,7 @@ pub fn restore_volumes(
     image_id: &str,
     instance: &str,
     dir: &Path,
-) -> crate::Result<BackupManifest> {
+) -> crate::Result<()> {
     let manifest = verify_backup(dir, instance)?;
     let data_volume = format!("{instance}-data");
     let private_volume = format!("{instance}-data-private");
@@ -602,7 +605,7 @@ pub fn restore_volumes(
     if manifest.private_sha256.is_some() {
         import_volume(d, image_id, &private_volume, &dir.join(PRIVATE_ARCHIVE))?;
     }
-    Ok(manifest)
+    Ok(())
 }
 
 fn restore_private_safety(
@@ -646,7 +649,7 @@ pub fn restore_safety_snapshot(
     snapshot: &SafetySnapshot,
 ) -> crate::Result<()> {
     match snapshot {
-        SafetySnapshot::Full(dir) => restore_volumes(d, image_id, instance, dir).map(|_| ()),
+        SafetySnapshot::Full(dir) => restore_volumes(d, image_id, instance, dir),
         SafetySnapshot::PrivateOnly(dir) => restore_private_safety(d, image_id, instance, dir),
     }
 }
@@ -1317,12 +1320,25 @@ mod tests {
             fs::write(root.join(folder).join(file), "x").unwrap();
         };
         put("pre-update-100-0", DATA_ARCHIVE);
+        put("pre-update-100-0", MANIFEST_FILE);
+        put("pre-restore-150-0", PRIVATE_ARCHIVE);
+        put("pre-restore-150-0", PRIVATE_SAFETY_MANIFEST);
         put("pre-update-200-0", "data.tar.tmp");
+        // Cut off after the archive and before the manifest.
+        put("pre-update-201-0", DATA_ARCHIVE);
+        put("pre-update-202-0", PRIVATE_ARCHIVE);
         put("backup-300-0", "private.tar.tmp");
         put("kept-by-hand", "data.tar.tmp");
         create_auto_snapshot_in(&t.0, "hornhoof-keel", "pre-update", |_| Ok(())).unwrap();
-        assert!(!root.join("pre-update-200-0").exists());
-        assert!(!root.join("backup-300-0").exists());
+        for cut_off in [
+            "pre-update-200-0",
+            "pre-update-201-0",
+            "pre-update-202-0",
+            "backup-300-0",
+        ] {
+            assert!(!root.join(cut_off).exists(), "{cut_off}");
+        }
+        assert!(root.join("pre-restore-150-0").exists());
         // The cut off one did not take the place of a finished one.
         assert!(root.join("pre-update-100-0").exists());
         assert!(root.join("kept-by-hand").exists());
@@ -1365,6 +1381,12 @@ mod tests {
         // Dangling symlink at backup.json must still be rejected.
         std::os::unix::fs::symlink(t.0.join("missing.json"), target.join(MANIFEST_FILE)).unwrap();
         assert!(validate_target_dir(&target).is_err());
+
+        // An archive of the person's own is not written over.
+        let own = t.0.join("own-files");
+        fs::create_dir_all(&own).unwrap();
+        fs::write(own.join(DATA_ARCHIVE), "theirs").unwrap();
+        assert!(validate_target_dir(&own).is_err());
     }
     #[test]
     fn only_the_private_volume_is_exported_without_its_caches() {

@@ -61,9 +61,10 @@ fn body_of(endpoint: &Endpoint, request: &Value) -> Result<Vec<u8>, Refused> {
 }
 
 /// What the provider's refusal is given as: never its own words, which may echo the key or the input.
-fn rejected() -> Relayed {
+/// Its status is told: by it the computer says a limit or a sign-in.
+fn rejected(status: u16) -> Relayed {
     Relayed {
-        status: 400,
+        status,
         content_type: "application/json".into(),
         body: REJECTED.into(),
     }
@@ -97,7 +98,7 @@ pub(super) async fn send(
                 .await
                 .map_err(|_| Refused::Unavailable)?;
             if !up.status().is_success() {
-                return Ok(rejected());
+                return Ok(rejected(up.status().as_u16()));
             }
             let status = up.status().as_u16();
             let content_type = up
@@ -128,9 +129,10 @@ pub(super) async fn send(
                 body,
             })
             .await;
-            let Some(up) = answered.filter(|x| (200..300).contains(&x.status)) else {
-                return Ok(rejected());
-            };
+            let up = answered.ok_or(Refused::Unavailable)?;
+            if !(200..300).contains(&up.status) {
+                return Ok(rejected(up.status));
+            }
             let all: Vec<u8> = up.chunks.concat();
             if all.len() > BODY {
                 return Err(Refused::TooLarge);

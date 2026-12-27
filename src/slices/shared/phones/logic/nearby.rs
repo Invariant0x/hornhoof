@@ -158,8 +158,10 @@ pub(super) async fn here(
                     entry["model"] = name.into();
                 }
             }
-            "unauthorized" if !known.iter().any(|p| p.serial == device.serial) => {
-                taken.extend(mark(bridge, &device.serial));
+            "unauthorized"
+                if !known.iter().any(|p| p.serial == device.serial)
+                    && mark(bridge, &device.serial).is_none_or(|m| taken.insert(m)) =>
+            {
                 entry["state"] = "unauthorized".into();
             }
             _ => continue,

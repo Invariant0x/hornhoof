@@ -285,7 +285,7 @@ impl Sessions {
             },
         );
         // The owner at their own computer gets in even when nothing can be written: there they repair it.
-        if !self.save_sessions(&guard) && (remote || removed) {
+        if !self.save_sessions(&guard) && remote {
             guard.remove(&key);
             return None;
         }

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { boardInstructions, decodeBoard, type Board } from "./display";
+import { boardInstructions, boardText, decodeBoard, type Board } from "./display";
 import { hasActivity, live, type Goal } from "./model";
 
 /** The words of a reply that proposes a board, for the live answer and for the history, which keeps the reply as it came. */
@@ -17,7 +17,7 @@ type Proposal = { board: Board; scope: string };
 
 export function useBoardProposal(goal: Goal, current: Board, actor: string) {
   const [pending, setPending] = useState<Proposal>();
-  const scope = JSON.stringify([actor, goal.title, current]);
+  const scope = JSON.stringify([actor, goal.title, boardText(current)]);
   const active = hasActivity(goal) && !!actor;
   const latest = useRef(scope);
   latest.current = scope;

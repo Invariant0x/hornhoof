@@ -1,7 +1,9 @@
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { Field, Notice, Switch } from "#controls";
 import { copy } from "../ui/web/labels";
+import View from "../ui/web/view";
 import { UpdateLines, UpdateOffer, UpdateSettings, UpdateWindow, type Update } from "../ui/web/update";
 
 // The hooks of the update screens live in these cells, so the test can call them without a DOM. Off, React's own.
@@ -13,7 +15,7 @@ vi.mock("react", async (original) => {
     ...actual,
     useState: (initial: unknown) => {
       if (!hooks.on) return actual.useState(initial);
-      const own = cell(initial);
+      const own = cell(typeof initial === "function" ? initial() : initial);
       return [own.value, (next: unknown) => (own.value = typeof next === "function" ? next(own.value) : next)];
     },
     useRef: (initial: unknown) => (hooks.on ? cell({ current: initial }).value : actual.useRef(initial)),
@@ -124,4 +126,44 @@ test("a poll that gets no answer says nothing and keeps what was known", async (
   await vi.advanceTimersByTimeAsync(30_000);
   expect(settingsText()).toContain("Version 0.3.3 · available 2.0.0");
   expect(settingsText()).not.toContain('role="alert"');
+});
+
+test("a member's page of the version asks only the version, never the updates they may not read", async () => {
+  for (const participant of [true, false]) {
+    hooks.cells = [];
+    api.mockClear();
+    const page = call(() => View({ hosted: true, about: true, participant })) as ReactElement<object, () => ReactElement>;
+    hooks.cells = [];
+    call(page.type);
+    await vi.advanceTimersByTimeAsync(30_000);
+    const asked = api.mock.calls.some(([path]) => path.endsWith("/update"));
+    expect(asked, String(participant)).toBe(!participant);
+  }
+});
+
+test("a kept choice of character does not take back that the name was not saved", async () => {
+  const kept = { character: false };
+  const value = { name: "Keel", motion: true };
+  const view = () => call(() => View({
+    hosted: true, value, onSave: async () => false, onCharacterDecisions: async () => kept.character,
+  }));
+  const press = async () => {
+    const all = (node: ReactNode): ReactElement<{ onClick: () => void }>[] =>
+      Array.isArray(node) ? node.flatMap(all)
+        : !isValidElement<{ children?: ReactNode; onClick: () => void }>(node) ? []
+        : node.type === Switch ? [node] : all(node.props.children);
+    all(view())[1]!.props.onClick();
+    await settle();
+  };
+  await press();
+  expect(find(view(), Notice)).toBeDefined();
+  kept.character = true;
+  await press();
+  expect(find(view(), Notice)).toBeUndefined();
+  const field = find(view(), Field) as unknown as ReactElement<{ onChange: (event: object) => void }>;
+  field.props.onChange({ currentTarget: { value: "Mayak" } });
+  await vi.advanceTimersByTimeAsync(400);
+  expect(find(view(), Notice)).toBeDefined();
+  await press();
+  expect(find(view(), Notice)).toBeDefined();
 });

@@ -324,13 +324,14 @@ export type AddressedState = {
 const isTerminalFrom = (from: string): from is TerminalFrom => from === "chat" || from === "profile" || from === "messenger";
 
 /**
- * A terminal for setup is no screen of the address: the address stays on the screen under it. A terminal from
- * the Bridge's chat, a card or the Communications centre is its own place.
+ * A window without an address (a sign-in, a phone draft, a terminal for setup) leaves the address on the screen under
+ * it. A terminal from the Bridge's chat, a card or the Communications centre is its own place.
  */
 export function addressState(s: AddressedState): Omit<HostPlaceState, "chatId" | "taskId"> {
   const { stack, terminalFrom, ...rest } = s;
-  if (isTerminalFrom(terminalFrom)) return { ...rest, panels: stack, terminalFrom };
-  return { ...rest, panels: stack.at(-1) === "terminal" ? stack.slice(0, -1) : stack, terminalFrom: "chat" };
+  const own = isTerminalFrom(terminalFrom);
+  const panels = stack.filter((panel) => isTab(panel) || (own && panel === "terminal"));
+  return { ...rest, panels, terminalFrom: own ? terminalFrom : "chat" };
 }
 
 /**

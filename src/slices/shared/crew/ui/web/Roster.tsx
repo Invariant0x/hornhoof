@@ -43,6 +43,7 @@ import { ProviderMark } from "./ProviderMark";
 import { MachineCapacity, MachineSpec } from "./MachineCapacity";
 import { useTransfers, type Transfers } from "./Transfers";
 import { isOwn, mayChange, standsOn } from "./connectionFlow";
+import { spelled } from "./profiles";
 import { AddComputer, type AddTo } from "./AddComputer";
 import type { ComputerMove } from "./computerMove";
 import { capOf, capState, measured, primaryGroup } from "./cap";
@@ -600,10 +601,11 @@ export default function Roster({
   const groups = new Map<string, Item[]>();
   const byDepartment = tab === "members" && groupBy === "department";
   const department = (member: Member) =>
-    (member.department ?? profiles[member.id]?.department ?? "").trim();
+    spelled(member.department ?? profiles[member.id]?.department ?? "", departments);
   const members = rosterMembers(data);
   const searching = items.length !== members.length;
   const departmentList = [...new Set([...departments, ...members.map(department), ""])];
+  const may = (person: Member) => mayChange(data, viewer, connectionFor(data, person)?.ownerId);
   const moves = useTransfers({
     field: byDepartment ? "department" : "subscriptionId",
     data,
@@ -611,7 +613,7 @@ export default function Roster({
     say,
     // Who is not the captain carries the agents of their own subscriptions between those alone.
     locked: tab === "subscriptions" ? locked : closed,
-    may: (person) => mayChange(data, viewer, connectionFor(data, person)?.ownerId),
+    may,
     fits: (_, id) => !id || mayChange(data, viewer, data.subscriptions.find((s) => s.id === id)?.ownerId),
     source: byDepartment ? department : (m) => m.subscriptionId ?? "",
     targets: byDepartment
@@ -645,7 +647,7 @@ export default function Roster({
       const sub = connectionFor(data, person);
       return !sub || standsOn(data, sub.ownerId, id);
     },
-    may: (person) => mayChange(data, viewer, connectionFor(data, person)?.ownerId),
+    may,
     carry: (person, id) => void computers?.carry(person, id),
   });
   const unassigned =

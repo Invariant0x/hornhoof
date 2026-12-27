@@ -145,21 +145,12 @@ function isDocumentWrite(path: string, method: string): boolean {
   );
 }
 
-let fallbackKeySeq = 0;
-function newIdempotencyKey(): string {
-  const uuid = globalThis.crypto?.randomUUID?.();
-  if (uuid) return `cmd-${uuid}`;
-  const getRandomValues = globalThis.crypto?.getRandomValues?.bind(globalThis.crypto);
-  if (getRandomValues) {
-    const bytes = new Uint8Array(16);
-    getRandomValues(bytes);
-    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-    return `cmd-${hex}`;
-  }
-  fallbackKeySeq = (fallbackKeySeq + 1) % 1_000_000;
-  const stamp = Date.now().toString(36);
-  const rand = Math.random().toString(36).slice(2, 10) || "0";
-  return `cmd-${stamp}-${fallbackKeySeq}-${rand}`.slice(0, 64).replace(/[^A-Za-z0-9]+$/, "0");
+/** A new random id. A page opened over plain http has no `randomUUID`. */
+export function randomId(): string {
+  return (
+    crypto.randomUUID?.() ??
+    Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("")
+  );
 }
 
 // Only a real 507 on a known state write is retried, with the identical
@@ -170,7 +161,7 @@ export async function apiWrite<T>(path: string, init: RequestInit): Promise<T> {
   if (isDocumentWrite(path, method)) {
     const headers = new Headers(init.headers);
     if (!headers.has("Idempotency-Key")) {
-      headers.set("Idempotency-Key", newIdempotencyKey());
+      headers.set("Idempotency-Key", `cmd-${randomId()}`);
     }
     requestInit = { ...init, headers };
   }

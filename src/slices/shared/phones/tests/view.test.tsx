@@ -3,8 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ApiError } from "#api";
 import { LocaleProvider } from "#locale";
 import featureJson from "../feature.json?raw";
-import { gesture, point, problem, validInput } from "../ui/web/client";
-import { pictures } from "../ui/web/video";
+import { gesture, goesOn, point, problem, validInput } from "../ui/web/client";
+import { draw, pictures } from "../ui/web/video";
 import { copy } from "../ui/web/copy";
 import { Draft } from "../ui/web/Draft";
 import screenSrc from "../ui/web/PhoneScreen.tsx?raw";
@@ -56,6 +56,9 @@ test("maps timeout and transport errors, in the same words in every language, an
   expect(problem(new DOMException("timed out", "TimeoutError"))).toBe("timeout");
   expect(problem(new ApiError(503, "unavailable"))).toBe("unavailable");
   expect(problem(new ApiError(403, "denied"))).toBe("denied");
+  // A slow command ends nothing, and what was typed stays; a lost phone or session closes the screen.
+  expect(goesOn(problem(new ApiError(504, "timeout")))).toBe(true);
+  for (const code of ["gone", "changed", "unavailable", "denied"] as const) expect(goesOn(code), code).toBe(false);
 
   const keys = Object.keys(copy.en).sort();
   for (const language of ["en", "ru", "pt-BR"] as const) {
@@ -64,7 +67,7 @@ test("maps timeout and transport errors, in the same words in every language, an
     expect(Object.values(dict).join(" ")).not.toMatch(/LinkedIn|host\.docker\.internal|127\.0\.0\.1/);
     const pausedHtml = renderToStaticMarkup(
       <LocaleProvider initial={language}>
-        <Phones paused onBack={() => undefined} draft="Unsent draft" />
+        <Phones paused draft="Unsent draft" />
       </LocaleProvider>,
     );
     expect(pausedHtml).toContain(dict.paused);
@@ -156,4 +159,69 @@ test("the video is cut into whole pictures, whatever pieces it comes in", () => 
   ]);
   feed(Uint8Array.of(...next, ...end));
   expect(got).toHaveLength(3);
+});
+
+test("draw skips delta frames until a keyframe arrives after configure", async () => {
+  const decoded: string[] = [];
+  let configures = 0;
+  let hasKey = false;
+  class MockDecoder {
+    state = "configured";
+    private output: (frame: VideoFrame) => void;
+    constructor(init: { output: (frame: VideoFrame) => void }) {
+      this.output = init.output;
+    }
+    configure() {
+      configures += 1;
+      hasKey = false;
+    }
+    decode(chunk: { type: string }) {
+      if (!hasKey && chunk.type !== "key") throw new Error("delta before key");
+      hasKey = true;
+      decoded.push(chunk.type);
+      this.output({ displayWidth: 1, displayHeight: 1, close() {} } as unknown as VideoFrame);
+    }
+    close() {
+      this.state = "closed";
+    }
+  }
+  class MockChunk {
+    type: string;
+    constructor(init: { type: string }) {
+      this.type = init.type;
+    }
+  }
+  vi.stubGlobal("VideoDecoder", MockDecoder);
+  vi.stubGlobal("EncodedVideoChunk", MockChunk);
+  vi.stubGlobal("requestAnimationFrame", () => 1);
+  vi.stubGlobal("cancelAnimationFrame", () => undefined);
+  try {
+    const start = [0, 0, 0, 1];
+    const sps = [...start, 0x67, 0x64, 0x00, 0x1f, 9];
+    const pps = [...start, 0x68, 1];
+    const delta = [...start, 0x41, 4];
+    const idr = [...start, 0x65, 1, 2, 3];
+    const aud = [...start, 9, 0x10];
+    const stream = Uint8Array.of(...sps, ...pps, ...delta, ...idr, ...aud);
+    let sent = false;
+    const reader = {
+      read: async () => {
+        if (sent) return { done: true };
+        sent = true;
+        return { done: false, value: stream };
+      },
+      cancel: async () => undefined,
+    };
+    const canvas = { width: 0, height: 0, getContext: () => null } as unknown as HTMLCanvasElement;
+    const ok = await draw(reader, canvas, () => undefined);
+    expect(ok).toBe(true);
+    expect(configures).toBe(1);
+    expect(decoded).toEqual(["key"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("the shelf stops polling while a phone screen is open", () => {
+  expect(viewSrc).toContain("useShelf(paused || !!selected, attempt, reread)");
 });

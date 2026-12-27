@@ -28,8 +28,6 @@ const en = {
   invalid: "Check the values and try again.",
   conflict: "Busy or already done. Refresh the list.",
   limit: "Too many requests. Try later.",
-  busy: "Working…",
-  machineRevoked: "Computer disconnected.",
 };
 
 export const copy: Copy<typeof en> = {
@@ -62,8 +60,6 @@ export const copy: Copy<typeof en> = {
     invalid: "Проверьте значения и повторите.",
     conflict: "Занято или уже сделано. Обновите список.",
     limit: "Слишком много запросов. Повторите позже.",
-    busy: "Подождите…",
-    machineRevoked: "Компьютер отключён.",
   },
   "pt-BR": {
     devices: "Dispositivos",
@@ -93,7 +89,5 @@ export const copy: Copy<typeof en> = {
     invalid: "Confira os valores e tente de novo.",
     conflict: "Ocupado ou já feito. Atualize a lista.",
     limit: "Muitas solicitações. Tente mais tarde.",
-    busy: "Aguarde…",
-    machineRevoked: "Computador desconectado.",
   },
 };

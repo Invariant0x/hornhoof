@@ -414,6 +414,89 @@ case "$1" in
 esac
 "##;
 
+/// A stand-in script without `HEAD`'s stdin drain, for tests that feed stdin to the command or provoke `BrokenPipe`.
+fn raw_rig(script: &str) -> Rig {
+    let folder = super::super::resources().temp("adb-proc").unwrap();
+    folder.write_new("adb", script.as_bytes(), 0o700).unwrap();
+    let binary = folder.join("adb").unwrap();
+    let rig = Rig { folder, binary };
+    rig.put("devices", DEVICES.as_bytes());
+    rig.put("identity", b"FAKE0001\nBrand\n\n0\n");
+    rig.put("frame.png", &STANDARD.decode(PNG).unwrap());
+    rig
+}
+
+const POSIX_SHELL: &str = r##"#!/bin/sh
+D="${0%/*}"
+shift 4
+if [ "$1" = "-t" ]; then shift 2; fi
+case "$1" in
+  devices) /bin/cat "$D/devices" ;;
+  shell) case "$3" in
+    getprop*) /bin/cat "$D/identity" ;;
+    *) /bin/sh -c "$3" ;;
+  esac ;;
+esac
+"##;
+
+#[tokio::test]
+async fn agent_shell_runs_in_posix_sh_with_exit_code_and_output_limit() {
+    let _one = SERIAL.lock().await;
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let rig = raw_rig(POSIX_SHELL);
+    let adb = rig.adb(Platform::LinuxNative, server.local_addr().unwrap());
+
+    let mixed = adb
+        .agent_shell(7, "echo out; echo err >&2; exit 7")
+        .await
+        .unwrap();
+    assert!(mixed.contains("out") && mixed.contains("err"), "{mixed:?}");
+    assert!(mixed.trim_end().ends_with("exit 7"), "{mixed:?}");
+
+    let ok = adb.agent_shell(7, "echo ok").await.unwrap();
+    assert!(ok.contains("ok"), "{ok:?}");
+    assert!(ok.trim_end().ends_with("exit 0"), "{ok:?}");
+
+    let big = adb
+        .agent_shell(7, "yes a | head -c 50000; exit 0")
+        .await
+        .unwrap();
+    assert!(big.len() <= 40_020, "unexpected length {}", big.len());
+    assert!(
+        big.trim_end().ends_with("exit 0"),
+        "tail {:?}",
+        &big[big.len().saturating_sub(32)..]
+    );
+}
+
+const REFUSES_UNREAD: &str = r##"#!/bin/sh
+D="${0%/*}"
+shift 4
+if [ "$1" = "-t" ]; then shift 2; fi
+case "$1" in
+  devices) /bin/cat "$D/devices" ;;
+  shell) case "$3" in
+    getprop*) /bin/cat "$D/identity" ;;
+    *) echo 'Failure [INSTALL_FAILED_OLDER_SDK]'; exit 0 ;;
+  esac ;;
+esac
+"##;
+
+#[tokio::test]
+async fn large_apk_install_refusal_survives_broken_pipe() {
+    let _one = SERIAL.lock().await;
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let rig = raw_rig(REFUSES_UNREAD);
+    let (_stand, bridge, _, phone) = lent(&rig, &server);
+    let apk = driver::Verb::Install(axum::body::Bytes::from(vec![b'a'; 256 * 1024]));
+    match driver::serve(&bridge, "a1", &phone, apk).await {
+        Ok(driver::Reached::Output(said)) => {
+            assert!(said.contains("INSTALL_FAILED_OLDER_SDK"), "{said}");
+        }
+        other => panic!("the reason is told, got {:?}", other.err()),
+    }
+}
+
 #[tokio::test]
 async fn why_the_package_manager_refused_an_apk_reaches_the_agent() {
     let _one = SERIAL.lock().await;

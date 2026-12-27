@@ -38,7 +38,7 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
   const { data, error, busy, run } = useSlack(endpoint);
   const [moving, setMoving] = useState(false);
   const admin = data?.admin;
-  if (!data) return null;
+  if (!data) return error ? <Notice error>{messengerError(t.errors, error)}</Notice> : null;
   if (!admin) return <p className={messengerStyles.muted}>{t.inSettings}</p>;
   const off = busy || paused;
   const connected = !!data.app && data.status !== "token_revoked";
@@ -46,7 +46,7 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
     setMoving(true);
     void run((a) => a.repeat(language)).then(() => setMoving(false));
   };
-  const moved = !!data.app && data.sending && !moving;
+  const moved = connected && data.sending && !moving;
   return (
     <MessengerCard
       service="Slack"
@@ -73,7 +73,7 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
           {!admin.privateStorage && <p className={messengerStyles.warn}>{messengerError(t.errors, "slack_private_storage_missing")}</p>}
         </>
       }
-      move={data.app && !data.sending ? { label: t.repeat, hint: t.repeatHint, onMove: move } : null}
+      move={connected && !data.sending ? { label: t.repeat, hint: t.repeatHint, onMove: move } : null}
       done={moved ? { href: data.app!.url, open: t.open, line: admin.refused.length === 0 ? t.repeated : null } : null}
       stuck={admin.stuck}
       people={{
@@ -101,7 +101,7 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
       <Notice error>{messengerError(t.errors, error)}</Notice>
       {admin.channels.map((c) => (
         <p key={c.channelId} className={messengerStyles.warn}>
-          #{c.name}: {messengerError(t.errors, c.reason)}
+          #{c.name}: {t.why(c.reason)}
         </p>
       ))}
       <Unknown list={admin.unknown} />

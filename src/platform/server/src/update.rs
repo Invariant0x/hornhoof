@@ -193,6 +193,7 @@ impl Folder {
     /// The version on trial is no longer the one in use. Neither the record is saved nor a file removed here.
     fn drop_trial(&self, record: &mut Record) -> Option<String> {
         let version = record.trial.take()?.version;
+        eprintln!("Hornhoof {version} did not get ready: the version before it runs");
         // A version taken anew over itself is no way back.
         record.used = record.former.take().filter(|former| *former != version);
         Some(version)
@@ -613,11 +614,12 @@ pub fn set_auto(auto: bool) -> io::Result<()> {
     folder().ok_or(io::ErrorKind::Unsupported)?.set_auto(auto)
 }
 
-/// On a machine of the fleet: the version its ship runs. The machine takes that one, by itself.
-pub fn follow(version: &str) {
+/// On a machine of the fleet: the version its ship runs. The machine takes that one, by itself. None: it left
+/// the ship and has its own choice again.
+pub fn follow(version: Option<&str>) {
     live(|live| {
-        if live.ship.as_deref() != Some(version) {
-            live.ship = Some(version.to_owned());
+        if live.ship.as_deref() != version {
+            live.ship = version.map(str::to_owned);
             live.asked = false;
         }
     });
@@ -670,6 +672,10 @@ async fn install(asked: bool) {
     .flatten();
     let Some(release) = release else { return };
     let taken = folder.take(&releases(), &release).await;
+    // A machine of the fleet has no screen that says it.
+    if let Err(why) = &taken {
+        eprintln!("Hornhoof {} was not taken: {why}", release.version);
+    }
     live(|live| {
         live.installing = false;
         live.waiting = taken.is_ok();

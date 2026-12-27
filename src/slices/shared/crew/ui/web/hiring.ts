@@ -1,6 +1,6 @@
 import type { Directory, Member } from "@contract";
 import { OFFICER_ID } from "./aboard";
-import { uid } from "./catalog";
+import { randomId } from "#api";
 
 const tag = (s: string) => s.normalize("NFKC").trim().toLowerCase();
 
@@ -8,7 +8,7 @@ const tag = (s: string) => s.normalize("NFKC").trim().toLowerCase();
 export const nameTaken = (team: Directory, name: string, id?: string) =>
   [...team.members, ...(team.hiring ?? []).map((hire) => hire.person)].some((m) => m.id !== id && tag(m.name) === tag(name));
 
-export function stageHire(team: Directory, person: Member, id: string = uid()): Directory {
+export function stageHire(team: Directory, person: Member, id: string = randomId()): Directory {
   const sub = team.subscriptions.find(s => s.id === person.subscriptionId);
   const pending = team.hiring ?? [];
   if (person.kind !== "agent" || person.id === OFFICER_ID || person.excluded || !sub?.profileId ||

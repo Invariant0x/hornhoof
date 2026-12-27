@@ -115,7 +115,6 @@ function stubInbox(batch: number, crewContext?: string) {
           binding: body.binding,
           responseText: null,
           completedAtMs: null,
-          error: null,
           attempts: 0,
         };
         queue.push(letter);
@@ -613,6 +612,8 @@ describe("host chat calls", () => {
 
   it("enforces host pause on team updates, resets departmentNames on !server/!owner, preloads departments, preserves state on error, and leaves the team panel free of game and department management", () => {
     expect(previewSrc).toMatch(/function updateTeam\(input: Directory\)\s*\{\s*if \(paused\) return;/);
+    // The groups follow a move to another department once the server has it.
+    expect(previewSrc).toMatch(/return saveTeam\(server, data\)\.then\(\(kept\) => \{[^}]*if \(kept\) groups\.reread\(\);/);
     expect(previewSrc).toMatch(
       /if \(!server \|\| !owner\)\s*\{\s*setDepartments\(\[\]\);\s*return;\s*\}/,
     );

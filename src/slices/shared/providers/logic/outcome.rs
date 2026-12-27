@@ -12,6 +12,7 @@ use super::{
     Cli, NativeLane, Progress, Record, Tail, claude_record, claude_said, fold, lane_dir,
     lanes_root, ripe,
 };
+use app_platform::ports::incoming::trailing;
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -95,7 +96,11 @@ fn kept(
     target: impl Fn(&str) -> Option<Target>,
 ) -> Outcome {
     let claude = || target(profile).filter(|target| target.kind == "claude");
-    let text = asked.text.trim();
+    // The journal holds the letter's words and, in place of its file lines, their notes.
+    let text = match trailing(asked.text.trim()) {
+        ("", files) if !files.is_empty() => "[attachment",
+        (words, _) => words,
+    };
     match replays.record(key, &asked.letter) {
         Kept::Running => Outcome::Running,
         Kept::Reply(reply) => Outcome::Answered(reply),

@@ -202,4 +202,27 @@ mod tests {
         drop((open, at_root));
         fs::remove_dir_all(root).unwrap();
     }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_cache_a_program_was_started_from_stays() {
+        let root = std::env::temp_dir().join(format!("hh-room-run-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        write(&root, "home/_npx/tool/run.sh", b"");
+        let script = root.join("home/_npx/tool/run.sh");
+        // The word of a command, as of `node <script>`: the program itself and its folder are elsewhere.
+        let mut tool = std::process::Command::new("sh")
+            .args(["-c", "read line", script.to_str().unwrap()])
+            .current_dir("/")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        make(&[&root], u64::MAX);
+        assert!(script.exists());
+        drop(tool.stdin.take());
+        tool.wait().unwrap();
+        make(&[&root], u64::MAX);
+        assert!(!script.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
 }

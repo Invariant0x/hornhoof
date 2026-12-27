@@ -458,7 +458,7 @@ impl Directory {
         let _ = self.own.remove_file(JOIN_FILE);
         // F96: the machine follows the version its ship runs.
         if let Some(version) = hello.data["version"].as_str() {
-            app_platform::ports::update::follow(version);
+            app_platform::ports::update::follow(Some(version));
         }
         // Turns come only by the poll below: a machine that leaves takes none, and their letters wait on the
         // ship as for a machine that is offline.
@@ -665,6 +665,7 @@ impl Directory {
                     book.left = empty;
                     Ok(())
                 });
+                app_platform::ports::update::follow(None);
             }
         }
     }

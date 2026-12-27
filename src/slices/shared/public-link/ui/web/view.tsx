@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { Globe, Pencil } from "lucide-react";
 import type { Feature } from "@contract";
 import { Button, Card, CopyButton, Field, FieldRow, Loading, Notice } from "#controls";
-import { api, ApiError } from "#api";
+import { api, ApiError, pollVisible } from "#api";
 import styles from "./link.module.css";
 
 const endpoint = "/api/shared/public-link";
@@ -126,7 +126,8 @@ export default function View({ onUrl }: Props) {
         : await api<Link>(endpoint, { method: "POST", body: JSON.stringify({ name }) });
       if (request !== revision.current) return false;
       setLink(next);
-      if (next) onUrl?.(next.url);
+      // Links are built on it: an address that does not open yet is not given out.
+      onUrl?.(next?.open ? next.url : undefined);
       return true;
     } catch (e) {
       if (request === revision.current && !quiet) fail(errorMessage(e));
@@ -140,17 +141,8 @@ export default function View({ onUrl }: Props) {
     return () => { revision.current++; };
   }, [load]);
   // Another action may take the address, and its certificate comes a little later: look until it opens.
-  useEffect(() => {
-    if (busy || link === undefined || link?.open) return;
-    // The next look comes after the answer to the last one: a slow answer is not overtaken.
-    let over = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const again = () => {
-      timer = setTimeout(() => void load({ quiet: true }).then(() => { if (!over) again(); }), 3000);
-    };
-    again();
-    return () => { over = true; clearTimeout(timer); };
-  }, [busy, link, load]);
+  const waiting = !busy && link !== undefined && !link?.open;
+  useEffect(() => (waiting ? pollVisible(3000, () => load({ quiet: true })) : undefined), [waiting, load]);
   return <Panel link={link} busy={busy} issue={issue} submit={(name) => load({ name })}
     refresh={() => void load()} take={() => void load({ take: true })} />;
 }

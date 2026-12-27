@@ -52,9 +52,8 @@ export default function TaskFiles({ taskId, changed, canAttach }: { taskId: stri
   const [added, setAdded] = useState(0);
   useEffect(() => {
     const stop = new AbortController();
-    threadFiles(threadOf(taskId), stop.signal).then(setFiles, () => {
-      if (!stop.signal.aborted) setFiles(undefined);
-    });
+    // A list that could not be read again stays as it was, with what is said below it.
+    threadFiles(threadOf(taskId), stop.signal).then(setFiles, () => {});
     return () => stop.abort();
   }, [taskId, changed, added]);
   const pick = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -66,7 +65,8 @@ export default function TaskFiles({ taskId, changed, canAttach }: { taskId: stri
       try {
         await attachToTask(taskId, file);
       } catch (error) {
-        setProblem(file.name + ": " + refused(error instanceof MediaError ? error.code : ""));
+        const why = file.name + ": " + refused(error instanceof MediaError ? error.code : "");
+        setProblem((said) => (said ? said + " " + why : why));
       }
     }
     setBusy(false);

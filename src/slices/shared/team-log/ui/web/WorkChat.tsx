@@ -28,6 +28,8 @@ import s from "./workChat.module.css";
 
 export type WorkChatProps = {
   contacts: Readonly<Record<string, Contact>>;
+  /** Everyone who may have written, those who left the crew included: the lines are signed by it. */
+  profiles?: Readonly<Record<string, Contact>>;
   selectedId?: string;
   onSelect: (id: string) => void;
   /** Writing is closed: in direct dialogs, and in groups too unless `groupPaused` says otherwise. */
@@ -155,14 +157,18 @@ type RightProps = {
     keeps every thread and draft, so whichever is shown, the conversation is the same when it returns. */
 export function Right({ p, open, store, marks, notes, onBack, onServiceBack }: RightProps) {
   const t = useCopy(workChatCopy);
-  if (p.servicePanel) return <ServicePanel label={t.toChats} panel={p.servicePanel} onBack={onServiceBack} />;
+  const panel = p.servicePanel && <ServicePanel label={t.toChats} panel={p.servicePanel} onBack={onServiceBack} />;
+  // Under a service's panel the meeting goes on, and its typed line stays.
   if (p.meeting)
     return (
-      <div className={s.meeting} data-focus="dialog" tabIndex={-1}>
-        {p.meeting}
-      </div>
+      <>
+        <div className={s.meeting} hidden={!!panel} data-focus={panel ? undefined : "dialog"} tabIndex={-1}>
+          {p.meeting}
+        </div>
+        {panel}
+      </>
     );
-  return <Dialog {...p} open={open} store={store} marks={marks} notes={notes} onBack={onBack} />;
+  return panel || <Dialog {...p} open={open} store={store} marks={marks} notes={notes} onBack={onBack} />;
 }
 
 /** The work chat as a messenger: groups and agents on the left, the thread (or the host's meeting) on the right. */

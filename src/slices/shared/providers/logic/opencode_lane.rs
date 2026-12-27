@@ -43,14 +43,9 @@ pub(in super::super) struct Gateway {
     pub limits: Limits,
 }
 
-/// The TUI's own arguments: the lane's session when it has one, and the gateway's model.
-pub(in super::super) fn args(session: Option<&str>, model: &str) -> Vec<String> {
-    let mut a = Vec::new();
-    if let Some(id) = session {
-        a.extend(["--session".to_owned(), id.to_owned()]);
-    }
-    a.extend(["--model".to_owned(), format!("project/{model}")]);
-    a
+/// The TUI's own arguments: the gateway's model.
+pub(in super::super) fn args(model: &str) -> [String; 2] {
+    ["--model".to_owned(), format!("project/{model}")]
 }
 
 /// What one run of OpenCode beside the TUI printed, when it ends well within `patience`. Its stdout is a
@@ -160,7 +155,8 @@ pub(super) fn config(gateway: &Gateway) -> Value {
                 "headerTimeout": false, "chunkTimeout": false},
             "models": models}},
         "agent": {"task": {"mode": "primary", "prompt": AGENT_PROMPT, "tools": {"*": true},
-            "permission": {"*": "allow", "external_directory": "allow"}}}
+            // Its question waits in a terminal nobody may be watching: the agent asks in its answer instead.
+            "permission": {"*": "allow", "external_directory": "allow", "question": "deny"}}}
     })
 }
 
@@ -188,7 +184,8 @@ pub(super) fn session_of(list: &[u8]) -> Option<String> {
     (!id.is_empty()).then(|| id.to_owned())
 }
 
-/// The text of the last assistant message of an export, once it is completed and without an error.
+/// The text of the last assistant message of an export, once it ended the turn without an error; empty when it
+/// said nothing.
 pub(in super::super) fn reply_of(export: &[u8]) -> Option<String> {
     let doc: Value = serde_json::from_slice(export).ok()?;
     let answer = last_answer(&doc)?;
@@ -198,7 +195,7 @@ pub(in super::super) fn reply_of(export: &[u8]) -> Option<String> {
         .filter(|p| p["type"] == "text")
         .filter_map(|p| p["text"].as_str())
         .collect();
-    (!text.is_empty()).then(|| text.join("\n"))
+    Some(text.join("\n"))
 }
 
 /// The model that answer names (F91).
@@ -207,8 +204,8 @@ pub(super) fn model_of(export: &[u8]) -> Option<String> {
     super::runtime_facts::opencode_model(&last_answer(&doc)?["info"])
 }
 
-/// The last assistant message of an export, if it is completed and has no error; an answer still running
-/// or failed gives nothing, and an earlier one never stands for it.
+/// The last assistant message of an export, if it is completed, has no error and OpenCode goes on to no other
+/// after it; an answer still running or failed gives nothing, and an earlier one never stands for it.
 fn last_answer(doc: &Value) -> Option<&Value> {
     let last = doc["messages"]
         .as_array()?
@@ -217,7 +214,21 @@ fn last_answer(doc: &Value) -> Option<&Value> {
         .find(|m| m["info"]["role"] == "assistant")?;
     let info = &last["info"];
     let completed = info["time"]["completed"].as_u64().unwrap_or(0) > 0;
-    (completed && info["error"].is_null()).then_some(last)
+    (completed && info["error"].is_null() && !goes_on(last)).then_some(last)
+}
+
+/// OpenCode 1.19.6 asks the model again after a message that called a tool and after its own summary of a
+/// conversation that grew too long.
+fn goes_on(message: &Value) -> bool {
+    let info = &message["info"];
+    let called = message["parts"].as_array().is_some_and(|parts| {
+        parts
+            .iter()
+            .any(|p| p["type"] == "tool" && p["metadata"]["providerExecuted"] != true)
+    });
+    called
+        || info["summary"] == true
+        || matches!(info["finish"].as_str(), Some("tool-calls" | "unknown"))
 }
 
 /// The lane's OpenCode folder inside the lane's folder.

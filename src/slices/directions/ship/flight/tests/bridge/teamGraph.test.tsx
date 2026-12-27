@@ -56,6 +56,12 @@ describe("read-only bridge team map", () => {
     expect(tree.byDepartment[2]?.children[0]?.person?.name).toBe("3D");
   });
 
+  it("keeps a department named in another case in one branch", () => {
+    const tree = teamGraph({ ...directory, members: [owner, { ...agent("Anna"), department: "учет" }] }, contacts, [{ id: "acc", name: "Учёт" }]);
+    expect(tree.departments.map((d) => d.id)).toEqual(["acc"]);
+    expect(tree.byDepartment[0]?.children).toHaveLength(1);
+  });
+
   it("marks a reviewer only on the member who holds that duty", () => {
     const teamDirectory = { ...directory, members: [owner, { ...agent("Lead"), skills: ["eng-architecture-check"] }, agent("Artist")] };
     expect(teamGraph(teamDirectory, contacts).people.get("Artist")?.reviewer).toBeFalsy();

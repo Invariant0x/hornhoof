@@ -15,7 +15,6 @@ export type QueueLetter = {
 export type StoredLetter = QueueLetter & {
   agentReceipt?: boolean;
   responseText?: string | null;
-  responseCompacted?: boolean;
 };
 
 export type InboxForSend = {

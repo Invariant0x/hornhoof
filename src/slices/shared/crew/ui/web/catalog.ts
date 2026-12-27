@@ -54,13 +54,6 @@ export function suggestedName(data: Directory, id: ProviderId, localModel: strin
   return draftFor(data, providerLabel(id, localModel)).name;
 }
 
-export function uid() {
-  return (
-    globalThis.crypto?.randomUUID?.() ??
-    Date.now().toString(36) + "-" + Math.random().toString(36).slice(2)
-  );
-}
-
 /** The providers whose connection is a sign-in that can end and be repeated; a key is not. */
 const SIGNS_IN = ["Codex", "ChatGPT", "Claude", "Kimi", "Antigravity"];
 export const signsIn = ({ provider, profileId }: Connection) => !!profileId && SIGNS_IN.includes(provider);

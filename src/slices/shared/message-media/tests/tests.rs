@@ -556,6 +556,8 @@ fn types_are_recognised_by_their_signatures() {
     assert_eq!(media::clean_name("../../etc/passwd"), "passwd");
     assert_eq!(media::clean_name("C:\\Users\\x\\a.png"), "a.png");
     assert_eq!(media::clean_name("\u{0}..."), "file");
+    let long = media::clean_name(&format!("{}.pdf", "о".repeat(200)));
+    assert_eq!((long.chars().count(), long.ends_with("о.pdf")), (120, true));
     assert!(
         media::disposition(media::Kind::Document, "отчёт \"1\".pdf")
             .starts_with("attachment; filename=\"")

@@ -2,8 +2,6 @@ import type { Copy } from "#locale";
 
 export type InboxCopy = {
   title: string;
-  selectAgent: string;
-  emptyDirectory: string;
   emptyLetters: string;
   loading: string;
   loadError: string;
@@ -16,8 +14,6 @@ export type InboxCopy = {
 export const inboxCopy: Copy<InboxCopy> = {
   ru: {
     title: "Входящие",
-    selectAgent: "Получатель",
-    emptyDirectory: "Выберите агента.",
     emptyLetters: "Очередь пуста.",
     loadError: "Не удалось обновить очередь.",
     loading: "Загрузка ящика…",
@@ -27,8 +23,6 @@ export const inboxCopy: Copy<InboxCopy> = {
   },
   en: {
     title: "Inbox",
-    selectAgent: "Recipient",
-    emptyDirectory: "Select an agent.",
     emptyLetters: "The queue is empty.",
     loadError: "Could not refresh the queue.",
     loading: "Loading mailbox…",
@@ -38,8 +32,6 @@ export const inboxCopy: Copy<InboxCopy> = {
   },
   "pt-BR": {
     title: "Caixa de entrada do agente",
-    selectAgent: "Destinatário",
-    emptyDirectory: "Selecione um agente.",
     emptyLetters: "Fila vazia.",
     loadError: "Não foi possível atualizar a fila.",
     loading: "Carregando caixa…",

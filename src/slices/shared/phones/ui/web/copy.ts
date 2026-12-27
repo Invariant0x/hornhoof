@@ -2,7 +2,6 @@ import type { Copy } from "#locale";
 export const copy = {
   en: {
     title: "Android phones",
-    backTo: "Back",
     waiting: "Checking connected phones…",
     checking: "Checking…",
     unverified: "Could not verify this phone. Reconnect it and refresh.",
@@ -49,7 +48,6 @@ export const copy = {
     phone_adb_down:
       "The phone service of this computer does not answer. On a Mac it comes back by itself within half a minute.",
     phone_busy: "The phone is busy now. Add it when it is free.",
-    phone_not_allowed: "Another project member added this phone; only they can manage it.",
     addPhoneAction: "Add phone",
     addPhoneTitle: "Connect a phone",
     connectedGroup: "Connected",
@@ -75,7 +73,6 @@ export const copy = {
   },
   ru: {
     title: "Телефоны Android",
-    backTo: "Назад",
     waiting: "Проверяем подключённые телефоны…",
     checking: "Проверяем…",
     unverified: "Не удалось проверить телефон. Переподключите его и обновите список.",
@@ -123,7 +120,6 @@ export const copy = {
     phone_adb_down:
       "Служба телефонов на этом компьютере не отвечает. На Mac она вернётся сама за полминуты.",
     phone_busy: "Телефон сейчас занят. Добавьте его, когда он освободится.",
-    phone_not_allowed: "Этот телефон добавил другой участник проекта, управляет им только он.",
     addPhoneAction: "Добавить телефон",
     addPhoneTitle: "Подключить телефон",
     connectedGroup: "Подключённые",
@@ -149,7 +145,6 @@ export const copy = {
   },
   "pt-BR": {
     title: "Telefones Android",
-    backTo: "Voltar",
     waiting: "Verificando telefones conectados…",
     checking: "Verificando…",
     unverified: "Não foi possível verificar o telefone. Reconecte e atualize.",
@@ -196,7 +191,6 @@ export const copy = {
     phone_adb_down:
       "O serviço de telefones deste computador não responde. Em um Mac ele volta sozinho em meio minuto.",
     phone_busy: "O telefone está ocupado agora. Adicione-o quando ele ficar livre.",
-    phone_not_allowed: "Outra pessoa do projeto adicionou este telefone; só ela pode gerenciá-lo.",
     addPhoneAction: "Adicionar telefone",
     addPhoneTitle: "Conectar um telefone",
     connectedGroup: "Conectados",
