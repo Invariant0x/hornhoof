@@ -1,9 +1,12 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 import { useCopy } from "#locale";
 import { X } from "lucide-react";
 import { Back } from "./Back";
 import { Modal } from "./Modal";
 import s from "./window.module.css";
+
+/** What a full screen says above all it holds, in a row of its own: it covers nothing there. */
+export const ScreenStrip = createContext<ReactNode>(null);
 
 type Props = {
   title: string;
@@ -21,6 +24,7 @@ export function Window({ title, heading, children, onClose, size = "large", back
     ru: { close: "Закрыть окно" },
     "pt-BR": { close: "Fechar" },
   });
+  const strip = useContext(ScreenStrip);
   const screen = size === "large" || size === "medium";
   const dismiss = useRef(back ?? onClose);
   dismiss.current = back ?? onClose;
@@ -41,6 +45,7 @@ export function Window({ title, heading, children, onClose, size = "large", back
   if (screen)
     return (
       <section className={s.screen} data-size={size} aria-label={title}>
+        {strip}
         <div className={s.content}>
           {back && (
             <Back className={s.return} onClick={back} />

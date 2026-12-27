@@ -2,7 +2,7 @@ import Phones, { useOnlinePhones } from "../../slices/shared/phones/ui/web/view"
 import { flushSync } from "react-dom";
 import { Fragment, useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useCopy, useLocale, useShipLanguage } from "#locale";
-import { Button, LostNotice, Notice, Window } from "#controls";
+import { Button, HeldNotice, LostNotice, Notice, ScreenStrip, Window } from "#controls";
 import { listModels, periodLabel, readTokens, retryHandIn, runtimeFacts, useClientUpdates, useUsage, useSignIns, sameKind, twinOf, withNoTelemetry, ProviderLink, problem, request } from "../../slices/shared/providers/ui/web";
 import { backend } from "./route";
 import { firstPanels, knownOf, talkOf, useAddressHost, useAddressStart } from "./hostAddress";
@@ -1209,7 +1209,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     email: server?.session.user?.email ?? "",
   };
   return (
-    <>
+    <ScreenStrip.Provider value={stopped && !showGuide ? <HeldNotice text={stopped} /> : null}>
       {server && world === true && (
         <HullPinGate
           enabled={owner}
@@ -1413,7 +1413,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       {!panel && !meeting && bar}
       <div className={styles.alerts}>
         {server?.lost && <LostNotice text={server.lost} />}
-        {stopped && !showGuide && <Notice>{stopped}</Notice>}
         {feedback && !showGuide && (
           <button className={styles.feedback} onClick={() => inform("")}>
             <Notice error>{feedback}</Notice> ×
@@ -1681,6 +1680,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
           />
         </TerminalPage>
       )}
-    </>
+    </ScreenStrip.Provider>
   );
 }

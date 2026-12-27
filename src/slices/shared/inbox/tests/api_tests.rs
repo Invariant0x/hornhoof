@@ -441,6 +441,12 @@ async fn publicity_is_a_stored_field_and_an_old_mailbox_without_it_falls_back_to
     for (id, text, reply) in [
         ("n1", "Speed?", "12 knots"),
         ("n2", "Brief please", "{\"title\":\"x\",\"tasks\":[]}"),
+        // A command the chat reads out in words ("In 5 min: ...") stays in the talk after a reload.
+        (
+            "n3",
+            "Remind me",
+            "{\"action\":\"schedule\",\"order\":\"open\",\"minutes\":5,\"once\":true}",
+        ),
     ] {
         h.call(
             Method::POST,
@@ -487,16 +493,16 @@ async fn publicity_is_a_stored_field_and_an_old_mailbox_without_it_falls_back_to
     found.sort();
     assert_eq!(
         found,
-        [false, true],
-        "the plain talk is public, the JSON suggestion is not: {doc}"
+        [false, true, true],
+        "the talk and the command are public, the JSON suggestion is not: {doc}"
     );
     let (_, page) = h
         .call(Method::GET, "/mira/page", Some(owner_access()), None)
         .await;
     assert_eq!(
         page["conversation"].as_array().unwrap().len(),
-        2,
-        "only n1: {page}"
+        4,
+        "n1 and n3: {page}"
     );
 
     // an old mailbox: the same letters without the field are judged by their text

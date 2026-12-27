@@ -3014,3 +3014,23 @@
   font: var(--ui-medium) var(--ui-size-title)/var(--ui-leading-title) var(--ui-display);
 }
 .page[data-map] .wreck { display: none; }
+.strip {
+  position: absolute;
+  top: 12vh;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+/* Under the clock of a phone. */
+@media (max-width: 699px) {
+  .strip {
+    top: 124px;
+  }
+  /* The clock floats over the team map too. */
+  .page[data-map] [role="status"] {
+    margin-top: 48px;
+  }
+}

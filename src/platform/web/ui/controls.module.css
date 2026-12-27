@@ -190,6 +190,15 @@ label.field > textarea {
   color: var(--ui-text);
   font: var(--ui-medium) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
 }
+.held {
+  --edge: color-mix(in srgb, var(--ui-attention) 45%, transparent);
+  --face: color-mix(in srgb, color-mix(in srgb, var(--ui-attention) 10%, var(--ui-bg)) 86%, transparent);
+  flex: none;
+  max-width: calc(100vw - 2 * var(--ui-space-16));
+  padding: var(--ui-space-10) var(--ui-space-16);
+  color: var(--ui-attention);
+  font: var(--ui-medium) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
+}
 .lost > svg {
   flex: none;
   width: 20px;
