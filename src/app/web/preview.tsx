@@ -11,7 +11,7 @@ import Settings, { config, normalise, startingSettings, UpdateWindow } from "../
 import { useExecution } from "./execution";
 import { useQuietStatus } from "../../platform/web/ui/status";
 import { words } from "./words";
-import Crew, { queueNewMembers, agentPrompt, skillIds, skillLibraryOptions, PROVIDER_NAMES, providerId, activeAccount, confirmSubscription, galleryCast, localizeTeam, leaders, FirstConnection, savedTeam, saveTeam, inLanguage, profileChanged, startingCrew, chatGate, renameCaptain, captainOf, connectedAgent, namesById, officer, OFFICER_ID, reachable, keepHidden, firstAgentId, officerOf, dismissedIds, goneIds, rosterOf, namedCrew, buildHostContacts, useExclusion, capNews, capWait, groupOf, joinedByAccount, keeperOf } from "../../slices/shared/crew/ui/web";
+import Crew, { queueNewMembers, agentPrompt, skillIds, skillLibraryOptions, PROVIDER_NAMES, providerId, activeAccount, confirmSubscription, galleryCast, localizeTeam, leaders, FirstConnection, savedTeam, saveTeam, inLanguage, profileChanged, startingCrew, chatGate, renameCaptain, captainOf, connectedAgent, namesById, officer, OFFICER_ID, reachable, keepHidden, withoutSignIns, firstAgentId, officerOf, dismissedIds, goneIds, rosterOf, namedCrew, buildHostContacts, useExclusion, capNews, capWait, groupOf, joinedByAccount, keeperOf } from "../../slices/shared/crew/ui/web";
 import { fetchDepartments, type Department } from "../../slices/shared/departments/ui/web";
 import ProjectTools, {
   ProjectToolProposalDialog,
@@ -1570,7 +1570,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                         return { server: ship, installer: import.meta.env.VITE_HORNHOOF_KIT_ORIGIN ?? installer ?? location.origin };
                       }} />
                       {id !== "local" && (
-                        <Machines detailId={id} onChange={install} onResources={receiveResources} />
+                        <Machines detailId={id} onChange={install} onResources={receiveResources} onRevoked={(computer) => rewriteCrew((crew) => withoutSignIns(crew, computer))} />
                       )}
                     </Fragment>
                   )}

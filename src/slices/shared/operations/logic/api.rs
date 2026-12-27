@@ -295,7 +295,7 @@ fn troubles(seen: &Seen, ask: &Ask) -> Option<Vec<(String, String)>> {
             found.push((
                 format!("machine:{}", str_of(machine, "id")),
                 format!(
-                    "machine \"{}\" is disconnected, on it: {}",
+                    "machine \"{}\" is not connected, on it: {}",
                     str_of(machine, "name"),
                     on.join(", ")
                 ),

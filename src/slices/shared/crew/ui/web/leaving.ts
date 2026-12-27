@@ -25,6 +25,17 @@ export function withoutPerson(data: Directory, person: string, known: readonly s
   };
 }
 
+/**
+ * The sign-ins of a computer put out are wiped with it, so their records go too. Its agents stay on it, with no
+ * subscription.
+ */
+export function withoutSignIns(data: Directory, computer: string): Directory {
+  const gone = data.subscriptions.filter((s) => s.machineId === computer).map((s) => s.id);
+  const next = withoutSubscriptions(data, gone);
+  const members = next.members.map((m, i) => (gone.includes(data.members[i]!.subscriptionId ?? "") ? { ...m, machineId: computer } : m));
+  return { ...next, members };
+}
+
 export type PersonPorts = {
   /** F100: takes a sign-in off its computer. */
   signOut: (account: Connection) => Promise<unknown>;

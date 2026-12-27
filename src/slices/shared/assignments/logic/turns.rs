@@ -37,7 +37,7 @@ const BASE_MOVED: &str = "Another task was merged into main before your push, so
 /// To the agent whose branch in the own repository holds commits that theirs does not continue.
 const BRANCH_MOVED: &str = "The ship's branch of your task holds commits that yours do not continue, so yours were not taken; your copy keeps them. If you rewrote your own commits, run `git fetch origin` and `git push --force-with-lease origin HEAD`. If a colleague pushed there, run `git pull --no-rebase origin task-";
 const UNKEPT: &str = "The result was not written to the repository";
-pub(super) const LEFT: &str = "The computer of the agent was disconnected";
+pub(super) const LEFT: &str = "The computer of the agent is not connected";
 /// Why a task's copy was not prepared (`path_of`), in words for the card.
 const NO_COPY: [(&str, &str); 6] = [
     (
@@ -54,13 +54,14 @@ const NO_COPY: [(&str, &str); 6] = [
 const UNREADY: &str = "The task's working copy is unavailable";
 /// How the reasons above began on boards stored before the server spoke English only.
 #[rustfmt::skip]
-const OLD: [&str; 18] = [
+const OLD: [&str; 19] = [
     "Ход по задаче не удался", "Ответ агента не принят", "Результат не записан в репозиторий",
     "Ключ не подходит к репозиторию", "Репозиторий не найден", "Такой ветки нет", "Репозиторий не отвечает",
     "Репозиторий корабля больше", "Рабочая копия задачи недоступна",
     "O turno da tarefa falhou", "A resposta do agente não foi aceita", "O resultado não foi gravado",
     "A chave não abre o repositório", "Repositório não encontrado", "Esse ramo não existe",
     "O repositório não responde", "O repositório da nave passa", "A cópia de trabalho da tarefa",
+    "The computer of the agent was disconnected",
 ];
 
 /// Whether `why` says that the task's copy cannot be had.

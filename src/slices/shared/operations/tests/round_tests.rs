@@ -590,7 +590,7 @@ fn the_computer_of_the_subscription_is_where_the_agent_works() {
     let acts = ship.round(&crew, NOW, &mut Duty::default());
     let text = acts[0].1["text"].as_str().unwrap();
     assert!(
-        text.contains("\"Mac mini\" is disconnected, on it: Лев\n"),
+        text.contains("\"Mac mini\" is not connected, on it: Лев\n"),
         "{text}"
     );
 }

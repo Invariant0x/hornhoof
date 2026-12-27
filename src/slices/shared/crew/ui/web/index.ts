@@ -10,6 +10,7 @@ export { mergePeople, profileChanged } from "./people";
 export { isConnectedAgent } from "./connected";
 export { useExclusion } from "./useExclusion";
 export { groupOf, joinedByAccount, sameSubscription } from "./entries";
+export { withoutSignIns } from "./leaving";
 export { captainOf, renameCaptain, connectedAgent, dismissedIds, firstAgentId, goneIds, keeperOf, namesById, OFFICER_ID, officerOf, PHONES, keepHidden, reachable, rosterOf, startingCrew } from "./aboard";
 export { isOwn } from "./connectionFlow";
 export { chatGate } from "./chatGate";

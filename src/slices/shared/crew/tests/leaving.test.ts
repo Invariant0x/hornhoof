@@ -1,7 +1,7 @@
 import type { Connection, Directory, Member } from "@contract";
 import { expect, test, vi } from "vitest";
 import { cardActions } from "../ui/web/profile";
-import { leaving, removePerson, withoutPerson } from "../ui/web/leaving";
+import { leaving, removePerson, withoutPerson, withoutSignIns } from "../ui/web/leaving";
 import { mergePeople } from "../ui/web/people";
 
 const laptop = "a".repeat(64);
@@ -35,6 +35,14 @@ test("a person goes with their computers and subscriptions; the agents stay with
   expect(agents.map((m) => [m.subscriptionId, m.machineId])).toEqual([
     [undefined, undefined], [undefined, undefined], ["kept", undefined],
   ]);
+});
+
+test("a computer put out loses its sign-ins only; its agents stay on it with none", () => {
+  const next = withoutSignIns(data, laptop);
+  expect(next.machines).toEqual(data.machines);
+  expect(next.subscriptions.map((s) => s.id)).toEqual(["own", "kept"]);
+  const agents = next.members.filter((m) => m.kind === "agent");
+  expect(agents.map((m) => [m.subscriptionId, m.machineId])).toEqual([["own", "local"], [undefined, laptop], ["kept", laptop]]);
 });
 
 const ports = (refused: string[] = [], stored = data) => {
