@@ -398,7 +398,14 @@
           "util"
         ],
         "viewModule": "ui/web/view",
-        "logicRootFiles": [],
+        "logicRootFiles": [
+          "api.rs",
+          "document.rs",
+          "boot.rs",
+          "instructions.rs",
+          "operations.rs",
+          "facts.rs"
+        ],
         "template": [],
         "testFiles": "(?:^|/)tests/|(?:^|/)test_[^/]+$|[._](?:test|spec)\\.[^/]+$|Tests?\\.[^/.]+$|\\.t\\.sol$",
         "templateDir": "template"

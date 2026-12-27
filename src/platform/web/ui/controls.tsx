@@ -200,15 +200,8 @@ export function MemberSettingsIcon(props: ComponentPropsWithRef<"svg">) {
 
 export function BrandMark() {
   return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 46 40"
-      fill="none"
-      stroke="currentColor"
-      strokeLinecap="square"
-      strokeWidth="1.85"
-    >
-      <path d="M2 5l5 6 5 1 11-7 11 7 5-1 5-6M10 11v15l13 9 13-9V11M17 14v11m12-11v11M17 19h12" />
+    <svg aria-hidden="true" viewBox="0 0 46 40" fill="currentColor" fillRule="evenodd">
+      <path d="M23 3.5 36 11 39 9.27 43.47 3.5H46L40.33 10.81 37 12.74V28.42L23 36.5 9 28.42V12.74L5.67 10.81 0 3.5H2.53L7 9.27 10 11Z M23 5.81 11 12.73V27.27L23 34.19 35 27.27V12.73Z M16 13H18V19H28V13H30V27H28V21H18V27H16Z" />
     </svg>
   );
 }

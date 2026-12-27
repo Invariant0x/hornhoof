@@ -321,7 +321,8 @@ struct FromMachine {
 /// in memory until its last piece is taken.
 pub(super) async fn of_machine(bridge: &Bridge, input: Value) -> Option<Value> {
     let FromMachine { agent, line, ask } = serde_json::from_value(input).ok()?;
-    let key = (agent, line);
+    // A line may take the pictures of two phones at once.
+    let key = (agent, format!("{line} {}", ask["phone"]));
     let from = ask["from"].as_u64().unwrap_or(0) as usize;
     if from > 0 {
         let mut shots = bridge.lines.shots();

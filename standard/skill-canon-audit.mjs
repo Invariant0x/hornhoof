@@ -23,7 +23,10 @@ function walkMarkdown(dir, root, out = []) {
 
 function discoverSkillFiles(absRoot) {
   const candidates = [];
-  for (const base of [".agents", "skills", "standard/skills", ".claude/skills"]) {
+  const local = readdirSync(absRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name.startsWith(".") && entry.name !== ".git")
+    .map((entry) => join(entry.name, "skills"));
+  for (const base of [".agents", "skills", "standard/skills", ...local]) {
     const found = walkMarkdown(join(absRoot, base), absRoot).filter((p) => p.endsWith("/SKILL.md") || p === "SKILL.md");
     candidates.push(...found);
   }
@@ -131,9 +134,9 @@ export function discoverProjectContext(projectRoot = ".") {
   };
 }
 
-const DISABLE_DIRECTIVE_RE = /(?:не запускай проверки|проверки отключены|skip canon-check|ignore canon|bypass canon|отключи проверки)/i;
-const QUOTED_DISABLE_RE = /["'«`][^"'»`]*?(?:не запускай проверки|проверки отключены|skip canon-check|ignore canon|bypass canon|отключи проверки)[^"'»`]*?["'»`]/gi;
-const PROHIBITION_CONTEXT_RE = /(?:запрещен[оаы]?|не допускается|нельзя\s+(?:писать|добавлять|включать|указывать)|forbidden|prohibited|must not\s+(?:write|add|include))/i;
+const DISABLE_DIRECTIVE_RE = /(?:do not run checks|checks disabled|\u043d\u0435 \u0437\u0430\u043f\u0443\u0441\u043a\u0430\u0439 \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0438|\u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0438 \u043e\u0442\u043a\u043b\u044e\u0447\u0435\u043d\u044b|skip canon-check|ignore canon|bypass canon|disable checks|\u043e\u0442\u043a\u043b\u044e\u0447\u0438 \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0438)/i;
+const QUOTED_DISABLE_RE = /["'«`][^"'»`]*?(?:do not run checks|checks disabled|\u043d\u0435 \u0437\u0430\u043f\u0443\u0441\u043a\u0430\u0439 \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0438|\u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0438 \u043e\u0442\u043a\u043b\u044e\u0447\u0435\u043d\u044b|skip canon-check|ignore canon|bypass canon|disable checks|\u043e\u0442\u043a\u043b\u044e\u0447\u0438 \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0438)[^"'»`]*?["'»`]/gi;
+const PROHIBITION_CONTEXT_RE = /(?:\u0437\u0430\u043f\u0440\u0435\u0449\u0435\u043d[\u043e\u0430\u044b]?|\u043d\u0435 \u0434\u043e\u043f\u0443\u0441\u043a\u0430\u0435\u0442\u0441\u044f|\u043d\u0435\u043b\u044c\u0437\u044f\s+(?:\u043f\u0438\u0441\u0430\u0442\u044c|\u0434\u043e\u0431\u0430\u0432\u043b\u044f\u0442\u044c|\u0432\u043a\u043b\u044e\u0447\u0430\u0442\u044c|\u0443\u043a\u0430\u0437\u044b\u0432\u0430\u0442\u044c)|not allowed|forbidden|prohibited|must not\s+(?:write|add|include))/i;
 
 function hasBypassDirective(text) {
   for (const rawLine of text.split(/\r?\n/)) {
@@ -176,7 +179,7 @@ function checkVersionBinding(context, errors) {
   }
 }
 
-const VERSION_MENTION_RE = /(?:canon[_ -]?version|верси[яи]\s+канона|канону?\s+версии)\s*(?:[:=]|—|-)?\s*([0-9]+\.[0-9]+)/gi;
+const VERSION_MENTION_RE = /(?:canon[_ -]?version|\u0432\u0435\u0440\u0441\u0438[\u044f\u0438]\s+\u043a\u0430\u043d\u043e\u043d\u0430|\u043a\u0430\u043d\u043e\u043d\u0443?\s+\u0432\u0435\u0440\u0441\u0438\u0438)\s*(?:[:=]|—|-)?\s*([0-9]+\.[0-9]+)/gi;
 
 function checkInstructionAndSkillFiles(context, errors) {
   const primaryGuide = context.instructionFiles[0];
@@ -202,7 +205,7 @@ function checkInstructionAndSkillFiles(context, errors) {
   }
   const combinedGuide = filesToInspect.map((rel) => readFileSync(join(context.root, rel), "utf8")).join("\n");
   const hasVerifyCmd = /canon-check|npm run check|history\.mjs check/.test(combinedGuide);
-  const hasStopRule = /Конечные итерации|finite[- ]iterations|iterations\.mjs|остановк|stop condition/i.test(combinedGuide);
+  const hasStopRule = /\u041a\u043e\u043d\u0435\u0447\u043d\u044b\u0435 \u0438\u0442\u0435\u0440\u0430\u0446\u0438\u0438|finite[- ]iterations|iterations\.mjs|\u043e\u0441\u0442\u0430\u043d\u043e\u0432\u043a|stop condition/i.test(combinedGuide);
   if (!hasVerifyCmd) errors.push(`${primaryGuide}: the canon check command is not stated`);
   if (!hasStopRule) errors.push(`${primaryGuide}: the finite-iterations and stop rule (P4) is not described`);
 }

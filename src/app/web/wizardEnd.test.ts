@@ -43,7 +43,7 @@ describe("the end of the wizard, on the real functions", () => {
 });
 
 describe("finish() in the host goes by afterWizard and has no second road", () => {
-  const finish = previewSrc.slice(previewSrc.indexOf("async function finish("), previewSrc.indexOf("function linked("));
+  const finish = previewSrc.slice(previewSrc.indexOf("async function finish("), previewSrc.indexOf("/** `false`: the crew was not written"));
 
   it("asks afterWizard with the officer's seat, and opens the officer's chat in one place", () => {
     expect(finish).not.toBe("");

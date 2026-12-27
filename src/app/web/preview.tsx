@@ -619,6 +619,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       setWorking(false);
     }
   }
+  /** `false`: the crew was not written, so the sign-in's window lets the person choose the profile again. */
   function linked(profileId: string) {
     if (!pending) return;
     const close = () => {
@@ -626,24 +627,21 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       back();
     };
     const open = () => shownSignIn.current === pending;
-    afterSignIn(pending, profileId, close, () => {
+    return afterSignIn(pending, profileId, close, async () => {
       // F100: the same account as a record that is there joins it instead of standing beside it.
       if (!sameKind(hiringTeam.current, pending.account).length) return connect(pending, profileId, open);
-      void twinOf(hiringTeam.current, pending.account, profileId, backend).then((twin) => {
-        if (!twin) return connect(pending, profileId, open);
-        // Signed in there already: that record takes the fresh sign-in and nothing else. Once it is written, the old
-        // one is signed out, so it takes no place; deleting it would take its conversations' history with it.
-        if (twin.machineId === pending.account.machineId) {
-          void connect({ ...pending, account: twin }, profileId, open).then((written) => {
-            if (!written) return;
-            void leaveProfile(twin, "sign-out").catch((error) => inform(problem(error)));
-          });
-          return;
-        }
-        const { name, cap, enabled } = twin;
-        const account = { ...pending.account, name, cap, enabled, group: groupOf(twin) };
-        connect({ ...pending, account }, profileId, open);
-      });
+      const twin = await twinOf(hiringTeam.current, pending.account, profileId, backend);
+      if (!twin) return connect(pending, profileId, open);
+      // Signed in there already: that record takes the fresh sign-in and nothing else. Once it is written, the old
+      // one is signed out, so it takes no place; deleting it would take its conversations' history with it.
+      if (twin.machineId === pending.account.machineId) {
+        const written = await connect({ ...pending, account: twin }, profileId, open);
+        if (written) void leaveProfile(twin, "sign-out").catch((error) => inform(problem(error)));
+        return written;
+      }
+      const { name, cap, enabled } = twin;
+      const account = { ...pending.account, name, cap, enabled, group: groupOf(twin) };
+      return connect({ ...pending, account }, profileId, open);
     });
   }
   /** The person may leave the form while other computers are asked for a twin: the record is written, their new place stays. */
@@ -671,8 +669,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       provider={PROVIDER_NAMES[providerId(pending.account.provider)!]}
       name={pending.account.name}
       profileId={renewedProfile(pending)}
-      onConnected={(id, note) => {
-        linked(id);
+      onConnected={async (id, note) => {
+        if ((await linked(id)) === false) throw Error(t.paused);
         if (note) announce(note);
       }}
       onLocalModel={() => setPending({ ...pending, account: { ...pending.account, provider: "Local model" } })}

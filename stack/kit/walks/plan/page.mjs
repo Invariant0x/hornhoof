@@ -17,13 +17,15 @@ const point = (name, ok) => { console.log(ok ? "PASS" : "FAIL", name); failed ||
 const until = async (check, seconds) => { for (let i = 0; i < seconds; i++) { if (await check()) return true; await wait(1000); } return false; };
 // The requests the model stub got that hold the words.
 const asked = (words) => execFileSync("docker", ["exec", "walk-stub", "sh", "-c", `grep -l -- '${words}' /tmp/model-*.json 2>/dev/null || true`], { encoding: "utf8" }).trim();
+// The field of the talk, where the file lies: the bridge has one of its own.
+const field = `[...document.querySelectorAll("textarea")].find(t=>t.parentElement.querySelector("input[type=file]"))`;
 const say = async (words) => {
   // The value is set and the button clicked from the page itself: the plan's window lies over the composer and lets no
   // pointer or keyboard through to it.
-  await js(`(()=>{const t=document.querySelector("textarea"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(t,${JSON.stringify(words)}); t.dispatchEvent(new Event("input",{bubbles:true}))})()`);
+  await js(`(()=>{const t=${field}; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(t,${JSON.stringify(words)}); t.dispatchEvent(new Event("input",{bubbles:true}))})()`);
   await wait(500);
   // The send button of this composer; a letter that left empties the field.
-  await until(() => js(`(()=>{const t=document.querySelector("textarea"); if(!t.value) return true; t.parentElement.querySelector("button[aria-label=Send]")?.click(); return false})()`), 30);
+  await until(() => js(`(()=>{const t=${field}; if(!t.value) return true; t.parentElement.querySelector("button[aria-label=Send]")?.click(); return false})()`), 30);
 };
 
 await page.goto(url);

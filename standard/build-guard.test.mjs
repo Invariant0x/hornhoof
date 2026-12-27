@@ -80,7 +80,7 @@ test("a tree never compiles the slices of another tree (routes.rs names the tree
   writeFileSync(join(own.outDir, "routes.rs"), foreign);
   const stale = build(second, shared);
   assert.ok(!stale.ok, "the build of the second tree compiled the slices of the first tree without a word");
-  assert.match(stale.errors, /routes\.rs сгенерирован для другого дерева/, stale.errors);
+  assert.match(stale.errors, /routes\.rs was generated for another tree/, stale.errors);
   assert.ok(stale.errors.includes(first), "the message names the tree routes.rs was made for");
 
   // With the name of the tree cargo reruns the script by itself, and routes.rs points to this tree alone.
