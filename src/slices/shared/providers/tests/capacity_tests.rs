@@ -1,6 +1,6 @@
 //! Room for one more line: the answer about memory is handed in.
 
-use super::{LINE, Lines, Starts, Step, make_room, relieve};
+use super::{LINE, Lines, OPENCODE_LINE, Starts, Step, make_room, relieve};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
@@ -82,15 +82,18 @@ async fn with_no_line_at_all_one_starts_anyway() {
 async fn a_start_counts_only_while_its_line_lives() {
     let starts = Starts::new();
     let one = || Some(LINE);
-    let line = starts.take(&[], one, true).await.expect("the first line");
+    let line = starts
+        .take(&[], one, LINE, true)
+        .await
+        .expect("the first line");
     assert!(
-        starts.take(&[], one, true).await.is_none(),
+        starts.take(&[], one, LINE, true).await.is_none(),
         "it is still there"
     );
     // The line ended, or its start failed after it got its place.
     drop(line);
     assert!(
-        starts.take(&[], one, true).await.is_some(),
+        starts.take(&[], one, LINE, true).await.is_some(),
         "its place stayed taken"
     );
 }
@@ -99,7 +102,10 @@ async fn a_start_counts_only_while_its_line_lives() {
 async fn lines_asked_for_at_once_see_each_other() {
     let starts = Starts::new();
     let one = || Some(LINE);
-    let (a, b) = tokio::join!(starts.take(&[], one, true), starts.take(&[], one, true));
+    let (a, b) = tokio::join!(
+        starts.take(&[], one, LINE, true),
+        starts.take(&[], one, LINE, true)
+    );
     assert!(a.is_some() != b.is_some());
 }
 
@@ -109,24 +115,29 @@ async fn a_person_who_found_no_room_takes_the_freed_one_though_a_task_asks_first
     let at_work: Vec<Arc<dyn Lines>> = vec![Arc::new(Fake(Mutex::new(vec![None])))];
     let free = AtomicU64::new(0);
     let room = || Some(free.load(Ordering::SeqCst));
-    assert!(starts.take(&at_work, room, false).await.is_none());
-    assert!(starts.take(&at_work, room, true).await.is_none());
+    assert!(starts.take(&at_work, room, LINE, false).await.is_none());
+    assert!(starts.take(&at_work, room, LINE, true).await.is_none());
     free.store(LINE, Ordering::SeqCst);
-    let task = starts.take(&at_work, room, false).await;
+    let task = starts.take(&at_work, room, LINE, false).await;
     assert!(task.is_none(), "the task went before the person");
-    let person = starts.take(&at_work, room, true).await;
+    let person = starts.take(&at_work, room, LINE, true).await;
     assert!(person.is_some(), "the freed room is the person's");
     // Served, the person holds nobody back.
     drop(person);
-    assert!(starts.take(&at_work, room, false).await.is_some());
+    assert!(starts.take(&at_work, room, LINE, false).await.is_some());
 }
 
 #[tokio::test]
 async fn with_nothing_running_a_task_starts_while_a_person_waits() {
     let starts = Starts::new();
     let at_work: Vec<Arc<dyn Lines>> = vec![Arc::new(Fake(Mutex::new(vec![None])))];
-    assert!(starts.take(&at_work, || Some(0), true).await.is_none());
-    assert!(starts.take(&[], || Some(0), false).await.is_some());
+    assert!(
+        starts
+            .take(&at_work, || Some(0), LINE, true)
+            .await
+            .is_none()
+    );
+    assert!(starts.take(&[], || Some(0), LINE, false).await.is_some());
 }
 
 #[tokio::test]
@@ -139,4 +150,12 @@ async fn a_short_memory_ends_one_idle_line_and_waits_before_the_next() {
     relieve(&lines, Some(LINE - 1), &mut last).await;
     relieve(&lines, Some(0), &mut last).await;
     assert_eq!(*fake.0.lock().unwrap(), vec![None, Some(1)]);
+}
+
+#[tokio::test]
+async fn a_larger_line_takes_more_of_the_room() {
+    let starts = Starts::new();
+    let free = || Some(LINE * 2);
+    let _larger = starts.take(&[], free, OPENCODE_LINE, true).await;
+    assert!(starts.take(&[], free, LINE, true).await.is_none());
 }

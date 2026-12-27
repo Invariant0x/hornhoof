@@ -2677,7 +2677,11 @@ impl Lanes {
             let lanes = self.clone();
             capacity::register(move || Some(Arc::new(lanes.clone())));
         });
-        let Some(place) = capacity::room(line.is_none()).await else {
+        let size = match spec.cli {
+            Cli::OpenCode => capacity::OPENCODE_LINE,
+            _ => capacity::LINE,
+        };
+        let Some(place) = capacity::room(size, line.is_none()).await else {
             return Err(BUSY.into());
         };
         let crew = line == Some(console::CREW);

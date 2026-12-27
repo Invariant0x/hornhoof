@@ -1562,7 +1562,7 @@ impl Lane {
             return Err(StatusCode::CONFLICT);
         }
         super::room_to_launch().await?;
-        let Some(place) = super::capacity::room(self.talk).await else {
+        let Some(place) = super::capacity::room(super::capacity::LINE, self.talk).await else {
             return Err(super::capacity::FULL);
         };
         let prefs = self.prefs();
