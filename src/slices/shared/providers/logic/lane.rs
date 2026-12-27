@@ -81,8 +81,6 @@ const OLD_TMUX: &str = "The line's previous session has not ended, try again lat
 const PREPARE: &str = "Could not prepare the line's folder";
 /// F91 A: the task's copy is not at its path any more as the folder that was lent: the turn does not start.
 pub(super) const COPY_MOVED: &str = "The task's copy is not in its place: the turn was not started";
-/// The CLI must show the pasted message in its journal within this time, or the paste was not taken.
-const ACCEPT: Duration = Duration::from_secs(45);
 /// With no final marker in the journal, a text block that stays last this long ends the reply.
 const QUIET: Duration = Duration::from_secs(8);
 /// A final stop with its text and no record of the turn's end (an older CLI may leave it out): the reply is
@@ -110,8 +108,8 @@ const OPENCODE_SLOWEST: Duration = Duration::from_secs(30);
 /// How long one run of `session list` or `export` may take.
 pub(super) const OPENCODE_RUN: Duration = Duration::from_secs(20);
 const SETTLE: Duration = Duration::from_millis(300);
-/// How long a paste may take to show on the screen of a loaded machine.
-const SHOWN: Duration = Duration::from_secs(10);
+/// How long a paste may take to show on the screen of a loaded machine; short in tests, which wait it out.
+const SHOWN: Duration = Duration::from_secs(if cfg!(test) { 10 } else { 45 });
 const CAP: usize = 64 * 1024 * 1024;
 /// The home of the usage pane, inside its own folder.
 pub(super) const HOME: &str = "home";
@@ -1665,7 +1663,10 @@ impl NativeLane {
         (records, from + end as u64 + 1)
     }
 
-    /// Waits until a reply that an earlier request abandoned has ended in the journal.
+    /// Waits until a reply that an earlier request abandoned has ended in the journal. A line that through the whole
+    /// wait wrote nothing and drew nothing is taken for hung: it ends, and the letter's next try starts a fresh one,
+    /// which resumes the conversation. A command typed by hand into Antigravity after such a turn ends with it: its
+    /// screen stands still while a command runs.
     async fn settle(&self) -> Result<(), String> {
         let Some(from) = *self.abandoned.lock().map_err(|_| BROKEN)? else {
             return Ok(());
@@ -1674,6 +1675,8 @@ impl NativeLane {
         let mut offset = from;
         let mut all: Vec<Record> = Vec::new();
         let mut last_change = Instant::now();
+        let screen = super::consent::picture(self).await;
+        let (mut written, mut halfway) = (None, None);
         loop {
             let (records, next) = self.read_from(offset);
             if next != offset {
@@ -1681,12 +1684,26 @@ impl NativeLane {
                 all.extend(records);
                 last_change = Instant::now();
             }
+            // What the first read found was there before this wait.
+            let before = *written.get_or_insert(offset);
             if over(&all, last_change.elapsed()) {
                 *self.abandoned.lock().map_err(|_| BROKEN)? = None;
                 return Ok(());
             }
             if Instant::now() >= deadline {
+                // A picture that could not be taken is empty, and is not "the same".
+                if offset == before
+                    && !screen.is_empty()
+                    && halfway.as_ref() == Some(&screen)
+                    && super::consent::picture(self).await == screen
+                {
+                    self.stop().await;
+                }
                 return Err(BUSY.into());
+            }
+            // Looked at again halfway, so that a spinner caught twice in one frame is not taken for still.
+            if halfway.is_none() && deadline - Instant::now() < Duration::from_secs(15) {
+                halfway = Some(super::consent::picture(self).await);
             }
             tokio::time::sleep(POLL).await;
         }
@@ -2144,11 +2161,12 @@ impl NativeLane {
                     self.cli.says(what)
                 });
             }
-            if !taken(&all) && began.elapsed() >= ACCEPT {
+            // The CLI shows a letter it took in its journal; a slow computer gets as long as for its start.
+            if !taken(&all) && began.elapsed() >= CLIENT_START {
                 abandon.armed = false;
                 #[cfg(test)]
                 eprintln!("{}", self.explain().await);
-                return Err(self.failed("the CLI took no message in 45 s"));
+                return Err(self.failed("the CLI took no message in 3 min"));
             }
             if pause::is_paused() {
                 // Interrupt the CLI; the reply is abandoned and the next message waits for it.

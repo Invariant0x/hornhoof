@@ -101,13 +101,17 @@ impl UsagePane {
             return;
         };
         signal("HUP", pid);
-        for _ in 0..150 {
-            if !terminal::session_alive(self).await {
-                return;
+        let gone = async {
+            while terminal::session_alive(self).await {
+                tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        if tokio::time::timeout(Duration::from_secs(3), gone)
+            .await
+            .is_err()
+        {
+            signal("KILL", pid);
         }
-        signal("KILL", pid);
     }
 }
 
