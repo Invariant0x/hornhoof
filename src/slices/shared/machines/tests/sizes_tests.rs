@@ -93,6 +93,9 @@ async fn the_largest_piece_of_each_kind_a_machine_sends_up_passes_inbound_and_on
     work.server.set_keeper(Arc::new(keeper));
     let (relay, _) = relay_saying(Ok(model_ok()));
     work.server.set_relay(relay);
+    // A debug build makes the packet past the door for seconds, and the call must still be open after it.
+    work.server
+        .set_call_wait(std::time::Duration::from_secs(120));
     while_task_open(&work, |order| {
         let (session, token) = (session_of(&order), token_of(&order));
         async move {

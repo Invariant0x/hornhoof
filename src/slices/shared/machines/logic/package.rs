@@ -332,21 +332,18 @@ impl Directory {
         }
         let key = format!("left/{from}/{task}");
         if offset == 0 {
-            let torn = self
-                .packages
+            // What a try before this one left goes first: its slot too, which may have opened after the link broke.
+            self.packages
                 .lock()
                 .map_err(|_| Error::STORAGE)?
                 .remove(&key);
-            if let Some(torn) = torn {
-                drop(torn);
-                let (keeper, who, task, slot) = (
-                    self.keeper(),
-                    service_account(),
-                    task.to_owned(),
-                    slot_id(&key),
-                );
-                let _ = tokio::task::spawn_blocking(move || keeper.keep(&who, &task, &slot)).await;
-            }
+            let (keeper, who, task, slot) = (
+                self.keeper(),
+                service_account(),
+                task.to_owned(),
+                slot_id(&key),
+            );
+            let _ = tokio::task::spawn_blocking(move || keeper.keep(&who, &task, &slot)).await;
         }
         let told = self
             .receive_chunk(&ask, &key, offset, data, done, true)

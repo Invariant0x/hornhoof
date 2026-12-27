@@ -391,6 +391,63 @@ async fn chunks_go_in_order_from_the_start_and_none_comes_after_the_last() {
     .await;
 }
 
+/// A keeper with one slot, as task-copies has it: open to one writer until `keep` lets it go. The opening takes its time.
+struct OneSlot(FakeKeeper, Mutex<bool>);
+impl package::Keeper for OneSlot {
+    fn open(
+        &self,
+        who: &Principal,
+        task: &str,
+        slot: &str,
+    ) -> std::result::Result<Arc<dyn package::Slot>, copies::CopiesError> {
+        if std::mem::replace(&mut *self.1.lock().unwrap(), true) {
+            return Err(copies::CopiesError::Rejected("busy"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        self.0.open(who, task, slot)
+    }
+    fn keep(
+        &self,
+        who: &Principal,
+        task: &str,
+        slot: &str,
+    ) -> std::result::Result<(), copies::CopiesError> {
+        *self.1.lock().unwrap() = false;
+        self.0.keep(who, task, slot)
+    }
+    fn accept(
+        &self,
+        who: &Principal,
+        task: &str,
+        slot: &str,
+        agent: &str,
+        commit: &str,
+    ) -> std::result::Result<package::Outcome, copies::CopiesError> {
+        self.0.accept(who, task, slot, agent, commit)
+    }
+}
+
+// F101: the link broke while the ship was opening the slot for what a disconnected computer still had.
+#[tokio::test]
+async fn what_a_disconnected_computer_had_is_taken_after_a_try_cut_off_at_the_opening() {
+    let _pause_guard = app_platform::work::pause_test_guard().await;
+    let w = work(lane_of(Ok(Some(lane())))).await;
+    w.server.update(|book| book.fleet.revoke(&w.id)).unwrap();
+    let (keeper, kept) = good_keeper();
+    w.server
+        .set_keeper(Arc::new(OneSlot(keeper, Mutex::new(false))));
+    let (data, head) = (STANDARD.encode(b"left"), commit());
+    let send = || w.server.take_left(&w.id, "t-1", 0, &data, Some(&head));
+    let cut = tokio::time::timeout(std::time::Duration::from_millis(100), send()).await;
+    assert!(cut.is_err());
+    let told = send().await;
+    assert_eq!(
+        told.map_err(|error| error.1),
+        Ok(json!({"done": true, "outcome": "taken"}))
+    );
+    assert_eq!(*kept.bytes.lock().unwrap(), b"left");
+}
+
 #[tokio::test]
 async fn what_is_not_a_chunk_or_is_too_much_is_400_before_anything_is_written() {
     let _pause_guard = app_platform::work::pause_test_guard().await;
