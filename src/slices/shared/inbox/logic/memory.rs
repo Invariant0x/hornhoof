@@ -53,7 +53,8 @@ impl MailboxFile {
     }
 
     /// What of a box stays: every letter not done yet, the letters of task turns (their
-    /// receipt keeps them from being handled twice) and, of each conversation, the `done` letters that were done with last.
+    /// receipt keeps them from being handled twice) and, of each conversation, the `done` letters that were done with last
+    /// and the last word the agent said first: a person may write to the agent for as long as it stands (`read::wrote`).
     pub(super) fn pruned(mut self, done: usize) -> Self {
         let Ok(mut mailbox) = self.load_mailbox() else {
             return self;
@@ -79,12 +80,15 @@ impl MailboxFile {
         }
         old.sort_unstable_by(|a, b| b.cmp(a));
         let mut kept: HashMap<&str, usize> = HashMap::new();
+        let mut opened: HashSet<&str> = HashSet::new();
         let gone: HashSet<String> = old
             .into_iter()
-            .filter(|(.., scope)| {
+            .filter(|(_, _, id, scope)| {
                 let n = kept.entry(*scope).or_default();
                 *n += 1;
-                *n > done
+                let word = self.meta.get(id).map(|m| m.delivery_kind);
+                let last_word = word == Some(DeliveryKind::Opening) && opened.insert(*scope);
+                *n > done && (done == 0 || !last_word)
             })
             .map(|(_, _, id, _)| id)
             .collect();

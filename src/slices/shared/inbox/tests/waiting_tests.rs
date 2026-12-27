@@ -614,6 +614,29 @@ async fn an_answer_stays_while_another_conversation_outgrows_what_is_kept() {
     );
 }
 
+/// A person may write to an agent that is not theirs because it wrote to them first: a long talk does not take
+/// that away.
+#[tokio::test]
+async fn a_long_talk_leaves_the_person_the_right_to_go_on() {
+    let mut fx = TestFixture::new("keep-word");
+    fx.set_crew(
+        vec![
+            json!({ "id": "mira", "subscriptionId": "sub-1", "machineId": "local" }),
+            json!({ "id": "p1", "kind": "human", "name": "Lena" }),
+        ],
+        vec![json!({ "id": "sub-1", "profileId": "prof-1" })],
+    );
+    let told =
+        json!({ "agent": "mira", "person": "p1", "id": "t1", "text": "Your task is ready." });
+    let mira = app_platform::documents::crew_principal("mira", "mira");
+    super::port::on_own_thread(&fx.state, &mira, "tell", &told).unwrap();
+    for n in 0..=KEPT_PER_CONVERSATION {
+        write(&fx, n, "direct:p1", 1).await;
+        finish(&fx, &take(&fx, binding_a()).await).await;
+    }
+    assert!(super::read::wrote(&fx.state, "mira", "p1").await.unwrap());
+}
+
 #[tokio::test]
 async fn a_box_full_of_done_letters_takes_a_new_one() {
     let fx = TestFixture::new("keep-full");
