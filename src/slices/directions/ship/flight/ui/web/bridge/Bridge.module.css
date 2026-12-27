@@ -693,7 +693,7 @@
   position: relative;
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-end;
   gap: 4px;
   flex-shrink: 0;
   background: linear-gradient(120deg, #7b9db3, #3d586e 27%, #45637b 78%, #6696b1);
@@ -722,25 +722,37 @@
     0 100%
   );
 }
+/* The shared field's own box is not one here: its textarea and button are the form's items. */
+.thread form > div {
+  display: contents;
+}
 .thread form:focus-within {
   background: linear-gradient(115deg, #a2e9ff, #547488 43%, #89c4da);
 }
-.thread input {
-  font: 470 16px Onest;
+/* One line high, grows to five with what is written, then scrolls. */
+.thread textarea {
+  font: 470 16px/20px Onest;
   flex: 1;
   background: none;
-  border: none;
   color: #f2faff;
   min-width: 0;
-  padding: 4px 0;
-  height: 44px;
+  /* Room above and below as a border, so scrolled lines never touch the frame. */
+  border: solid transparent;
+  border-width: 12px 0;
+  padding: 0;
+  min-height: 44px;
+  max-height: 124px;
+  resize: none;
+  field-sizing: content;
+  scrollbar-width: thin;
+  scrollbar-color: #466179 transparent;
   user-select: text;
   -webkit-user-select: text;
 }
-.thread input::placeholder {
+.thread textarea::placeholder {
   color: #89a5bf;
 }
-.thread input:focus-visible {
+.thread textarea:focus-visible {
   outline: none;
 }
 .thread form button {
@@ -1213,7 +1225,10 @@
   .thread .log > div {
     margin-bottom: 8px;
   }
-  .thread input,
+  .thread textarea {
+    min-height: 39px;
+    border-width: 10px 0 9px;
+  }
   .thread form button {
     height: 39px;
   }

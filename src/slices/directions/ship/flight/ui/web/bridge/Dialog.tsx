@@ -7,7 +7,7 @@ import panel from "../assets/bridge/panel.svg";
 import type { Contact, Transcript } from "./communications";
 import { latestReply, readThrough, useReadThrough } from "./radioPreview";
 import { outgoing, wasSaved, type Log } from "./outgoing";
-import { letterWords, mediaCode, refusalWords } from "../../../../../../shared/team-log/ui/web";
+import { Entry, letterWords, mediaCode, refusalWords } from "../../../../../../shared/team-log/ui/web";
 import styles from "./Bridge.module.css";
 
 export type Mode = "note" | "chat" | "hidden";
@@ -158,7 +158,7 @@ export function Dialog({
     };
   }, []);
   const log = useRef<HTMLDivElement>(null);
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const expanded = mode === "chat";
   const face = resolvePortrait(person, portrait, greeting);
   const note = letterWords(preview ?? latestReply(history));
@@ -182,8 +182,8 @@ export function Dialog({
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [expanded, history, typing, failure]);
   const mine = () => ({ transcript: () => latest.current, add, alive: () => alive.current });
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  async function submit(e?: FormEvent) {
+    e?.preventDefault();
     const body = draft.trim();
     if (!body || sending) return;
     setFailure("");
@@ -303,7 +303,7 @@ export function Dialog({
         {actionBar}
         {!closed && (
           <form onSubmit={submit}>
-            <input
+            <Entry
               ref={input}
               readOnly={!!sending}
               aria-busy={!!sending}
@@ -313,29 +313,33 @@ export function Dialog({
               placeholder={tr("Сообщение · ") + person.name + "…"}
               aria-label={tr("Сообщение · ") + person.name}
               onChange={(e) => setDraft(e.target.value)}
+              send={() => void submit()}
+              voice={
+                voice && showsMicrophone(voice, expanded, draft, held) ? (
+                  <span className={styles.voice}>
+                    <voice.Record onSend={(file) => sendVoice(voice, file)} onHold={setHeld} disabled={!!sending} />
+                  </span>
+                ) : undefined
+              }
+              button={
+                <button
+                  disabled={!draft.trim() || !!sending}
+                  aria-label={tr("Отправить")}
+                  onPointerDown={(event) => event.preventDefault()}
+                >
+                  <svg viewBox="0 0 32 24" fill="none" aria-hidden="true">
+                    <path
+                      d="M4 3.5 28 12 4 20.5 9 12Z"
+                      stroke="currentColor"
+                      strokeWidth="1.7"
+                      fill="currentColor"
+                      fillOpacity=".1"
+                    />
+                    <path d="M9 12H20" stroke="currentColor" strokeWidth="1.7" />
+                  </svg>
+                </button>
+              }
             />
-            {voice && showsMicrophone(voice, expanded, draft, held) ? (
-              <span className={styles.voice}>
-                <voice.Record onSend={(file) => sendVoice(voice, file)} onHold={setHeld} disabled={!!sending} />
-              </span>
-            ) : (
-              <button
-                disabled={!draft.trim() || !!sending}
-                aria-label={tr("Отправить")}
-                onPointerDown={(event) => event.preventDefault()}
-              >
-                <svg viewBox="0 0 32 24" fill="none" aria-hidden="true">
-                  <path
-                    d="M4 3.5 28 12 4 20.5 9 12Z"
-                    stroke="currentColor"
-                    strokeWidth="1.7"
-                    fill="currentColor"
-                    fillOpacity=".1"
-                  />
-                  <path d="M9 12H20" stroke="currentColor" strokeWidth="1.7" />
-                </svg>
-              </button>
-            )}
           </form>
         )}
       </div>
