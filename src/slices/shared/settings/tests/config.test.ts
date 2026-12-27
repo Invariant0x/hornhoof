@@ -64,7 +64,7 @@ describe("config(): the settings this browser remembers", () => {
 
 describe("config() and the language", () => {
   // The key the client keeps the language under: src/platform/web/ui/locale.tsx:6 (a constant that is not exported).
-  const LOCALE = "hornhoof.locale.v1";
+  const LOCALE = "hornhoof.locale.v2";
 
   it("the language the client keeps under its own key survives the round of reading and saving the settings", () => {
     const { map } = browser({ name: "Маяк", motion: false, cpu: 17 });

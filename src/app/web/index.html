@@ -132,10 +132,11 @@
         };
         function getLang() {
           try {
-            var saved = localStorage.getItem("hornhoof.locale.v1");
+            var saved = localStorage.getItem("hornhoof.locale.v2");
             if (saved === "ru" || saved === "pt-BR" || saved === "en") return saved;
           } catch (_) {}
-          return "en";
+          var tag = String(navigator.language);
+          return tag.indexOf("ru") === 0 ? "ru" : tag.indexOf("pt") === 0 ? "pt-BR" : "en";
         }
         function cleanup() {
           done = true;

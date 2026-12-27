@@ -20,8 +20,7 @@ export function saveTeam(
   return Promise.resolve(true);
 }
 
-/** The crew record to save so that it says the ship's language, when it does not yet. A page where nobody chose a
- * language opens in English, so English is written only once it is `picked` on the open page. */
+/** The crew record to save with a new ship language: the first one it gets, or one `picked` by hand on the open page. */
 export function inLanguage(saved: Directory | undefined, language: Language, picked: boolean): Directory | undefined {
-  return saved && saved.locale !== language && (picked || language !== "en") ? { ...saved, locale: language } : undefined;
+  return saved && saved.locale !== language && (picked || !saved.locale) ? { ...saved, locale: language } : undefined;
 }
