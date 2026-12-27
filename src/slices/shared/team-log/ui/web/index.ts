@@ -8,7 +8,7 @@ export {
   type PendingConsent,
 } from "./chatAction";
 export { ConsentDialog } from "./ConsentDialog";
-export { chatAnswer } from "./chatAction";
+export { chatAnswer, storedAnswer } from "./chatAction";
 export { keepParticipants, meetingSession, type MeetingSession } from "./meeting";
 export { isStale, planConsent, refusalText, type ConsentPlan, type ConsentPorts } from "./consentPlan";
 export { consentWords } from "./words";

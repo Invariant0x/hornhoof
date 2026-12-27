@@ -213,6 +213,19 @@ export function chatAnswer(parsed: ChatActionResult & { words?: string }, words:
   return parsed.words ? { ...answer, text: `${parsed.words}\n\n${answer.text}` } : answer;
 }
 
+/** A stored answer as the talk shows it, read as the live one was. A proposal is not raised again from a line, and
+    whom it named may have left since: only its words stay, or `silent` when it came with none. */
+export function storedAnswer(
+  raw: string,
+  words: AnswerWords,
+  silent: string,
+  read: (raw: string) => ChatActionResult & { words?: string },
+): string {
+  if (!commandOf(plain(raw))) return raw;
+  const parsed = read(raw);
+  return parsed.kind === "text" || parsed.kind === "to_person" ? chatAnswer(parsed, words).text : parsed.words || silent;
+}
+
 function answerTo(parsed: ChatActionResult, words: AnswerWords): { text: string; consent?: PendingConsent } {
   switch (parsed.kind) {
     case "text":

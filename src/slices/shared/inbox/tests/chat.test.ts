@@ -31,7 +31,7 @@ it("a loaded chat shows a long line whole: only what a model is given of the tal
     { role: "assistant" as const, text: `${long}\n`, letterId: "1" },
     { role: "assistant" as const, text: " ", letterId: "2" },
   ];
-  expect(publicLines(rows, false, (text) => text).map((l) => l.text)).toEqual([long, long]);
+  expect(publicLines(rows, "a", (_, text) => text).map((l) => l.text)).toEqual([long, long]);
   const letter = { id: "3", text: long, scope: "direct:mira", sender: { kind: "person", id: "me" }, deliveryState: "pending" } as StoredLetter;
   expect(savedDirectLines(new Map([["3", letter]]), [], "me", "direct:mira")[0]?.line.body).toBe(long);
 });

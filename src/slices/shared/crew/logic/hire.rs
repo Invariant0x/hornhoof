@@ -37,6 +37,58 @@ pub(super) fn order(crew: &Value, answer: &str, id: &str, asker: Option<&str>) -
     next
 }
 
+/// The agent a `seat` block moves and the subscription they go to; `None` when it cannot be done. A member's word
+/// reaches only their own agents and their own subscriptions.
+fn seating<'a>(
+    crew: &'a Value,
+    block: &Value,
+    asker: Option<&str>,
+) -> Option<(&'a Value, &'a Value)> {
+    let word = fold(block["member"].as_str()?.trim_start_matches('@'));
+    let agent = list(crew, "members").iter().find(|m| {
+        m["kind"] == "agent"
+            && m["excluded"].is_null()
+            && ["name", "id"]
+                .iter()
+                .any(|key| m[*key].as_str().is_some_and(|v| fold(v) == word))
+    })?;
+    let to = available(crew, &block["subscriptionId"])?;
+    let theirs = |id: &Value| {
+        asker.is_none_or(|a| {
+            list(crew, "subscriptions")
+                .iter()
+                .any(|c| c["id"] == *id && c["ownerId"] == a)
+        })
+    };
+    (theirs(&agent["subscriptionId"]) && theirs(&to["id"])).then_some((agent, to))
+}
+
+/// The crew with the agents of the `seat` blocks of `answer` on their new subscriptions, written as the choice on
+/// the agent's card writes it (`bindMember` under the page's `MemberProfile` assign); `None` when nobody moves.
+fn seated(crew: &Value, answer: &str, asker: Option<&str>) -> Option<Value> {
+    let blocks = officers(answer)?.1.into_iter().filter_map(Result::ok);
+    let mut next: Option<Value> = None;
+    for block in blocks.filter(|b| b["action"] == "seat") {
+        let now = next.as_ref().unwrap_or(crew);
+        let Some((agent, to)) = seating(now, &block, asker) else {
+            continue;
+        };
+        if agent["subscriptionId"] == to["id"] {
+            continue;
+        }
+        let mut moved = now.clone();
+        let row = moved["members"]
+            .as_array_mut()?
+            .iter_mut()
+            .find(|m| m["id"] == agent["id"])?
+            .as_object_mut()?;
+        super::super::document::reserve::chosen(now, row, to["id"].clone());
+        row.insert("machineId".into(), to["machineId"].clone());
+        next = Some(moved);
+    }
+    next
+}
+
 /// The crew with the newcomer of one hire order waiting, `None` when it cannot be taken.
 fn stage(crew: &Value, order: &Value, id: &str, asker: Option<&str>) -> Option<Value> {
     let role = order["role"].as_str()?.trim();
@@ -174,7 +226,6 @@ pub(in super::super) fn join(who: &Principal, input: &Value) -> Result<Value, Op
 /// Ok(None): everybody is there already. Err: why nobody can be hired.
 fn joined(crew: &Value, input: &Value, locale: &str) -> Result<Option<Value>, &'static str> {
     const UNREAD: &str = "the order of the newcomers could not be read";
-    let sub = place(crew, &Value::Null, None);
     let seed = input["seed"].as_str().ok_or(UNREAD)?;
     let software = input["software"] == true
         || list(crew, "members").iter().any(|m| {
@@ -225,9 +276,10 @@ fn joined(crew: &Value, input: &Value, locale: &str) -> Result<Option<Value>, &'
         {
             continue;
         }
-        // Asked for only here: a plan whose people are all aboard starts without one.
-        let sub =
-            sub.ok_or("there is no connected subscription on an online computer to hire on")?;
+        // Asked for only here: a plan whose people are all aboard starts without one. A role names a subscription
+        // only when the captain asked for one.
+        let sub = place(crew, &role["subscriptionId"], None)
+            .ok_or("there is no connected subscription on an online computer to hire on")?;
         let picked =
             candidate(&people, None, None).ok_or("there is no free name or portrait left")?;
         let mut ordered = role.clone();
@@ -332,6 +384,7 @@ fn duty(order: &Value) -> Option<Value> {
 fn acts(v: &Value) -> bool {
     v["branches"].is_array()
         || v["action"] == "hire"
+        || v["action"] == "seat"
         || v["action"] == "tasks"
         || v["action"] == "goal_failed"
         || v.get("approve").is_some()
@@ -361,7 +414,14 @@ fn gather(board: &mut Option<Value>, more: &Value) {
 /// (`owners`); `refused` is why a block was not taken: it goes back to the officer, not to people, and
 /// `partly` says that others were.
 /// `unpaid`: the word answered is a member's who has no subscription to hire on, and they are told so.
-fn said(answer: &str, owners: bool, unpaid: bool, locale: &str) -> Value {
+fn said(
+    answer: &str,
+    owners: bool,
+    unpaid: bool,
+    locale: &str,
+    crew: &Value,
+    asker: Option<&str>,
+) -> Value {
     let Some((words, blocks)) = officers(answer) else {
         return json!({});
     };
@@ -387,6 +447,17 @@ fn said(answer: &str, owners: bool, unpaid: bool, locale: &str) -> Value {
                 refused.push("a hire needs a role".to_owned());
             }
             Ok(block) if block["action"] == "hire" => hires.push(hire_words(block, locale)),
+            Ok(block) if block["action"] == "seat" => {
+                let member = brief(block["member"].as_str().unwrap_or_default(), 100);
+                if seating(crew, block, asker).is_some() {
+                    let line = "Moving {} to another subscription.";
+                    hires.push(word(line, locale, &[&member]));
+                } else {
+                    refused.push(format!(
+                        "{member} was not moved: name an agent aboard and a listed subscriptionId; a member moves only their own agents between their own subscriptions"
+                    ));
+                }
+            }
             Ok(block) if block["action"] == "goal_failed" => lost = true,
             Ok(block) if block["approve"] == true => yes = true,
             Ok(block) if block.get("approve").is_some() => {
@@ -669,7 +740,17 @@ fn news(crew: &Value) -> String {
                 .map(|q| &q["person"]),
         )
         .filter(|m| m["kind"] == "agent" && m["id"].as_str() != officer && m["excluded"].is_null())
-        .filter_map(|m| Some(format!("{} ({})", m["name"].as_str()?, m["role"].as_str()?)))
+        .filter_map(|m| {
+            let (name, role) = (m["name"].as_str()?, m["role"].as_str()?);
+            let on = list(crew, "subscriptions")
+                .iter()
+                .find(|c| c["id"] == m["subscriptionId"])
+                .and_then(|c| c["name"].as_str());
+            Some(match on {
+                Some(on) => format!("{name} ({role}, on {on})"),
+                None => format!("{name} ({role})"),
+            })
+        })
         .collect();
     let aboard = match aboard.is_empty() {
         true => "nobody but you".to_owned(),
@@ -703,6 +784,7 @@ fn instruction(crew: &Value) -> String {
         "A wish for people is hires, a wish for a result is a plan, and a yes such as \"ок\" or \"го\" is to the plan. To hire, write one short sentence and then this JSON, a block for each.",
         r#"{"action":"hire","role":"job title, in the captain's words if given","name":"only if the captain gave one or left the choice to you; the one you say","portrait":"she or he, whom that name is","subscriptionId":"a listed id, only when they name one","duty":"optional matching skill id","department":"only if they join one; a new name makes it","head":"true for its head only","instructions":"brief English job requirements"}"#,
         "A separate inbox order then asks you to choose the model, and the hire is complete after that.",
+        r#"Somebody aboard is moved to another subscription: {"action":"seat","member":"name","subscriptionId":"a listed id"}"#,
         &json!({ "duties": duties }).to_string(),
     ]
     .join("\n")
@@ -772,14 +854,17 @@ fn step_on(
             Ok(json!({ "instructions": instruction(&crew), "news": news(&crew) }))
         }
         // What people read in place of a block: the chat and a messenger show the same words.
-        Some("said") => Ok(said(
-            input["text"].as_str().unwrap_or_default(),
-            input["ownersWord"] == true,
-            input["asker"]
-                .as_str()
-                .is_some_and(|asker| place(&crew, &Value::Null, Some(asker)).is_none()),
-            locale(&crew),
-        )),
+        Some("said") => {
+            let asker = input["asker"].as_str();
+            Ok(said(
+                input["text"].as_str().unwrap_or_default(),
+                input["ownersWord"] == true,
+                asker.is_some_and(|a| place(&crew, &Value::Null, Some(a)).is_none()),
+                locale(&crew),
+                &crew,
+                asker,
+            ))
+        }
         Some("apply") => {
             let request = input["requestId"]
                 .as_str()
@@ -807,7 +892,10 @@ fn step_on(
             } else {
                 let id = format!("hire-{request}");
                 let asker = input["asker"].as_str();
-                write(&|old| order(old, answer, &id, asker))?;
+                write(&|old| {
+                    let hired = order(old, answer, &id, asker);
+                    seated(hired.as_ref().unwrap_or(old), answer, asker).or(hired)
+                })?;
             }
             nothing
         }

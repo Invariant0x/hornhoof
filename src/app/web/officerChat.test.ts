@@ -26,7 +26,7 @@ function host(over: Partial<ChatNow> = {}, conversation: { role: "user" | "assis
     officerId: "mira",
     server: { session: { user: { id: "u" } } },
     mission: { thread: { kind: "main" }, serial: 1, restore: vi.fn() },
-    sanitizeProjectToolReply: (text) => text,
+    readLine: (_, text) => text,
     ...over,
   };
   return { now, page };

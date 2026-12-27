@@ -187,6 +187,9 @@ fn planned(plan: &Value, crew: &Value, officer: &str, seed: &str) -> Planned {
                             }));
                             roles.len() - 1
                         });
+                        if task["subscriptionId"].is_string() {
+                            roles[at]["subscriptionId"] = task["subscriptionId"].clone();
+                        }
                         if let Some(skills) = roles[at]["skills"].as_array_mut() {
                             for skill in rows(task, "skills") {
                                 if skills.len() < 5 && !skills.contains(skill) {

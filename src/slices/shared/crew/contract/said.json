@@ -72,6 +72,7 @@
   "Let me show you the plan.": { "ru": "Сейчас покажу план.", "pt-BR": "Já mostro o plano." },
   "The board is changed.": { "ru": "Доска изменена.", "pt-BR": "O quadro foi alterado." },
   "The board is not changed.": { "ru": "Доска не изменена.", "pt-BR": "O quadro não foi alterado." },
+  "Moving {} to another subscription.": { "ru": "Пересаживаю: {}.", "pt-BR": "Vou mudar de assinatura: {}." },
   "Taking on a new colleague: {}. I will pick the model now.": { "ru": "Беру в команду: {}. Сейчас подберу модель.", "pt-BR": "Vou trazer para a equipe: {}. Agora escolho o modelo." },
   "To hire, you first need a subscription of your own (Settings, Subscriptions).": { "ru": "Чтобы нанять, сначала нужна своя подписка (Настройки, Подписки).", "pt-BR": "Para contratar, primeiro é preciso ter a sua própria assinatura (Ajustes, Assinaturas)." },
   "Choosing a model": { "ru": "Подбираем модель", "pt-BR": "Escolhendo o modelo" },

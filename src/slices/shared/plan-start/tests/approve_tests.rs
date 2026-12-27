@@ -185,3 +185,11 @@ fn a_failed_goal_is_stated_anew_by_the_next_start() {
     .unwrap();
     assert_eq!(last, GOALS);
 }
+
+#[test]
+fn a_task_that_names_a_subscription_hands_it_to_its_newcomer() {
+    let mut plan: Value = serde_json::from_str(PLAN).unwrap();
+    plan["branches"][0]["tasks"][0]["subscriptionId"] = json!("s2");
+    let planned = planned(&plan, &crew(), "mira", "x");
+    assert_eq!(planned.roles[0]["subscriptionId"], "s2");
+}

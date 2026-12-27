@@ -58,7 +58,7 @@ describe("reopen uses real inbox associations for both officer and other agents"
     officerId: "mira",
     server: { session: { user: { id: "u" } } },
     mission: { thread: undefined, serial: 1, restore: vi.fn() },
-    sanitizeProjectToolReply: (text) => text,
+    readLine: (_, text) => text,
   });
 
   it("restores read, delivered, and waiting messages and one taken off unanswered, in chronological order", async () => {

@@ -687,6 +687,26 @@ fn a_long_letter_keeps_the_remark_and_the_choice() {
     assert!(work.len() < 16 * 1024, "{}", work.len());
 }
 
+/// Words the first officer adds while nothing is handed in yet reach the doer as more to do, not as a return.
+#[test]
+fn words_on_a_task_without_a_result_are_no_return() {
+    let mut now = board(vec![task("t-1", "dev", "active")]);
+    now["items"][0]["remark"] = json!("Whole kopecks");
+    let text = |now: &Value| listed(now)[0]["text"].as_str().unwrap().to_owned();
+    let more = text(&now);
+    assert!(
+        more.contains("added to the task, go on with it:\nWhole kopecks"),
+        "{more}"
+    );
+    assert!(!more.contains("returned to you"), "{more}");
+    now["items"][0]["output"] = json!({"agentId": "dev", "text": "Draft", "at": 4});
+    let back = text(&now);
+    assert!(
+        back.contains("returned to you with this remark, redo it:\nWhole kopecks"),
+        "{back}"
+    );
+}
+
 /// F103: a department does not wait for the whole board.
 #[test]
 fn an_idle_department_is_asked_of_its_head_once_while_another_works() {

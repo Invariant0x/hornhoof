@@ -1,6 +1,11 @@
 use super::*;
 use serde_json::json;
 
+/// `said` of an answer that moves nobody: it asks nothing of the crew.
+fn said(answer: &str, owners: bool, unpaid: bool, locale: &str) -> Value {
+    super::said(answer, owners, unpaid, locale, &Value::Null, None)
+}
+
 fn crew() -> Value {
     json!({
         "machines": [{"id":"local","name":"Office","platform":"Docker","online":true}],
@@ -732,4 +737,48 @@ fn hires_that_name_a_department_make_one_with_its_head() {
     );
     // Nothing was taken under another letter's number.
     assert!(departments(&crew, &answer, "h-2").is_empty());
+}
+
+fn two() -> Value {
+    let mut crew = crew();
+    crew["subscriptions"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"other","provider":"Claude","name":"Claude",
+        "profileId":"q","machineId":"local","ownerId":"owner","enabled":true}));
+    crew
+}
+
+#[test]
+fn a_role_that_names_a_subscription_is_hired_on_it() {
+    let input = json!({ "software": false, "seed": "x", "roles": [
+        { "id": "x-r1", "role": "Developer", "skills": [] },
+        { "id": "x-r2", "role": "Checker", "skills": [], "subscriptionId": "other" },
+    ] });
+    let next = joined(&two(), &input, "en").ok().flatten().expect("staged");
+    assert_eq!(next["hiring"][0]["person"]["subscriptionId"], "main");
+    assert_eq!(next["hiring"][1]["person"]["subscriptionId"], "other");
+}
+
+#[test]
+fn the_officer_moves_an_agent_aboard_by_word_and_a_member_only_their_own() {
+    let answer = r#"Done. {"action":"seat","member":"lara","subscriptionId":"other"}"#;
+    let mut crew = two();
+    crew["members"][1]["model"] = json!("gemini");
+    let next = seated(&crew, answer, None).expect("moved");
+    assert_eq!(next["members"][1]["subscriptionId"], "other");
+    assert_eq!(next["members"][1]["machineId"], "local");
+    // Another provider has its own models.
+    assert!(next["members"][1]["model"].is_null());
+    // Told again, nothing is left to do.
+    assert_eq!(seated(&next, answer, None), None);
+    assert_eq!(seated(&two(), answer, Some("guest")), None);
+    let told = super::said(answer, false, false, "en", &two(), None);
+    assert_eq!(told["text"], "Done.");
+    let told = super::said(answer, false, false, "en", &two(), Some("guest"));
+    assert!(
+        told["refused"]
+            .as_str()
+            .is_some_and(|w| w.contains("own agents"))
+    );
 }

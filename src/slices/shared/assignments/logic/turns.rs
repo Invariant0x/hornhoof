@@ -239,9 +239,12 @@ fn letter_text(board: &Value, task: &Value, remark: Option<&str>) -> String {
     // What a long letter loses is its end: the remark stands first, the previous result last.
     let mut text = "Do the task in your copy of the project's repository, on the branch checked out there. Your answer is its result, the files you hand in lie beside it.".to_owned();
     if let Some(remark) = remark {
-        text.push_str(&format!(
-            "\nIt is returned to you with this remark, redo it:\n{remark}"
-        ));
+        // Nothing was handed in yet: the words are more of what is asked, and may find the work under way.
+        let why = match task["output"].is_object() {
+            true => "It is returned to you with this remark, redo it",
+            false => "This was added to the task, go on with it",
+        };
+        text.push_str(&format!("\n{why}:\n{remark}"));
     }
     text.push_str(&format!(
         "\n{}\nThe work is done when it is committed and pushed to your branch (git push origin HEAD): that is what gets accepted. If the push is refused, `git pull --no-rebase origin` your branch first: what was handed in lies there. Then report what you did.",
