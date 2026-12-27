@@ -54,3 +54,16 @@ fn briefing_keeps_the_goal_the_agents_tasks_and_handoff_only() {
     assert_eq!(value["assignments"][0]["now"], now);
     assert!(value["assignments"][1]["now"].is_null());
 }
+
+#[test]
+fn the_team_sees_the_words_of_a_task_a_person_changed_and_of_no_other() {
+    let long = "a point, ".repeat(100) + "the seventh point";
+    let tasks = json!({"items":[
+        {"id":"a","title":"Page","detail":"Do","acceptanceCriteria":long,"status":"pending","edited":true},
+        {"id":"b","title":"Tests","detail":"Check","status":"pending"}
+    ]});
+    let seen = team(&json!({}), &tasks, &HashMap::new());
+    assert_eq!(seen["tasks"][0]["acceptanceCriteria"], long.as_str());
+    assert_eq!(seen["tasks"][0]["detail"], "Do");
+    assert!(seen["tasks"][1].get("detail").is_none());
+}
