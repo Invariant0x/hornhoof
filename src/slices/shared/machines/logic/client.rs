@@ -656,6 +656,10 @@ impl Directory {
             // not, and the ship's next answer asks once more.
             let tasks = self.tasks();
             let captain = (tasks.captain)();
+            // The lines end first: the work is then whole, and no process keeps a sign-in.
+            if !captain {
+                let _ = tokio::task::spawn_blocking(tasks.stop).await;
+            }
             let sent = self.farewell(client).await;
             let empty = !captain && (tasks.clear)(sent) && sent;
             if captain || empty || self.own.exists(JOIN_FILE) {

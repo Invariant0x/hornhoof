@@ -1,6 +1,7 @@
 {
   "The turn on the task failed: the letter was taken off after three failures or removed from the inbox": { "ru": "Ход по задаче не удался: письмо снято после трёх неудач или убрано из входящих", "pt-BR": "O turno da tarefa falhou: a carta foi retirada após três falhas ou removida da caixa de entrada" },
   "The key does not fit the repository": { "ru": "Ключ не подходит к репозиторию", "pt-BR": "A chave não abre o repositório" },
+  "The computer of the agent was disconnected": { "ru": "Компьютер агента отключён", "pt-BR": "O computador do agente foi desconectado" },
   "Repository not found": { "ru": "Репозиторий не найден", "pt-BR": "Repositório não encontrado" },
   "There is no such branch": { "ru": "Такой ветки нет", "pt-BR": "Esse ramo não existe" },
   "The repository does not answer": { "ru": "Репозиторий не отвечает", "pt-BR": "O repositório não responde" },

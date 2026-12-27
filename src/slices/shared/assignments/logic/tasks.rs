@@ -36,6 +36,24 @@ pub(super) fn hold(old: &Value, ids: &[&str], reason: &str) -> Option<Value> {
     changed.then_some(next)
 }
 
+/// The tasks whose every assignee is one of `agents`, but not those whose result waits for a decision: that
+/// work is done.
+pub(super) fn only_of<'a>(board: &'a Value, agents: &[&str]) -> Vec<&'a str> {
+    let theirs = |owner: &Value| owner.as_str().is_some_and(|id| agents.contains(&id));
+    board["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|task| {
+            task["ownerIds"]
+                .as_array()
+                .is_some_and(|owners| !owners.is_empty() && owners.iter().all(theirs))
+        })
+        .filter(|task| super::turns::undecided(task).is_none())
+        .filter_map(|task| task["id"].as_str())
+        .collect()
+}
+
 /// Gives the listed tasks their earlier status and reason, but only those still blocked with `reason`:
 /// a task somebody edited meanwhile (done, cancelled, another reason) is left as it is.
 pub(super) fn release(old: &Value, held: &[Held], reason: &str) -> Option<Value> {

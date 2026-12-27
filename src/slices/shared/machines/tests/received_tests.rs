@@ -4,6 +4,7 @@ const HEAD: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
 
 /// The folders of the received task on the computer, and what was dropped.
 static RECEIVED: std::sync::OnceLock<Fixture> = std::sync::OnceLock::new();
+static STEPS: std::sync::Mutex<Vec<&str>> = std::sync::Mutex::new(Vec::new());
 static DROPPED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn received_scene() -> &'static Fixture {
@@ -120,7 +121,11 @@ async fn a_task_on_the_computers_own_subscription_takes_its_package_and_hands_th
     mail.write("clean", b"", 0o600).unwrap();
     af.machine.set_tasks(received::Tasks {
         held: || Ok(vec!["t-1".into()]),
-        leave: |_| true,
+        stop: || STEPS.lock().unwrap().push("stop"),
+        leave: |_| {
+            STEPS.lock().unwrap().push("leave");
+            true
+        },
         folder: |_, part| {
             received_scene()
                 .0
@@ -146,6 +151,7 @@ async fn a_task_on_the_computers_own_subscription_takes_its_package_and_hands_th
         steps_of(&record)
     );
     assert_eq!(*DROPPED.lock().unwrap(), ["t-1", "t-1"]);
+    assert_eq!(STEPS.lock().unwrap()[..2], ["stop", "leave"]);
     assert_eq!(sent_with(&af, "farewell")[0]["done"], HEAD);
 }
 

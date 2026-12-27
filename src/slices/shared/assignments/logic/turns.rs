@@ -37,6 +37,7 @@ const BASE_MOVED: &str = "Another task was merged into main before your push, so
 /// To the agent whose branch in the own repository holds commits that theirs does not continue.
 const BRANCH_MOVED: &str = "The ship's branch of your task holds commits that yours do not continue, so yours were not taken; your copy keeps them. If you rewrote your own commits, run `git fetch origin` and `git push --force-with-lease origin HEAD`. If a colleague pushed there, run `git pull --no-rebase origin task-";
 const UNKEPT: &str = "The result was not written to the repository";
+pub(super) const LEFT: &str = "The computer of the agent was disconnected";
 /// Why a task's copy was not prepared (`path_of`), in words for the card.
 const NO_COPY: [(&str, &str); 6] = [
     (
@@ -73,7 +74,7 @@ fn for_want_of_copy(why: &str) -> bool {
 
 /// Whether the turns themselves stopped a task with `why`, and not a person.
 fn stopped_by_turns(why: &str) -> bool {
-    [GONE, REFUSED, UNKEPT, UNREADY]
+    [GONE, REFUSED, UNKEPT, UNREADY, LEFT]
         .into_iter()
         .chain(NO_COPY.map(|(_, words)| words))
         .chain(OLD)
@@ -532,6 +533,13 @@ fn keeper_letters(
         .collect()
 }
 
+/// The handed-in result that waits for a decision: not one given back with a remark.
+pub(super) fn undecided(task: &Value) -> Option<&str> {
+    task["output"]["text"]
+        .as_str()
+        .filter(|_| task["remark"].is_null())
+}
+
 /// A result of the team that nobody has decided on goes to the keeper of the board.
 pub(super) fn result_letters(
     board: &Value,
@@ -541,10 +549,10 @@ pub(super) fn result_letters(
     officer: Option<&str>,
 ) -> Vec<Value> {
     rows(board, "items")
-        .filter(|task| open(task) && task["remark"].is_null())
+        .filter(|task| open(task))
         .filter_map(|task| {
             let id = task["id"].as_str()?;
-            let result = task["output"]["text"].as_str()?;
+            let result = undecided(task)?;
             // Nobody decides on their own work: the keeper's goes to the first officer.
             let theirs = |who: &str| rows(task, "ownerIds").any(|owner| owner == who);
             let reader = match theirs(keeper) {

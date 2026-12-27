@@ -77,3 +77,15 @@ fn a_task_edited_meanwhile_is_not_overwritten_on_release() {
     assert_eq!(back["items"][1]["status"], "cancelled");
     assert!(release(&held, &[], REASON).is_none());
 }
+
+#[test]
+fn only_the_tasks_nobody_else_is_on() {
+    let board = serde_json::json!({ "items": [
+        { "id": "theirs", "ownerIds": ["a"] },
+        { "id": "shared", "ownerIds": ["a", "b"] },
+        { "id": "nobody", "ownerIds": [] },
+        { "id": "handed-in", "ownerIds": ["a"], "output": { "text": "done" } },
+        { "id": "given-back", "ownerIds": ["a"], "output": { "text": "done" }, "remark": "again" },
+    ] });
+    assert_eq!(super::only_of(&board, &["a"]), ["theirs", "given-back"]);
+}
