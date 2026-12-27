@@ -14,6 +14,7 @@ pub mod crew_words;
 pub mod deadlines;
 pub mod exclusion;
 pub mod file_words;
+pub mod fold;
 pub mod git_ref;
 pub mod living;
 pub mod pause;

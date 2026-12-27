@@ -121,7 +121,9 @@ function useCode(onDone: () => void) {
 export function AddPhone({ onDone }: { onDone: () => void }) {
   const t = useCopy(copy);
   const by = useCode(onDone);
-  const qr = useQr(by.ask !== "connect", onDone, by.failed, by.say);
+  const image = useQr(by.ask !== "connect", onDone, by.failed, by.say);
+  // A paired phone is asked only for its address: there is nothing left to scan.
+  const qr = by.ask === "connect" ? undefined : image;
   return (
     <section className={s.addPanel} aria-label={t.addPhoneTitle} data-no-qr={!qr || undefined}>
       <h4>{t.addPhoneTitle}</h4>

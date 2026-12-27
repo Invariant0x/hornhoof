@@ -246,7 +246,8 @@ test("AddPhone passes an abort signal to QR polling and stops polling on the con
     expect(calls[0]?.init?.signal).toBeInstanceOf(AbortSignal);
     expect(calls[0]?.init?.signal?.aborted).toBe(false);
     // After paired_unseen, AddPhone moves to the connect step and stops QR polling.
-    render(() => AddPhone({ onDone: nothing }));
+    const paired = render(() => AddPhone({ onDone: nothing }));
+    expect(JSON.stringify(paired)).not.toContain("data:image");
     expect(calls[0]?.init?.signal?.aborted).toBe(true);
     expect(timers.size).toBe(0);
     expect(cleared).toContain(2);

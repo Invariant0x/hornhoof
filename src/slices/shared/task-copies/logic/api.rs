@@ -1154,8 +1154,12 @@ pub(super) fn keep_result(input: &Value) -> Result<Value, OperationError> {
         return Ok(json!({ "outcome": "none" }));
     };
     // Beside the caller: it carries the letters of every task, and a repository that does not answer is waited
-    // for up to `NETWORK_TIMEOUT`.
-    std::thread::spawn(move || place.push_task(&target));
+    // for up to `NETWORK_TIMEOUT`. An update waits for the push: the result is kept there too.
+    let turn = app_platform::activity::turn();
+    std::thread::spawn(move || {
+        let _turn = turn;
+        place.push_task(&target)
+    });
     Ok(json!({ "outcome": if kept { "kept" } else { "unchanged" } }))
 }
 
