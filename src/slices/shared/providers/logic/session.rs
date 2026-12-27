@@ -166,7 +166,7 @@ async fn run(target: &Target, args: &[&str]) -> Result<std::process::Output, Str
     }
 }
 
-/// Ok(true): signed in through ChatGPT or an API key; Ok(false): not signed in; Err: CLI missing or unavailable.
+/// Ok(true): signed in through ChatGPT; Ok(false): not signed in; Err: CLI missing or unavailable.
 pub(super) async fn signed_in(target: &Target, runtime: &Runtime) -> Result<bool, String> {
     if runtime::keeps(&target.kind) {
         return runtime.connected(target).await;

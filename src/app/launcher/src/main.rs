@@ -238,10 +238,10 @@ fn join_locked(d: &dyn Docker, root: &Path, words: &[&str]) -> Result<()> {
         access::forget(&data);
     }
     access::arm(&data);
-    joined?;
     // A colleague's computer is set up this way, and its phones are the ones they bring.
     #[cfg(unix)]
     phones_adb::after_install(container);
+    joined?;
     lifecycle::open(d, &mut || sync_door(d, root))
 }
 

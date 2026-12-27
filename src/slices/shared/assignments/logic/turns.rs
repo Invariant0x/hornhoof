@@ -861,6 +861,8 @@ pub(super) fn turn(
         }
         End::Answered(text, hand_in) => {
             row["status"] = json!("active");
+            // New words of the task are counted too, and take nothing from its first result.
+            let first = row["output"].is_null();
             row["output"] = json!({ "agentId": agent, "text": text, "at": now });
             row.as_object_mut()?.remove("handIn");
             row.as_object_mut()?.remove("remark");
@@ -874,7 +876,7 @@ pub(super) fn turn(
                     )),
                     _ => None,
                 };
-                if let Some(remark) = remark.filter(|_| returns(row) < 3) {
+                if let Some(remark) = remark.filter(|_| first || returns(row) < 3) {
                     row["status"] = json!("pending");
                     row["remark"] = json!(remark);
                     count_return(row);

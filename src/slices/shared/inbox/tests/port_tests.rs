@@ -224,6 +224,23 @@ async fn a_letter_gets_new_words_until_its_turn_may_have_begun() {
     assert_eq!(send("Three").await, "Two");
 }
 
+/// A task rewritten while its letter waits is asked under another number: one letter waits, not two turns.
+#[tokio::test]
+async fn a_task_asked_anew_leaves_one_waiting_letter() {
+    let fx = fixture("port-anew");
+    for (id, task) in [("a", "t-1"), ("other", "t-2"), ("b", "t-1")] {
+        let task = json!({ "id": task, "turn": "work" });
+        let letter = json!({ "agent": "mira", "id": id, "text": "Do it", "task": task });
+        op(&fx, "task-turns", "send", letter).await.unwrap();
+    }
+    let asked = json!({ "agent": "mira", "requestIds": ["a", "other", "b"] });
+    let told = op(&fx, "task-turns", "answer", asked).await.unwrap();
+    let states: Vec<_> = (0..3)
+        .map(|n| told["answers"][n]["state"].clone())
+        .collect();
+    assert_eq!(states, ["absent", "waiting", "waiting"], "{told}");
+}
+
 #[tokio::test]
 async fn a_note_lies_once_in_the_lounge_and_wakes_nobody() {
     let fx = fixture("port-note");

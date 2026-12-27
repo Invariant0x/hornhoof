@@ -107,6 +107,11 @@ test("with nobody at the figures only a subscription with a threshold is read", 
   expect(asked[0]!.url).toBe("/api/shared/providers/rates?behind");
 });
 
+test("the reserve of a subscription with a threshold is read with it", async () => {
+  await show(team({ ...account("a"), cap: 80, reserveId: "b" }, account("b"), account("c")), true, false);
+  expect(asked.map((a) => a.profile)).toEqual(["p-a", "p-b"]);
+});
+
 test("a busy profile scan keeps the loader and resumes its read before the normal refresh", async () => {
   const one = team(account("a"));
   await show(one);

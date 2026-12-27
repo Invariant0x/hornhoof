@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
-import { type client, type Admin, type Overview } from "../ui/web/client";
+import { client, type Admin, type Overview } from "../ui/web/client";
 import { words } from "../ui/web/copy";
 import { OwnerPanel } from "../ui/web/owner";
 import { SlackLink } from "../ui/web/view";
@@ -166,4 +166,20 @@ test("SlackLink keeps displayed code when a repeat issue fails and clears it on 
   resource.data = { ...working, link: { state: "none" } };
   tree = renderLink();
   expect(collectText(tree)).not.toContain("link FIRST");
+});
+
+test("a read and an action of the panel end in time; the move takes as long as Slack does", async () => {
+  const signals: unknown[] = [];
+  vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+    signals.push(init?.signal);
+    return new Response(JSON.stringify({ ready: true, status: "idle", link: { state: "none" } }), {
+      headers: { "content-type": "application/json" },
+    });
+  });
+  const slack = client(endpoint);
+  await slack.overview();
+  await slack.disconnect();
+  await slack.repeat("en");
+  vi.unstubAllGlobals();
+  expect(signals.map((signal) => signal instanceof AbortSignal)).toEqual([true, true, false]);
 });

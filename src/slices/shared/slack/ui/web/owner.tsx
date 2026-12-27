@@ -91,8 +91,8 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
       {moved && (
         <>
           {admin.links.length === 0 && <p className={messengerStyles.warn}>{t.nobody}</p>}
-          {admin.refused.map((r) => (
-            <p key={`${r.name} ${r.reason}`} className={messengerStyles.warn}>
+          {admin.refused.map((r, i) => (
+            <p key={i} className={messengerStyles.warn}>
               {t.refused(r.name, t.why(r.reason))}
             </p>
           ))}

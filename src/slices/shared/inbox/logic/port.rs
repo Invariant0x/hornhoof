@@ -72,8 +72,14 @@ pub(super) async fn run(
                 Some(json!({ "id": id, "turn": turn, "responsible": responsible }))
             };
             // A task changed while its letter waits: the letter says what the task says now.
-            if task.is_some() {
+            if let Some(task) = &task {
                 retext(state, agent, id, text).await?;
+                // Asked anew under another number, it is one turn still: the letter not yet taken goes.
+                let scope = format!("task:{}", task["id"].as_str().unwrap_or_default());
+                take_back(state, agent, |m| {
+                    m.sender_id == sender && m.scope == scope && m.request_id != id
+                })
+                .await?;
             }
             send(state, sender, agent, id, text, task).await?;
             Ok(answers(state, sender, agent, &[id]).await?.remove(0))
@@ -110,7 +116,9 @@ pub(super) async fn run(
                 .as_array()
                 .and_then(|ids| ids.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
                 .ok_or(OperationError::Invalid("ids"))?;
-            Ok(json!({ "withdrawn": withdraw(state, sender, agent, &ids).await? }))
+            let theirs =
+                |m: &LetterMeta| m.sender_id == sender && ids.contains(&m.request_id.as_str());
+            Ok(json!({ "withdrawn": take_back(state, agent, theirs).await? }))
         }
         "drop" => {
             let agent = field("agent", valid_agent_id)?;
@@ -519,11 +527,10 @@ async fn taken(
 }
 
 /// The sender takes its own waiting letters back: they leave the box whole, so the same id may be sent again.
-async fn withdraw(
+async fn take_back(
     state: &InboxState,
-    sender: &str,
     agent: &str,
-    requests: &[&str],
+    theirs: impl Fn(&LetterMeta) -> bool,
 ) -> Result<usize, OperationError> {
     let _guard = state.locks.lock(agent).await.map_err(failed)?;
     let mut doc = state.load_doc(agent).await.map_err(failed)?;
@@ -532,11 +539,7 @@ async fn withdraw(
     let ids: HashSet<String> = doc
         .meta
         .iter()
-        .filter(|(id, m)| {
-            m.sender_id == sender
-                && requests.contains(&m.request_id.as_str())
-                && doc.shown_state(id, m, now) == DeliveryState::Pending
-        })
+        .filter(|(id, m)| theirs(m) && doc.shown_state(id, m, now) == DeliveryState::Pending)
         .map(|(id, _)| id.clone())
         .collect();
     if ids.is_empty() {

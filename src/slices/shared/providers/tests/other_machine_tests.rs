@@ -110,6 +110,7 @@ fn crew_of_one(role: &str, own: Option<Value>, of_subscription: Option<Value>, o
 
 #[test]
 fn a_named_machine_refuses_the_turn_even_of_an_agent_the_crew_does_not_bind() {
+    super::super::super::ensure_catalog();
     let (far, other) = (json!("ab".repeat(32)), json!("cd".repeat(32)));
     let (here, none) = (json!("local"), Value::Null);
     for (what, role, own, of_subscription, on) in [

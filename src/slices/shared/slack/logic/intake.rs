@@ -294,16 +294,23 @@ impl Engine {
     /// «I do not know you», once per person and channel; in a channel it is shown to that person alone.
     async fn stranger(&self, item: &Incoming) {
         let key = (item.channel.clone(), item.user.clone());
-        let first = self.answered.lock().is_ok_and(|mut a| a.insert(key));
+        let first = self.answered.lock().is_ok_and(|a| !a.contains(&key));
         let language = self.read(|s| s.language.clone()).unwrap_or_default();
         let words = linking::notice_text("not_linked", &language, "Slack");
         let shown = first && !item.direct;
-        let _ = self.change(|s| {
+        let kept = self.change(|s| {
             if first && item.direct {
                 self.hint(s, &item.user, &item.channel, &words);
             }
             forget(s, item);
         });
+        // Not saved, the message comes again: it is not answered yet.
+        if kept.is_err() {
+            return;
+        }
+        if first && let Ok(mut answered) = self.answered.lock() {
+            answered.insert(key);
+        }
         let consent = self.read(|s| s.consent.send).unwrap_or(false);
         if shown
             && consent

@@ -241,9 +241,14 @@ async fn take_off(dir: &Shared, machine: &str, profile: &str) -> Result<()> {
     if !still_left(dir, machine, profile)? {
         return Ok(());
     }
+    // A computer that was put out clears its sign-ins itself and does nothing more for the ship.
+    let out = dir.read(|book| {
+        let kept = book.fleet.machines.get(machine);
+        kept.is_some_and(|found| found.revoked)
+    })?;
     match works_there(dir, machine, profile) {
         None => return Ok(()),
-        Some(false) => {
+        Some(false) if !out => {
             // Asked again after the sums have travelled: a sign-in put back meanwhile stays.
             if !carry_spent(dir, machine, profile).await || !still_left(dir, machine, profile)? {
                 return Ok(());
@@ -253,7 +258,7 @@ async fn take_off(dir: &Shared, machine: &str, profile: &str) -> Result<()> {
                 return Ok(());
             }
         }
-        Some(true) => {}
+        Some(_) => {}
     }
     forget(dir, machine, profile)?;
     Ok(())
