@@ -101,7 +101,7 @@ export function buildHostContacts({
       status: dismissed.includes(key)
         ? labels.away
         : current
-          ? [current.room, current.action].join(" · ")
+          ? [current.room, current.action].filter(Boolean).join(" · ")
           : labels.board,
       task: task?.title,
       ...(owner && people.length > 1 && { person: { id: owner.id, name: owner.name } }),

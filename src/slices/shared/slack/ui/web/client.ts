@@ -77,12 +77,9 @@ export function parseCode(v: unknown): Code {
 }
 
 export function client(endpoint: string) {
-  const call = (path: string, method = "GET", body?: unknown) =>
-    api<unknown>(endpoint + path, {
-      method,
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: bounded(undefined, READ_LIMIT_MS),
-    });
+  const send = (path: string, method: string, body?: unknown, signal?: AbortSignal) =>
+    api<unknown>(endpoint + path, { method, body: body === undefined ? undefined : JSON.stringify(body), signal });
+  const call = (path: string, method = "GET", body?: unknown) => send(path, method, body, bounded(undefined, READ_LIMIT_MS));
   return {
     overview: async (signal?: AbortSignal) => parseOverview(await api<unknown>(endpoint, { signal: bounded(signal, READ_LIMIT_MS) })),
     issue: async () => parseCode(await call("/link", "POST")),
@@ -93,6 +90,6 @@ export function client(endpoint: string) {
     revoke: (memberId: string) => call(`/links/${encodeURIComponent(memberId)}`, "DELETE"),
     /** The bot says its own lines in the language of the screen the press was made on. Making every channel takes
      * as long as Slack does. */
-    repeat: (language: Language) => api<unknown>(endpoint + "/repeat", { method: "POST", body: JSON.stringify({ language }) }),
+    repeat: (language: Language) => send("/repeat", "POST", { language }),
   };
 }
