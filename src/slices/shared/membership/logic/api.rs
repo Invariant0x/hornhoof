@@ -375,7 +375,8 @@ async fn enroll(
     let email = model::email(&data.email)?;
     let name = model::profile(&data.name)?;
     service.admit(access.external, &email)?;
-    run(service, move |s, state, mut doc| {
+    let invited = token.is_some();
+    let (reply, user) = run(service, move |s, state, mut doc| {
         let now = now_secs();
         if let Some(token) = &token
             && doc.meant_elsewhere(&email, token, audience.as_deref(), now)
@@ -385,9 +386,21 @@ async fn enroll(
         doc.select_audience(audience.as_deref());
         let user = doc.register(email, name, token.as_deref(), now)?;
         state.save(&doc)?;
-        s.reply(&access, user, &doc)
+        Ok((s.reply(&access, user.clone(), &doc)?, user))
     })
-    .await
+    .await?;
+    if invited {
+        join_crew(&user);
+    }
+    Ok(reply)
+}
+/// The invited person is in the crew from now on, not from the captain's next look. A failure leaves the
+/// account as it is: they are written in with the first thing they save of the crew.
+fn join_crew(user: &Principal) {
+    let call = app_platform::operations::call;
+    if let Err(error) = call("shared/crew", user, "join", json!({}), super::resources()) {
+        eprintln!("membership: the crew did not take the new person: {error:?}");
+    }
 }
 async fn edit_profile(
     State(service): State<Shared>,

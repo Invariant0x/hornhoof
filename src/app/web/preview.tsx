@@ -1034,8 +1034,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     // Word for word what stands on top is not said twice: empty, so nobody is shown typing either.
     return stopped && note === stopped ? "" : note;
   };
-  // A threshold reached stands on every screen as long as the work does.
-  const stopped = capNews(rosterDirectory, language);
+  // A threshold reached stands on every screen as long as the work does; all work stopped says only that.
+  const stopped = paused ? t.halted : capNews(rosterDirectory, language);
   // The officer's chat holds only what was said; its first turn is the model's own (`open`).
   const loadConversation = useCallback((id: string) => loadChatOf(id, () => restoreRef.current), []);
 

@@ -17,15 +17,22 @@ pub(super) fn router() -> Router {
         .layer(DefaultBodyLimit::max(app_platform::BODY_BYTES))
 }
 
+/// The row of a person, once: who has one keeps it. `true` when it was added.
+pub(in super::super) fn write_in(members: &mut Vec<Value>, user: &Principal) -> bool {
+    let new = !members.iter().any(|m| m["id"] == user.id.as_str());
+    if new {
+        members.push(json!({"id": user.id, "kind": "human", "name": user.name, "role": "Member"}));
+    }
+    new
+}
+
 /// The record as `user` leaves it who sends `sent`. `computers` are theirs by the fleet, as `(id, name)`.
 fn own(old: &Value, sent: &Value, user: &Principal, computers: &[(String, String)]) -> Value {
     let list = |crew: &Value, key: &str| crew[key].as_array().cloned().unwrap_or_default();
     let theirs = |row: &Value| row["ownerId"] == user.id.as_str();
     let mut members = list(old, "members");
-    // The captain's screen writes the people in; one it has not written yet writes their own row.
-    if !members.iter().any(|m| m["id"] == user.id.as_str()) {
-        members.push(json!({"id": user.id, "kind": "human", "name": user.name, "role": "Member"}));
-    }
+    // One who joined before the record held people from the start writes their own row.
+    write_in(&mut members, user);
     let mut machines = list(old, "machines");
     for (id, name) in computers {
         match machines.iter_mut().find(|m| m["id"] == id.as_str()) {

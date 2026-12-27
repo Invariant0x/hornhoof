@@ -21,6 +21,16 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
         "dismiss" => Ok(super::api::decisions::dismiss(who, &input)),
         "hire_step" => super::api::hire::step(who, &input),
         "join_plan" => super::api::hire::join(who, &input),
+        // Written by the server for the one who has just joined, as their own row at `/own` is.
+        "join" => {
+            let writer = Principal {
+                owner: true,
+                ..who.clone()
+            };
+            documents::commit_as(KEY, &writer, |old| joined(old, who))
+                .map(|_| json!({}))
+                .or_else(|(status, message)| Ok(refused(status.as_u16(), &message)))
+        }
         "enroll_agent" => {
             let spec = parse_enroll(&input)?;
             let seen = RefCell::new(None);
@@ -37,6 +47,13 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
         }
         _ => Err(OperationError::UnknownOperation),
     }
+}
+
+/// The record with the person in it; `None` when there is nothing to write: no record yet, or they are there.
+fn joined(old: &Value, who: &Principal) -> Option<Value> {
+    let mut next = old.clone();
+    let members = next.get_mut("members")?.as_array_mut()?;
+    super::api::own::write_in(members, who).then_some(next)
 }
 
 fn refused(status: u16, message: &str) -> Value {
@@ -69,6 +86,24 @@ mod tests {
             email: String::new(),
             owner: true,
         }
+    }
+
+    #[test]
+    fn a_person_who_joined_is_written_in_once() {
+        let who = Principal {
+            id: "bo".into(),
+            name: "Bo".into(),
+            email: String::new(),
+            owner: false,
+        };
+        let crew = json!({"members": [{"id": "captain", "kind": "human", "name": "Ana"}]});
+        let next = joined(&crew, &who).unwrap();
+        assert_eq!(
+            next["members"][1],
+            json!({"id": "bo", "kind": "human", "name": "Bo", "role": "Member"})
+        );
+        assert_eq!(joined(&next, &who), None);
+        assert_eq!(joined(&Value::Null, &who), None);
     }
 
     #[test]

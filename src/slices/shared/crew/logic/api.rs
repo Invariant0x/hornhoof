@@ -1,7 +1,7 @@
 #[path = "decisions.rs"]
 pub(super) mod decisions;
 #[path = "own.rs"]
-mod own;
+pub(super) mod own;
 #[cfg(test)]
 use super::document;
 use app_core::access::{Access, Principal};
