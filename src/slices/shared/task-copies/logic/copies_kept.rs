@@ -1,14 +1,15 @@
-//! F66 D: a session's work kept by task-copies, and the task's branch exported for a session. Three folders
-//! of the slice's own beside the copies, never lent to an agent or a lane: `incoming/` (one slot per
-//! session, held by the live process of one call of the owner's `keep`, written by providers), `kept/` (a session's bundle, at most four per task and 1 GiB
-//! together) and `exports/` (the task's branch, packed from the mirror for one read). A kept bundle reaches
-//! the mirror only through `accept_kept_from` and its quarantine.
+//! F66 D: the work of a session on another computer kept by task-copies, and the task's branch exported for it.
+//! Three folders of the slice's own beside the copies, never lent to an agent or a lane: `incoming/` (one slot per
+//! session, written by machines), `kept/` (a session's bundle, at most four per task and 1 GiB together) and
+//! `exports/` (the task's branch, packed from the mirror for one read). A kept bundle reaches the mirror only
+//! through `accept_kept_from` and its quarantine.
 
 use super::super::git::git_mirror_stream;
 use super::*;
+use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::marker::PhantomData;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 const INCOMING: &str = "incoming";
 const KEPT: &str = "kept";
@@ -16,18 +17,15 @@ const EXPORTS: &str = "exports";
 /// At most this many kept bundles of a task, and this many bytes of them together.
 const MAX_KEPT: usize = 4;
 const MAX_KEPT_BYTES: u64 = 1 << 30;
-/// At most this many exports of a task at once (T3): past them a new one is `busy`.
-const MAX_EXPORTS: usize = 4;
-/// The step's lock between processes (T4): the server and `app-server work` beside it.
+/// The step's lock: the mirror, the copies and the record change together, one step at a time.
 const STEP_FILE: &str = "step.lock";
 
-/// The slots and exports this process holds open, by the absolute name of their mark (T1-T3): each one's
-/// lock (`flock`) lives until its keep ends, a later export of the task by this process, or the process.
-/// Another process sees it held, and once the process is gone, free: never by age.
-static HELD: Mutex<Vec<(PathBuf, Lock)>> = Mutex::new(Vec::new());
+/// The slots being written, by their absolute names: each from its opening until its keep. What a server
+/// before this one left is not among them.
+static SLOTS: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
-fn held() -> std::sync::MutexGuard<'static, Vec<(PathBuf, Lock)>> {
-    HELD.lock().unwrap_or_else(|p| p.into_inner())
+fn slots() -> MutexGuard<'static, BTreeSet<PathBuf>> {
+    SLOTS.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 thread_local! {
@@ -52,9 +50,6 @@ impl Drop for Stepping {
 
 #[cfg(test)]
 type TestHook = (&'static str, Box<dyn FnOnce()>);
-
-#[cfg(test)]
-thread_local! {}
 
 #[cfg(test)]
 thread_local! {
@@ -97,7 +92,7 @@ pub(super) fn in_step() -> bool {
     IN_STEP.with(|inside| inside.get())
 }
 
-/// A session or an export's nonce: 32 lowercase hex, safe as one path segment.
+/// A session: 32 lowercase hex, safe as one path segment.
 pub(in super::super) fn hex_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -107,10 +102,9 @@ fn invalid() -> Refusal {
 }
 
 impl Place {
-    /// The step's lock between processes (T4, F65): every step that writes the mirror, a quarantine or the
-    /// record takes it before the process's own Mutex, and lets it go after (`Dir::lock`, `flock`). While it
-    /// is held, this thread is inside the step ([`in_step`]): only there are the mirror's seal and alarm
-    /// written.
+    /// The step's lock (T4, F65): every step that writes the mirror, a quarantine or the record takes it.
+    /// While it is held, this thread is inside the step ([`in_step`]): only there are the mirror's seal and
+    /// alarm written.
     pub(in super::super) fn step_lock(&self) -> Result<Stepping, Refusal> {
         let lock = self
             .root
@@ -132,41 +126,6 @@ impl Place {
             _lock: lock,
             _this_thread: PhantomData,
         })
-    }
-
-    /// Takes the lock of a mark without waiting: one held by a live process (this one too) is `busy`.
-    fn try_mark(&self, mark: &Path) -> Result<Lock, Refusal> {
-        match self.root.try_lock(mark) {
-            Ok(lock) => Ok(lock),
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                Err(refuse("busy", "a live process holds it"))
-            }
-            Err(_) => Err(refuse("storage", "a mark cannot be taken")),
-        }
-    }
-
-    fn mark_name(&self, mark: &Path) -> Result<PathBuf, Refusal> {
-        self.abs(mark)
-    }
-
-    /// This process holds the mark `mark` from now on.
-    fn hold(&self, mark: &Path, lock: Lock) -> Result<(), Refusal> {
-        let name = self.mark_name(mark)?;
-        held().push((name, lock));
-        Ok(())
-    }
-
-    /// Whether this process holds the mark.
-    fn holds(&self, mark: &Path) -> bool {
-        self.mark_name(mark)
-            .is_ok_and(|name| held().iter().any(|(held, _)| *held == name))
-    }
-
-    /// This process lets go of every mark at `mark` or below it.
-    fn let_go(&self, mark: &Path) {
-        if let Ok(name) = self.mark_name(mark) {
-            held().retain(|(held, _)| !held.starts_with(&name));
-        }
     }
 
     /// `<commit> <ref>`, a line for every branch of the mirror.
@@ -249,21 +208,13 @@ impl Place {
     }
 
     /// `export_bundle`: the task's branch `task-<id>` of the mirror, for a computer without the mirror
-    /// (F91), at `exports/<task>/<nonce>/task-<id>.bundle` (Git under the mirror's guard, G1b), and that
-    /// folder lent for one read: the head on the first line, then a pack of what the head holds and `have`
-    /// does not (`have` unknown here or empty: the head alone, without its history). KP4: whatever an
-    /// earlier export of the task left goes first, so a repeat never finds an old file. Past 256 MiB:
-    /// `too_large`, and nothing stays.
-    pub(in super::super) fn export(
-        &self,
-        target: &Target,
-        nonce: &str,
-        have: &str,
-    ) -> Result<Lent, Refusal> {
+    /// (F91), at `exports/<task>/task-<id>.bundle` (Git under the mirror's guard, G1b), and that folder lent
+    /// for one read: the head on the first line, then a pack of what the head holds and `have` does not
+    /// (`have` unknown here or empty: the head alone, without its history). KP4: what an earlier export of the
+    /// task left goes first, so a repeat never finds an old file. Past 256 MiB: `too_large`, and nothing
+    /// stays.
+    pub(in super::super) fn export(&self, target: &Target, have: &str) -> Result<Lent, Refusal> {
         self.check_target(target)?;
-        if !hex_id(nonce) {
-            return Err(invalid());
-        }
         let no_copy = || refuse("no_copy", "nothing was prepared for this task");
         let mirror_rel = self.mirror_rel(target)?;
         if !self.root.exists(&mirror_rel) {
@@ -272,191 +223,94 @@ impl Place {
         let mirror = self.abs(&mirror_rel)?;
         let branch_ref = format!("refs/heads/{}", target.branch());
         let head = self.commit_of(&mirror, &branch_ref)?.ok_or_else(no_copy)?;
-        let task = &target.task_id;
-        let task_rel = self.under(&[EXPORTS, task])?;
-        self.make_dir(&task_rel, "the exports' folder cannot be made")?;
-        // An earlier export of the task by this very process is over: a process exports once at a time. Its
-        // mark is free once let go, and the sweep below takes it away with its folder.
-        self.let_go(&task_rel);
-        let mark = self.under(&[EXPORTS, task, &format!("{nonce}.open")])?;
-        let lock = self.try_mark(&mark)?;
-        let rel = self.under(&[EXPORTS, task, nonce])?;
-        // KP4, T3: what no live process holds goes; one a live process still reads stays.
-        let live = self.sweep_exports(&task_rel, nonce)?;
-        if live >= MAX_EXPORTS {
-            return Err(refuse("busy", "the task has as many exports as it may"));
-        }
+        let rel = self.under(&[EXPORTS, &target.task_id])?;
         self.clear(&rel)?;
         self.make_dir(&rel, "the export's folder cannot be made")?;
-        let name = format!("{}.bundle", target.branch());
-        let made = self.package(target, &mirror_rel, &rel.join(&name), &head, have);
-        let fits = || {
-            self.root
-                .stat(rel.join(&name))
-                .is_ok_and(|s| s.is_file() && s.len <= MAX_BUNDLE)
-        };
+        let file = rel.join(format!("{}.bundle", target.branch()));
+        let made = self
+            .package(target, &mirror_rel, &file, &head, have)
+            .and_then(|()| {
+                self.root
+                    .stat(&file)
+                    .is_ok_and(|s| s.is_file() && s.len <= MAX_BUNDLE)
+                    .then_some(())
+                    .ok_or_else(|| refuse("too_large", "the task's branch is past 256 MiB"))
+            });
         if let Err(refusal) = made {
             let _ = self.root.remove_dir_all(&rel);
             return Err(refusal);
         }
-        if !fits() {
-            let _ = self.root.remove_dir_all(&rel);
-            return Err(refuse("too_large", "the task's branch is past 256 MiB"));
-        }
-        let lent = self
-            .root
+        self.root
             .lend(&rel)
-            .map_err(|_| refuse("unsafe_path", "the export's folder cannot be lent"))?;
-        self.hold(&mark, lock)?;
-        Ok(lent)
+            .map_err(|_| refuse("unsafe_path", "the export's folder cannot be lent"))
     }
 
-    /// The task's copy is removed: its exports go with it, this process's own too; one another live process
-    /// still reads stays.
-    pub(in super::super) fn drop_exports(&self, task: &str) {
-        if let Ok(task_rel) = self.under(&[EXPORTS, task])
-            && self.root.exists(&task_rel)
-        {
-            self.let_go(&task_rel);
-            let _ = self.sweep_exports(&task_rel, "");
-        }
-    }
-
-    /// Removes every export of the task no live process holds (its folder and its mark), but `nonce`'s;
-    /// the number of those still held.
-    fn sweep_exports(&self, task_rel: &Path, nonce: &str) -> Result<usize, Refusal> {
-        let entries = self
-            .root
-            .list(task_rel)
-            .map_err(|_| refuse("storage", "the exports cannot be read"))?;
-        let mut nonces: Vec<String> = entries
-            .iter()
-            .filter_map(|e| e.name.to_str())
-            .map(|name| name.strip_suffix(".open").unwrap_or(name).to_owned())
-            .filter(|other| hex_id(other) && other != nonce)
-            .collect();
-        nonces.sort();
-        nonces.dedup();
-        let mut live = 0;
-        for other in nonces {
-            let mark = task_rel.join(format!("{other}.open"));
-            match self.try_mark(&mark) {
-                // Nonces are never used again, so a free mark is removed with its export.
-                Ok(lock) => {
-                    let _ = self.clear(&task_rel.join(&other));
-                    let _ = self.root.remove_file(&mark);
-                    drop(lock);
-                }
-                Err(refusal) if refusal.code == "busy" => live += 1,
-                Err(refusal) => return Err(refusal),
-            }
-        }
-        Ok(live)
-    }
-
-    /// `open_kept_slot`: the slot of one call of the owner's `keep` of `session`
-    /// (`incoming/<task>/<session>/`), lent to providers to write the session's bundle into. KP2, T1: the
-    /// slot is held by the live process that opened it, through its mark `incoming/<task>/<session>.open`
-    /// (a `flock` beside the slot, not lent) until its keep ends or the process does: while it is held,
-    /// another opening is `busy`, however long its writer takes; once free, what a writer that is gone left
-    /// goes at once.
+    /// `open_kept_slot`: the slot of `session` (`incoming/<task>/<session>/`), lent to machines to write the
+    /// session's bundle into. KP2, T1: from its opening until its keep the slot is its writer's, and another
+    /// opening is `busy`, however long that takes; what a server before this one left goes at once.
     pub(in super::super) fn open_slot(&self, task: &str, session: &str) -> Result<Lent, Refusal> {
-        if !safe_name(task) || !hex_id(session) {
-            return Err(invalid());
+        let slot = self.slot_of(task, session)?;
+        let name = self.abs(&slot)?;
+        if slots().contains(&name) {
+            return Err(refuse("busy", "the session's slot is being written"));
         }
-        let (slot, mark) = self.slot_of(task, session)?;
-        self.make_dir(
-            &self.under(&[INCOMING, task])?,
-            "the incoming folder cannot be made",
-        )?;
-        let lock = self.try_mark(&mark)?;
         self.clear(&slot)?;
         self.make_dir(&slot, "the slot cannot be made")?;
         let lent = self
             .root
             .lend(&slot)
             .map_err(|_| refuse("unsafe_path", "the slot cannot be lent"))?;
-        self.hold(&mark, lock)?;
+        slots().insert(name);
         Ok(lent)
     }
 
-    /// The slot of `session` and its mark, as names under the root.
-    fn slot_of(&self, task: &str, session: &str) -> Result<(PathBuf, PathBuf), Refusal> {
-        let slot = self.under(&[INCOMING, task, session])?;
-        let mark = self.under(&[INCOMING, task, &format!("{session}.open")])?;
-        Ok((slot, mark))
+    /// The slot of `session`, as a name under the root.
+    fn slot_of(&self, task: &str, session: &str) -> Result<PathBuf, Refusal> {
+        if !safe_name(task) || !hex_id(session) {
+            return Err(invalid());
+        }
+        self.under(&[INCOMING, task, session])
     }
 
-    /// The call that opened the slot is over (T2: whatever its end): the slot goes, and this process lets
-    /// its mark go. The mark's file stays (a session's next slot takes the same one; removing it would let
-    /// two processes lock two files of one name). What cannot be removed now goes at the next opening.
-    fn close_slot(&self, task: &str, session: &str) {
-        if let Ok((slot, mark)) = self.slot_of(task, session) {
-            let _ = self.clear(&slot);
-            self.let_go(&mark);
+    /// The task's copy is removed: its export goes with it, and so do its slots unless one is being written.
+    /// What cannot be removed stays: the copy is removed either way.
+    pub(in super::super) fn drop_passing(&self, task: &str) {
+        if let Ok(exports) = self.under(&[EXPORTS, task]) {
+            let _ = self.clear(&exports);
+        }
+        if let Ok(incoming) = self.under(&[INCOMING, task])
+            && let Ok(name) = self.abs(&incoming)
+            && !slots().iter().any(|slot| slot.starts_with(&name))
+        {
+            let _ = self.clear(&incoming);
         }
     }
 
-    /// The task's copy is removed: its slot marks (`incoming/<task>`) go with it, in that step, when no live
-    /// process holds any of them (each taken here without waiting, and held until the folder is gone, so no
-    /// opening comes between: an opening takes its mark under step.lock too). While one is held, the
-    /// folder stays as it is. What cannot be read or removed stays too: the copy is removed either way.
-    pub(in super::super) fn drop_incoming(&self, task: &str) {
-        let Ok(task_rel) = self.under(&[INCOMING, task]) else {
-            return;
-        };
-        if !self.root.exists(&task_rel) {
-            return;
-        }
-        let Ok(entries) = self.root.list(&task_rel) else {
-            return;
-        };
-        let mut taken = Vec::new();
-        for name in entries.iter().filter_map(|e| e.name.to_str()) {
-            if name.ends_with(".open") {
-                match self.try_mark(&task_rel.join(name)) {
-                    Ok(lock) => taken.push(lock),
-                    Err(_) => return,
-                }
-            }
-        }
-        let _ = self.clear(&task_rel);
-        drop(taken);
-    }
-
-    /// `keep_session`: the bundle providers wrote into the session's slot moves into
+    /// `keep_session`: the bundle machines wrote into the session's slot moves into
     /// `kept/<task>/<session>/task-<task>.bundle`, and the slot goes. Only a plain file, looked at without
     /// following a link (`unsafe_path`), at most 256 MiB (`too_large`); a session kept already is
     /// `exists` unless the bytes are the same (then the same answer again); past four bundles or 1 GiB of
     /// the task's, `kept_full`, and what is kept stays as it is. The bytes kept.
     pub(in super::super) fn keep(&self, target: &Target, session: &str) -> Result<u64, Refusal> {
-        let task = target.task_id.as_str();
-        if !safe_name(task) || !hex_id(session) {
-            return Err(invalid());
-        }
-        let (_, mark) = self.slot_of(task, session)?;
-        if !self.holds(&mark) {
-            // Not this process's slot: one a live process holds is busy; one no process holds is what a
-            // writer that is gone left, never kept.
-            let lock = self.try_mark(&mark)?;
-            self.close_slot(task, session);
-            drop(lock);
-            return Err(refuse("no_bundle", "no slot of this keep holds a bundle"));
-        }
-        let kept = self.keep_held(target, session);
-        self.close_slot(task, session);
+        let slot = self.slot_of(&target.task_id, session)?;
+        // One that nobody opened is what a server before this one left: never kept.
+        let kept = if slots().remove(&self.abs(&slot)?) {
+            self.keep_written(target, session, &slot)
+        } else {
+            Err(refuse("no_bundle", "no slot of this keep holds a bundle"))
+        };
+        // T2: whatever the end. What cannot be removed now goes at the next opening.
+        let _ = self.clear(&slot);
         kept
     }
 
-    /// `keep` of the slot this process holds; whatever the end, `keep` closes the slot after. KB1 (F65):
-    /// the slot's writer may outlive its entry and rewrite the file, so what is kept is a copy checked as
-    /// accept checks a bundle (check B, the same function, [`Place::checked_bundle`], with no commit to
-    /// compare): anything else is `invalid_bundle`, and what is kept stays as it was.
-    fn keep_held(&self, target: &Target, session: &str) -> Result<u64, Refusal> {
+    /// `keep` of a slot that was opened. KB1 (F65): what is kept is a copy checked as accept checks a bundle
+    /// (check B, the same function, [`Place::checked_bundle`], with no commit to compare): anything else is
+    /// `invalid_bundle`, and what is kept stays as it was.
+    fn keep_written(&self, target: &Target, session: &str, slot: &Path) -> Result<u64, Refusal> {
         let task = target.task_id.as_str();
-        let (slot_rel, _) = self.slot_of(task, session)?;
         let name = format!("task-{task}.bundle");
-        let file = slot_rel.join(&name);
+        let file = slot.join(&name);
         let len = match self.root.stat(&file) {
             Ok(stat) if stat.is_file() => stat.len,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -474,9 +328,8 @@ impl Place {
         }
         let invalid_bundle = |why: &str| refuse("invalid_bundle", why.to_owned());
         // Check B against the mirror as it is now (the task's own, under this step), in accept's order:
-        // the target's names, the task's one accept or keep at a time, the mirror taken.
+        // the target's names, the mirror taken.
         self.check_target(target)?;
-        let _one = self.accepting(target)?;
         self.take_mirror(target)?;
         let mirror_rel = self.mirror_rel(target)?;
         if !self.root.exists(&mirror_rel) {

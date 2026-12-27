@@ -2,8 +2,6 @@
 //! own, into the mirror (F91, and F66 D through the same function).
 
 use super::*;
-use std::collections::BTreeSet;
-use std::sync::Mutex;
 
 /// Where a bundle is taken apart before anything of it reaches the mirror. Never lent.
 pub(super) const QUARANTINE: &str = "quarantine";
@@ -48,20 +46,6 @@ enum Way {
 /// Where the executor's lane leaves its bundle for the server (lent to its work turn, `open_outbox`).
 const OUTBOX: &str = "outbox";
 const RECEIVED: &str = "received";
-/// The quarantines in use: one hand-in of a task at a time (A5).
-static ACCEPTING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
-
-/// A task's turn to be handed in, held until dropped.
-pub(in super::super) struct AcceptSlot(PathBuf);
-
-impl Drop for AcceptSlot {
-    fn drop(&mut self) {
-        ACCEPTING
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(&self.0);
-    }
-}
 
 impl Place {
     /// Decision B (F91, and F66 D through the same function): takes the task's branch `task-<id>` from a
@@ -106,7 +90,6 @@ impl Place {
         way: Way,
     ) -> Result<bool, Refusal> {
         self.check_target(target)?;
-        let _slot = self.accepting(target)?;
         self.take_mirror(target)?;
         if !object_name(commit) {
             return Err(refuse("wrong_commit", "the commit is not named in full"));
@@ -244,17 +227,6 @@ impl Place {
         ];
         let news = !self.own(quarantine, &held)?.ok() && self.own(quarantine, &whole)?.ok();
         Ok(news.then_some(named))
-    }
-
-    /// A5 (F65): the one hand-in of `target` at a time; another meanwhile is `busy`. Two would share
-    /// (and clear) one quarantine.
-    pub(in super::super) fn accepting(&self, target: &Target) -> Result<AcceptSlot, Refusal> {
-        let key = self.abs(&self.under(&[QUARANTINE, target.task_id.as_str()])?)?;
-        let mut held = ACCEPTING.lock().unwrap_or_else(|p| p.into_inner());
-        if !held.insert(key.clone()) {
-            return Err(refuse("busy", "the task's work is being handed in already"));
-        }
-        Ok(AcceptSlot(key))
     }
 
     /// The task's outbox, lent to the executor's work turn for its bundle (made if missing): a folder of

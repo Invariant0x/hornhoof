@@ -17,7 +17,7 @@ mod tests;
 
 use super::Lent;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 // The tests of this module time their waits with these.
 #[cfg(test)]
 use std::time::{Duration, Instant};
@@ -37,8 +37,6 @@ const MEDIA: &str = "shared/message-media";
 const STORE_PATH: &str = "state/task-copies.json";
 /// The folder `src/app/server/resources.json` grants the slice (`<data>/task-copies/git`).
 const GIT_DIR: &str = "git";
-/// One Git step at a time: the mirror, the copies and the record change together.
-static STEP_LOCK: Mutex<()> = Mutex::new(());
 
 type StoreSource = Arc<dyn Fn() -> Result<SliceStore, StoreError> + Send + Sync>;
 type PlaceSource = Arc<dyn Fn() -> Result<Place, Refusal> + Send + Sync>;
@@ -564,10 +562,7 @@ fn record_step<T>(
     place: &Place,
     change: impl FnOnce(&mut Copies) -> Result<(T, bool), OperationError>,
 ) -> Result<T, OperationError> {
-    // T4 (F65): the lock between processes (`app-server work` beside the server) first, then this
-    // process's own; let go the other way.
-    let _between = place.step_lock().map_err(|_| OperationError::Internal)?;
-    let _guard = STEP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let _step = place.step_lock().map_err(|_| OperationError::Internal)?;
     let mut data = load(store).map_err(|_| OperationError::Internal)?;
     let (out, changed) = change(&mut data)?;
     if changed {
@@ -757,10 +752,9 @@ fn room_for_bundle(size: u64, available: u64) -> bool {
 /// CLI may still stand in the clone, and only the lane's `end_turn` (stop, close) or the owner's lets the
 /// copy go.
 ///
-/// N3 (F65): the whole step holds the slice's record lock (`record_step`) while Git takes the bundle
-/// apart and moves the packs (at most [`MAX_BUNDLE`](copies::MAX_BUNDLE)), so another task's step waits
-/// that long. Accepted on purpose: the record and the mirror move as one, and the hand-in of the same
-/// task meanwhile is `busy` (A5) rather than queued.
+/// N3 (F65): the whole step holds the step's lock (`record_step`) while Git takes the bundle apart and moves
+/// the packs (at most [`MAX_BUNDLE`](copies::MAX_BUNDLE)), so another step waits that long, another hand-in of
+/// the task too. Accepted on purpose: the record and the mirror move as one.
 fn accept_work_in(
     store: &SliceStore,
     place: &Place,
@@ -837,11 +831,11 @@ fn accept_work_in(
 
 // ── F66 D: a session's work kept and taken, the task's branch exported (D-PORTS.md, Liza, F65 KP1-KP4) ──
 
-/// The gate of the four operations a machine of the fleet also makes (`open_kept_slot`, `export_bundle`,
-/// `keep_session`, `accept_kept`): the owner, or the machines slice through its service account. Anyone else is `Forbidden`
+/// The gate of the four operations a machine of the fleet makes (`open_kept_slot`, `export_bundle`,
+/// `keep_session`, `accept_kept`): the machines slice through its service account. Anyone else is `Forbidden`
 /// before anything is read.
-fn owner_or_machines(who: &Principal) -> Result<(), OperationError> {
-    if who.owner || app_platform::documents::crew_actor(who) == Some("machines") {
+fn machines_only(who: &Principal) -> Result<(), OperationError> {
+    if app_platform::documents::crew_actor(who) == Some("machines") {
         Ok(())
     } else {
         Err(OperationError::Forbidden)
@@ -887,18 +881,17 @@ fn refused(refusal: Refusal) -> OperationError {
     }
 }
 
-/// `export_bundle` (D): the owner, for the session of an agent who may work on the task, gets the
+/// `export_bundle` (D): machines, for the session of an agent who may work on the task, gets the
 /// task's branch from the mirror as a package, in a folder of task-copies' own lent for one read
-/// (`exports/<task>/<nonce>/`, emptied before each export: KP4).
+/// (`exports/<task>/`, emptied before each export: KP4).
 fn export_bundle_in(
     store: &SliceStore,
     place: &Place,
     turn: &Turn,
     who: &Principal,
     input: &Value,
-    nonce: &str,
 ) -> Result<Lent, OperationError> {
-    owner_or_machines(who)?;
+    machines_only(who)?;
     let task = input["taskId"]
         .as_str()
         .filter(|id| copies::safe_name(id))
@@ -910,7 +903,7 @@ fn export_bundle_in(
             .as_str()
             .filter(|have| have.is_empty() || copies::accept::object_name(have))
             .ok_or(OperationError::Invalid("invalid_input"))?;
-        let lent = place.export(&entry.target, nonce, have).map_err(refused)?;
+        let lent = place.export(&entry.target, have).map_err(refused)?;
         Ok((lent, false))
     })
 }
@@ -924,16 +917,15 @@ fn recorded(data: &Copies, task: &str) -> Result<(), OperationError> {
     }
 }
 
-/// `open_kept_slot` (D, KP1-KP3): the owner's slot of one call of `keep`, lent to write the session's bundle
-/// into; no gate of the agent (a revoked session's work is kept too). The slot is held by this process
-/// until its keep ends or the process does (T1, T2).
+/// `open_kept_slot` (D, KP1-KP3): the slot of one call of `keep`, lent to write the session's bundle into; no
+/// gate of the agent (a revoked session's work is kept too). It is its writer's until its keep (T1, T2).
 fn open_kept_slot_in(
     store: &SliceStore,
     place: &Place,
     who: &Principal,
     input: &Value,
 ) -> Result<Lent, OperationError> {
-    owner_or_machines(who)?;
+    machines_only(who)?;
     let (task, session) = session_of(input)?;
     record_step(store, place, |data| {
         recorded(data, task)?;
@@ -942,14 +934,14 @@ fn open_kept_slot_in(
     })
 }
 
-/// `keep_session` (D, KP1): the bundle of the owner's slot kept for the session, under the record's lock.
+/// `keep_session` (D, KP1): the bundle of the slot kept for the session, under the record's lock.
 fn keep_session_in(
     store: &SliceStore,
     place: &Place,
     who: &Principal,
     input: &Value,
 ) -> Result<Value, OperationError> {
-    owner_or_machines(who)?;
+    machines_only(who)?;
     let (task, session) = session_of(input)?;
     record_step(store, place, |data| {
         recorded(data, task)?;
@@ -990,7 +982,7 @@ fn accept_aside_in(
     Ok(json!({ "outcome": "aside", "commit": commit }))
 }
 
-/// `accept_kept` (D): the owner takes a kept bundle into the task's branch for the session's agent, who
+/// `accept_kept` (D): machines takes a kept bundle into the task's branch for the session's agent, who
 /// may work on the task, as `accept_work` takes a hand-in: through the same quarantine, only
 /// `task-<task>`, at exactly `commit`, and only forward ([`Place::accept_kept_from`]). Taken or
 /// `unchanged`, the bundle goes; refused (`no_room` too), it stays.
@@ -1002,7 +994,7 @@ fn accept_kept_in(
     who: &Principal,
     input: &Value,
 ) -> Result<Value, OperationError> {
-    owner_or_machines(who)?;
+    machines_only(who)?;
     let (task, session) = session_of(input)?;
     let commit = input["commit"]
         .as_str()
@@ -1208,37 +1200,30 @@ fn received_task(input: &Value) -> Result<&str, OperationError> {
         .ok_or(OperationError::Invalid("invalid_input"))
 }
 
-/// A new export's nonce: 32 hex no one can guess.
-fn export_nonce() -> String {
-    let mut bytes = [0u8; 16];
-    OsRng.fill_bytes(&mut bytes);
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// Operation `export_bundle` (D) against the configured data.
 pub(super) fn export_bundle(who: &Principal, input: &Value) -> Result<Lent, OperationError> {
-    owner_or_machines(who)?;
+    machines_only(who)?;
     let (store, place, turn) = configured_step()?;
-    export_bundle_in(&store, &place, &turn, who, input, &export_nonce())
+    export_bundle_in(&store, &place, &turn, who, input)
 }
 
 /// Operation `open_kept_slot` (D) against the configured data.
 pub(super) fn open_kept_slot(who: &Principal, input: &Value) -> Result<Lent, OperationError> {
-    owner_or_machines(who)?;
+    machines_only(who)?;
     let (store, place, _) = configured_step()?;
     open_kept_slot_in(&store, &place, who, input)
 }
 
 /// Operation `keep_session` (D) against the configured data.
 pub(super) fn keep_session(who: &Principal, input: &Value) -> Result<Value, OperationError> {
-    owner_or_machines(who)?;
+    machines_only(who)?;
     let (store, place, _) = configured_step()?;
     keep_session_in(&store, &place, who, input)
 }
 
 /// Operation `accept_kept` (D) against the configured data.
 pub(super) fn accept_kept(who: &Principal, input: &Value) -> Result<Value, OperationError> {
-    owner_or_machines(who)?;
+    machines_only(who)?;
     let (store, place, turn) = configured_step()?;
     accept_kept_in(&store, &place, &target::resolve, &turn, who, input)
 }

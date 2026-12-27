@@ -494,7 +494,7 @@ impl Directory {
             Err(_) => keep(),
         }
     }
-    /// The call of this session is over: its export is let go, and so is its package if it is not complete (task-copies keeps its own marks).
+    /// The call of this session is over: its export is let go, and so is its package if it is not complete.
     pub(super) fn release_session(&self, session: &str) {
         self.release_export(session);
         let held = self

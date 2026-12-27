@@ -87,13 +87,14 @@ fn a_removed_copy_takes_its_exports_with_it() {
         &d.store,
         &d.w.place,
         &ready_turn(),
-        &owner(),
+        &machines(),
         &json!({ "taskId": "t1", "agentId": "mira", "have": "" }),
-        &hex32(1),
     )
     .unwrap();
+    let exports = d.w.place.root().join("exports/t1");
+    assert!(exports.exists());
     d.remove(5).unwrap();
-    assert!(files_under(&d.w.place.root().join("exports/t1")).is_empty());
+    assert!(!exports.exists());
 }
 
 /// A repository that does not answer at the first use is not "no copy".
