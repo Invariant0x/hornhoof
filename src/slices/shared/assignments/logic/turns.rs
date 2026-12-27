@@ -149,7 +149,11 @@ fn with_facts(mut letter: Value, board: &Value, task: &Value, crew: &Value) -> V
         .map(|row| {
             let by = row["output"]["agentId"].as_str().unwrap_or_default();
             let said = row["output"]["text"].as_str().unwrap_or_default();
-            json!({ "task": row["title"], "by": name(crew, by), "said": shortened(said, BEFORE) })
+            let mut done = json!({ "task": row["title"], "by": name(crew, by), "said": shortened(said, BEFORE) });
+            if let Some(asked) = row["acceptanceCriteria"].as_str() {
+                done["acceptanceCriteria"] = json!(shortened(asked, BEFORE));
+            }
+            done
         })
         .collect();
     let people: Vec<&Value> = rows(crew, "members")
@@ -247,7 +251,7 @@ fn letter_text(board: &Value, task: &Value, remark: Option<&str>) -> String {
         text.push_str(&format!("\n{why}:\n{remark}"));
     }
     text.push_str(&format!(
-        "\n{}\nThe work is done when it is committed and pushed to your branch (git push origin HEAD): that is what gets accepted. If the push is refused, `git pull --no-rebase origin` your branch first: what was handed in lies there. Then report what you did.",
+        "\n{}\nThe work is done when it is committed and pushed to your branch (git push origin HEAD): that is what gets accepted. If the push is refused, `git pull --no-rebase origin` your branch first: what was handed in lies there. Then report what you did, answering the acceptance criteria point by point.",
         Value::Object(facts)
     ));
     if let (Some(_), Some(result)) = (remark, task["output"]["text"].as_str()) {
@@ -530,7 +534,7 @@ pub(super) fn result_letters(
             aboard(crew, reader, excluded)?;
             let part = |key: &str| task[key].as_str().unwrap_or_default();
             let text = format!(
-                "A result of your team: decide what happens to it. Status done accepts a result; \"remark\" gives it back to its executor with what to fix or what was missing.\nTask {id}: {}\nDetails: {}\nReadiness criteria: {}\nBy: {}\nResult:\n{result}",
+                "A result of your team: decide what happens to it. Status done accepts a result, and only one that meets every point of the details and the readiness criteria: check them one by one; \"remark\" gives it back to its executor with what to fix or what was missing.\nTask {id}: {}\nDetails: {}\nReadiness criteria: {}\nBy: {}\nResult:\n{result}",
                 part("title"),
                 shortened(part("detail"), BRIEF),
                 shortened(part("acceptanceCriteria"), BRIEF),
@@ -732,7 +736,7 @@ pub(super) fn no_copy(code: &str) -> &'static str {
 }
 
 /// How many times the result was given back: each time the letters of the task are new ones.
-pub(super) fn count_return(row: &mut Value) {
+pub(in super::super) fn count_return(row: &mut Value) {
     row["returns"] = json!(returns(row) + 1);
 }
 

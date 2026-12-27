@@ -678,6 +678,7 @@ fn a_long_letter_keeps_the_remark_and_the_choice() {
     let decide = &result_letters(&back, &crew(), &BTreeSet::new(), "qa", None)[0];
     let decide = decide["text"].as_str().unwrap();
     assert!(decide.contains("Status done accepts"), "{decide}");
+    assert!(decide.contains("check them one by one"), "{decide}");
     assert!(decide.contains("Result:\nыы"), "{decide}");
     assert!(decide.len() < 16 * 1024, "{}", decide.len());
 

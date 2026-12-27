@@ -255,3 +255,24 @@ fn an_empty_responsible_is_the_usual_person() {
     assert_eq!(items[0]["responsibleId"], "");
     assert_eq!(items[1]["title"], "Sign");
 }
+
+#[test]
+fn a_rewritten_task_is_told_once_to_the_doer_who_began_it() {
+    super::super::super::ensure_catalog();
+    let row = |status: &str, criteria: &str| {
+        json!({"id":"t-1","title":"Page","detail":"Totals","acceptanceCriteria":criteria,
+            "ownerIds":["dev"],"status":status})
+    };
+    let saved = |status: &str| {
+        let old = json!({"scope":"site","items":[row(status, "Fits a phone")],"subgoals":[]});
+        let next = json!({"scope":"site","items":[row(status, "Copies the total")],"subgoals":[]});
+        super::super::super::document::save(&super::super::tick(), &old, next)
+            .unwrap()
+            .value["items"][0]
+            .clone()
+    };
+    let begun = saved("active");
+    assert!(begun["remark"].is_string(), "{begun}");
+    assert_eq!(begun["returns"], 1);
+    assert!(saved("pending")["remark"].is_null());
+}

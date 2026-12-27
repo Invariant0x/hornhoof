@@ -400,6 +400,20 @@ fn drop_reason(was: &Value, row: &mut Value) {
     }
 }
 
+/// What a task asks was rewritten, in the card or by the officer, under a doer who has begun it: the words
+/// added to a task take it to them once.
+fn tell_rewritten(was: &Value, row: &mut Value) {
+    let begun = was["status"] == "active" && row["status"] == "active" && was["output"].is_null();
+    let said = |of: &Value, key: &str| of[key].as_str().unwrap_or("").trim().to_owned();
+    let rewritten = ["detail", "acceptanceCriteria"]
+        .iter()
+        .any(|key| said(was, key) != said(row, key));
+    if begun && rewritten && row["remark"] == was["remark"] {
+        row["remark"] = "The text or the criteria of the task have changed: they are below.".into();
+        super::operations::count_return(row);
+    }
+}
+
 /// F102: a row that changed says when; one that did not keeps what it said.
 fn stamp_changes(old: &Value, value: &mut Value) {
     let now = now_ms().max(1);
@@ -416,6 +430,7 @@ fn stamp_changes(old: &Value, value: &mut Value) {
         let was = row_of(old, &row["id"]);
         note_left(was, row);
         drop_reason(was, row);
+        tell_rewritten(was, row);
         let same = bare(was) == bare(row);
         let Some(fields) = row.as_object_mut() else {
             continue;
