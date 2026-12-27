@@ -1,0 +1,18 @@
+// The screens of the world, in one module that the host loads only when the server lists a world
+// (lazyWorld.tsx). Functions and types of the world stay in world.tsx.
+import type { ComponentProps } from "react";
+import { Bridge as Flight } from "../../slices/directions/ship/flight/ui/web";
+import { people } from "../../slices/directions/ship/life/ui/web";
+
+/** The bridge with its crew: the people and their bodies are megabytes, so they come with the screen. */
+export function Bridge(props: Omit<ComponentProps<typeof Flight>, "crew">) {
+  return <Flight {...props} crew={people} />;
+}
+export { default as Sound } from "../../slices/directions/ship/sound/ui/web/view";
+export { default as Yard } from "../../slices/directions/ship/shipyard/ui/web";
+export { default as Decor } from "../../slices/directions/ship/decor/ui/web";
+export { default as Life } from "../../slices/directions/ship/routines/ui/web/view";
+export { default as Hulls } from "../../slices/directions/ship/hulls/ui/web";
+export { default as Ark } from "../../slices/directions/ship/ark/ui/web/view";
+export { default as Awakening } from "../../slices/directions/ship/awakening/ui/web/view";
+export { HullIntegrityBanner, HullPinGate } from "../../slices/directions/ship/hulls/ui/web";

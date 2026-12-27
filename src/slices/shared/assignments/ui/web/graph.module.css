@@ -1,0 +1,60 @@
+/* The goal as a graph: rings for the goal and its sub-goals, small cut frames for tasks, lit lines between them.
+   Colours, fonts, frame and glow are the theme's. */
+.canvas { flex: 1; min-height: 0; overflow: auto; padding: var(--ui-space-16) var(--ui-space-8); cursor: grab; user-select: none; }
+.canvas:active { cursor: grabbing; }
+.world { position: relative; }
+.wires { position: absolute; overflow: visible; fill: none; stroke-width: var(--ui-border); }
+.wires path { stroke: var(--ui-frame-edge); }
+.wires path[data-lit] { stroke: var(--ui-accent); }
+.wires polygon { fill: var(--ui-accent); }
+.wires .run { filter: var(--ui-glow); stroke-dasharray: 14 210; }
+.wires .run path { stroke: var(--ui-text); }
+.node { position: absolute; }
+.canvas .node .main { display: flex; justify-content: flex-start; align-items: center; gap: var(--ui-space-10); width: 100%; min-height: 48px; margin: 0; padding: 0;
+  border: 0; background: none; color: var(--ui-text); text-align: left; cursor: pointer; }
+.canvas .node .main:focus-visible { outline: var(--ui-border-bold) solid var(--ui-frame-focus); outline-offset: -3px; }
+.node strong { min-width: 0; overflow-wrap: break-word; }
+.canvas .node:not([data-kind="task"]) .main { align-items: flex-start; }
+.node:not([data-kind="task"]) strong { order: 1; display: flex; align-items: center; min-height: 48px;
+  font: var(--ui-medium) var(--ui-size-large)/var(--ui-leading-row) var(--ui-display); }
+.node[data-kind="goal"] strong { min-height: 65px; font-size: var(--ui-size-title); line-height: var(--ui-leading-title); }
+.ring { position: relative; display: grid; flex: none; place-items: center; width: var(--ui-control-height);
+  height: var(--ui-control-height); margin-top: var(--ui-space-2); border-radius: 50%; background: var(--ui-elevated); }
+.node[data-kind="goal"] .ring { width: calc(var(--ui-control-height) * 1.5); height: calc(var(--ui-control-height) * 1.5); margin-top: 0; }
+.node:is([data-kind="goal"], [data-open]) .ring { filter: var(--ui-glow); }
+.canvas .ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); fill: none; }
+/* The ring's stroke reaches the box's edge, where the line to it ends. */
+.ring circle { r: calc(50% - var(--ui-border)); stroke: var(--ui-line); stroke-width: var(--ui-border-bold); }
+.ring .done { stroke: var(--ui-accent); }
+.ring[data-finished="true"] .done { stroke: var(--ui-success); }
+.ring b { position: relative; font: var(--ui-medium) var(--ui-size-body)/1 var(--ui-display); }
+.node[data-kind="goal"] .ring b { font-size: var(--ui-size-title); }
+.ring i { color: var(--ui-muted); font-size: var(--ui-size-small); font-style: normal; }
+.frame { display: flex; }
+.canvas .node[data-kind="task"] .main { padding: var(--ui-space-8) var(--ui-space-10); }
+.node[data-kind="task"] strong { font: var(--ui-regular) var(--ui-size-note)/var(--ui-leading-row) var(--ui-font); }
+.face { display: block; flex: none; width: 32px; height: 32px; --portrait: 32px; }
+.word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* The state is seen by the frame and its light. */
+.node[data-status="active"] { filter: var(--ui-glow); }
+.node[data-status="active"] .frame { --edge: var(--ui-accent); --face: var(--ui-surface); }
+.node[data-status="blocked"] .frame { --edge: var(--ui-attention); }
+.node[data-status="done"] .frame { --edge: color-mix(in srgb, var(--ui-success) 55%, var(--ui-line)); --face: var(--ui-elevated); }
+.node:is([data-status="pending"], [data-status="cancelled"]) .frame { --edge: var(--ui-line); --face: var(--ui-elevated); }
+.node:is([data-status="done"], [data-status="pending"], [data-status="cancelled"]) strong { color: var(--ui-muted); }
+@media (hover: hover) { .node:hover .frame { --edge: var(--ui-accent); } }
+@media (max-width: 620px) {
+  .canvas .node[data-kind="task"] .main { gap: var(--ui-space-8); padding-inline: var(--ui-space-8) var(--ui-space-6); }
+  .node[data-kind="task"] strong { font-size: var(--ui-size-small); }
+  .node:not([data-kind="task"]) strong { font-size: var(--ui-size-body); }
+  .node[data-kind="goal"] strong { font-size: var(--ui-size-large); }
+  .face { width: 24px; height: 24px; --portrait: 24px; }
+}
+/* A light runs along the way to what is being done; a branch comes in as it opens. */
+@media (prefers-reduced-motion: no-preference) {
+  .run path { animation: travel 3.6s linear infinite; }
+  .node { animation: reveal 180ms ease-out; }
+}
+@media (prefers-reduced-motion: reduce) { .wires .run { display: none; } }
+@keyframes travel { from { stroke-dashoffset: 224; } to { stroke-dashoffset: 0; } }
+@keyframes reveal { from { opacity: 0; transform: translateY(5px); } }

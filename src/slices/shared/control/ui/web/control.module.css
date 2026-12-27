@@ -1,0 +1,74 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: var(--ui-space-24);
+  background: color-mix(in srgb, var(--ui-shade) 75%, transparent);
+  backdrop-filter: blur(4px);
+  /* a <dialog> that is the whole dimmed page */
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  color: inherit;
+}
+.backdrop::backdrop {
+  background: none;
+}
+
+.modal {
+  --edge: color-mix(in srgb, var(--ui-accent) 50%, var(--ui-bg));
+  --face: var(--ui-elevated);
+  --frame-cut: 11px;
+  width: min(410px, 100%);
+  padding: var(--ui-space-24) var(--ui-space-24) var(--ui-space-24);
+  display: grid;
+  gap: var(--ui-space-12);
+  color: var(--ui-text);
+  box-shadow: 0 20px 44px color-mix(in srgb, var(--ui-shade) 50%, transparent);
+  box-sizing: border-box;
+}
+
+.title {
+  margin: 0;
+  font:
+    var(--ui-bold) var(--ui-size-title)/var(--ui-leading-title) var(--ui-display);
+  color: var(--ui-text);
+}
+
+.body {
+  margin: 0;
+  font:
+    var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
+  color: var(--ui-muted);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--ui-space-10);
+  margin-top: var(--ui-space-4);
+}
+
+.panel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-12);
+  padding: var(--ui-space-10) var(--ui-space-12);
+  color: var(--ui-text);
+  font:
+    var(--ui-medium) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
+}
+
+.clock {
+  font:
+    var(--ui-bold) var(--ui-size-large)/var(--ui-leading-title) var(--ui-display);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text);
+}

@@ -1,0 +1,259 @@
+.button,
+.field > :is(input, textarea) {
+  appearance: none;
+  min-height: var(--ui-control-height);
+  border: var(--ui-border) solid var(--ui-deep);
+  background: var(--ui-elevated);
+  color: var(--ui-text);
+  padding: var(--ui-space-10) var(--ui-space-16);
+  font:
+    var(--ui-medium) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
+  box-sizing: border-box;
+}
+.button {
+  display: inline-flex;
+  gap: var(--ui-space-8);
+  justify-content: center;
+  align-items: center;
+  /* Capitals sit above the middle of their line. */
+  padding-block: var(--ui-space-10) var(--ui-space-8);
+  cursor: pointer;
+}
+.frame {
+  --edge: var(--ui-frame-edge);
+  --face: var(--ui-frame-face);
+  --frame-cut: var(--ui-frame-cut);
+  --frame-rim: 1px;
+  /* Which corners are cut: 1 or 0, clockwise from the top left. */
+  --cut-tl: 1;
+  --cut-tr: 0;
+  --cut-br: 1;
+  --cut-bl: 0;
+  isolation: isolate;
+  position: relative;
+  border: none;
+  border-radius: 0;
+  background: var(--edge);
+}
+.frame,
+.frame::before {
+  --corner: var(--frame-cut);
+  --tl: calc(var(--corner) * var(--cut-tl));
+  --tr: calc(var(--corner) * var(--cut-tr));
+  --br: calc(var(--corner) * var(--cut-br));
+  --bl: calc(var(--corner) * var(--cut-bl));
+  clip-path: polygon(0 var(--tl), var(--tl) 0, calc(100% - var(--tr)) 0, 100% var(--tr),
+    100% calc(100% - var(--br)), calc(100% - var(--br)) 100%, var(--bl) 100%, 0 calc(100% - var(--bl)));
+}
+.frame::before {
+  /* Offsetting a 45-degree edge by the rim changes its intercept by 2 - sqrt(2). */
+  --corner: max(0px, calc(var(--frame-cut) - 0.585786 * var(--frame-rim)));
+  content: "";
+  position: absolute;
+  inset: var(--frame-rim);
+  z-index: -1;
+  background: var(--face);
+  pointer-events: none;
+}
+.button svg {
+  width: 17px;
+  height: 17px;
+}
+/* A drawing keeps about 3px of empty room inside its box. */
+.button[data-worded] {
+  gap: var(--ui-space-12);
+}
+.button[data-worded] > svg {
+  margin-inline: -3px;
+}
+.button[data-tone="primary"] {
+  --edge: var(--ui-accent);
+  --face: var(--ui-accent);
+  color: var(--ui-bg);
+  font-weight: var(--ui-bold);
+}
+.button[data-tone="danger"] {
+  color: var(--ui-error);
+  --edge: color-mix(in srgb, var(--ui-error) 60%, var(--ui-bg));
+  --face: color-mix(in srgb, var(--ui-error) 20%, var(--ui-bg));
+}
+.button[data-tone="ghost"] {
+  --edge: transparent;
+  --face: transparent;
+  color: var(--ui-muted);
+}
+a.button {
+  text-decoration: none;
+}
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.button:hover:not(:disabled) {
+  filter: brightness(1.14);
+}
+.frame:focus-visible {
+  --frame-rim: 2px;
+  --edge: var(--ui-frame-focus);
+  outline: none;
+}
+.field > :is(input, textarea):focus-visible {
+  outline: var(--ui-border-bold) solid var(--ui-accent);
+  outline-offset: -2px;
+}
+.field {
+  display: grid;
+  min-width: 0;
+  gap: var(--ui-space-6);
+  color: var(--ui-text);
+  font:
+    var(--ui-medium) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
+}
+/* `label` in the selector: a screen's own rule for every input inside it must not undo the field. */
+label.field > :is(input, textarea) {
+  min-width: 0;
+  width: 100%;
+  background: var(--ui-bg);
+  font-size: var(--ui-size-large);
+  user-select: text;
+  -webkit-user-select: text;
+}
+label.field > textarea {
+  line-height: var(--ui-leading-text);
+  resize: vertical;
+}
+.field small {
+  font-size: var(--ui-size-note);
+  color: var(--ui-muted);
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-6);
+  font:
+    var(--ui-medium) var(--ui-size-small) var(--ui-display);
+  color: var(--ui-accent);
+  padding: var(--ui-space-2) var(--ui-space-6);
+  border: var(--ui-border) solid var(--ui-line-strong);
+  text-transform: uppercase;
+}
+.notice {
+  color: var(--ui-success);
+  font:
+    var(--ui-regular) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
+}
+.notice[role="alert"] {
+  color: var(--ui-error);
+}
+
+/* Loading: waiting for data, or why it did not come. */
+.waiting {
+  margin: 0;
+  color: var(--ui-muted);
+  font: var(--ui-regular) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
+}
+/* In the middle of whatever room the place leaves it. */
+.failed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ui-space-12);
+  margin: auto;
+  padding: var(--ui-space-24) var(--ui-space-16);
+  text-align: center;
+  color: var(--ui-text);
+  font: var(--ui-regular) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
+}
+.failed > svg:first-child {
+  width: 40px;
+  height: 40px;
+  color: var(--ui-error);
+}
+.failed > p {
+  max-width: 42ch;
+  margin: 0;
+  text-wrap: balance;
+}
+.failed > button {
+  margin-top: var(--ui-space-4);
+}
+
+/* LostNotice: the glass of it is half clear, so the edge is too (the face lies over the edge). */
+.lost {
+  --edge: color-mix(in srgb, var(--ui-error) 45%, transparent);
+  --face: color-mix(in srgb, color-mix(in srgb, var(--ui-error) 20%, var(--ui-bg)) 86%, transparent);
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-10);
+  max-width: calc(100vw - 2 * var(--ui-space-16));
+  padding: var(--ui-space-10) var(--ui-space-16);
+  color: var(--ui-text);
+  font: var(--ui-medium) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
+}
+.lost > svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--ui-error);
+  animation: blink 2s ease-in-out infinite;
+}
+@keyframes blink {
+  50% {
+    opacity: 0.3;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lost > svg {
+    animation: none;
+  }
+}
+
+/* ToolRow: one row of an agent's card. */
+.toolRow {
+  --edge: var(--ui-line);
+  --face: var(--ui-elevated);
+  --frame-cut: 8px;
+  display: grid;
+  gap: 0;
+}
+
+.toolToggle {
+  width: 100%;
+  justify-content: space-between;
+  padding: var(--ui-space-8) var(--ui-space-12);
+  min-height: 40px;
+}
+
+.toolHeading {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-8);
+  min-width: 0;
+}
+
+.toolHeading svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.toolMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-6);
+  flex: none;
+}
+
+.toolBody {
+  padding: var(--ui-space-10) var(--ui-space-12) var(--ui-space-12);
+  border-top: var(--ui-border) solid var(--ui-line);
+}
+
+/* The field of a secret and its button: apart, and the button keeps its own width. */
+.secretForm {
+  display: grid;
+  gap: var(--ui-space-12);
+}
+.secretForm > button {
+  justify-self: start;
+}

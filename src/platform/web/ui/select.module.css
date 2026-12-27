@@ -1,0 +1,171 @@
+button.trigger {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--ui-control-height);
+}
+
+button.trigger[aria-haspopup="listbox"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-10);
+  box-sizing: border-box;
+  appearance: none;
+  border: var(--ui-border) solid var(--ui-deep);
+  border-radius: 0;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  padding: var(--ui-space-10) var(--ui-space-12) var(--ui-space-10) var(--ui-space-12);
+  font:
+    var(--ui-medium) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+button.trigger[aria-haspopup="listbox"]:hover:enabled {
+  border-color: color-mix(in srgb, var(--ui-accent) 50%, var(--ui-bg));
+  background: var(--ui-elevated);
+  color: var(--ui-text);
+}
+
+button.trigger[aria-haspopup="listbox"][aria-expanded="true"] {
+  border-color: var(--ui-accent);
+  background: var(--ui-elevated);
+  color: var(--ui-accent);
+}
+
+button.trigger[aria-haspopup="listbox"]:focus-visible {
+  outline: var(--ui-border-bold) solid var(--ui-accent);
+  outline-offset: -2px;
+}
+
+button.trigger[aria-haspopup="listbox"]:focus:not(:focus-visible) {
+  outline: none;
+}
+
+button.trigger[aria-haspopup="listbox"]:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chevron {
+  flex: none;
+  color: var(--ui-accent);
+  transition: transform 0.14s ease;
+}
+
+button.trigger[aria-expanded="true"] .chevron {
+  transform: rotate(180deg);
+}
+
+.list {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 60;
+  box-sizing: border-box;
+  padding: var(--ui-space-6);
+  background: linear-gradient(150deg, var(--ui-surface), var(--ui-bg));
+  border: var(--ui-border) solid var(--ui-line-strong);
+  box-shadow: 0 14px 32px color-mix(in srgb, var(--ui-shade) 50%, transparent);
+  color: var(--ui-text);
+  color-scheme: dark;
+  font:
+    var(--ui-medium) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
+  text-transform: none;
+  letter-spacing: normal;
+  outline: none;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ui-line-strong) transparent;
+}
+
+.list:focus {
+  outline: none;
+}
+
+.list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.list::-webkit-scrollbar-thumb {
+  background: var(--ui-line-strong);
+}
+
+.list::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--ui-accent) 50%, var(--ui-bg));
+}
+
+.option {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--ui-space-12);
+  padding: var(--ui-space-8) var(--ui-space-12);
+  min-height: 40px;
+  box-sizing: border-box;
+  cursor: pointer;
+  user-select: none;
+}
+
+.list[data-variant="language"] .option {
+  min-height: 42px;
+  padding: 0 var(--ui-space-12);
+  gap: var(--ui-space-16);
+}
+
+.optionText {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.check {
+  flex: none;
+  color: var(--ui-accent);
+}
+
+.option[aria-selected="true"] {
+  color: var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 5%, transparent);
+}
+
+.list[data-variant="language"] .option[aria-selected="true"] {
+  background: transparent;
+}
+
+.option[data-active="true"] {
+  background: color-mix(in srgb, var(--ui-accent) 15%, transparent);
+  box-shadow: inset 2px 0 var(--ui-accent);
+  color: var(--ui-text);
+}
+
+.option[aria-selected="true"][data-active="true"] {
+  color: var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 20%, transparent);
+  box-shadow: inset 2px 0 var(--ui-accent);
+}
+
+.list[data-variant="language"] .option[data-active="true"] {
+  background: color-mix(in srgb, var(--ui-accent) 15%, transparent);
+  box-shadow: inset 2px 0 var(--ui-accent);
+}
+
+.option[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}

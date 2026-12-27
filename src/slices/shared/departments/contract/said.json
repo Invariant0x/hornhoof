@@ -1,0 +1,6 @@
+{
+  "Only the captain can manage the departments": { "ru": "Управление отделами доступно только капитану", "pt-BR": "Só o capitão pode gerenciar os departamentos" },
+  "The state of the departments changed (expected revision {}, current {})": { "ru": "Состояние отделов изменилось (ожидалась ревизия {}, текущая {})", "pt-BR": "O estado dos departamentos mudou (revisão esperada {}, atual {})" },
+  "A department with this name already exists": { "ru": "Отдел с таким названием уже существует", "pt-BR": "Já existe um departamento com esse nome" },
+  "The limit of departments is reached": { "ru": "Достигнут предел числа отделов", "pt-BR": "O limite de departamentos foi atingido" }
+}

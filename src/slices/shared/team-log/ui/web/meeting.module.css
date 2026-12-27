@@ -1,0 +1,470 @@
+.room {
+  --edge-line: var(--ui-line);
+  --ink: var(--ui-text);
+  --soft: var(--ui-muted);
+  --cyan: var(--ui-accent);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-10);
+  width: 100%;
+  height: 100%;
+  max-height: 100dvh;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  container: meeting / inline-size;
+  color: var(--ink);
+  font:
+    var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
+  color-scheme: dark;
+}
+.room * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.room p,
+.room h3,
+.room strong {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.room small {
+  font:
+    var(--ui-regular) var(--ui-size-small)/var(--ui-leading-row) var(--ui-font);
+  color: var(--soft);
+}
+.room button {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.room button:disabled {
+  cursor: default;
+}
+.room button[data-tone] {
+  min-height: 36px;
+  padding: var(--ui-space-8) var(--ui-space-12);
+  font:
+    var(--ui-medium) var(--ui-size-note)/var(--ui-leading-title) var(--ui-font);
+  gap: var(--ui-space-6);
+}
+.room button svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.head,
+.row,
+.people,
+.chips,
+.chips > span,
+.chips button,
+.line,
+.byline,
+.address,
+.entry,
+.warning {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-8);
+}
+.head {
+  border-bottom: var(--ui-border) solid var(--edge-line);
+  padding-bottom: var(--ui-space-10);
+}
+.head,
+.people,
+.warning,
+.compose {
+  flex: none;
+}
+.title {
+  flex: 1;
+  display: grid;
+  gap: var(--ui-space-4);
+}
+.title > strong {
+  font:
+    var(--ui-bold) var(--ui-size-large)/var(--ui-leading-title) var(--ui-display);
+}
+.title small,
+.person small,
+.person strong,
+.chips b,
+.address {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room .warning {
+  background: color-mix(in srgb, var(--ui-surface) 75%, transparent);
+  padding: var(--ui-space-8) var(--ui-space-10);
+  flex-wrap: wrap;
+}
+.warning > div {
+  flex: 1 1 210px;
+}
+.warning button {
+  flex: none;
+}
+.people {
+  width: 100%;
+}
+.invite {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-space-10);
+  width: 100%;
+}
+.invite .row button:last-child {
+  margin-left: auto;
+}
+.options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(196px, 100%), 1fr));
+  gap: var(--ui-space-6);
+  max-height: min(180px, 28dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.room .person {
+  --edge: var(--ui-line);
+  --face: var(--ui-elevated);
+  justify-content: flex-start;
+  text-align: left;
+  padding: var(--ui-space-8) var(--ui-space-10);
+  min-height: 52px;
+  color: var(--ink);
+}
+.room [data-tone][aria-pressed="true"] {
+  --edge: var(--ui-accent);
+  --face: var(--ui-surface);
+  color: var(--cyan);
+}
+.person > span:nth-child(2) {
+  flex: 1;
+}
+.person small {
+  margin-top: var(--ui-space-4);
+}
+/* The platform's portrait in the meeting's size, inside the thin rim of a cut frame. */
+span.avatar {
+  --portrait: 36px;
+  --ui-cut: polygon(0 6px, 6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%);
+  color: var(--ui-accent);
+  font: var(--ui-bold) var(--initial, var(--ui-size-note))/var(--ui-leading-title) var(--ui-display);
+  background: var(--ui-line-strong);
+  clip-path: var(--ui-cut);
+}
+span.avatar::before,
+span.avatar > span {
+  inset: 1px;
+}
+span.avatar::before {
+  background: var(--ui-surface);
+}
+.chips {
+  width: 100%;
+  gap: var(--ui-space-6);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.chips > span {
+  flex: none;
+  border: var(--ui-border) solid var(--edge-line);
+  background: var(--ui-elevated);
+  gap: 0;
+}
+.chips [data-lost="true"] {
+  border-color: color-mix(in srgb, var(--ui-attention) 60%, var(--ui-bg));
+}
+.chips button,
+.byline button {
+  background: none;
+  appearance: none;
+  border: 0;
+  padding: 0;
+  color: var(--cyan);
+  font:
+    var(--ui-medium) var(--ui-size-note)/var(--ui-leading-title) var(--ui-font);
+  text-align: left;
+}
+.chips button:hover,
+.byline button:hover {
+  color: var(--ui-glint);
+}
+.chips button:first-child {
+  padding: var(--ui-space-4) var(--ui-space-4);
+}
+.chips button:last-child {
+  padding: 0 var(--ui-space-8);
+  min-height: 34px;
+  color: var(--soft);
+}
+.chips button:focus-visible,
+.byline button:focus-visible,
+.follow summary:focus-visible {
+  outline: var(--ui-border) solid var(--cyan);
+  outline-offset: -1px;
+}
+.chips b {
+  font-weight: var(--ui-medium);
+  max-width: 124px;
+}
+.chips span.avatar {
+  --portrait: 27px;
+  --initial: var(--ui-size-small);
+}
+.chips button:last-child svg {
+  width: 13px;
+  height: 13px;
+}
+.transcript {
+  flex: 1 1 300px;
+  min-height: 106px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--ui-line-strong) transparent;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-12);
+  padding: var(--ui-space-8) var(--ui-space-8);
+  background: color-mix(in srgb, var(--ui-bg) 35%, transparent);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.transcript > * {
+  flex: none;
+}
+.empty {
+  margin: auto !important;
+  color: var(--soft);
+  text-align: center;
+  text-wrap: pretty;
+  padding: var(--ui-space-12);
+}
+.line {
+  align-items: flex-start;
+}
+.line[data-own="true"] {
+  flex-direction: row-reverse;
+}
+.bubble {
+  background: var(--ui-elevated);
+  border: var(--ui-border) solid var(--ui-line);
+  max-width: min(86%, 790px);
+  padding: var(--ui-space-10) var(--ui-space-12);
+  border-radius: 0 0 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-space-4);
+  overflow-wrap: anywhere;
+}
+.line[data-own="true"] .bubble {
+  background: var(--ui-surface);
+  border-radius: 0 0 0 0;
+  border-color: var(--ui-line-strong);
+}
+.byline {
+  justify-content: space-between;
+  gap: var(--ui-space-12);
+  font-size: var(--ui-size-note);
+}
+.bubble p {
+  font:
+    var(--ui-regular) var(--ui-size-large)/var(--ui-leading-text) var(--ui-font);
+  white-space: pre-wrap;
+  margin-top: var(--ui-space-4);
+}
+.bubble small {
+  font-size: var(--ui-size-small);
+}
+.bubble .address {
+  color: var(--cyan);
+  display: flex;
+  white-space: normal;
+}
+.address svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.caption {
+  font-size: var(--ui-size-note);
+  color: var(--ui-attention);
+}
+.line[data-pending="true"] .caption {
+  color: var(--ui-accent);
+}
+.label {
+  color: var(--ui-success);
+  font-size: var(--ui-size-small);
+}
+.follow {
+  padding-top: var(--ui-space-4);
+}
+.follow summary {
+  font-size: var(--ui-size-small);
+  color: var(--cyan);
+  cursor: pointer;
+}
+.follow .row {
+  margin-top: var(--ui-space-8);
+}
+.room .inline {
+  font-size: var(--ui-size-small);
+  padding: var(--ui-space-4) 0;
+  justify-self: start;
+  justify-content: flex-start;
+  text-align: left;
+}
+.compose {
+  display: grid;
+  gap: var(--ui-space-8);
+  border-top: var(--ui-border) solid var(--edge-line);
+  padding-top: var(--ui-space-10);
+}
+.row {
+  flex-wrap: wrap;
+}
+.entry textarea {
+  background: transparent;
+  border: 0;
+  color: var(--ink);
+  padding: var(--ui-space-8) var(--ui-space-10);
+  min-height: 38px;
+  flex: 1;
+  font:
+    var(--ui-medium) var(--ui-size-note)/var(--ui-leading-row) var(--ui-font);
+  overflow-wrap: anywhere;
+}
+.who {
+  flex: 1 1 160px;
+  max-width: 100%;
+}
+.entry {
+  position: relative;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--ui-space-4);
+  padding: var(--ui-space-4);
+  background: var(--ui-bg);
+  border: var(--ui-border) solid var(--ui-deep);
+}
+.entry:focus-within {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px var(--cyan);
+}
+.entry textarea {
+  min-width: 0;
+  outline: 0;
+  resize: none;
+  field-sizing: content;
+  min-height: 38px;
+  max-height: 156px;
+  padding: var(--ui-space-8) var(--ui-space-6) var(--ui-space-8) var(--ui-space-8);
+  font-size: var(--ui-size-large);
+  user-select: text;
+  -webkit-user-select: text;
+}
+/* The row draws the one frame: the chat's and the window's focus rings would be a second inside it. */
+.room .entry textarea:focus-visible {
+  outline: 0;
+}
+.room .entry button[data-tone="primary"] {
+  width: 38px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0;
+  flex: none;
+  justify-content: center;
+}
+.room .entry button[data-tone="primary"]:focus-visible {
+  outline: var(--ui-border-bold) solid var(--cyan);
+  outline-offset: 2px;
+}
+.entry button svg {
+  width: 19px;
+  height: 19px;
+}
+@container meeting (max-width:590px) {
+  .room {
+    gap: var(--ui-space-8);
+  }
+  .head {
+    flex-wrap: wrap;
+    padding-bottom: var(--ui-space-8);
+  }
+  .head button[data-tone],
+  .row button[data-tone] {
+    min-height: 40px;
+    padding-inline: var(--ui-space-8);
+  }
+  .title > strong {
+    font-size: var(--ui-size-large);
+  }
+  .head .title {
+    min-width: 90px;
+  }
+  .compose .row .who {
+    flex-basis: 100%;
+  }
+  .compose .row button {
+    flex: 1;
+  }
+  .room .row {
+    gap: var(--ui-space-6);
+  }
+  .options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .room .person {
+    padding-inline: var(--ui-space-6);
+  }
+  .person span.avatar {
+    --portrait: 29px;
+  }
+  .transcript {
+    min-height: 136px;
+    padding: var(--ui-space-6) 0;
+    gap: var(--ui-space-10);
+  }
+  .entry textarea {
+    font-size: var(--ui-size-large);
+  }
+  .line {
+    gap: var(--ui-space-6);
+  }
+  .line span.avatar {
+    --portrait: 30px;
+  }
+  .bubble {
+    max-width: calc(100% - 39px);
+    padding: var(--ui-space-8) var(--ui-space-10);
+  }
+  .bubble p {
+    font-size: var(--ui-size-body);
+  }
+}
+@container meeting (max-width:370px) {
+  .room .row button,
+  .room .head button {
+    font-size: var(--ui-size-small);
+    padding-inline: var(--ui-space-6);
+  }
+  .head .title {
+    min-width: 75px;
+  }
+  .options {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: 155px;
+  }
+  .head {
+    gap: var(--ui-space-4);
+  }
+  .room .head button[data-tone="danger"] svg {
+    display: none;
+  }
+}

@@ -1,0 +1,92 @@
+.markdown {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+  font-size: var(--ui-size-large);
+  line-height: var(--ui-leading-text);
+}
+/* Named twice, as below: a screen that clears the margins of its paragraphs does not clear those of a text. */
+.markdown.markdown > * {
+  margin: 0 0 var(--ui-space-10);
+}
+.markdown.markdown > :last-child {
+  margin-bottom: 0;
+}
+.markdown p {
+  white-space: pre-line;
+}
+/* Named twice: what a card says of its own headings does not reach the headings of the text. */
+.markdown.markdown :is(h3, h4, h5, h6) {
+  font: var(--ui-medium) var(--ui-size-large)/var(--ui-leading-row) var(--ui-display);
+  margin: var(--ui-space-16) 0 var(--ui-space-6);
+  padding: 0;
+  border: none;
+  color: var(--ui-glint);
+}
+.markdown.markdown h3 {
+  font-size: var(--ui-size-title);
+}
+/* A list and a table stand off the line above them as a heading does. */
+.markdown.markdown > :is(ul, ol, .table) {
+  margin-top: var(--ui-space-16);
+}
+.markdown.markdown > :first-child {
+  margin-top: 0;
+}
+.markdown :is(ul, ol) {
+  padding-left: var(--ui-space-24);
+}
+/* The browser sets a marker in equal-width figures: «10.» reads as «1 0.». */
+.markdown li::marker {
+  font-variant-numeric: normal;
+}
+.markdown li > :is(p, ul, ol, pre) {
+  margin: var(--ui-space-4) 0;
+}
+.markdown a {
+  color: var(--ui-accent);
+}
+.markdown :is(code, pre) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--ui-size-note);
+  background: var(--ui-bg);
+}
+.markdown code {
+  padding: var(--ui-border) var(--ui-space-4);
+}
+.markdown pre {
+  padding: var(--ui-space-10) var(--ui-space-12);
+  overflow-x: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.markdown pre code {
+  padding: 0;
+}
+.markdown blockquote {
+  padding-left: var(--ui-space-12);
+  border-left: var(--ui-border-bold) solid var(--ui-line);
+  color: var(--ui-muted);
+}
+.markdown hr {
+  border: none;
+  border-top: var(--ui-border) solid var(--ui-line);
+}
+/* A wide table scrolls sideways on its own; its words are not broken letter by letter. */
+.table {
+  overflow-x: auto;
+}
+.table table {
+  border-collapse: collapse;
+  font-size: var(--ui-size-body);
+  overflow-wrap: break-word;
+}
+.table :is(th, td) {
+  /* Seen on a light bubble as on a dark card. */
+  border: var(--ui-border) solid color-mix(in srgb, currentColor 22%, transparent);
+  padding: var(--ui-space-6) var(--ui-space-10);
+  text-align: left;
+  vertical-align: top;
+  /* A narrow card scrolls the table sideways before it squeezes a column to a letter or two. */
+  min-width: 6.5em;
+}
