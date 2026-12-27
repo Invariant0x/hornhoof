@@ -2261,18 +2261,31 @@ impl Manager {
     }
 
     /// What the mirror shows for this work: the lane's own TUI, with the model and effort the
-    /// lane really runs with. Looking never starts, restarts or changes anything. Only the line without a
-    /// task: a task's line is shown only with its task named (K4).
-    pub(super) fn pane(&self, profile: &str, agent: &str) -> Option<super::mirror::Pane> {
-        // The talk's line, unless only the crew's is at work, or is all there is.
-        let busy = |line| {
-            let lane = self.lane_of(profile, agent, line)?;
-            lane.running()?;
-            Some(lane.is_busy())
-        };
-        let crew = Some(console::CREW);
-        let shown = crew.filter(|_| console::shows_crew(busy(None), busy(crew)));
-        self.pane_in(profile, agent, shown)
+    /// lane really runs with. Looking never starts, restarts or changes anything. A task's line is shown only with
+    /// `tasks` ([`console::shown_line`]).
+    pub(super) fn pane(
+        &self,
+        profile: &str,
+        agent: &str,
+        tasks: bool,
+    ) -> Option<super::mirror::Pane> {
+        let names: Vec<Option<String>> = self
+            .lanes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .filter(|(p, a, _)| p == profile && a == agent)
+            .map(|(_, _, line)| line.clone())
+            .collect();
+        let lines: Vec<_> = names
+            .iter()
+            .filter_map(|line| {
+                let lane = self.lane_of(profile, agent, line.as_deref())?;
+                lane.running()?;
+                Some((line.as_deref(), lane.is_busy()))
+            })
+            .collect();
+        self.pane_in(profile, agent, console::shown_line(&lines, tasks))
     }
 
     /// Like [`Manager::pane`], for the line of `task`.
@@ -2905,7 +2918,7 @@ mod tests {
     /// is sent, so the model is asked nothing; opening again starts nothing more.
     async fn opening_the_terminal_starts_the_lane_without_a_turn(app: &Shared, log_dir: &Path) {
         let target = super::super::profiles::confirmed("main").unwrap();
-        assert!(app.codex.pane("main", "mira").is_none());
+        assert!(app.codex.pane("main", "mira", false).is_none());
         let model = Some("gpt-5".to_owned());
         let effort = Some("high".to_owned());
         app.codex
@@ -2926,7 +2939,7 @@ mod tests {
         assert!(asked.is_empty(), "nothing is asked of the model: {asked:?}");
         let pane = app
             .codex
-            .pane("main", "mira")
+            .pane("main", "mira", false)
             .expect("the mirror sees the lane");
         assert_eq!(
             (pane.model.as_deref(), pane.effort.as_deref()),

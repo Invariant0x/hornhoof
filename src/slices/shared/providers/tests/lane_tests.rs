@@ -2839,7 +2839,9 @@ async fn a_lane_that_dies_is_ended_and_one_that_cannot_start_errs() {
     // The CLI's session is gone: the lane ended by itself.
     terminal::kill_server(lane.as_ref()).await;
     assert!(matches!(
-        lanes.status(&rig.target.id, agent, Cli::Claude).await,
+        lanes
+            .status(&rig.target.id, agent, Cli::Claude, false)
+            .await,
         Status::Ended(End::Stopped)
     ));
     // The next work starts a lane again. A turn that fails leaves it able to work again.
@@ -3088,7 +3090,7 @@ async fn antigravity_is_started_past_its_first_run_screens() {
 }
 
 /// A task's copy as task-copies gives it (F91 A): a folder in a scene of its own, lent by `scene.lend("copy")`.
-fn lent_copy() -> (super::super::super::TempDir, PathBuf) {
+pub(in super::super) fn lent_copy() -> (super::super::super::TempDir, PathBuf) {
     let scene = super::super::super::resources().temp("copy").unwrap();
     scene.sub_create("copy", 0o700).unwrap();
     let copy = scene.path().join("copy");
@@ -5742,7 +5744,7 @@ async fn a_start_that_hangs_holds_its_own_line_only() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!hung.is_finished(), "the start did not hang");
     let within = |seconds| Duration::from_secs(seconds);
-    let status = lanes.status(&rig.target.id, "mira", Cli::OpenCode);
+    let status = lanes.status(&rig.target.id, "mira", Cli::OpenCode, false);
     assert!(tokio::time::timeout(within(1), status).await.is_ok());
     let both = async {
         tokio::join!(

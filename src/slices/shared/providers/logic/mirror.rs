@@ -355,15 +355,16 @@ fn stamp(mut reply: Value, caller: Caller) -> Value {
     reply
 }
 
-async fn lookup(state: &Shared, t: &Target, agent: &str) -> Found {
+/// `look`: the duty engineer's `screen` and `press` see a task's line at work too; an open terminal does not.
+async fn lookup(state: &Shared, t: &Target, agent: &str, look: bool) -> Found {
     if let Some(cli) = lane::Cli::of(&t.kind) {
-        return match state.lanes.status(&t.id, agent, cli).await {
+        return match state.lanes.status(&t.id, agent, cli, look).await {
             lane::Status::Live(l) => {
                 // What the line really runs with: the CLI's report, else its setting (F46).
                 let facts = l.actual().await;
                 // What the mirror sees the CLI report (Antigravity's status line is on its first
                 // screen) is kept for the card at once, before any answer: once a change.
-                if l.newly_reported(&facts) {
+                if !look && l.newly_reported(&facts) {
                     keep_reported(state, &t.id, agent, &facts).await;
                 }
                 Found::Pane(Box::new(Pane {
@@ -382,7 +383,7 @@ async fn lookup(state: &Shared, t: &Target, agent: &str) -> Found {
         };
     }
     if codex::takes_copy(&t.kind) {
-        return match state.codex.pane(&t.id, agent) {
+        return match state.codex.pane(&t.id, agent, look) {
             Some(p) => Found::Pane(Box::new(p)),
             None if state.codex.starting(&t.id, agent) => Found::Gone("starting"),
             None => Found::Gone("no-lane"),
@@ -709,7 +710,7 @@ impl Mirrors {
 /// The facts of the live line of this work, with its own setting; `None` without one.
 async fn live_facts(state: &Shared, t: &Target, agent: &str) -> Option<lane::RuntimeFacts> {
     if let Some(cli) = lane::Cli::of(&t.kind) {
-        return match state.lanes.status(&t.id, agent, cli).await {
+        return match state.lanes.status(&t.id, agent, cli, false).await {
             lane::Status::Live(l) => Some(l.actual().await),
             _ => None,
         };
@@ -804,7 +805,7 @@ async fn type_in(
     // is asked again a few times before the view is called stale.
     let mut tries = 0;
     let pane = loop {
-        match lookup(state, t, &req.agent_id).await {
+        match lookup(state, t, &req.agent_id, req.action == "press").await {
             Found::Pane(p) => break p,
             Found::Gone("revoked") => return Err(INPUT_DENIED),
             Found::Gone("no-lane") if tries < 4 => tries += 1,
@@ -910,7 +911,8 @@ async fn admit(state: &Shared, t: &Target, req: &Request, delegated: bool) -> Re
         }
         // No line yet: the view says so (nothing is started and nothing is asked of the model).
         // The line ended (the pair was revoked, the work moved): an open view is told, otherwise refused.
-        match lookup(state, t, &req.agent_id).await {
+        let look = matches!(req.action.as_str(), "screen" | "press");
+        match lookup(state, t, &req.agent_id, look).await {
             Found::Pane(_) => {}
             Found::Gone("no-lane") => {
                 if let Some(told) = revoked_view(state, req).await {
@@ -1100,7 +1102,7 @@ async fn serve(state: &Shared, t: &Target, req: Request, caller: Caller) -> Repl
     }
     // F73: nothing is started for a look; no live line, `{}`.
     if req.action == "screen" {
-        let Found::Pane(pane) = lookup(state, t, &req.agent_id).await else {
+        let Found::Pane(pane) = lookup(state, t, &req.agent_id, true).await else {
             return Ok(json!({}));
         };
         let target = pane.target.as_ref();
@@ -1153,7 +1155,7 @@ async fn serve(state: &Shared, t: &Target, req: Request, caller: Caller) -> Repl
         }
         return Ok(out);
     }
-    let pane = match lookup(state, t, &req.agent_id).await {
+    let pane = match lookup(state, t, &req.agent_id, false).await {
         Found::Pane(p) => p,
         Found::Gone(why) => {
             let old = slots.lock().await.remove(&key);

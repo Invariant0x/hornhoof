@@ -488,11 +488,17 @@ async fn each_line_has_its_server_and_ends_on_its_own() {
         .await
         .unwrap();
     assert!(
-        only_task.pane("main", "mira").is_none(),
+        only_task.pane("main", "mira", false).is_none(),
         "the mirror got a task's line"
     );
     assert!(only_task.actual("main", "mira").is_none());
     assert!(only_task.pane_in("main", "mira", Some("t1")).is_some());
+    // At work, the task's line is the one looked at.
+    let lane = only_task.lane_of("main", "mira", Some("t1")).unwrap();
+    let working = lane.busy.lock().await;
+    assert!(only_task.pane("main", "mira", true).is_some());
+    assert!(only_task.pane("main", "mira", false).is_none());
+    drop(working);
     let facts = only_task
         .actual_in("main", "mira", Some("t1"))
         .expect("the task line's facts");
