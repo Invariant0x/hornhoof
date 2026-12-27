@@ -38,6 +38,12 @@ describe("wizard steps", () => {
     expect(html.match(/<input/g)).toHaveLength(3);
     expect(html).not.toMatch(/<button[^>]*type="submit"[^>]*disabled/);
   });
+
+  it("does not offer to change a registered email: the server takes a new one only by a letter to it", () => {
+    const email = (html: string) => /<input[^>]*name="email"[^>]*>/.exec(html)?.[0];
+    expect(email(steps({ initialStep: 2 }).html)).toContain("disabled");
+    expect(email(steps({ initialStep: 2, profile: { ...profile, email: "" } }).html)).not.toContain("disabled");
+  });
 });
 
 describe("profile step", () => {

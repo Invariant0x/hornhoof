@@ -97,9 +97,6 @@ async fn off_tab_respects_pause_parks_reply_and_shares_lease() {
         fx.claim("mira", binding_a(), "tab-1").await.1["code"],
         "busy"
     );
-    let lease = &fx.page("mira", "?queue=true").await["activeLease"];
-    assert_eq!(lease["holder"], off_tab::HOLDER);
-    assert_eq!(lease["background"], true);
     fx.pause_epoch.store(3, Ordering::SeqCst);
     release.notify_one();
     for h in handles {
@@ -350,6 +347,33 @@ async fn a_busy_line_that_frees_gives_the_letter_within_seconds() {
     assert_eq!(runner.count(), 3);
     let done = fx.letter("mira", &letter).await;
     assert_eq!(done["deliveryState"], "completed", "{done}");
+}
+
+/// A letter written while the first waits for a busy line waits with it: they go together, in their order.
+#[tokio::test]
+async fn a_letter_after_one_told_busy_does_not_overtake_it() {
+    let fx = TestFixture::new("busy-order");
+    fx.send_plain("mira", "busy-1", "First", binding_a()).await;
+    let refused = AtomicUsize::new(0);
+    let runner = MockRunner::new(&[("mira", binding_a())], move |_, _| {
+        let busy = refused.fetch_add(1, Ordering::SeqCst) == 0;
+        Box::pin(async move {
+            if busy {
+                Err(DeliveryError::Busy)
+            } else {
+                Ok("ok".into())
+            }
+        })
+    });
+    run_tick(&fx, runner.clone()).await;
+    fx.advance(1_000);
+    fx.send_plain("mira", "busy-2", "Second", binding_a()).await;
+    run_tick(&fx, runner.clone()).await;
+    assert_eq!(runner.count(), 1, "the second went alone");
+    fx.advance(4_000);
+    run_tick(&fx, runner.clone()).await;
+    assert_eq!(runner.count(), 2);
+    assert!(runner.request(1).starts_with("batch-"));
 }
 
 /// Mira at home on `main`, or moved by the crew to `spare` with her permissions still bound to `main`.

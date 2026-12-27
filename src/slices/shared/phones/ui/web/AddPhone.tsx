@@ -20,7 +20,7 @@ function random() {
 }
 
 /** The QR of Android's "Pair device with QR code": the phone announces itself under this name, with this password. */
-function useQr(onDone: () => void, failed: (why: Problem) => void, say: (why: Problem) => void) {
+function useQr(active: boolean, onDone: () => void, failed: (why: Problem) => void, say: (why: Problem) => void) {
   const [secret] = useState(() => ({ service: "hornhoof-" + random(), code: random() }));
   const [off, setOff] = useState(false);
   const image = useMemo(() => {
@@ -28,18 +28,21 @@ function useQr(onDone: () => void, failed: (why: Problem) => void, say: (why: Pr
     return "data:image/svg+xml," + encodeURIComponent(svg);
   }, [secret]);
   useEffect(() => {
+    if (!active) return;
     let timer = 0;
     let gone = false;
     let said = false;
+    const controller = new AbortController();
     const since = Date.now();
     const look = async () => {
       try {
         if (!document.hidden) {
-          await pair(secret);
+          await pair(secret, controller.signal);
           if (!gone) onDone();
           return;
         }
       } catch (error) {
+        if (gone || controller.signal.aborted) return;
         // No computer here would hear the phone: the window keeps to the digits.
         if (error instanceof ApiError && error.message === "no_qr") {
           if (!gone) setOff(true);
@@ -59,9 +62,10 @@ function useQr(onDone: () => void, failed: (why: Problem) => void, say: (why: Pr
     timer = window.setTimeout(look, 0);
     return () => {
       gone = true;
+      controller.abort();
       window.clearTimeout(timer);
     };
-  }, [secret, onDone, failed, say]);
+  }, [active, secret, onDone, failed, say]);
   return off ? undefined : image;
 }
 
@@ -117,7 +121,7 @@ function useCode(onDone: () => void) {
 export function AddPhone({ onDone }: { onDone: () => void }) {
   const t = useCopy(copy);
   const by = useCode(onDone);
-  const qr = useQr(onDone, by.failed, by.say);
+  const qr = useQr(by.ask !== "connect", onDone, by.failed, by.say);
   return (
     <section className={s.addPanel} aria-label={t.addPhoneTitle} data-no-qr={!qr || undefined}>
       <h4>{t.addPhoneTitle}</h4>

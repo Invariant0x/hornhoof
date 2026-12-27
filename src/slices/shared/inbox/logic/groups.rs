@@ -180,8 +180,8 @@ fn headed(
     agent: &str,
     officer: bool,
 ) -> Result<String, &'static str> {
-    let name = name.trim().to_lowercase();
-    let found = departments.iter().find(|d| d.name.to_lowercase() == name);
+    let fold = |name: &str| name.trim().to_lowercase().replace('ё', "е");
+    let found = departments.iter().find(|d| fold(&d.name) == fold(name));
     let found = found.ok_or("there is no department of that name")?;
     if officer || found.lead_id.as_deref() == Some(agent) {
         Ok(found.id.clone())
@@ -388,9 +388,6 @@ struct Waiting {
     agent: String,
     request: String,
     reply_to: String,
-    /// How many letters between agents led to this one.
-    #[serde(default)]
-    step: u8,
     /// A colleague's question: the answer goes back to the author of the line `reply_to`.
     #[serde(default)]
     ask: bool,
@@ -647,8 +644,8 @@ async fn settle(state: &InboxState, dept: &str, file: &mut GroupFile) -> bool {
     let mut kept = Vec::new();
     // The answers appended in this pass (agent, completed at, text) and the line each was appended as.
     let mut appended: Vec<(Answer, String)> = Vec::new();
-    // What each appended line answers.
-    let mut heard: HashMap<String, Heard> = HashMap::new();
+    // The colleagues whose questions each appended line answers.
+    let mut heard: HashMap<String, Vec<String>> = HashMap::new();
     for wait in std::mem::take(&mut file.waiting) {
         let meta = docs
             .get(&wait.agent)
@@ -679,6 +676,11 @@ async fn settle(state: &InboxState, dept: &str, file: &mut GroupFile) -> bool {
                 } else {
                     turn::public_answer(raw)
                 };
+                // Commands alone, and none of them said a word here: no line either.
+                if body.is_empty() {
+                    changed = true;
+                    continue;
+                }
                 let key = (wait.agent.clone(), meta.completed_at_ms, body.clone());
                 let from = file
                     .lines
@@ -706,10 +708,9 @@ async fn settle(state: &InboxState, dept: &str, file: &mut GroupFile) -> bool {
                     appended.push((key, line.id.clone()));
                     line.id
                 };
-                let about = heard.entry(id).or_default();
-                about.step = about.step.max(wait.step);
+                let askers = heard.entry(id).or_default();
                 if wait.ask {
-                    about.askers.extend(from);
+                    askers.extend(from);
                 }
                 changed = true;
             }
@@ -733,25 +734,16 @@ async fn settle(state: &InboxState, dept: &str, file: &mut GroupFile) -> bool {
     }
     file.waiting = kept;
     for (_, id) in appended {
-        if let Some(about) = heard.remove(&id) {
-            ask(state, dept, file, &id, about).await;
+        if let Some(askers) = heard.remove(&id) {
+            ask(state, dept, file, &id, askers).await;
         }
     }
     changed
 }
 
-/// What a line of an agent answers: the step of its letter and the colleagues who asked.
-#[derive(Default)]
-struct Heard {
-    step: u8,
-    askers: Vec<String>,
-}
-
 /// What the group now waits for after an agent's line: the answer to a colleague's question goes back to who
 /// asked, and whoever the line names is asked.
-async fn ask(state: &InboxState, dept: &str, file: &mut GroupFile, id: &str, heard: Heard) {
-    let Heard { step, askers } = heard;
-    let step = step.saturating_add(1);
+async fn ask(state: &InboxState, dept: &str, file: &mut GroupFile, id: &str, askers: Vec<String>) {
     let Some(line) = file.lines.iter().find(|l| l.id == id) else {
         return;
     };
@@ -778,7 +770,6 @@ async fn ask(state: &InboxState, dept: &str, file: &mut GroupFile, id: &str, hea
                 request: request_id(dept, id, &author, &agent),
                 agent,
                 reply_to: id.into(),
-                step,
                 ask: question,
             });
         }
@@ -1223,9 +1214,10 @@ async fn post_as(
             ));
         }
     };
+    // What was asked, not whom it reached: a repeat after the crew changed is the same message.
     let digest = format!(
         "{:x}",
-        Sha256::digest(json!([text, to, via]).to_string().as_bytes())
+        Sha256::digest(json!([text, body.to, via]).to_string().as_bytes())
     );
     let name = sanitize_label(&user.name, 80, &user.id);
     let call = state.media;
@@ -1284,7 +1276,6 @@ async fn post_as(
                     agent: agent.clone(),
                     request: request_id(&id, &client, &user.id, agent),
                     reply_to: line.id.clone(),
-                    step: u8::from(actor.is_some()),
                     ask: actor.is_some(),
                 });
             }

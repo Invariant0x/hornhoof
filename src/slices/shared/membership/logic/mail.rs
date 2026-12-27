@@ -44,7 +44,11 @@ pub(super) fn message(
     Message {
         to,
         subject,
-        text: format!("{body}\n\n{origin}/#login={token}"),
+        // The page says of a dead link to a new address that it is dead: opening the project would look like a change.
+        text: format!(
+            "{body}\n\n{origin}/#{}={token}",
+            if change { "email" } else { "login" }
+        ),
     }
 }
 

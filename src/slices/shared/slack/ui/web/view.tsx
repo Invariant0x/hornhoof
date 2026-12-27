@@ -20,7 +20,7 @@ export function SlackLink({ endpoint = ENDPOINT, paused = false }: SlackProps) {
     <CutFrame as="section" className={messengerStyles.card} aria-label={t.title}>
       {link.state === "none" && (
         <>
-          <Button variant="primary" disabled={off} onClick={() => void run((a) => a.issue()).then(setCode)}>
+          <Button variant="primary" disabled={off} onClick={() => void run((a) => a.issue()).then((next) => next && setCode(next))}>
             {t.link}
           </Button>
           {code && (
@@ -37,7 +37,7 @@ export function SlackLink({ endpoint = ENDPOINT, paused = false }: SlackProps) {
             {t.confirm(link.slackId)}
           </Button>
           <p className={messengerStyles.muted}>{t.confirmHint}</p>
-          <Button disabled={off} onClick={() => void run((a) => a.unlink())}>
+          <Button disabled={off} onClick={() => void run((a) => a.unlink()).then(() => setCode(null))}>
             {t.unlink}
           </Button>
         </>
@@ -45,7 +45,7 @@ export function SlackLink({ endpoint = ENDPOINT, paused = false }: SlackProps) {
       {link.state === "linked" && (
         <>
           <p role="status">{t.linked}</p>
-          <Button disabled={off} onClick={() => void run((a) => a.unlink())}>
+          <Button disabled={off} onClick={() => void run((a) => a.unlink()).then(() => setCode(null))}>
             {t.unlink}
           </Button>
         </>

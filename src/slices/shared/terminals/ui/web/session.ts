@@ -27,7 +27,6 @@ export type Screen = Readonly<{
   kind?: TerminalLaneKind;
   model?: string;
   effort?: string;
-  machineId?: string;
   busy: boolean;
   /** The server lets this viewer type into the console (the captain, nobody else). */
   write?: boolean;

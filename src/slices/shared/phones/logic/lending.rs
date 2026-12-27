@@ -102,8 +102,12 @@ impl Lending {
         {
             return Err(Error::Unavailable);
         }
-        if let Some(problem) = self.links.link(&record).problem {
+        let link = self.links.link(&record);
+        if let Some(problem) = link.problem {
             return Err(Error::NotThere(problem));
+        }
+        if link.connection != super::presence::Connection::Ready {
+            return Err(Error::Unavailable);
         }
         // One removed from the crew is forgotten first.
         self.book.holder(phone);

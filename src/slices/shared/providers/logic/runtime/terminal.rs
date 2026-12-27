@@ -3,7 +3,6 @@
 use super::filters::{CAPTURE_MAX, FRAME, Redactor};
 use axum::http::StatusCode;
 use rand_core::{OsRng, RngCore};
-use serde::Serialize;
 use std::{
     collections::{HashMap, VecDeque},
     path::PathBuf,
@@ -57,8 +56,8 @@ pub(in super::super) trait PaneTarget: Send + Sync {
     fn term(&self) -> &str {
         "tmux-256color"
     }
-    /// A viewer may start the pane when its tmux session is missing. A native lane is started
-    /// with the work and never by viewing: a missing session means the lane has ended.
+    /// A viewer starts the pane when its tmux session is missing: the TUI of a server that still runs was left
+    /// in the console. A native lane is the TUI itself: a missing session means the lane has ended.
     fn viewer_starts(&self) -> bool {
         true
     }
@@ -97,14 +96,11 @@ pub(in super::super) const SESSION: &str = NAME;
 /// Scrollback lines kept for every pane.
 pub(in super::super) const HISTORY_LIMIT: u32 = 10_000;
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 pub(in super::super) struct Packet {
     pub(in super::super) connection_id: String,
     pub(in super::super) cursor: i64,
     pub(in super::super) data: String,
     pub(in super::super) closed: bool,
-    pub(in super::super) write: bool,
 }
 
 struct State {
@@ -537,14 +533,12 @@ async fn redrawn(rx: &mut mpsc::Receiver<String>) -> Option<String> {
 
 const HISTORY_CAPTURE_MAX: usize = 8 << 20;
 
-/// Facts of the pane the viewer shows: window size, lines of history, cursor.
+/// Facts of the pane the viewer shows: window size, lines of history.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in super::super) struct Facts {
     pub cols: u16,
     pub rows: u16,
     pub history: u32,
-    pub cursor: (u16, u16),
-    pub cursor_visible: bool,
 }
 
 pub(in super::super) async fn facts(t: &dyn PaneTarget) -> Option<Facts> {
@@ -555,7 +549,7 @@ pub(in super::super) async fn facts(t: &dyn PaneTarget) -> Option<Facts> {
             "-p",
             "-t",
             NAME,
-            "#{window_width} #{window_height} #{history_size} #{cursor_x} #{cursor_y} #{cursor_flag}",
+            "#{window_width} #{window_height} #{history_size}",
         ],
         None,
     )
@@ -565,15 +559,13 @@ pub(in super::super) async fn facts(t: &dyn PaneTarget) -> Option<Facts> {
         .split_whitespace()
         .filter_map(|x| x.parse().ok())
         .collect();
-    let [cols, rows, history, cx, cy, flag] = n[..] else {
+    let [cols, rows, history] = n[..] else {
         return None;
     };
     Some(Facts {
         cols: u16::try_from(cols).ok()?,
         rows: u16::try_from(rows).ok()?,
         history,
-        cursor: (u16::try_from(cx).ok()?, u16::try_from(cy).ok()?),
-        cursor_visible: flag == 1,
     })
 }
 
@@ -813,7 +805,6 @@ impl Viewer {
             cursor,
             data,
             closed,
-            write: false,
         }
     }
 

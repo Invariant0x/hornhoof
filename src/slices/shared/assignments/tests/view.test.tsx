@@ -711,3 +711,29 @@ test("only the captain names who answers for a task not added yet: the server ta
     ).includes("Answers for it");
   expect([card(false), card(true)]).toEqual([false, true]);
 });
+
+test("someone put out of the crew is offered for no task, and can be taken off the one they have", () => {
+  const gone = { id: "g", name: "Ушедший", kind: "human" as const, role: "Редактор", excluded: { at: 1, by: "captain" } };
+  const crew: Directory = { ...team, members: [...team.members, gone] };
+  const card = (ownerIds: string[]) => {
+    const mine = { ...task, ownerIds };
+    return renderToStaticMarkup(
+      <Panel
+        item={mine}
+        today="2026-12-21"
+        subgoals={[]}
+        index={directoryIndex(crew, [mine])}
+        draft
+        assignOnly={false}
+        canWrite
+        owner
+        viewer="captain"
+        close={() => undefined}
+        save={() => undefined}
+        accept={() => undefined}
+      />,
+    ).split("Ушедший").length - 1;
+  };
+  expect(card(["a"])).toBe(0);
+  expect(card(["g"])).toBeGreaterThan(0);
+});

@@ -193,6 +193,13 @@ pub(super) fn sign_out(id: &str) -> Result<(), String> {
     for name in read_files(&t)?.keys() {
         dir.remove_file(rel.join(name)).map_err(|_| FAILED)?;
     }
+    // Kimi's sign-in does not move between computers, so `read_files` leaves it out.
+    if t.kind == "kimi" {
+        match dir.remove_dir_all(rel.join("credentials")) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(FAILED.into()),
+            _ => {}
+        }
+    }
     super::set_connected(id, false)
 }
 

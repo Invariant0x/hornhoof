@@ -1932,8 +1932,16 @@ fn a_replacement_cut_off_in_the_middle_is_gone_on_with_by_the_same_line() {
 }
 
 #[test]
-fn install_start_and_open_take_back_a_replacement_cut_off_after_the_rename() {
-    for line in [&["install", "50", "50", "40"][..], &["start"], &["open"]] {
+fn every_line_that_needs_the_ship_takes_back_a_replacement_cut_off_after_the_rename() {
+    // `install` with no numbers and `resources` with two read the rest from the container taken back.
+    for line in [
+        &["install", "50", "50", "40"][..],
+        &["install"],
+        &["resources", "50", "50"],
+        &["restart"],
+        &["start"],
+        &["open"],
+    ] {
         let h = Harness::new();
         let port = a_node_of_another_kit(&h, None);
         let meta = h.state.join("containers/hornhoof-keel.meta");
@@ -1947,7 +1955,7 @@ fn install_start_and_open_take_back_a_replacement_cut_off_after_the_rename() {
         let env = [("STUB_HEALTH_PORT", port.as_str())];
         let out = h.run_with_env(line, "keel", false, None, &env);
         assert!(out.status.success(), "{line:?}: {}", text(&out));
-        if line[0] == "install" {
+        if ["install", "resources"].contains(&line[0]) {
             replaced_as_it_was(&h, &port);
         } else {
             assert!(meta.is_file() && !aside.exists(), "{line:?}");

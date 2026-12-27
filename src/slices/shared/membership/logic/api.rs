@@ -590,7 +590,9 @@ async fn redeem(
             doc.signed_out_here = false;
             state.save(&doc)?;
         }
-        s.reply(&access, user, &doc)
+        let answer = s.reply(&access, user, &doc)?;
+        state.links.spend(&token);
+        Ok(answer)
     })
     .await
 }

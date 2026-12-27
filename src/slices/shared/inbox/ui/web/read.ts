@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, keepSame, pollVisible } from "#api";
-import { sanitizePublicHistory } from "./hostInbox";
+import { api, cleanText, keepSame, pollVisible } from "#api";
 
 /** READ: the signed-in person's unread lines and the last line an agent said to them; one summary for every screen. */
 /** `why`: by agent, why the person's letter still waits. `plan`: the newest plan the officer showed in the person's talk and nobody started yet, as its JSON block. */
@@ -42,10 +41,10 @@ export const directConversation = (agentId: string) => `direct:${agentId}`;
 
 /**
  * The public text of one chat line: the same cleaning `loadChatOf` gives every line of a loaded chat, so a card
- * and the chat show the same words for an ID. The officer's replies also lose the project tool blocks.
+ * and the chat show the same words for an ID, whole: only what a model is given of the talk is cut. The officer's replies also lose the project tool blocks.
  */
 export function publicLine(text: string, officer: boolean, sanitizeProjectToolReply: (text: string) => string): string {
-  const clean = sanitizePublicHistory([{ role: "assistant", text }])[0]?.text ?? "";
+  const clean = cleanText(text);
   return officer ? sanitizeProjectToolReply(clean) : clean;
 }
 

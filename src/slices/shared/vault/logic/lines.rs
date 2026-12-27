@@ -229,6 +229,13 @@ pub(super) fn taken(
     Ok(json!({ "name": entry.name, "login": entry.login, "secret": secret }))
 }
 
+/// A key the owner chose for git: a line end pasted after it is no part of it.
+pub(super) fn for_owner(vault: &Vault, entry: &str, reason: &str) -> Option<Value> {
+    let mut got = taken(vault, None, None, entry, reason).ok()?;
+    got["secret"] = json!(got["secret"].as_str()?.trim_end());
+    Some(got)
+}
+
 /// The member's name as the crew has it now, so the log still reads after they are gone.
 fn member(id: &str) -> String {
     app_platform::documents::stored_member_name("shared/crew", id)

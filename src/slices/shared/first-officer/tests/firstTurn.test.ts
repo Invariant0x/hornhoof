@@ -65,14 +65,12 @@ test("a failed opening shows no line from the agent and keeps the thread as it w
 });
 
 test("the model opens only when it is ready, the thread is empty and the captain has not written", () => {
-  const base = { ready: true, thread: { kind: "main" }, confirmed: false, lines: 0, held: false, typed: false, opening: false };
+  const base = { ready: true, thread: { kind: "main" }, confirmed: false, held: false, opening: false };
   expect(mayOpenOfficer(base)).toBe(true);
   for (const patch of [
     { ready: false },
     { confirmed: true },
-    { lines: 2 }, // a saved conversation: a return or a second window opens nothing
     { held: true }, // the captain wrote first and waits for a model
-    { typed: true },
     { opening: true }, // one opening in flight
     { thread: undefined },
     { thread: { kind: "main", history: [{ role: "user" }] } },
@@ -100,9 +98,9 @@ test("officerReadiness reports why a model is not ready, while officer copy stay
 });
 
 test("an answer held while no model is ready is delivered once the officer is reachable, and not twice", () => {
-  const ready = { held: true, canLink: true, connected: true, paused: false, confirmed: false, busy: false };
+  const ready = { held: true, canLink: true, connected: true, paused: false, busy: false };
   expect(mayDeliverHeld(ready)).toBe(true);
-  for (const patch of [{ held: false }, { canLink: false }, { connected: false }, { paused: true }, { confirmed: true }, { busy: true }])
+  for (const patch of [{ held: false }, { canLink: false }, { connected: false }, { paused: true }, { busy: true }])
     expect(mayDeliverHeld({ ...ready, ...patch })).toBe(false);
 });
 

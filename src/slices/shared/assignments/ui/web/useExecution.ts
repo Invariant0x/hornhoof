@@ -1,18 +1,15 @@
 import { useEffect, useRef } from "react";
 import { cleanText, standing } from "#api";
 import { useCopy } from "#locale";
-import type { Directory, HandIn, Member, Connection, WorkItem } from "@contract";
+import type { Directory, Member, Connection, WorkItem } from "@contract";
 import { chatTaskContext } from "./executionContext";
 
 type Msg = { role: "user" | "assistant"; text: string };
-/** F91: a turn's answer with how its work was handed into the task's branch (only the executor's turn on a
- * task in its copy has `handIn`). A host that answers with the text alone hands nothing in. */
-export type ChatTurn = { text: string; handIn?: HandIn };
-/** The part of a purpose that running a task reads and rewrites (the goals slice's `Purpose` has these fields). */
+/** The part of a purpose that a chat turn reads (the goals slice's `Purpose` has these fields). */
 type ExecPurpose = { title: string; result?: string; tasks: WorkItem[] };
 type ExecServer = { owner: boolean };
 
-/** What running a task needs from other slices and from the host's wording; the host supplies it. */
+/** What a chat turn needs from other slices and from the host's wording; the host supplies it. */
 export type ExecutionPorts = {
   backend: (machineId?: string) => string;
   chatAt: (
@@ -25,11 +22,7 @@ export type ExecutionPorts = {
     agentId: string,
     displayMessage?: string,
     requestId?: string,
-    /** F91: named only by a turn on a development task (one with a `repository`); an ordinary task, a chat
-     * or a meeting never names it. */
-    taskId?: string,
-    taskTurn?: "work",
-  ) => Promise<string | ChatTurn>;
+  ) => Promise<string>;
   activeAccount: (directory: Directory, member?: Member) => Connection | undefined;
   agentContext: (member: Member) => string;
   /** The first officer (crew `officerOf`). */
@@ -77,7 +70,7 @@ export function useTaskExecution<P extends ExecPurpose>(context: Context<P>, por
     if (context.paused) stop();
     return stop;
   }, [context.paused]);
-  async function turn(
+  async function call(
     account: Connection,
     person: Member,
     message: string,
@@ -85,8 +78,6 @@ export function useTaskExecution<P extends ExecPurpose>(context: Context<P>, por
     displayMessage?: string,
     external?: AbortSignal,
     requestId?: string,
-    taskId?: string,
-    taskTurn?: "work",
   ) {
     if (live.current.paused) throw Error(t.paused);
     if (external?.aborted) throw new DOMException(t.cancelled, "AbortError");
@@ -109,8 +100,6 @@ export function useTaskExecution<P extends ExecPurpose>(context: Context<P>, por
         person.id,
         visible,
         requestId,
-        taskId,
-        taskTurn,
       );
       const now = live.current.directory;
       // Whether the machine is listed as online is not asked: the reply came.
@@ -124,7 +113,7 @@ export function useTaskExecution<P extends ExecPurpose>(context: Context<P>, por
         current.machineId !== account.machineId
       )
         throw Error(n.changed);
-      return typeof reply === "string" ? { text: reply } : reply;
+      return reply;
     } catch (error) {
       if (live.current.paused) throw Error(t.paused);
       if (external?.aborted || requestSignal.aborted) throw new DOMException(t.cancelled, "AbortError");
@@ -132,10 +121,6 @@ export function useTaskExecution<P extends ExecPurpose>(context: Context<P>, por
     } finally {
       inflight.current.delete(signal);
     }
-  }
-  /** A turn's text; how its work was handed in matters only to running a task. */
-  async function call(...args: Parameters<typeof turn>) {
-    return (await turn(...args)).text;
   }
   async function ask(
     id: string,

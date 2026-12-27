@@ -140,15 +140,27 @@ async fn after_a_revision_conflict_the_repeat_with_the_fresh_revision_reuses() {
 #[test]
 fn a_head_who_is_gone_leaves_the_place_free() {
     let crew = json!({
-        "members": [{ "id": "here" }, { "id": "left", "excluded": { "at": 1, "by": "captain" } }],
+        "members": [{ "id": "here", "department": "учет" }, { "id": "moved", "department": "Магазин" }, { "id": "left", "excluded": { "at": 1, "by": "captain" } }],
         "hiring": [{ "person": { "id": "coming" } }, { "unfit": true, "person": { "id": "failed" } }],
     });
-    for free in [None, Some("left"), Some("failed"), Some("dropped")] {
-        assert!(headless(&crew, free), "{free:?}");
+    let under = |lead: Option<&str>| -> Department {
+        serde_json::from_value(json!({
+            "id": "dept-1", "name": "Учёт", "purpose": "", "leadId": lead, "createdAt": 1, "updatedAt": 1,
+        }))
+        .unwrap()
+    };
+    for free in [
+        None,
+        Some("left"),
+        Some("failed"),
+        Some("dropped"),
+        Some("moved"),
+    ] {
+        assert!(headless(&crew, &under(free)), "{free:?}");
     }
     for held in ["here", "coming"] {
-        assert!(!headless(&crew, Some(held)), "{held}");
+        assert!(!headless(&crew, &under(Some(held))), "{held}");
     }
     // A crew that was not read takes the place from nobody.
-    assert!(!headless(&Value::Null, Some("here")));
+    assert!(!headless(&Value::Null, &under(Some("here"))));
 }

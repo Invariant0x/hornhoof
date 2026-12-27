@@ -444,8 +444,9 @@ impl Links {
         );
         Ok(Issued { invitation, token })
     }
+    /// Whose link this is and the address it changes to. It stays good until `spend`: an answer that failed is asked again.
     pub fn redeem(
-        &mut self,
+        &self,
         doc: &Membership,
         token: &str,
         scope: &Scope,
@@ -465,11 +466,15 @@ impl Links {
         {
             return None;
         }
-        let change = match self.0.remove(&key)?.purpose {
-            Purpose::ChangeEmail(email) => Some(email),
+        let change = match &link.purpose {
+            Purpose::ChangeEmail(email) => Some(email.clone()),
             _ => None,
         };
         Some((user, change))
+    }
+    pub fn spend(&mut self, token: &str) {
+        self.0
+            .remove::<[u8; 32]>(&Sha256::digest(token.as_bytes()).into());
     }
     pub fn pending(&self, scope: &Scope, now: u64) -> Vec<Pending> {
         self.0

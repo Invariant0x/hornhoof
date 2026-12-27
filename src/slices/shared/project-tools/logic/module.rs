@@ -207,7 +207,7 @@ pub(super) fn build_filtered_input(
                 obj.insert("title".into(), Value::String(t.title.clone()));
                 obj.insert("status".into(), Value::String(t.status.clone()));
                 obj.insert("owners".into(), json!(t.owners));
-                if let Some(sub) = &t.subgoal {
+                if can_subgoals && let Some(sub) = &t.subgoal {
                     obj.insert("subgoal".into(), Value::String(sub.clone()));
                 }
                 if can_results && let Some(res) = &t.result_text {

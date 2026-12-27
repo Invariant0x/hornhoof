@@ -78,13 +78,17 @@ export async function draw(body: Reader, canvas: HTMLCanvasElement, shown: () =>
     },
   });
   let time = 0;
+  let keyed = false;
   const feed = pictures((data, key, codec) => {
     if (codec && codec !== configured) {
       decoder.configure({ codec, optimizeForLatency: true });
       configured = codec;
+      keyed = false;
     }
+    if (key) keyed = true;
     // A decoder starts with a whole picture.
-    if (configured) decoder.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: time++, data }));
+    if (configured && keyed)
+      decoder.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: time++, data }));
   });
   try {
     while (!broken) {

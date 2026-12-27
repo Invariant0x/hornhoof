@@ -123,6 +123,15 @@ test("a refused recording is handed back when the composer goes away; an unsent 
   expect(other.lost).not.toHaveBeenCalled();
 });
 
+test("an interrupted recording is handed back when the composer goes away", async () => {
+  const p = await recording();
+  p.press.interrupt();
+  await flush();
+  p.close();
+  expect(p.lost).toHaveBeenCalledTimes(1);
+  expect(p.lost.mock.calls[0]?.[0]).toBeInstanceOf(File);
+});
+
 test("Try again asks for the microphone and records nothing", async () => {
   const p = pressed();
   p.press.retry();

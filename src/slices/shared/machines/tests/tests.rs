@@ -781,8 +781,7 @@ async fn the_fleet_reports_capacity_and_use_relative_to_the_project_share() {
 }
 
 #[tokio::test]
-async fn the_list_of_the_fleet_shows_every_member_the_machines_with_their_agents_from_the_crew_and_none_of_their_system_data()
- {
+async fn the_list_of_the_fleet_shows_every_member_the_machines_and_none_of_their_system_data() {
     let root = Fixture::new();
     let source = root.source();
     let [a, b, c] = stocked(&source);
@@ -829,14 +828,10 @@ async fn the_list_of_the_fleet_shows_every_member_the_machines_with_their_agents
         );
         assert_eq!(by_id(&a)["online"], true);
         assert_eq!(by_id(&a)["revoked"], false);
-        assert_eq!(by_id(&a)["agents"], json!(["a1", "a2"]));
-        // A revoked machine keeps the agents the crew names for it: they wait there.
         assert_eq!(by_id(&a)["resources"]["dockerCpus"], 8);
         assert_eq!(by_id(&a)["resources"]["dockerMemory"], 16_u64 << 30);
         assert_eq!(by_id(&b)["revoked"], true);
-        assert_eq!(by_id(&b)["agents"], json!(["b1"]));
         assert_eq!(by_id(&c)["online"], false);
-        assert_eq!(by_id(&c)["agents"], json!([]));
         for machine in machines {
             let keys: BTreeSet<_> = machine.as_object().unwrap().keys().cloned().collect();
             let expected = [
@@ -847,7 +842,6 @@ async fn the_list_of_the_fleet_shows_every_member_the_machines_with_their_agents
                 "ramPercent",
                 "online",
                 "revoked",
-                "agents",
                 "used",
                 "resources",
             ];
@@ -871,26 +865,10 @@ async fn the_list_of_the_fleet_shows_every_member_the_machines_with_their_agents
         assert!(!listing.to_string().contains(&issued));
         assert!(!listing.to_string().contains("on-pair"));
     }
-    // The viewer is told who they are, so that the screen offers what the rules allow.
-    let (_, listing) = call(&app, person_access("bob", false), false, "GET", "/", None).await;
-    assert_eq!(listing["you"], json!({"id":"bob","owner":false}));
-    // Without a crew to read, the machines are still listed, with no agents.
-    let bare =
-        routes(Some(source.clone())).layer(Extension(Publication::new(443, Some(ORIGIN.into()))));
-    let (status, listing) = call(&bare, person_access("bob", false), false, "GET", "/", None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(
-        listing["machines"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|m| m["agents"] == json!([]))
-    );
 }
 
 #[tokio::test]
-async fn revoking_follows_the_rules_of_the_fleet_over_http_and_the_agents_stay_where_the_crew_put_them()
- {
+async fn revoking_follows_the_rules_of_the_fleet_over_http() {
     let root = Fixture::new();
     let source = root.source();
     let [a, b, c] = stocked(&source);
@@ -914,7 +892,7 @@ async fn revoking_follows_the_rules_of_the_fleet_over_http_and_the_agents_stay_w
     let revoked_of =
         |source: &Shared, id: &str| source.read(|book| book.fleet.machines[id].revoked).unwrap();
     assert!(!revoked_of(&source, &a));
-    // Bob can disconnect Alice’s machine. The assignment stays on it.
+    // Bob can disconnect Alice’s machine.
     assert_eq!(
         call(
             &app,
@@ -937,7 +915,6 @@ async fn revoking_follows_the_rules_of_the_fleet_over_http_and_the_agents_stay_w
         .unwrap()
         .clone();
     assert_eq!(listed["revoked"], true);
-    assert_eq!(listed["agents"], json!(["a1"]));
     // The owner of the project revokes a machine of anyone; the others stay.
     assert_eq!(
         call(

@@ -65,7 +65,8 @@ function initialStepKind(initialStep: 1 | 2 | 3): StepKind {
   return "welcome";
 }
 
-function ProfileFields({ data, edit, clear }: { data: Profile; edit: (next: Profile) => void; clear: () => void }) {
+type FieldsProps = { data: Profile; emailKept: boolean; edit: (next: Profile) => void; clear: () => void };
+function ProfileFields({ data, emailKept, edit, clear }: FieldsProps) {
   const text = useCopy(introduction);
   const change = (field: keyof Profile) => (e: ChangeEvent<HTMLInputElement>) => {
     clear();
@@ -87,6 +88,8 @@ function ProfileFields({ data, edit, clear }: { data: Profile; edit: (next: Prof
         name="email"
         type="email"
         required
+        // A registered email changes by a letter to the new address, from the settings.
+        disabled={emailKept}
         autoComplete="email"
         maxLength={254}
         value={data.email}
@@ -238,7 +241,7 @@ export default function Introduction({
           {effectiveKind === "extra" && extraStep?.render(back, () => setStepKind("profile"))}
           {effectiveKind === "profile" && (
             <form className={s.form} onSubmit={submit} noValidate>
-              <ProfileFields data={data} edit={typed} clear={() => report(undefined)} />
+              <ProfileFields data={data} emailKept={!!profile.email} edit={typed} clear={() => report(undefined)} />
               {error && <Notice error>{text[error]}</Notice>}
               <div className={s.actions}>
                 <Back label={text.back} onClick={back} disabled={pending} />

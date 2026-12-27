@@ -40,7 +40,7 @@ describe("the screen the host shows, as an address", () => {
   });
 
   it("a screen without an address of its own (a draft, the guide) is the root", () => {
-    for (const panels of [["phone"], ["start"], ["provider"], ["brief"], ["add"]] as const) {
+    for (const panels of [["phone"], ["start"], ["provider"], ["add"]] as const) {
       expect(placeOfHost(view({ panels: [...panels] }))).toEqual({ screen: "home" });
     }
   });
@@ -147,6 +147,15 @@ describe("the host shows the screen of the address", () => {
     expect(placeOfHost(addressState({ ...setup, stack: ["crew", "terminal"] }))).toEqual({ screen: "tab", tab: "crew" });
     expect(placeOfHost(addressState({ ...setup, stack: ["terminal"] }))).toEqual({ screen: "home" });
     expect(placeOfHost(addressState({ ...setup, stack: ["chat", "terminal"], workId: "mira" }))).toEqual({ screen: "chat", id: "mira" });
+  });
+
+  it("a window without an address leaves the address on the screen under it", () => {
+    const over = (stack: Parameters<typeof addressState>[0]["stack"]) =>
+      placeOfHost(addressState({ stack, terminalFrom: "chat", crewTab: "subscriptions" }));
+    expect(over(["crew", "provider"])).toEqual({ screen: "crewTab", tab: "subscriptions" });
+    expect(over(["tasks", "phone"])).toEqual({ screen: "tab", tab: "tasks" });
+    expect(over(["chat", "add"])).toEqual({ screen: "tab", tab: "chat" });
+    expect(over(["phone"])).toEqual({ screen: "home" });
   });
 
   it("a terminal from the Communications centre is its own place and returns to the conversation", () => {

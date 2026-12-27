@@ -33,10 +33,6 @@
   flex: none;
   clip-path: polygon(0 9px, 9px 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%);
 }
-.link header > span:last-child {
-  margin-left: auto;
-  flex: none;
-}
 .link header svg {
   width: 23px;
   height: 23px;
@@ -116,9 +112,6 @@
   .link header > span:first-child {
     width: 39px;
     height: 39px;
-  }
-  .link header > span:last-child {
-    font-size: var(--ui-size-small);
   }
   .link h2 {
     font-size: var(--ui-size-title);

@@ -2,7 +2,7 @@
 
 use super::engine::{Company, Engine, INBOX};
 use super::model::{Awaiting, Outgoing, Person};
-use super::structure::{connection, goes_on};
+use super::structure::{Connection, connection, goes_on};
 use app_core::{
     access::Principal,
     relay::{self, Gate, LAST_LINES, Letter, Reply},
@@ -152,6 +152,13 @@ impl Engine {
             return;
         }
         for (member, link) in links {
+            if self
+                .read(|s| s.outgoing.iter().filter(|o| o.channel == link.dm).count())
+                .unwrap_or(usize::MAX)
+                >= 100
+            {
+                continue;
+            }
             let Some(person) = self.person(&member).filter(|p| p.active) else {
                 continue;
             };
@@ -178,7 +185,11 @@ impl Engine {
                 }
                 let _ = self.change_on(&started, |s| {
                     let linked = s.links.get_mut(&member);
-                    let Some(l) = linked.filter(|l| l.slack_id == link.slack_id) else {
+                    let Some(l) = linked.filter(|l| {
+                        l.slack_id == link.slack_id
+                            && l.dm == link.dm
+                            && l.threads.get(&agent) == Some(thread_ts)
+                    }) else {
                         return;
                     };
                     l.heard.insert(agent.clone(), seen);
@@ -202,10 +213,13 @@ impl Engine {
     /// New lines of each bound group conversation go to its channel, except those that came from Slack.
     pub(super) async fn feed_once(&self, company: &dyn Company) {
         self.personal_once(company).await;
-        let Ok(channels) = self.read(|s| s.channels.clone()) else {
+        let Ok((started, channels)) = self.read(|s| (connection(s), s.channels.clone())) else {
             return;
         };
         for (id, channel) in channels {
+            if channel.blocked.is_some() {
+                continue;
+            }
             let Some(conversation) = channel.conversation.clone() else {
                 continue;
             };
@@ -246,7 +260,7 @@ impl Engine {
                 relay::Page::Lines(feed) => feed,
                 relay::Page::Restart => {
                     // The cursor fell out of the history: start again from its end, as on binding.
-                    let _ = self.change(|s| {
+                    let _ = self.change_on(&started, |s| {
                         if let Some(c) = s.channels.get_mut(&id) {
                             relay::feed_restart(&mut c.after, &mut c.feed_started);
                         }
@@ -255,18 +269,18 @@ impl Engine {
                 }
                 relay::Page::Skip => continue,
             };
-            self.carry_lines(&id, &conversation, &feed);
+            self.carry_lines(&started, &id, &conversation, &feed);
         }
     }
 
-    fn carry_lines(&self, id: &str, conversation: &str, feed: &Value) {
+    fn carry_lines(&self, started: &Connection, id: &str, conversation: &str, feed: &Value) {
         let cursor = feed["cursor"].as_str().map(str::to_owned);
         let lines: Vec<Value> = feed["messages"].as_array().cloned().unwrap_or_default();
         // Without the crew a line would go out with nobody's name: it is read again the next time.
         let Some(agents) = self.directory.agents() else {
             return;
         };
-        let _ = self.change(|s| {
+        let _ = self.change_on(started, |s| {
             let Some(c) = s.channels.get_mut(id) else {
                 return;
             };

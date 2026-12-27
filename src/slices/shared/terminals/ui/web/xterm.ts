@@ -1,7 +1,7 @@
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { subscribe, type Size, type TerminalChannel, type View } from "./session";
+import { subscribe, type TerminalChannel, type View } from "./session";
 import { decoder, mouseFree } from "./text";
 import { keepBottom } from "./bottom";
 import { personGate, watchPaste, watchPerson } from "./person";
@@ -86,7 +86,6 @@ export function mount(
 
   const size = () => wanted(fitter.proposeDimensions());
   let remote: ReturnType<typeof subscribe> | undefined;
-  let shown: Size | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   // Draw exactly what the server confirmed, and keep the history reachable.
@@ -96,15 +95,13 @@ export function mount(
       const scrollback = scrollbackFor(screen.historyLines, screen.rows);
       if (term.options.scrollback !== scrollback) term.options.scrollback = scrollback;
       if (term.cols !== screen.cols || term.rows !== screen.rows) term.resize(screen.cols, screen.rows);
-      shown = { cols: screen.cols, rows: screen.rows };
     }
     allowTyping(view.typing === true);
     report(view);
   }
   function propose() {
-    if (disposed) return;
-    const next = size();
-    if (!shown || next.cols !== shown.cols || next.rows !== shown.rows) remote?.resize(next);
+    // The channel drops a size it already has; one still waiting there is replaced, also by the size on screen.
+    if (!disposed) remote?.resize(size());
   }
   function layout() {
     if (disposed || !parent.clientWidth || !parent.clientHeight) return;

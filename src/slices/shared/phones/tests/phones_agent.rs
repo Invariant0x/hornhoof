@@ -134,3 +134,20 @@ async fn stop_and_pause_refuse_at_once_and_a_pause_frees_nothing() {
         "after the first command nothing else was sent"
     );
 }
+
+#[tokio::test]
+async fn pause_during_list_refuses_take_and_leaves_phone_free() {
+    let mut p = way();
+    let pause = p.bridge.pause.clone();
+    let inner = p.bridge.adb.mock.take().unwrap();
+    p.bridge.adb.mock = Some(std::sync::Arc::new(move |args, stdin| {
+        let said = inner(args, stdin)?;
+        if args.get(4) == Some(&"devices") {
+            pause.set(true);
+        }
+        Ok(said)
+    }));
+    let body = envelope(&p.l.phone, "take", json!({}));
+    assert_eq!(code(&p.ask("a1", &body).await), Some("paused"));
+    assert_eq!(p.l.lending.holder(&p.l.phone), None);
+}

@@ -28,7 +28,7 @@ const UP: usize = 48 * 1024;
 pub(in super::super) const MADE: &str = "made:";
 const LIST_MAX: usize = 100;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct Holder {
     agent: String,
     task: Option<String>,
@@ -37,8 +37,8 @@ struct Holder {
 #[derive(Default)]
 struct Kept {
     open: agent_lines::Lines<Holder>,
-    /// A file a joined computer is sending in pieces, by agent and name.
-    coming: Mutex<HashMap<(String, String), Vec<u8>>>,
+    /// A file a joined computer is sending in pieces, by agent, task and name.
+    coming: Mutex<HashMap<(Holder, String), Vec<u8>>>,
 }
 static KEPT: OnceLock<Kept> = OnceLock::new();
 fn kept() -> &'static Kept {
@@ -234,7 +234,7 @@ pub(super) fn of_machine(store: &SliceStore, input: Value) -> Result<Value, Oper
             data,
             done,
         } => {
-            let key = (holder.agent.clone(), name.clone());
+            let key = (holder.clone(), name.clone());
             let mut coming = locked(&kept().coming);
             // A file sent anew drops what never arrived of it.
             if from == 0 {

@@ -14,7 +14,6 @@ export const CREW_GROUP_ID = "crew";
 export type Group = { name: string; members: readonly string[] };
 export type GroupDraft = { name: string; members?: readonly string[]; departmentIds?: readonly string[] };
 export type GroupOptions = {
-  endpoint?: string;
   /** `loadGroup` reads only the lines that came after this one. */
   after?: string;
 };
@@ -30,7 +29,7 @@ export class GroupError extends Error {
   }
 }
 
-const DEFAULT_ENDPOINT = "/api/shared/inbox";
+const GROUPS = "/api/shared/inbox/groups";
 
 type Row = Record<string, unknown>;
 const record = (v: unknown): v is Row => !!v && typeof v === "object" && !Array.isArray(v);
@@ -49,10 +48,7 @@ async function call(path: string, init?: RequestInit): Promise<Row> {
   }
 }
 
-function base(options: GroupOptions, id?: string): string {
-  const root = (options.endpoint ?? DEFAULT_ENDPOINT).replace(/\/+$/, "");
-  return id === undefined ? `${root}/groups` : `${root}/groups/${encodeURIComponent(id)}/messages`;
-}
+const lines = (id: string) => `${GROUPS}/${encodeURIComponent(id)}/messages`;
 
 function author(row: Row, body: string): GroupMessage | undefined {
   if (row.who === "me") return { who: "me", body };
@@ -76,15 +72,15 @@ function messages(rowsOf: Row[]): GroupMessages {
 }
 
 /** Create from a selection of agents and/or whole departments, without creating a department. */
-export async function createGroup(draft: GroupDraft, options: GroupOptions = {}): Promise<Group & { id: string }> {
-  const group = await call(base(options), { method: "POST", body: JSON.stringify(draft) });
+export async function createGroup(draft: GroupDraft): Promise<Group & { id: string }> {
+  const group = await call(GROUPS, { method: "POST", body: JSON.stringify(draft) });
   if (!text(group.id) || !text(group.name) || !Array.isArray(group.members)) throw new GroupError("bad_response", 200);
   return { id: group.id, name: group.name, members: group.members.filter(text) };
 }
 
 /** Only the groups the project shows this viewer, keyed by group ID. */
-export async function listGroups(options: GroupOptions = {}): Promise<Record<string, Group>> {
-  const answer = await call(base(options));
+export async function listGroups(): Promise<Record<string, Group>> {
+  const answer = await call(GROUPS);
   const out: Record<string, Group> = {};
   for (const g of rows(answer.groups)) {
     if (!text(g.id) || !text(g.name)) continue;
@@ -97,7 +93,7 @@ export async function listGroups(options: GroupOptions = {}): Promise<Record<str
 
 /** The latest lines of a group, oldest first, or those after `after`. A line that left the history gives the latest. */
 export async function loadGroup(id: string, options: GroupOptions = {}): Promise<GroupMessages & { writing?: string[] }> {
-  const path = base(options, id);
+  const path = lines(id);
   const read = async (query: string) => {
     const answer = await call(path + query);
     const writing = Array.isArray(answer.writing) ? answer.writing.filter(text) : [];
@@ -121,8 +117,7 @@ export async function sendGroup(
   body: string,
   _history: GroupMessages,
   clientId: string,
-  options: GroupOptions = {},
 ): Promise<GroupMessages> {
-  const posted = await call(base(options, id), { method: "POST", body: JSON.stringify({ text: body, clientId }) });
+  const posted = await call(lines(id), { method: "POST", body: JSON.stringify({ text: body, clientId }) });
   return messages(rows([posted.message]));
 }

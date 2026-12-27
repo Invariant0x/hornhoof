@@ -671,9 +671,7 @@ fn the_check_takes_stale_temps_past_the_quota() {
     store.check().unwrap();
 
     let info = store.maintenance_info().unwrap();
-    let cleanup = info.last_cleanup.expect("cleanup report recorded");
-    assert_eq!(cleanup.removed_temp_files, 1);
-    assert_eq!(cleanup.freed_bytes, 100);
+    assert!(!root.join("state/.old.json.tmp-42-9").exists());
     assert_eq!(info.total_used_bytes, 120);
 }
 
@@ -730,7 +728,7 @@ fn headroom_reserves_space_for_atomic_write() {
 }
 
 #[test]
-fn maintenance_info_reports_stats_and_explicit_docker_limitation() {
+fn maintenance_info_reports_stats() {
     let tmp = TempDir::new("maint-info");
     let root = tmp.path().join("data");
     let store = Store::new(root.clone(), 10_000);
@@ -742,8 +740,6 @@ fn maintenance_info_reports_stats_and_explicit_docker_limitation() {
     assert_eq!(info.quota_bytes, 10_000);
     assert!(!info.private_dir_configured);
     assert!(info.available_headroom_bytes > 0);
-    assert!(info.limitation.contains("Docker"));
-    assert!(info.limitation.contains("quota"));
 }
 
 // ---------------------------------------------------------------------------

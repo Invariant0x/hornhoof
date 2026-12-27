@@ -181,5 +181,3 @@ export const copy = {
     more: "Mensagens anteriores",
   },
 } satisfies Copy<Record<string, string>>;
-export type Words = typeof copy.en;
-

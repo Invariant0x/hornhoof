@@ -68,7 +68,7 @@ import TaskFiles from "./TaskFiles";
 import { boardSave, taskSubmitter, whenSaved, type SaveFailure } from "./save";
 import { HandInStatus, withHandIn, type HandInRetry } from "./handIn";
 import { useCopy, useLocale } from "#locale";
-import { say } from "#api";
+import { randomId, say } from "#api";
 import { copy } from "./copy";
 import orbit from "./assets/orbit.svg?inline";
 import s from "./tracker.module.css";
@@ -324,7 +324,7 @@ function People({
   const t = useCopy(copy);
   const { language } = useLocale();
   return (
-    <div className={s.people}>
+    <div>
       <div className={s.staffHead}>
         <span>{t.assignee}</span>
         <span>{t.now}</span>
@@ -690,7 +690,7 @@ export function Panel({
                     value={responsible(form, index)}
                     // Saved only when somebody other than who would answer anyway is chosen.
                     onChange={(id) => patch({ responsibleId: id === responsible({ ...form, responsibleId: item.responsibleId }, index) ? item.responsibleId : id })}
-                    options={people.filter((m) => m.kind === "human").map((m) => ({ value: m.id, label: m.name }))}
+                    options={people.filter((m) => m.kind === "human" && !m.excluded).map((m) => ({ value: m.id, label: m.name }))}
                   />
                 </label>
               )}
@@ -699,7 +699,8 @@ export function Panel({
                   <legend>
                     {t.assignees} · {form.ownerIds.length}
                   </legend>
-                  {people.map((m) => (
+                  {/* Someone put out of the crew is listed only to be taken off. */}
+                  {people.filter((m) => !m.excluded || form.ownerIds.includes(m.id)).map((m) => (
                     <Checkbox
                       className={s.choice}
                       key={m.id}
@@ -980,11 +981,7 @@ export default function View({
   };
   function add(goalId?: string) {
     if (!canWrite) return;
-    const id =
-      crypto.randomUUID?.() ??
-      Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) =>
-        n.toString(16).padStart(8, "0"),
-      ).join("");
+    const id = randomId();
     pick(false);
     select({
       id,

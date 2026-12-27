@@ -201,9 +201,7 @@ fn note(deps: &Deps, canon: &super::Dir, who: Option<&str>, release: Option<&str
         .iter()
         .filter(|l| l.code.as_deref() != Some("suppressed"))
         .count();
-    let write = |entry: Entry| {
-        let _ = chain::append(canon, at, entry);
-    };
+    let write = |entry: Entry| chain::append(canon, at, entry).is_ok();
     let entry = |code: &str, count: Option<u64>, release: Option<&str>| Entry {
         kind: "refuse",
         release_id: release
@@ -217,9 +215,10 @@ fn note(deps: &Deps, canon: &super::Dir, who: Option<&str>, release: Option<&str
     let mut counts = pending::load(canon);
     if plain < REFUSALS_PER_HOUR {
         if recent.is_empty()
-            && let Some(count) = counts.remove(key).filter(|n| *n > 0)
+            && let Some(count) = counts.get(key).copied()
+            && write(entry("suppressed", Some(count), None))
         {
-            write(entry("suppressed", Some(count), None));
+            counts.remove(key);
             let _ = pending::store(canon, &counts);
         }
         write(entry(code, None, release));
@@ -414,12 +413,17 @@ async fn overview(
         Err(d) => return denied(&deps, d),
     };
     let canon = &who.canon;
-    let integrity = match chain::verified(canon) {
-        Ok(chain) => json!({ "ok": true, "lines": chain.lines.len() }),
-        Err(b) => json!({ "ok": false, "line": b.line, "reason": b.reason, "code": b.code }),
+    let (integrity, broken) = match chain::verified(canon) {
+        Ok(chain) => (json!({ "ok": true, "lines": chain.lines.len() }), false),
+        Err(b) => (
+            json!({ "ok": false, "line": b.line, "reason": b.reason, "code": b.code }),
+            true,
+        ),
     };
     let active = match read_active(canon) {
         Ok(active) => active,
+        // The screen shows what is broken and offers no decision.
+        Err(_) if broken => None,
         Err(r) => return r.reply(),
     };
     let candidates: Vec<Value> = release::list(canon)

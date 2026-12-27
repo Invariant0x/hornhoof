@@ -124,8 +124,7 @@ impl Registry {
         Ok(phone)
     }
     /// The person puts the phone adb lists into the project. One physical phone is one record: the same phone again
-    /// is that record, on another cable it moves there unless a session holds it, and another person's phone is not
-    /// taken over.
+    /// is that record, on another cable it moves there unless a session holds it.
     pub fn register(&self, who: &Principal, found: Found, name: &str) -> Result<Phone> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > 100 {

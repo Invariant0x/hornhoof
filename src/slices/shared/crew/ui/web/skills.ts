@@ -2,12 +2,11 @@ import type { Member } from "@contract";
 import type { Language } from "#locale";
 import catalog from "../../contract/skill-catalog.json";
 import { WATCH_SKILL } from "./duties";
-import { profileInstructions } from "./profiles";
+import { fold, profileInstructions } from "./profiles";
 
 type Custom = NonNullable<Member["customSkills"]>[number];
 export type Skill = Custom & { group: string; search: string };
 export type SkillLibraryEntry = { id: string; label: string; source: "catalog" | "project"; instruction?: string };
-const fold = (s: string) => s.normalize("NFKC").trim().toLowerCase().replaceAll("ё", "е");
 export const maxCustomSkills = 24;
 export const maxAgentPrompt = 12000;
 const PRIVILEGED_SKILL_IDS = new Set([

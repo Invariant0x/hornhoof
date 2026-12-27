@@ -21,6 +21,13 @@ async fn a_request_goes_to_the_sealed_point_with_its_model_and_a_profile_that_si
             let noted = noted.clone();
             Box::pin(async move {
                 let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+                if body.to_string().contains("over the limit") {
+                    return Some(runtime::gateway::MockRes {
+                        status: 429,
+                        content_type: "application/json".into(),
+                        chunks: vec![format!("quota of {KEY}").into_bytes()],
+                    });
+                }
                 // The profile's own check ("Reply OK.") is not a request of the fleet's.
                 if !body.to_string().contains("Reply OK.") {
                     noted.lock().unwrap().push((req.url, req.auth_header, body));
@@ -96,6 +103,12 @@ async fn a_request_goes_to_the_sealed_point_with_its_model_and_a_profile_that_si
     }
     let text = answer.to_string();
     assert!(!text.contains(KEY) && !text.contains("Bearer"), "{text}");
+
+    // The provider's refusal keeps its number, and none of its words.
+    let over = json!({"messages": [{"role": "user", "content": "over the limit"}]});
+    let answer = relay("mira", over).await;
+    assert_eq!(answer["status"], 429, "{answer}");
+    assert!(!answer.to_string().contains(KEY), "{answer}");
 
     // Not a line a fleet machine may have, or no line: refused, and nothing is sent.
     for agent in ["lev", "gone", "stranger"] {

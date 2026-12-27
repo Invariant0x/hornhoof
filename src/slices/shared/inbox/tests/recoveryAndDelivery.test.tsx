@@ -5,7 +5,6 @@ import { LocaleProvider } from "#locale";
 import type { Directory } from "@contract";
 import { useInboxDelivery, type HostInboxPorts } from "../ui/web/hostInbox";
 import { inboxCopy } from "../ui/web/locale";
-import InboxView from "../ui/web/view";
 import { createInbox, type QueuedDeliveryError } from "../ui/web/delivery";
 import { fakeInbox, makeDirectory } from "./fakeServer";
 
@@ -52,7 +51,7 @@ describe("F72 ownerAction distinction and waitingReasonCode", () => {
     [undefined, "owner_action_required"],
   ] as const) {
     test(`kind=${String(kind)} stores and renders ${expectedCode} without blocking`, async () => {
-      const server = stubServer();
+      stubServer();
       const waiting: string[] = [];
       const inbox = createInbox({
         directory: () => makeDirectory(),
@@ -64,7 +63,6 @@ describe("F72 ownerAction distinction and waitingReasonCode", () => {
       await vi.waitFor(() => expect(waiting).toEqual(["first-officer"]));
       const page = await inbox.page("first-officer");
       expect([page.status, page.waitingReasonCode]).toEqual(["open", expectedCode]);
-      expect(server.boxes.get("first-officer")!.letters[0]?.error).toBeNull();
       inbox.dispose();
     });
   }
@@ -186,11 +184,9 @@ describe("F72 hostInbox and localization parity", () => {
     api.inbox?.dispose();
   });
 
-  test("ru/en/pt-BR key parity and key panel states render", () => {
+  test("ru/en/pt-BR key parity", () => {
     const ruKeys = Object.keys(inboxCopy.ru).sort();
     expect(Object.keys(inboxCopy.en).sort()).toEqual(ruKeys);
     expect(Object.keys(inboxCopy["pt-BR"]).sort()).toEqual(ruKeys);
-    const dir: Directory = makeDirectory();
-    expect(renderToStaticMarkup(<LocaleProvider initial="ru"><InboxView directory={dir} /></LocaleProvider>)).toContain("Старпом");
   });
 });

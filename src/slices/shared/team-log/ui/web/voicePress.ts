@@ -9,7 +9,7 @@ export type PressView = Readonly<{ busy: boolean; hint?: boolean; ended?: "sent"
 type Recorder = Pick<VoiceRecorder, "state" | "subscribe" | "start" | "stop" | "discard">;
 type Ports = {
   send: (file: File) => Promise<void>;
-  /** A refused recording whose composer went away: it must not be lost with it. */
+  /** An interrupted or refused recording whose composer went away: it must not be lost with it. */
   lost?: (file: File) => void;
   now?: () => number;
 };
@@ -46,7 +46,9 @@ export class VoicePress {
       off();
       this.closed = true;
       clearTimeout(this.fading);
-      if (this.refused && !this.sending.current) this.ports.lost?.(this.refused);
+      const state = this.voice.state();
+      const left = state.kind === "recorded" ? state.file : this.refused;
+      if (left && !this.sending.current) this.ports.lost?.(left);
     };
   }
 

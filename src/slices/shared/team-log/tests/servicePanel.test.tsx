@@ -44,6 +44,12 @@ test("the way back calls onServiceBack", () => {
   expect(onBack).toHaveBeenCalledTimes(1);
 });
 
+test("the host's meeting stays under the panel, hidden", () => {
+  const out = workChatHtml(workChatProps({ meeting: <p>meeting</p>, servicePanel: panel, onServiceBack: vi.fn() }));
+  expect(out).toMatch(/hidden=""[^>]*><p>meeting<\/p>/);
+  expect(out).toContain('data-panel="telegram"');
+});
+
 test("after the panel the same conversation is open with the same draft", async () => {
   const p = workChatProps({ onServiceBack: vi.fn() });
   const store = new ChatStore(hostPorts(() => p));

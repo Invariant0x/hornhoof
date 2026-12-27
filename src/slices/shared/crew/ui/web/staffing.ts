@@ -209,7 +209,9 @@ export function confirmSubscription(
   // Only a brand-new company elects the portrait; an existing officer is never re-elected, and one who left is not seated again.
   if (!mira && !away) members.push(officer(language, data));
   const assigned = members.map((m) =>
-    (active.enabled && m.id === target) || (bind && m.id === officerId) ? bindMember(m, active) : m,
+    (active.enabled && m.id === target) || (bind && m.id === officerId)
+      ? bindMember(m, active, data.subscriptions.find((c) => c.id === m.subscriptionId))
+      : m,
   );
   // A hire waits for its subscription's sign-in: it goes to the one that the record holds now.
   const hiring = data.hiring?.map((hire) =>

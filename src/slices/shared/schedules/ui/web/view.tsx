@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
-import type { Feature } from "@contract";
 import { Badge, Button, CutFrame, Field, Notice, Select, Loading } from "#controls";
 import { useCopy, useLocale, type Copy, type Language } from "#locale";
-import { keepSame, left, pollVisible } from "#api";
+import { keepSame, left, pollVisible, randomId } from "#api";
 import {
   deleteSchedule,
   getSchedules,
@@ -16,7 +15,7 @@ import {
 import { browserZone } from "./action";
 import styles from "./schedules.module.css";
 
-export type SchedulesProps = Partial<Feature> & {
+export type SchedulesProps = {
   memberId?: string;
   paused?: boolean;
   initialData?: SchedulesSnapshot;
@@ -180,20 +179,13 @@ function formatTimestamp(ms: number, language: Language): string {
   }).format(new Date(ms));
 }
 
-function makeRequestId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
 /// One request id per distinct form: a repeat of the same form (a lost answer, a second click)
 /// carries the id again and the server answers it with the plan it already made; a changed form
 /// is a new request.
 export function requestForForm(
   held: { key: string; id: string } | null,
   key: string,
-  make: () => string = makeRequestId,
+  make: () => string = randomId,
 ): { key: string; id: string } {
   return held?.key === key ? held : { key, id: make() };
 }
@@ -292,7 +284,12 @@ export default function View({
       );
     });
 
-  const onDelete = (id: string) => run(() => deleteSchedule(id));
+  const onDelete = (id: string) =>
+    run(async () => {
+      await deleteSchedule(id);
+      // The deleted one may be what the held request made: the same form again is a new schedule.
+      heldRequest.current = null;
+    });
 
   return (
     <CutFrame as="section" className={styles.panel} aria-labelledby={`${baseId}-title`}>

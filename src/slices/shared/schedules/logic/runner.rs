@@ -287,10 +287,15 @@ fn take(
             .and_then(|id| mailbox.state(&plan.agent_id, id))
             .is_some_and(|state| waiting(&state))
     };
-    if late || worker.is_none() || still_waiting() {
+    if late || still_waiting() {
         return true;
     }
     plan.last_run_at_ms = Some(now_ms);
+    if worker.is_none() {
+        // Nobody to write to: the run is shown as not sent.
+        plan.last_letter = None;
+        return true;
+    }
     let id = format!("{}-{slot}", plan.id);
     plan.last_letter = Some(id.clone());
     due.push((plan.agent_id.clone(), id, plan.order.clone()));

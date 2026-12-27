@@ -5,7 +5,7 @@ import {
   useState,
 } from "react";
 import { Plus, X } from "lucide-react";
-import { Back, Button, Notice } from "#controls";
+import { Button, Notice } from "#controls";
 import { useCopy } from "#locale";
 import { pollVisible } from "#api";
 import type { Feature } from "@contract";
@@ -34,7 +34,7 @@ export function useOnlinePhones(active: boolean) {
   return count;
 }
 
-export type PhoneProps = Partial<Feature> & { paused?: boolean; onBack?: () => void; draft?: string };
+export type PhoneProps = Partial<Feature> & { paused?: boolean; draft?: string };
 
 // Adapted from Hornhoof V1 ui/Phones.tsx. The epoch prevents an older approval from reviving a phone after it was
 // closed or the screen changed.
@@ -108,12 +108,13 @@ function useScreen(paused: boolean, draft: string | undefined, onChange: () => v
 }
 
 /** The screen of the phones: a card for each phone, the window of adding one, the screen of the one opened. */
-export default function Phones({ paused = false, onBack, draft }: PhoneProps) {
+export default function Phones({ paused = false, draft }: PhoneProps) {
   const t = useCopy(copy);
-  const shelf = useShelf(paused);
-  const { selected, opening, failure, choose, end } = useScreen(paused, draft, shelf.reread);
+  const [attempt, setAttempt] = useState(0);
+  const reread = useCallback(() => setAttempt((n) => n + 1), []);
+  const { selected, opening, failure, choose, end } = useScreen(paused, draft, reread);
+  const shelf = useShelf(paused || !!selected, attempt, reread);
   const [adding, setAdding] = useState(false);
-  const { reread } = shelf;
   const added = useCallback(() => {
     setAdding(false);
     reread();
@@ -125,16 +126,6 @@ export default function Phones({ paused = false, onBack, draft }: PhoneProps) {
   return (
     <section className={s.phones} aria-label={t.title}>
       <div className={s.head}>
-        {onBack && (
-          <Back
-            compact
-            label={t.backTo}
-            onClick={() => {
-              end();
-              onBack();
-            }}
-          />
-        )}
         <h3>{selected?.name ?? t.title}</h3>
         {selected ? (
           <Button onClick={() => end()}>
@@ -161,7 +152,7 @@ export default function Phones({ paused = false, onBack, draft }: PhoneProps) {
         <>
           <Notice error>{failure && t[failure]}</Notice>
           {adding && <AddPhone onDone={added} />}
-          {!shelf.read && <Notice>{t.waiting}</Notice>}
+          {!shelf.read && <Notice error={!!shelf.unread}>{t[shelf.unread ?? "waiting"]}</Notice>}
           <Shelf
             {...shelf}
             off={paused}

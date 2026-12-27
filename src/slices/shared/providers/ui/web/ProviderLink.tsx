@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowRight, ExternalLink, KeyRound, Monitor } from "lucide-react";
 import type { ProviderLinkProps } from "@contract";
 import { Button, CopyButton, CutFrame, Field, Notice, Select, Loading } from "#controls";
-import { ApiError } from "#api";
+import { ApiError, randomId } from "#api";
 import { useCopy } from "#locale";
 import {
   canCreateProfile,
@@ -217,6 +217,9 @@ export function LinkForm({
             ("code" in login && (!("code" in previous) || login.code !== previous.code))
           )
             throw Error(t.changed);
+          // The answer to the code was lost on the way: the server has it.
+          if ("submitted" in login && login.submitted && "submitted" in previous && !previous.submitted)
+            show({ ...pending, page: login });
           return;
         }
         if (login.status === "failed" && login.reason) throw Error(login.reason === "expired" ? t.codeExpired : t.codeRefused);
@@ -288,7 +291,7 @@ export function LinkForm({
       if (choice) {
         // Another computer's selection is its owner's: the sign-in there names its profile itself.
         next =
-          choice === catalog.active || endpoint !== localBase
+          endpoint !== localBase
             ? { ...catalog, active: choice }
             : await request<Catalog>(profiles, { action: "select", id: choice }, signal);
       } else {
@@ -310,7 +313,7 @@ export function LinkForm({
         await complete(active.id, signal, next.window);
         return;
       }
-      const session = { expectedProfile: active.id, attempt: crypto.randomUUID() };
+      const session = { expectedProfile: active.id, attempt: randomId() };
       ticket.current = session;
       try {
         const login = await signIn(endpoint, session, signal, setFetching);

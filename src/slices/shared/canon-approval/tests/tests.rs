@@ -827,6 +827,20 @@ async fn a_repeat_puts_into_force_an_approval_a_stop_left_out_of_it() {
 }
 
 #[tokio::test]
+async fn an_active_edition_that_cannot_be_read_is_shown_as_a_broken_history() {
+    let f = fixture(Some("sys-owner"));
+    let (id, hash) = f.release("1.0", &rules(&[]));
+    f.approve(&owner(), &id, &hash, None).await;
+    fs::write(f.canon().join("active.json"), "{").unwrap();
+    let (s, body) = f.call(&owner(), false, "/", None).await;
+    assert_eq!(
+        (s, body["integrity"]["ok"].clone()),
+        (StatusCode::OK, json!(false)),
+        "{body}"
+    );
+}
+
+#[tokio::test]
 async fn an_approve_line_a_later_decline_overrode_is_not_taken_again() {
     let f = fixture(Some("sys-owner"));
     let (id, hash) = f.release("1.0", &rules(&[]));
@@ -882,6 +896,16 @@ fn a_count_already_written_does_not_wait_for_the_next_start() {
     let left = pending::load(&canon);
     assert_eq!(left.len(), 8 - written.len(), "{left:?} after {written:?}");
     assert!(written.iter().all(|p| !left.contains_key(p)));
+    // Nor is a number the history did not take forgotten at the next refusal.
+    let who = left.keys().last().unwrap();
+    let deps = Deps::new(
+        Arc::new(|| Ok(None)),
+        Arc::new(|| 1),
+        Arc::new(|| unreachable!()),
+        Arc::new(|| unreachable!()),
+    );
+    note(&deps, &canon, Some(who), None, "not_system_owner");
+    assert_eq!(pending::load(&canon), left);
 }
 
 #[tokio::test]

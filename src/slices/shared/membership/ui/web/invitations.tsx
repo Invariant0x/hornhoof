@@ -67,7 +67,7 @@ export function Invitations({ session, externalLink, publicUrl, ensureAddress }:
   const picked = members.some((member) => member.email === chosen) ? chosen : (members[0]?.email ?? "");
   const [list, show] = useState<Pending[]>([]);
   const [issued, issue] = useState<Issued>();
-  const [error, fail] = useState<Problem>();
+  const [error, fail] = useState<Problem | "usedEmail">();
   const [busy, wait] = useState(true);
   const [revision, update] = useState(0);
   const turn = useRef(0); // grows as an operation starts and ends: odd while one runs
@@ -131,6 +131,8 @@ export function Invitations({ session, externalLink, publicUrl, ensureAddress }:
       await operation();
     } catch (e) {
       fail(problem(e, "invite"));
+      // An answer that was lost, or another window: the link that stands in the way is shown, so it can be revoked.
+      await api<Pending[]>(endpoint + "/invitations").then(take, () => {});
     } finally {
       turn.current += 1;
       wait(false);
@@ -140,6 +142,7 @@ export function Invitations({ session, externalLink, publicUrl, ensureAddress }:
     event.preventDefault();
     const form = event.currentTarget;
     const email = String(new FormData(form).get("email")).trim();
+    if (email.toLowerCase() === session?.user?.email) return fail("usedEmail");
     void run(async () => {
       // With no address to be had the link still works on this computer, and the warning under it says so.
       await ensureAddress?.().catch(() => {});

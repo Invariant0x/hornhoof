@@ -352,7 +352,6 @@ fn recorded_launch() -> Option<Option<Option<u64>>> {
 #[serde(rename_all = "camelCase")]
 struct Snapshot {
     paused: bool,
-    seconds: u64,
     elapsed_ms: u64,
     generation: u64,
     can_control: bool,
@@ -398,11 +397,9 @@ fn resume_mark(saved: &Persisted) -> Option<u64> {
 }
 
 fn make_snapshot(state: &Persisted, now_ms: u64, can_control: bool) -> Snapshot {
-    let elapsed = elapsed_ms(state, now_ms);
     Snapshot {
         paused: state.paused,
-        seconds: elapsed / 1000,
-        elapsed_ms: elapsed,
+        elapsed_ms: elapsed_ms(state, now_ms),
         generation: state.generation,
         can_control,
     }
@@ -835,7 +832,7 @@ mod tests {
     }
 
     fn seconds(service: &mut Service) -> u64 {
-        service.snapshot(true).map(|s| s.seconds).unwrap()
+        service.snapshot(true).map(|s| s.elapsed_ms / 1000).unwrap()
     }
 
     #[test]
@@ -1145,7 +1142,6 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["seconds"], 0);
         assert_eq!(body["elapsedMs"], 0);
 
         // Advances while running
@@ -1159,7 +1155,6 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["paused"], false);
-        assert_eq!(body["seconds"], 15);
         assert_eq!(body["elapsedMs"], 15_400);
         assert_eq!(body["generation"], 0);
         assert_eq!(body["canControl"], true);
@@ -1178,7 +1173,6 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["paused"], true);
-        assert_eq!(body["seconds"], 15);
         assert_eq!(body["elapsedMs"], 15_400);
         assert_eq!(body["generation"], 1);
 
@@ -1211,7 +1205,6 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["paused"], true);
-        assert_eq!(body["seconds"], 15);
         assert_eq!(body["elapsedMs"], 15_400);
         assert_eq!(body["generation"], 1);
 
@@ -1230,7 +1223,6 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["paused"], false);
-        assert_eq!(body["seconds"], 15);
         assert_eq!(body["elapsedMs"], 15_400);
         assert_eq!(body["generation"], 2);
 
@@ -1245,7 +1237,6 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["paused"], false);
-        assert_eq!(body["seconds"], 20);
         assert_eq!(body["elapsedMs"], 20_000);
     }
 
@@ -1480,7 +1471,6 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["paused"], false);
-        assert_eq!(body["seconds"], 0);
         assert_eq!(body["elapsedMs"], 0);
         assert_eq!(body["generation"], 0);
         assert!(tmp.0.join(STATE_PATH).exists());
@@ -1498,7 +1488,6 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["paused"], false);
-        assert_eq!(body["seconds"], 25);
         assert_eq!(body["elapsedMs"], 25_400);
     }
 
@@ -1529,7 +1518,7 @@ mod tests {
         )
         .await;
         assert_eq!(
-            body["seconds"], 0,
+            body["elapsedMs"], 0,
             "the first look starts the clock at zero"
         );
         now.store(1_260_000, Ordering::SeqCst);
@@ -1539,7 +1528,7 @@ mod tests {
                 .unwrap(),
         )
         .await;
-        assert_eq!(body["seconds"], 10);
+        assert_eq!(body["elapsedMs"], 10000);
     }
 
     #[tokio::test]
@@ -1562,7 +1551,6 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["paused"], true);
-        assert_eq!(body["seconds"], 0);
         assert_eq!(body["elapsedMs"], 0);
         assert_eq!(body["generation"], 1);
 
@@ -1586,7 +1574,6 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["paused"], false);
-        assert_eq!(body["seconds"], 25);
         assert_eq!(body["elapsedMs"], 25_000);
     }
 }

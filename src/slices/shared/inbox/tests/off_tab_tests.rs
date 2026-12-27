@@ -1,6 +1,5 @@
 //! F72: durable delivery, binding checks, cancellation and recovery.
 
-use super::off_tab;
 use super::off_tab_worker::{
     self, DispatchRunner, OffTabRunner, batch_request_id, binding_from_agent, bindings_match,
 };
@@ -8,6 +7,7 @@ use super::tests::{Harness, TempDir, binding_a, make_access, owner_access};
 use super::*;
 use app_core::access::Principal;
 use app_platform::documents::CrewSnapshot;
+use app_platform::ports::incoming::trailing;
 use app_platform::work::{
     AgentBinding, ChatRole, ChatTurn, DeliveryError, Dispatch, Line, TaskReply,
 };
@@ -1548,14 +1548,14 @@ async fn a_block_sent_again_alone_adds_no_line_to_the_captains_talk() {
     });
     fx.send_plain("mira", "r1", "say A", binding_a()).await;
     run_tick(&fx, runner.clone()).await;
+    // The word is written apart, and a worker sees it a moment after the disk does.
     for _ in 0..200 {
-        let doc = fx.state.load_doc("mira").await.unwrap();
-        if doc.load_mailbox().unwrap().chronological_letters().len() > 1 {
+        run_tick(&fx, runner.clone()).await;
+        if runner.count() > 1 {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
-    run_tick(&fx, runner.clone()).await;
     assert_eq!(runner.count(), 2);
     let (_, page) = fx
         .call(Method::GET, "/mira/page", Some(owner_access()), None)
@@ -2052,4 +2052,53 @@ async fn letters_written_while_the_computer_is_away_go_in_one_turn_when_it_is_ba
     assert!(runner.request(1).starts_with("batch-"));
     assert_eq!(fx.letter("mira", &first).await["agentReceipt"], true);
     assert_eq!(fx.letter("mira", &second).await["agentReceipt"], true);
+}
+
+/// message-media that takes every file.
+fn taking(
+    _: &Principal,
+    op: &str,
+    input: Value,
+) -> Result<Value, app_platform::operations::OperationError> {
+    if op != "attach" {
+        return Ok(json!({ "hearing": false }));
+    }
+    let files: Vec<Value> = input["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|f| json!({ "id": f["id"], "size": 5, "type": "image/png", "name": "a.png" }))
+        .collect();
+    Ok(json!({ "outcome": "attached", "files": files, "taken": [] }))
+}
+
+/// The program is given the files a message ends with: those of each letter must stand there.
+#[tokio::test]
+async fn letters_given_together_bring_the_files_of_them_all() {
+    let mut fx = TestFixture::new("batch-files");
+    fx.state.media = taking;
+    fx.restart_app();
+    let line = |id: &str| format!("[[hh-file:{}:5:image/png:a.png]]", id.repeat(32));
+    let three = [line("b"), line("c"), line("d")].join("\n");
+    for (id, text) in [
+        ("f1", format!("Look\n\n{}", line("a"))),
+        ("f2", three.clone()),
+        ("f3", "What is there?".to_owned()),
+        ("f4", format!("And this\n\n{}", line("e"))),
+    ] {
+        fx.send_plain("mira", id, &text, binding_a()).await;
+    }
+    let runner = MockRunner::new(&[("mira", binding_a())], |_, _| {
+        Box::pin(async { Ok("Ok".into()) })
+    });
+    run_tick(&fx, runner.clone()).await;
+    run_tick(&fx, runner.clone()).await;
+    let given: Vec<String> = runner.rec().into_iter().map(|(.., text)| text).collect();
+    assert_eq!(given.len(), 2, "{given:?}");
+    let (words, files) = trailing(&given[0]);
+    assert!(words.contains("Look") && words.ends_with("What is there?"));
+    assert!(!words.contains("hh-file"), "{words}");
+    assert_eq!(files.join("\n"), format!("{}\n{three}", line("a")));
+    // A program takes no more than four files at once: the fifth goes with the next turn.
+    assert_eq!(given[1], format!("And this\n\n{}", line("e")));
 }

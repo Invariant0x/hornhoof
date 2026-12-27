@@ -1,8 +1,6 @@
 import type { FactSource, RuntimeFacts } from "@contract";
 import { endpoint, request } from "./client";
 
-export type { FactSource, RuntimeFacts };
-
 type Via = NonNullable<RuntimeFacts["via"]>;
 const SOURCES: readonly FactSource[] = ["cli", "cli-cached", "setting"];
 const VIAS: readonly Via[] = ["protocol", "journal", "status-line"];

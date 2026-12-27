@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import { alone, Files } from "./Files";
+import { alone, Files, hear } from "./Files";
 
 const shown = (...files: [string, string][]) =>
   renderToStaticMarkup(<Files files={files.map(([name, type]) => ({ id: name, name, type, size: 9 }))} url={(id) => "/f/" + id} />);
@@ -30,4 +30,22 @@ it("only one sound plays at a time", () => {
   alone({ currentTarget: second });
   expect(first.pause).toHaveBeenCalled();
   expect(second.pause).not.toHaveBeenCalled();
+});
+
+it("the words of a recording come though the server did not answer once while it was hearing it", async () => {
+  vi.useFakeTimers();
+  const answer = (body: unknown) => new Response(JSON.stringify(body));
+  const ask = vi.fn()
+    .mockResolvedValueOnce(answer({ hearing: true }))
+    .mockRejectedValueOnce(new TypeError("no network"))
+    .mockResolvedValueOnce(new Response("", { status: 502 }))
+    .mockResolvedValueOnce(answer({ text: "Hello" }));
+  vi.stubGlobal("fetch", ask);
+  const show = vi.fn();
+  hear("/words", show);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(show.mock.calls).toEqual([["Hello"]]);
+  expect(ask).toHaveBeenCalledTimes(4);
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
 });

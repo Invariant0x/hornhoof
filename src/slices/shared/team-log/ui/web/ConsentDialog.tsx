@@ -133,6 +133,11 @@ export function ConsentDialog({
 
         {proposal.kind === "schedule" && (
           <>
+            {proposal.targetId && proposal.targetId !== proposal.actorId && (
+              <p className={dialogStyles.consentMeta}>
+                {t.recipient}: <strong>{memberName(directory, proposal.targetId)}</strong>
+              </p>
+            )}
             <p className={dialogStyles.consentMeta}>
               {t.cadence}:{" "}
               <strong>

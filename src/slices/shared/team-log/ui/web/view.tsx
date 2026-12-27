@@ -98,6 +98,8 @@ function Room(props: MeetingProps) {
       .then((ok) => {
         if (engine.current !== session) return;
         report(!ok);
+        // The question was confirmed and its window is gone: an unsent one stands in the field.
+        if (!ok && launch && current.initialMessageId) write((old) => old || (current.initialMessage ?? ""));
         setPending(false);
         if (id) live.current.onAction?.(id, ok);
       });

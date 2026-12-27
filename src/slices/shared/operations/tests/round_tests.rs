@@ -304,7 +304,7 @@ fn a_line_at_a_question_is_shown_to_the_engineer_and_the_named_key_is_pressed_on
     ] {
         assert!(text.contains(part), "{part} in {text}");
     }
-    ship.answer = json!({ "state": "completed", "text": "Доверяю.\npress Мира: Down\nнажать Мира: Enter.\nнажать Мира: rm -rf /\nнажать Лев: Enter" });
+    ship.answer = json!({ "state": "completed", "text": "Доверяю.\npress Мира: Down\nнажать Мира: Enter.\nнажать Мира: 2\nнажать Лев: Enter" });
     let acts = ship.round(&crew(), NOW + 1, &mut duty);
     let pressed: Vec<_> = acts.iter().filter(|a| a.0 == "press").collect();
     assert_eq!(
@@ -312,7 +312,7 @@ fn a_line_at_a_question_is_shown_to_the_engineer_and_the_named_key_is_pressed_on
             .iter()
             .map(|a| a.1["data"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["\u{1b}[B", "\r", "rm -rf /"],
+        ["\u{1b}[B", "\r", "2"],
         "{acts:?}"
     );
     assert_eq!(
@@ -329,9 +329,97 @@ fn a_line_at_a_question_is_shown_to_the_engineer_and_the_named_key_is_pressed_on
         [
             "Эли: на экране Мира нажата клавиша Down.",
             "Эли: на экране Мира нажата клавиша Enter.",
-            "Эли: на экране Мира нажата клавиша rm -rf /."
+            "Эли: на экране Мира нажата клавиша 2."
         ]
     );
+}
+
+#[test]
+fn after_a_refused_key_nothing_more_is_pressed_there() {
+    let mut ship = Ship {
+        screens: asked_to_trust(),
+        answer: json!({ "state": "waiting" }),
+        ..Ship::default()
+    };
+    let mut duty = Duty::default();
+    ship.round(&crew(), NOW, &mut duty);
+    ship.refused = "press";
+    ship.answer = json!({ "state": "completed", "text": "press Мира: n\npress Мира: Enter" });
+    let acts = ship.run(heed, &crew(), NOW + 1, &mut duty);
+    assert_eq!(acts.len(), 1, "{acts:?}");
+    assert_eq!(acts[0].1["data"], "n");
+}
+
+#[test]
+fn screens_of_many_agents_fit_in_one_letter() {
+    let members: Vec<Value> = (0..9)
+        .map(|n| json!({ "id": format!("a{n}"), "kind": "agent", "name": format!("A{n}"), "subscriptionId": "s1" }))
+        .chain([json!({ "id": "eng", "kind": "agent", "name": "Эли", "skills": [SKILL] })])
+        .collect();
+    let mut crew = crew();
+    crew["members"] = json!(members);
+    let screen = format!("{}> Yes", format!("{}\n", "─".repeat(120)).repeat(19));
+    let screens: Value = (0..9)
+        .map(|n| {
+            (
+                format!("a{n}"),
+                json!({ "question": "trust", "screen": screen }),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+    let ship = Ship {
+        screens,
+        ..Ship::default()
+    };
+    let acts = ship.round(&crew, NOW, &mut Duty::default());
+    let text = acts[0].1["text"].as_str().unwrap();
+    // The mailbox takes no letter over 16 KB.
+    assert!(text.len() <= 16_384, "{}", text.len());
+    assert_eq!(text.matches("> Yes\n(end of the screen").count(), 9);
+}
+
+#[test]
+fn many_late_letters_still_reach_the_engineer_and_the_rest_come_after_the_first() {
+    let letters = |ids: std::ops::Range<usize>| {
+        let list: Vec<Value> = ids.map(|n| letter("lev", &format!("l{n}"), 1)).collect();
+        json!({ "letters": list })
+    };
+    let mut ship = Ship {
+        waiting: letters(0..300),
+        answer: json!({ "state": "completed", "text": "Вижу." }),
+        ..Ship::default()
+    };
+    let mut duty = Duty::default();
+    let acts = ship.round(&crew(), NOW, &mut duty);
+    let text = acts[0].1["text"].as_str().unwrap();
+    // The mailbox takes no letter over 16 KB.
+    assert!(text.len() <= 16_384, "{}", text.len());
+    ship.waiting = letters(LETTERS_MAX..300);
+    let acts = ship.round(&crew(), NOW + 600_000, &mut duty);
+    assert_eq!(acts.len(), 1, "{acts:?}");
+}
+
+#[test]
+fn a_computer_that_was_away_for_a_round_makes_nothing_news() {
+    let mut ship = Ship {
+        screens: json!({ "mira": { "question": "login" } }),
+        ..Ship::default()
+    };
+    let mut duty = Duty::default();
+    assert_eq!(ship.round(&crew(), NOW, &mut duty).len(), 1);
+    ship.refused = "screen";
+    assert!(ship.round(&crew(), NOW + 1, &mut duty).is_empty());
+    ship.refused = "";
+    assert!(ship.round(&crew(), NOW + 2, &mut duty).is_empty());
+
+    ship.screens = asked_to_trust();
+    ship.answer = json!({ "state": "completed", "text": "Вижу." });
+    assert_eq!(ship.round(&crew(), NOW + 3, &mut duty).len(), 1);
+    ship.refused = "screen";
+    assert!(ship.round(&crew(), NOW + 4, &mut duty).is_empty());
+    ship.refused = "";
+    assert!(ship.round(&crew(), NOW + 5, &mut duty).is_empty());
 }
 
 #[test]

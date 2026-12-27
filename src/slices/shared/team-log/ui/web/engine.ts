@@ -17,6 +17,7 @@ import {
 } from "./meeting";
 import { request } from "./request";
 import { copy } from "./copy";
+import { randomId } from "#api";
 
 export const MAX_LANES = 4;
 export type Fault = "storage" | "conflict" | "limit" | "invalid" | "denied" | "changed";
@@ -82,7 +83,9 @@ export class MeetingEngine {
   private fault?: Fault;
   private issue?: Issue;
   private unsaved: ResultEvent[] = [];
-  // Answers that arrived while work was paused. They are written after the pause ends and
+  /** A line whose write got no answer: sent again unchanged, it is the same line. */
+  private unsure?: { body: string; request: string };
+  // Answers that arrived while work was paused. They are written after the pause ends or on leaving, and
   // never trigger a second call.
   private held = new Map<string, ResultEvent>();
   private loaded = false;
@@ -133,8 +136,7 @@ export class MeetingEngine {
       this.issue = undefined;
       while (this.unsaved.length) {
         const event = this.unsaved[0]!;
-        const pending = this.room.lines.find((l) => l.id === event.id);
-        if (pending?.status === "pending") this.room = await this.store.write(this.room, event);
+        if (this.awaited(event.id)) this.room = await this.store.write(this.room, event);
         this.unsaved.shift();
       }
       this.loaded = true;
@@ -150,7 +152,7 @@ export class MeetingEngine {
   private commit(event: Change): Promise<CommitResult> {
     const run = async (): Promise<CommitResult> => {
       if (this.fault) {
-        if (this.fault === "storage" && (event.type === "answer" || event.type === "fail")) {
+        if (this.fault !== "denied" && (event.type === "answer" || event.type === "fail")) {
           this.unsaved.push(event);
           this.publish();
         }
@@ -167,7 +169,7 @@ export class MeetingEngine {
         if (this.fault === "denied") {
           this.room = empty(this.room.scope);
           this.unsaved = [];
-        } else if (this.fault === "storage" && (event.type === "answer" || event.type === "fail"))
+        } else if ((this.fault === "storage" || this.fault === "conflict") && (event.type === "answer" || event.type === "fail"))
           this.unsaved.push(event);
         this.cancelJobs();
         this.publish();
@@ -203,9 +205,13 @@ export class MeetingEngine {
     const events = [...this.held.values()];
     this.held.clear();
     for (const event of events) {
-      const line = this.room.lines.find((l) => l.id === event.id);
-      if (line && (line.status === "pending" || line.status === "paused")) await this.commit(event);
+      if (this.awaited(event.id)) await this.commit(event);
     }
+  }
+  /** Whether the line still takes an answer; one that came during a pause does too. */
+  private awaited(id: string) {
+    const status = this.room.lines.find((l) => l.id === id)?.status;
+    return status === "pending" || status === "paused";
   }
   stop(cause: StopReason) {
     const live = this.jobs.size > 0 || this.room.lines.some((l) => l.status === "pending");
@@ -224,6 +230,7 @@ export class MeetingEngine {
     this.closed = true;
     if (this.jobs.size) this.stop("interrupted");
     else this.cancelJobs();
+    void this.release();
   }
   // The host's guests seed an EMPTY meeting. In a meeting that already has members they are added only when the
   // host brings a message for them: the captain's own invitations and exclusions stand, nobody is removed and no
@@ -332,6 +339,15 @@ export class MeetingEngine {
         new Set(event.to).size !== event.to.length)
     )
       return this.fail("invalid");
+    if (event.type === "send" && !event.request) {
+      const body = JSON.stringify(event);
+      if (this.unsure?.body !== body) this.unsure = { body, request: "line/" + randomId() };
+      else if (this.room.applied?.includes(this.unsure.request)) {
+        this.unsure = undefined;
+        return true;
+      }
+      event = { ...event, request: this.unsure.request };
+    }
     const generation = this.epoch;
     const previous = event.type === "retry" ? this.room.lines.find((l) => l.id === event.id) : undefined;
     if (event.type === "retry" && !previous) return this.fail("invalid");
@@ -355,6 +371,7 @@ export class MeetingEngine {
     }
     const committed = await this.commit(event);
     if (!committed.ok) return false;
+    if (event.type === "send") this.unsure = undefined;
     if (this.closed || this.epoch !== generation || this.current().paused) {
       this.stop("interrupted");
       return true;

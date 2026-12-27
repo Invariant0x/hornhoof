@@ -39,8 +39,7 @@ export type InboxReason =
   | "owner_action_trust"
   | "owner_action_login"
   | "owner_action_terms"
-  | "lease_expired"
-  | "lease_expired_command";
+  | "lease_expired";
 
 export type ConversationTurn = {
   letterId: string;
@@ -78,8 +77,7 @@ export type InboxLetter = {
   responseCompacted?: boolean;
   completedAtMs: number | null;
   abandonedAtMs?: number | null;
-  error: string | null;
-  /** §29: the stable code of `error`, when it has one. */
+  /** §29: the stable code of why it waits or was closed. */
   errorCode?: string;
   attempts: number;
 };
@@ -90,8 +88,6 @@ export type ActiveLeaseSummary = {
   scope: string;
   claimedAtMs: number;
   expiresAtMs: number;
-  holder?: string;
-  background?: boolean;
 };
 
 export type QueuedDeliveryError = Error & {
@@ -209,7 +205,6 @@ type LetterStatusResponse = {
   id: string;
   deliveryState: DeliveryState;
   responseText: string | null;
-  error: string | null;
   mailboxStatus: MailboxStatus;
 };
 
@@ -773,7 +768,7 @@ export function createInbox(options: InboxOptions): InboxController {
           settleWaiters(recipientId, [lid], {
             ok: false,
             error: new Error(
-              told(st.error ?? "The letter was taken off processing without a retry."),
+              told("The letter was taken off processing without a retry."),
             ),
           });
         } else {
@@ -1188,7 +1183,7 @@ export function createInbox(options: InboxOptions): InboxController {
 
     if (sent.letter.deliveryState === "abandoned") {
       throw new Error(
-        told(sent.letter.error ?? "The letter was taken off processing without a retry and was not processed."),
+        told("The letter was taken off processing without a retry and was not processed."),
       );
     }
 

@@ -106,14 +106,6 @@ export class VoiceRecorder<S extends Stream = MediaStream> {
     this.set({ kind: "idle" });
   }
 
-  /** Hands the recording over as a file of the letter; the recorder is ready for the next one. */
-  take(): File | undefined {
-    const s = this.current;
-    if (s.kind !== "recorded") return undefined;
-    this.discard();
-    return s.file;
-  }
-
   /** The chat closed: the device is released, nothing is reported any more. */
   dispose() {
     this.closed = true;

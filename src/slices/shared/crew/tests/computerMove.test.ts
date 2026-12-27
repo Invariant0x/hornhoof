@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Directory } from "@contract";
 
 const api = vi.fn();
-vi.mock("#api", () => ({ api: (...a: unknown[]) => api(...a), apiCode: (e: { code?: string }) => e?.code }));
+vi.mock("#api", async (original) => ({ ...(await original<object>()), api: (...a: unknown[]) => api(...a), apiCode: (e: { code?: string }) => e?.code }));
 const { addComputer, moveAgent } = await import("../ui/web/computerMove");
 const { crewCopyFor } = await import("../ui/web/crewCopy");
 
@@ -108,6 +108,15 @@ describe("a move to another computer", () => {
       expect(change).not.toHaveBeenCalled();
       expect(say).toHaveBeenCalledWith(expect.stringContaining("reserve"));
     }
+  });
+
+  it("carries nothing of a subscription that is off when others stay on it", async () => {
+    const data = record("Claude", ["mira", "hugo"]);
+    data.subscriptions[0]!.enabled = false;
+    const { change, say } = await move(data);
+    expect(api).not.toHaveBeenCalled();
+    expect(change).not.toHaveBeenCalled();
+    expect(say).toHaveBeenCalledWith("Subscription disabled");
   });
 
   it("keeps the old copy when the record was not written", async () => {

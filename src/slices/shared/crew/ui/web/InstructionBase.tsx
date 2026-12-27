@@ -3,7 +3,7 @@ import { Check, ChevronDown, PencilLine, Plus } from "lucide-react";
 import { Button, Field, Notice, Select, Checkbox, SearchField } from "#controls";
 import { useCopy, useLocale, type Language } from "#locale";
 import type { Member } from "@contract";
-import { uid } from "./catalog";
+import { randomId } from "#api";
 import { profileCopy } from "./profileCopy";
 import { profileOf, type Profile } from "./profiles";
 import { chosenProfiles, choiceOf, fixedProfile, heldFirst, listedSkills, setProfile, switchSkill } from "./instructions";
@@ -28,7 +28,7 @@ export function InstructionBase({ member, patch, rulesOpen = false, officerId }:
   const found = choiceOf(member, language, query, officerId);
   function save() {
     if (!draft) return;
-    const outcome = editSkill(member, draft, "custom-" + uid(), text.own);
+    const outcome = editSkill(member, draft, "custom-" + randomId(), text.own);
     if (typeof outcome === "string") return fail(text[outcome]);
     patch(outcome);
     edit(undefined);

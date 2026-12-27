@@ -1860,8 +1860,10 @@ fn the_results_of_a_task_are_committed_above_its_work() {
         ]
     };
 
-    // A task with no commit of its own: the branch still holds its result.
+    // A task with no commit of its own: the branch still holds its result, though a Git killed at the last one
+    // left its lock.
     let start = tip();
+    write(&mirror.join("index.lock"), "");
     assert!(w.place.keep_results(&target, &files("done")).unwrap());
     assert_eq!(shows("answer.md"), "done");
     assert_eq!(shows("plan.txt"), "plan");
@@ -1884,6 +1886,64 @@ fn the_results_of_a_task_are_committed_above_its_work() {
     // The copy may go: the branch with the results stays.
     w.place.remove(&target).unwrap();
     assert_eq!(shows("answer.md"), "again");
+}
+
+/// Work handed in after the result of an earlier turn (the hand-in asked again by its button) reaches the
+/// repository with that result: the branch only goes forward there too.
+#[test]
+fn work_handed_in_after_a_result_reaches_the_repository_with_it() {
+    let w = World::new("after-result");
+    let t = w.target("t1");
+    let (copy, _) = w.place.prepare(&t).unwrap();
+    commit(&copy, "one.txt", "one\n", "One");
+    hand_in(&w, &t);
+    let answer = ("answer, \"da\".md".to_owned(), b"done".to_vec());
+    w.place.keep_results(&t, &[answer]).unwrap();
+    w.place.push_task(&t);
+    commit(&copy, "two.txt", "two\n", "Two");
+    let head = hand_in(&w, &t);
+    w.place.push_task(&t);
+    let there = |path: &str| sh(&w.remote, &["show", &format!("task-t1:{path}")]);
+    assert_eq!(there("two.txt"), "two");
+    assert_eq!(there("runs/t1/answer, \"da\".md"), "done");
+    assert_eq!(w.place.status(&t).unwrap().head, head);
+    // The clone has not moved since: nothing is left to hand in, and the result stays.
+    assert_eq!(hand_in(&w, &t), head);
+    let mirror = w.place.root().join("mirrors/dept-1/shop.git");
+    let here = |path: &str| sh(&mirror, &["show", &format!("task-t1:{path}")]);
+    assert_eq!(here("runs/t1/answer, \"da\".md"), "done");
+
+    // The agent's own file beside the result is the one it handed in last; work with the same files as before
+    // still goes forward.
+    for text in ["draft\n", "final\n", "final\n"] {
+        write(&copy.join("runs/t1/report.md"), text);
+        sh(&copy, &["add", "-A"]);
+        sh(&copy, &["commit", "-q", "--allow-empty", "-m", "Report"]);
+        hand_in(&w, &t);
+        w.place.push_task(&t);
+        assert_eq!(there("runs/t1/report.md"), text.trim());
+        assert_eq!(there("runs/t1/answer, \"da\".md"), "done");
+        assert_eq!(
+            sh(&w.remote, &["rev-parse", "task-t1"]),
+            sh(&mirror, &["rev-parse", "task-t1"])
+        );
+    }
+}
+
+/// The list of a repository's branches comes whole: what a move does not see it would lose.
+#[test]
+fn a_long_list_of_branches_is_not_cut_short() {
+    let w = World::new("many");
+    let t = w.target("t1");
+    w.place.prepare(&t).unwrap();
+    let mirror = w.place.root().join("mirrors/dept-1/shop.git");
+    let head = sh(&mirror, &["rev-parse", "refs/heads/main"]);
+    let packed: String = (0..2000)
+        .map(|n| format!("{head} refs/heads/task-{n:04}\n"))
+        .collect();
+    write(&mirror.join("packed-refs"), &packed);
+    let heads = w.place.branch_heads(&mirror).unwrap();
+    assert!(heads.lines().filter(|line| line.contains("/task-")).count() >= 2000);
 }
 
 /// An address named later gets everything the ship's own repository holds, joined with what it had; the
@@ -2156,7 +2216,15 @@ fn a_finished_task_with_a_kept_bundle_is_not_swept() {
     d.w.place.prepare(&own("a")).unwrap();
     d.w.place.prepare(&own("b")).unwrap();
     let mut data = Copies::default();
-    data.copies.insert("a".into(), entry(&own("a")));
+    let mut held = entry(&own("a"));
+    // A turn a restart cut off holds nothing.
+    held.turns.push(TurnMark {
+        started_at: 1,
+        by: "mira".into(),
+        boot: "an-earlier-boot".into(),
+        token: "a".repeat(32),
+    });
+    data.copies.insert("a".into(), held);
     assert!(save(&d.store, &data).is_ok());
     let board = json!({ "items": [{ "id": "a", "status": "done" }] });
     let copy = d.w.place.root().join("copies/a");

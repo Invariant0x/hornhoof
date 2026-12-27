@@ -43,6 +43,22 @@ describe("a subscription connected after the officer has left", () => {
     expect(directory.members.find((m) => m.id === "mira")?.subscriptionId).toBeUndefined();
   });
 
+  // The server refuses the whole record when a model of one provider goes to another.
+  it("whoever comes from a provider that is off leaves its model behind", () => {
+    const left = { subscriptionId: "old", machineId: "x", model: "gpt-5", effort: "high" } as const;
+    const crew: Directory = {
+      ...seated,
+      subscriptions: [{ ...account, id: "old", profileId: "p0", enabled: false }],
+      members: [...seated.members.map((m) => (m.id === "mira" ? { ...m, ...left } : m)), { ...analyst, ...left }],
+    };
+    const { directory } = confirmSubscription(crew, { ...account, provider: "Claude" }, "p", "ru", "ann");
+    for (const id of ["mira", "ann"]) {
+      const member = directory.members.find((m) => m.id === id)!;
+      expect(member.subscriptionId).toBe("s");
+      expect([member.model, member.effort]).toEqual([undefined, undefined]);
+    }
+  });
+
   it("the member the connection was meant for still gets it", () => {
     const crew: Directory = { ...seated, members: [...seated.members, analyst] };
     const { directory } = confirmSubscription(crew, account, "p", "ru", "ann", ["mira"]);

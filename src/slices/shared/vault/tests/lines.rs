@@ -21,6 +21,14 @@ fn keeps(vault: &Vault, login: &str, secret: &str) -> String {
     added["id"].as_str().unwrap().to_owned()
 }
 
+#[test]
+fn a_key_for_git_goes_without_the_line_end_pasted_after_it() {
+    let (vault, _secret) = vault("owner");
+    let id = keeps(&vault, "ship", "ghp_x\n");
+    let got = for_owner(&vault, &id, "checking").unwrap();
+    assert_eq!(got["secret"], "ghp_x");
+}
+
 #[tokio::test]
 async fn a_line_takes_a_secret_by_name_with_a_reason_and_only_while_it_lives() {
     let (vault, _secret) = vault("take");

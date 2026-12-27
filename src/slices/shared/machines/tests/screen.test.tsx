@@ -14,6 +14,7 @@ const drawn = vi.hoisted(() => ({
   refs: [] as { current: unknown }[],
   refAt: 0,
   ensureAddress: undefined as ComponentProps<typeof View>["ensureAddress"],
+  detailId: undefined as string | undefined,
 }));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
@@ -71,7 +72,7 @@ function draw() {
   held.controls = [];
   return renderToStaticMarkup(
     <LocaleProvider initial="ru">
-      <View ensureAddress={drawn.ensureAddress} />
+      <View ensureAddress={drawn.ensureAddress} detailId={drawn.detailId} />
     </LocaleProvider>,
   );
 }
@@ -81,11 +82,13 @@ function fresh() {
   drawn.states = [];
   drawn.refs = [];
   drawn.ensureAddress = undefined;
+  drawn.detailId = undefined;
 }
 
 /** The screen after it has read the fleet (this answer). */
-async function screen(fleet: () => Response) {
+async function screen(fleet: () => Response, detailId?: string) {
   fresh();
+  drawn.detailId = detailId;
   const answer = vi.fn(async (path: string) => {
     if (path.endsWith("/machines")) return fleet();
     if (path.endsWith("/fleet/code")) return Response.json({ expiresAt: null });
@@ -112,10 +115,12 @@ test("F69: a fleet that could not be read is said to be so and is not shown as e
   const markup = await screen(unreadable);
   expect(markup).toContain("Не удалось обновить список");
   expect(markup).not.toContain("Машин пока нет");
+  // The card of one computer says it too, and is not left blank.
+  expect(await screen(unreadable, "a".repeat(64))).toContain("Не удалось обновить список");
 });
 
 test("F69: an empty remote fleet does not contradict the host computer list", async () => {
-  const markup = await screen(() => Response.json({ machines: [], you: { id: "alice", owner: true } }));
+  const markup = await screen(() => Response.json({ machines: [] }));
   expect(markup).not.toContain("Машин пока нет");
   expect(markup).not.toContain("Не удалось обновить список");
   expect(markup).not.toContain('role="alert"');
@@ -147,14 +152,12 @@ async function read() {
   return settled();
 }
 type Answers = {
-  owner?: boolean;
   issue?: () => Response;
   ensureAddress?: ComponentProps<typeof View>["ensureAddress"];
   expiresAt?: number | null;
 };
 /** The screen with no panel open, after it has learnt who the person is, with these answers of the server. */
 async function loaded({
-  owner = true,
   issue = codeFor("https://studio.example"),
   ensureAddress,
   expiresAt = null,
@@ -162,7 +165,7 @@ async function loaded({
   fresh();
   drawn.ensureAddress = ensureAddress;
   const answer = vi.fn(async (path: string, init?: RequestInit) => {
-    if (path.endsWith("/machines")) return Response.json({ machines: [], you: { id: "alice", owner } });
+    if (path.endsWith("/machines")) return Response.json({ machines: [] });
     if (path.endsWith("/fleet/code")) return init?.method === "POST" ? issue() : Response.json({ expiresAt });
     return Response.json({});
   });
@@ -184,8 +187,8 @@ async function opened(button: string, answers?: Answers) {
 }
 const adding = (answers?: Answers) => opened(addButton, answers);
 
-test.each([true, false])("F69: opening the panel gives a selectable command to each participant (owner %s)", async (owner) => {
-  const { markup, answer } = await adding({ owner });
+test("F69: opening the panel gives a selectable command", async () => {
+  const { markup, answer } = await adding();
   expect(markup).not.toMatch(/Локальная сеть|Внешний доступ|Машин пока нет/);
   expect(markup).toMatch(/<textarea[^>]*aria-label="Команда"[^>]*>curl -fsS .*install\.sh/);
   expect(markup).toMatch(/<\/textarea><button[^>]*aria-label="Скопировать команду"[^>]*><svg/);

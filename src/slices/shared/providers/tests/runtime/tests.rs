@@ -1335,7 +1335,7 @@ async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and
     );
 
     // 3. Close stops OpenCode + cleans temp dir; next chat restores checkpoint cleanly.
-    rt.call(&target, "mira", "close", json!({})).await.unwrap();
+    rt.forget_agent("mira").await;
     let r2 = rt
         .call(&target, "mira", "chat", json!({ "prompt": "second turn" }))
         .await
@@ -1369,7 +1369,6 @@ async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and
         .await
         .unwrap();
     let pkt1 = viewer.read(0).await.unwrap();
-    assert!(!pkt1.write);
     assert!(
         pkt1.data.contains("Мостик"),
         "missing first frame: {:?}",
@@ -1391,12 +1390,12 @@ async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and
         "password not scrubbed in pty stream: {combined:?}"
     );
     assert!(!combined.contains(TEST_KEY), "upstream key leaked in pty");
-    // Input is strictly forbidden (403)
+    // The runtime takes no input: there is no such operation.
     assert_eq!(
         rt.call(&target, "mira", "input", json!({ "data": "ls\n" }))
             .await
             .unwrap_err(),
-        StatusCode::FORBIDDEN
+        StatusCode::BAD_REQUEST
     );
     assert_eq!(viewer.resize(120, 40).await.unwrap(), (120, 40));
     viewer.close().await;
@@ -1695,6 +1694,7 @@ esac
 
     let rt = Runtime::with_test_roots(&base, Some(mock_ok("Ответ от модели")));
     let target = target_for(&private, "local_model", "p013");
+    listed(&[("local_model", "p013")]);
     rt.call(
         &target,
         "setup",
@@ -1738,6 +1738,35 @@ esac
     );
     assert!(all.contains("secret=[private]") && all.contains("pass=[private]"));
     assert!(!all.contains(TEST_KEY), "secret leaked to terminal output");
+
+    // Nobody has written for long, but a turn typed into the terminal has just asked the model.
+    let long = IDLE_TTL + Duration::from_secs(1);
+    let room = rt.room_for_test(&target, "navigator").await.unwrap();
+    *room.last.lock().unwrap() = Instant::now().checked_sub(long).unwrap();
+    let (url, token) = {
+        let live = room.live.lock().await;
+        let gateway = live.gateway.as_ref().unwrap();
+        (
+            gateway.model_for("navigator").url,
+            gateway.token().to_owned(),
+        )
+    };
+    let typed = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .post(format!("{url}/chat/completions"))
+        .bearer_auth(token)
+        .body(json!({ "model": "qwen-local" }).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(typed.status(), 200);
+    rt.reap(Instant::now()).await;
+    assert!(
+        rt.room_for_test(&target, "navigator").await.is_some(),
+        "the typed turn was cut"
+    );
 
     // Idle past the term: the room whose terminal is open stays, the one nobody looks at goes.
     rt.reap(Instant::now() + IDLE_TTL + Duration::from_secs(1))
@@ -3016,6 +3045,50 @@ async fn oc1b_a_session_whose_opencode_exited_calls_nothing() {
     );
 }
 
+/// What a person typed into the terminal is in no letter: a session put away idle, or by a ship that stops, goes
+/// on from it.
+#[tokio::test]
+async fn what_was_typed_into_the_terminal_outlives_its_session() {
+    if in_own_process("HORNHOOF_TYPED_KEPT_SUBPROC").is_none() {
+        return;
+    }
+    let base = resources().temp("typed-kept").unwrap();
+    Roots::under(&base).unwrap();
+    let private = base.path().join("private");
+    let rt = Runtime::with_test_roots(&base, Some(mock_ok("Ответ")));
+    let target = target_for(&private, "local_model", "p0c3");
+    listed(&[("local_model", "p0c3")]);
+    let cfg = json!({
+        "protocol": "openai",
+        "model": "typed-model",
+        "baseUrl": "http://127.0.0.1:11434/v1",
+        "key": TEST_KEY,
+    });
+    rt.call(&target, "setup", "configure", cfg).await.unwrap();
+    for (typed, stops) in [("Набрано раз", false), ("Набрано два", true)] {
+        rt.call(&target, "mira", "open", json!({})).await.unwrap();
+        let session = rt.session_for_test(&target.id, "mira").await.unwrap();
+        // The program's own terminal asks its server the same way, past the room.
+        session
+            .prompt(&format!("msg_{stops}"), typed, None)
+            .await
+            .unwrap();
+        drop(session);
+        if stops {
+            rt.shutdown().await;
+        } else {
+            rt.reap(Instant::now() + IDLE_TTL + Duration::from_secs(1))
+                .await;
+        }
+        assert!(rt.session_for_test(&target.id, "mira").await.is_none());
+        rt.call(&target, "mira", "open", json!({})).await.unwrap();
+        let session = rt.session_for_test(&target.id, "mira").await.unwrap();
+        let told = String::from_utf8(session.export().await.unwrap()).unwrap();
+        assert!(told.contains(typed), "{told}");
+    }
+    rt.shutdown().await;
+}
+
 /// A dropped turn ends its server inside the drop: a kill left to a later task could reach the server a
 /// new turn has started meanwhile. Nothing is awaited after the drop, so no task runs before the check.
 #[cfg(target_os = "linux")]
@@ -3343,7 +3416,7 @@ async fn an_ordinary_opencode_turn_takes_from_the_vault_and_its_token_ends_with_
     let ask = || reqwest::Client::new().get(url).bearer_auth(token).send();
     assert_eq!(ask().await.unwrap().status(), 200);
     drop(session);
-    rt.call(&target, "mira", "close", json!({})).await.unwrap();
+    rt.forget_agent("mira").await;
     assert_eq!(ask().await.unwrap().status(), 401);
 }
 

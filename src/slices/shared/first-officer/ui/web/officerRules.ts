@@ -84,9 +84,7 @@ export function mayOpenOfficer(state: {
   ready: boolean;
   thread: Thread | undefined;
   confirmed: boolean;
-  lines: number;
   held: boolean;
-  typed: boolean;
   opening: boolean;
 }): boolean {
   const { thread } = state;
@@ -94,7 +92,7 @@ export function mayOpenOfficer(state: {
     !!thread &&
     thread.kind === "main" &&
     !thread.history?.length;
-  return state.ready && !state.confirmed && empty && state.lines === 0 && !state.held && !state.typed && !state.opening;
+  return state.ready && !state.confirmed && empty && !state.held && !state.opening;
 }
 
 const OPENING_LABELS: ReadonlySet<string> = new Set(Object.values(mission).map((words) => words.opening.trim()));
@@ -107,16 +105,15 @@ export function withoutOpeningLabel<T extends { role: string; text: string }>(li
   return lines.filter((line, i) => !(line.role === "user" && OPENING_LABELS.has(line.text.trim()) && lines[i + 1]?.role === "assistant"));
 }
 
-/** Whether an answer the captain wrote while no model was ready may go now: once, to a reachable, running, unconfirmed officer. */
+/** Whether an answer the captain wrote while no model was ready may go now: once, to a reachable, running officer. */
 export function mayDeliverHeld(state: {
   held: boolean;
   canLink: boolean;
   connected: boolean;
   paused: boolean;
-  confirmed: boolean;
   busy: boolean;
 }): boolean {
-  return state.held && state.canLink && state.connected && !state.paused && !state.confirmed && !state.busy;
+  return state.held && state.canLink && state.connected && !state.paused && !state.busy;
 }
 
 /** Whether the saved lines replace the open mission thread: the officer's own, an owner, a thread, and lines. */

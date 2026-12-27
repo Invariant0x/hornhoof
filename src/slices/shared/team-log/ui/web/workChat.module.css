@@ -163,6 +163,9 @@
 .meeting {
   overflow: auto;
 }
+.meeting[hidden] {
+  display: none;
+}
 .right {
   padding-left: var(--pad);
 }

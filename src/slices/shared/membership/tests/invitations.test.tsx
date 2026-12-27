@@ -50,6 +50,7 @@ const user = { id: "captain", name: "Mira", email: "captain@example.test", owner
 const session: Session = { setup: false, external: false, user, members: [user], mailReady: false, instance: "ship" };
 const old = { id: "old", email: "old@example.test", expiresAt: 4_000_000_000 };
 const fresh = { id: "fresh", email: "new@example.test", expiresAt: 4_000_000_000 };
+let typed = fresh.email;
 const token = "K".repeat(43);
 
 function draw() {
@@ -89,12 +90,13 @@ async function polled() {
 }
 
 beforeEach(() => {
+  typed = fresh.email;
   drawn.states = [];
   drawn.refs = [];
   vi.useFakeTimers();
   vi.stubGlobal("window", Object.assign(globalThis, { location: { origin: "http://localhost" } }));
   vi.stubGlobal("document", { hidden: false, addEventListener() {}, removeEventListener() {} });
-  vi.stubGlobal("FormData", class { get = () => fresh.email; });
+  vi.stubGlobal("FormData", class { get = () => typed; });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -118,4 +120,34 @@ test("a read sent before a revocation does not bring the revoked link back", asy
   expect(draw()).not.toContain(old.email);
   await late([old]);
   expect(draw()).not.toContain(old.email);
+});
+
+test("a refused link brings the one that stands in the way into the list, to be revoked", async () => {
+  const lists = [[], [old]];
+  vi.stubGlobal("fetch", async (_: string, init?: RequestInit) =>
+    init?.method === "POST" ? Response.json({ error: "issued" }, { status: 409 }) : Response.json(lists.shift()),
+  );
+  draw();
+  drawn.effects[0]!();
+  await settle();
+  expect(draw()).not.toContain(old.email);
+  drawn.submit({ preventDefault() {}, currentTarget: { reset() {} } });
+  await settle();
+  expect(draw()).toContain(old.email);
+});
+
+test("an owner who types their own address reads that it is taken, not that only an owner invites", async () => {
+  vi.stubGlobal("fetch", async (_: string, init?: RequestInit) =>
+    init?.method === "POST" ? Response.json({ error: "Only the owner can do this." }, { status: 403 }) : Response.json([]),
+  );
+  draw();
+  drawn.effects[0]!();
+  await settle();
+  draw();
+  typed = "Captain@example.test";
+  drawn.submit({ preventDefault() {}, currentTarget: { reset() {} } });
+  await settle();
+  const html = draw();
+  expect(html).toContain("This address is already in use.");
+  expect(html).not.toContain("Only the owner");
 });

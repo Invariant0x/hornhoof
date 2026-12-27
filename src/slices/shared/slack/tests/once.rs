@@ -271,11 +271,7 @@ async fn when_the_history_cannot_be_read_nothing_is_posted_and_the_owner_sees_de
     let (_, own) = call(&stand, "GET", "/", Value::Null, who("anna", false, false)).await;
     assert!(own.get("admin").is_none(), "{own}");
     // In the owner's own direct channel the start of the text is shown.
-    let _ = stand.engine.change(|s| {
-        if let Some(l) = s.links.get_mut("anna") {
-            l.owner = true;
-        }
-    });
+    stand.people.add("anna", true, true);
     let (_, shown) = call(&stand, "GET", "/", Value::Null, captain()).await;
     assert_eq!(shown["admin"]["unknown"][0]["text"], "first");
     assert!(stand.posted().is_empty(), "showing it sends nothing");

@@ -517,6 +517,13 @@ pub(super) fn session_response(raw: &Value, request: &Value, alias: &str) -> Res
             out[key] = json!(text);
         }
     }
+    // Why the line did not start, and the decision its program waits for: codes, never the program's text.
+    if let Some(reason) = raw["reason"].as_str().filter(|r| id(r, 64)) {
+        out["reason"] = json!(reason);
+    }
+    if let Some(kind) = raw["ownerAction"]["kind"].as_str().filter(|k| id(k, 24)) {
+        out["ownerAction"] = json!({ "kind": kind });
+    }
     if let Some(cursor) = raw["cursor"].as_u64().filter(|n| *n < (1 << 53)) {
         out["cursor"] = json!(cursor)
     }
@@ -769,6 +776,20 @@ mod tests {
         let mut other = raw.clone();
         other["connection"] = json!("c2");
         assert!(session_response(&other, &req, "x").is_err());
+    }
+
+    #[test]
+    fn why_a_line_did_not_start_and_the_sign_in_it_waits_for_reach_the_ship() {
+        let req = json!({"action":"attach","expectedProfile":"main","agentId":"mira","cols":80,"rows":24});
+        let mut raw = json!({"profileId":"main","agentId":"x","kind":"claude","state":"unavailable","reason":"cli_missing"});
+        let out = session_response(&raw, &req, "x").unwrap();
+        assert_eq!(out["reason"], "cli_missing");
+        raw["state"] = json!("owner-action");
+        raw["reason"] = json!("a line of the program");
+        raw["ownerAction"] = json!({"kind":"login","provider":"claude"});
+        let out = session_response(&raw, &req, "x").unwrap();
+        assert_eq!(out["ownerAction"], json!({"kind":"login"}));
+        assert!(out.get("reason").is_none(), "only a code");
     }
 
     #[test]

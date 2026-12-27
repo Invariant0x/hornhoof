@@ -140,11 +140,7 @@ fn made(store: &SliceStore, input: &Value) -> Result<Value, OperationError> {
         .ok_or(OperationError::Invalid("most"))?;
     let mut files = Vec::new();
     for (of, a) in super::api::store::records(store) {
-        let by_agent = a
-            .attached_to
-            .as_deref()
-            .is_some_and(|m| m.starts_with(lines::MADE));
-        if of != thread || !a.is_sent() || !by_agent {
+        if of != thread || !a.is_sent() || !super::api::made(&a) {
             continue;
         }
         let bytes = whole(store, &a, &of)?;

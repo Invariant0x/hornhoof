@@ -6,7 +6,7 @@ const PLAN: &str = r#"{"title":"Shop","result":"It sells","branches":[{"title":"
 {"title":"Words","detail":"d","role":"анна","skills":[],"area":""},
 {"title":"Money","detail":"d","role":"Captain","after":["1",2,"0","x"]},
 {"title":"Tests","detail":"d","role":"developer","skills":["web","tests"]}]}],
-"departments":[{"name":"Build","purpose":"p","lead":"1","tasks":["1"]}]}"#;
+"departments":[{"name":"Sales","lead":"2","tasks":["3"]},{"name":"Build","purpose":"p","lead":"2","tasks":["4"]}]}"#;
 
 fn crew() -> Value {
     json!({ "firstOfficer": "mira", "members": [
@@ -36,9 +36,11 @@ fn people_aboard_are_used_and_a_new_role_is_one_newcomer() {
     );
     assert_eq!(
         planned.roles,
-        [json!({ "id": "x-r1", "role": "Developer", "skills": ["web", "tests"] })]
+        [
+            json!({ "id": "x-r1", "role": "Developer", "skills": ["web", "tests"], "department": "Build" })
+        ]
     );
-    assert_eq!(planned.departments[0]["leadId"], "x-r1");
+    assert_eq!(planned.departments[1]["leadId"], "a1");
     assert_eq!(planned.tasks[2]["after"], json!(["x-t1", "x-t2"]));
     assert!(planned.tasks[0].get("after").is_none());
     assert_eq!(planned.tasks[0]["difficulty"], 3);

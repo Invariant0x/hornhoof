@@ -167,6 +167,8 @@ export function createRouteHistory(win: RouteWindow, onPlace: (place: Place) => 
   const steps = new Map<number, Place>();
   let step = stepOf(win.history.state);
   steps.set(step, initial ?? HOME);
+  // Our own `back()` below comes as a popstate too: the host already shows that screen, with what the address does not say.
+  let own = false;
 
   const write = (place: Place, replace: boolean) => {
     const path = placePath(place);
@@ -194,7 +196,8 @@ export function createRouteHistory(win: RouteWindow, onPlace: (place: Place) => 
     const place = readPlace(screenAddress(win.location)) ?? HOME;
     steps.set(step, place);
     migrate(place);
-    onPlace(place);
+    if (!own) onPlace(place);
+    own = false;
   };
   win.addEventListener("popstate", listener);
 
@@ -212,6 +215,7 @@ export function createRouteHistory(win: RouteWindow, onPlace: (place: Place) => 
         write({ screen: "bridge", id: place.id }, true);
       const previous = steps.get(step - 1);
       if (!replace && previous && samePlace(previous, place)) {
+        own = true;
         win.history.back();
         return;
       }

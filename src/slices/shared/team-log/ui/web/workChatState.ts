@@ -5,6 +5,7 @@
 // lands in the thread it was asked in. Files of a direct dialog are uploaded before the send and go with
 // the letter as trailing marker lines; a failed send gives them back with the text.
 
+import { randomId } from "#api";
 import type { GroupMessage, Receipt } from "@contract";
 import { MAX_FILES, addressOf, compose, mediaCode, type FileSource, type MediaFile, type MediaPorts } from "./attachments";
 import { Listeners } from "./listeners";
@@ -54,14 +55,6 @@ export type ChatPorts = {
   /** The host's file ports for a thread; without them the chat offers no files there. */
   media?: (key: string) => MediaPorts | undefined;
 };
-
-let sends = 0;
-/** One id per send, so a repeated request is recognised as the same one. */
-export function newClientId() {
-  sends += 1;
-  const random = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
-  return random + "-" + sends;
-}
 
 const THREADS = /^(direct|group|meeting):/;
 const EMPTY: Thread = { draft: "", files: [], loading: false, sending: false };
@@ -198,7 +191,7 @@ export class ChatStore {
     if (!media || !this.canAttach(id)) return;
     const base = { name: file.name, size: file.size };
     if (file.size > media.maxBytes) {
-      return this.putFiles(id, [...this.thread(id).files, { ...base, key: newClientId(), state: "failed", error: "media_too_large" }]);
+      return this.putFiles(id, [...this.thread(id).files, { ...base, key: randomId(), state: "failed", error: "media_too_large" }]);
     }
     await this.add(id, media, base, (signal) => media.upload(id, file, signal));
   }
@@ -238,7 +231,7 @@ export class ChatStore {
     base: Readonly<{ name: string; size: number }>,
     make: (signal: AbortSignal) => Promise<MediaFile>,
   ) {
-    const key = newClientId();
+    const key = randomId();
     const abort = new AbortController();
     this.uploads.set(key, abort);
     this.putFiles(id, [...this.thread(id).files, { ...base, key, state: "uploading" }]);
@@ -289,7 +282,7 @@ export class ChatStore {
     this.put(id, { messages: [...history, mine], draft: "", files: [], sending: true, error: undefined, code: undefined });
     const own = this.follow(id, mine);
     try {
-      await this.post(id, text, history, newClientId(), own);
+      await this.post(id, text, history, randomId(), own);
       return true;
     } catch (e) {
       this.giveBack(id, own.line(), before, mediaCode(e));
@@ -364,7 +357,7 @@ export class ChatStore {
     const media = this.ports.media?.(id);
     if (!media || !THREADS.test(id) || this.ports.paused(id)) throw new Error("files are closed here");
     if (file.size > media.maxBytes) throw Object.assign(new Error("media_too_large"), { code: "media_too_large" });
-    const made = { done: await media.upload(id, file), clientId: newClientId() };
+    const made = { done: await media.upload(id, file), clientId: randomId() };
     this.recordings.set(file, made);
     return made;
   }
@@ -393,11 +386,11 @@ export class ChatStore {
     }
   }
 
-  /** A refused recording whose recorder went away waits in the composer as a ready file. */
+  /** A refused recording whose recorder went away waits in the composer; one that never arrived is loaded again. */
   keepRecording(id: string, file: File) {
     const done = this.recordings.get(file)?.done;
-    if (!done) return;
-    const chip: Pending = { key: newClientId(), name: done.name, size: done.size, state: "ready", file: done };
+    if (!done) return void this.attach(id, file);
+    const chip: Pending = { key: randomId(), name: done.name, size: done.size, state: "ready", file: done };
     this.putFiles(id, [...this.thread(id).files, chip]);
   }
 

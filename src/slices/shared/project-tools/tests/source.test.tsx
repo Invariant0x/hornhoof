@@ -85,7 +85,7 @@ test("a new version of a module takes its code even after showing the code faile
   card().get(copy.en.newVersionBtn)!();
   await Promise.all(runs);
 
-  expect(vi.mocked(proposeToolVersion).mock.calls[0]![2].source).toBe("return 1;");
+  expect(vi.mocked(proposeToolVersion).mock.calls[0]![2]).toMatchObject({ source: "return 1;", purpose: tool.versions[0]!.purpose });
 });
 
 test("code that failed to load is asked for again when it is opened once more", async () => {

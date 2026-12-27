@@ -9,6 +9,19 @@ vi.mock("react", async (original) => ({
   useLayoutEffect: () => {},
 }));
 
+it("a selection drawn out of the window does not close it, a press outside does", () => {
+  const onClose = vi.fn();
+  type Props = { ref: { current: unknown } } & Record<"onPointerDown" | "onClick", (event: object) => void>;
+  const { props } = Modal({ onClose }) as ReactElement<Props>;
+  const dialog = (props.ref.current = {});
+  props.onPointerDown({ target: {} });
+  props.onClick({ target: dialog });
+  expect(onClose).not.toHaveBeenCalled();
+  props.onPointerDown({ target: dialog });
+  props.onClick({ target: dialog });
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
 it("Escape pressed in a window is spent there: a screen under it that listens too never gets it", () => {
   const onClose = vi.fn();
   const screen = vi.fn();

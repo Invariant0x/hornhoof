@@ -235,13 +235,14 @@ impl Directory {
             let sent = self
                 .hand_in(client, session.name, session.token, &bundle, head.trim())
                 .await;
-            if let Err((code, word)) = sent {
-                if word != "base_moved" {
-                    return failed(code, &word);
+            if let Err((_, word)) = sent {
+                // The turn is done and paid for: its answer says why the work was not taken, as that of a turn
+                // of the ship itself. The folder stays for the next one.
+                if status == 200 {
+                    // As the board writes a reason.
+                    let reason = word.replace('-', "_");
+                    reply["handIn"] = json!({ "outcome": "refused", "reason": reason });
                 }
-                // The branch is taken, the base is not: said in the turn's answer, as of a turn of the ship
-                // itself. The folder stays for the merge.
-                reply["handIn"] = json!({ "outcome": "refused", "reason": "base_moved" });
                 return (status, reply);
             }
         }

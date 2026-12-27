@@ -99,3 +99,16 @@ fn their_agents_follow_their_subscription_and_never_onto_anothers() {
         json!([sub("main", "captain", "local")])
     );
 }
+
+#[test]
+fn a_hire_that_waits_on_a_subscription_taken_away_is_unfit() {
+    let on = |id: &str| json!({"person": {"id": format!("new-{id}"), "subscriptionId": id}});
+    let mut old = with(crew(), "subscriptions", sub("v", "vasya", PC));
+    old["hiring"] = json!([on("v"), on("main")]);
+    let unfit = |sent: &Value| {
+        let next = own(&old, sent, &vasya(), &[(PC.to_owned(), "Tower".to_owned())]);
+        [0, 1].map(|at| next["hiring"][at]["unfit"] == true)
+    };
+    assert_eq!(unfit(&old), [false, false]);
+    assert_eq!(unfit(&crew()), [true, false]);
+}

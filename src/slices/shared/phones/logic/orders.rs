@@ -151,11 +151,13 @@ pub(super) fn told(
         let Take { machine } = serde_json::from_value(input).map_err(bad)?;
         // The machine is online, it alone reports the phone and the phone is ready there, as the last snapshot says.
         let may = |key: &str| {
+            let work = bridge.lending.work();
             // An order to pair is for the computer itself.
             if key == pairing::NO_PHONE {
-                return Ok(());
+                return (work.machine(&machine) == super::lending::Machine::Online)
+                    .then_some(())
+                    .ok_or(Error::Unavailable);
             }
-            let work = bridge.lending.work();
             match Sight::new(&*bridge.fleet, &*work).reporting(key).as_slice() {
                 [(one, phone)] if *one == machine && phone.standing == Standing::Device => Ok(()),
                 [] | [_] => Err(Error::NotThere(Problem::NotListed)),

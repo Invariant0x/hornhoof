@@ -2,7 +2,7 @@ export { default as dialogStyles } from "./dialog.module.css";
 export { Window } from "./Window";
 export { Typing } from "./Typing";
 export { useViewState } from "./viewState";
-export { useViewActions, viewActions, type ActionState, type Revisioned, type ViewRead } from "./viewActions";
+export { useViewActions } from "./viewActions";
 import { Children, createElement, isValidElement, useState, type ComponentPropsWithRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
 import { ChevronDown, ChevronRight, X, Check, Copy } from "lucide-react";
 import styles from "./controls.module.css";
@@ -15,7 +15,7 @@ import { CopyButton } from "./CopyButton";
 import "./tokens.css";
 
 export { Card, FieldRow } from "./Card";
-export { LogList, type LogLine } from "./LogList";
+export { LogList } from "./LogList";
 export { DayLabel, MessageFoot, ReceiptMark, clockTime, dayStarts } from "./ChatTime";
 
 /** The dashed frame of a place that is empty or waits to be filled, added beside the place's own class. */
@@ -219,15 +219,15 @@ export { Select, type SelectOption, type SelectProps } from "./Select";
 export { Checkbox } from "./Checkbox";
 export { Tabs } from "./Tabs";
 export { Markdown } from "./Markdown";
-export { Files, byteSize, clock, fileRefused, kindOf, type ShownFile } from "./Files";
+export { Files, byteSize, clock, fileRefused, kindOf } from "./Files";
 export { Modal } from "./Modal";
 export { default as messengerStyles } from "./messenger.module.css";
 export { ConfirmInline, ConfirmWindow } from "./Confirm";
 export { CopyButton } from "./CopyButton";
 export { Count } from "./Count";
-export { Portrait, initials } from "./Portrait";
+export { Portrait } from "./Portrait";
 export { SearchField } from "./SearchField";
-export { MessengerCard, MessengerPanel, messengerError, messengerWords, useMessengerOverview, type Connector, type MessengerCardProps } from "./Messenger";
+export { MessengerCard, MessengerPanel, messengerError, messengerWords, useMessengerOverview, type Connector } from "./Messenger";
 
 /**
  * One row of an agent's card (schedule, inbox, work instructions): a framed section whose header button

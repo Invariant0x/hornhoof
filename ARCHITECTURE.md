@@ -51,7 +51,7 @@ The server serves `/api/features` for the universal catalog. In version 0.3 the 
 
 The common application uses area `shared`; game scenarios are in `directions/ship`. Names are unique within an area and may repeat across areas. The host connects screens and passes data through public contracts. User documents keep their content. Opening an old project the platform maps record and receipt keys to current IDs; if different generations of one key are stored at once, writing stops with a conflict message.
 
-The new state file has priority. For welcome, hull and routine the old file is read through the platform only while the current one does not exist; a parse error of the current file is returned as an error. The platform checks the owner on read and write. Ark time is computed by the clock owner. The exclusion list for new records is empty.
+The new state file has priority. For hull and routine the old file is read through the platform only while the current one does not exist; a parse error of the current file is returned as an error. The platform checks the owner on read and write. Ark time is computed by the clock owner. The exclusion list for new records is empty.
 
 ## Canon of new projects
 

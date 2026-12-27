@@ -9,7 +9,7 @@ use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, State, rejection::JsonRejection},
     http::StatusCode,
-    routing::{get, post},
+    routing::post,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -57,7 +57,6 @@ pub(super) fn router() -> Router {
 }
 fn routes(ports: Ports) -> Router {
     Router::new()
-        .route("/", get(capabilities))
         .route("/exclude", post(exclude))
         .route("/reset-memory", post(decisions::reset))
         .layer(DefaultBodyLimit::max(2048))
@@ -213,43 +212,9 @@ async fn exclude(
     ))
 }
 
-async fn capabilities() -> Json<Value> {
-    Json(json!({
-        "mode": "installed",
-        "providers":super::document::PROVIDERS,
-        "confirmedProfileRequired":true,
-        "memberKinds": ["human", "agent"],
-        "connectionOwner": "human",
-        "multipleAssignees": true,
-        "machinePriority": ["connection"], "agentAssignmentOnly": true,
-        "usage": { "unit": "percentUsed", "periods": ["5h", "7d"], "optional": true }
-    }))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn describes_shared_installed_connections() {
-        let Json(info) = capabilities().await;
-        assert_eq!(info["mode"], "installed");
-        assert_eq!(info["confirmedProfileRequired"], true);
-        assert_eq!(
-            info["providers"],
-            json!([
-                "Claude",
-                "Codex",
-                "Kimi",
-                "GLM",
-                "Antigravity",
-                "API",
-                "Local model"
-            ])
-        );
-        assert_eq!(info["connectionOwner"], "human");
-        assert_eq!(info["multipleAssignees"], true);
-    }
 
     use axum::{body::Body, http::Request};
     use std::sync::Mutex;

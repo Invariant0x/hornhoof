@@ -409,23 +409,24 @@ async fn a_task_on_the_computers_own_subscription_takes_its_package_and_hands_th
     let crew = CrewSource(Arc::new(move || Some(snapshot.clone())));
     af.server.set_crew(crew.clone());
     let body = json!({"expectedProfile":"main","agentId":"a1","message":"hello","taskId":"t-1"});
-    let call = FleetCall {
-        lane: None,
-        files: None,
-        user: access(true, false).user,
-        judge: None,
-        officer: None,
+    let ask = || {
+        let call = FleetCall {
+            lane: None,
+            files: None,
+            user: access(true, false).user,
+            judge: None,
+            officer: None,
+        };
+        proxy(
+            af.server.clone(),
+            af.id.clone(),
+            "chat".into(),
+            Some(body.clone()),
+            Some(crew.clone()),
+            call,
+        )
     };
-    let (status, told) = proxy(
-        af.server.clone(),
-        af.id.clone(),
-        "chat".into(),
-        Some(body),
-        Some(crew),
-        call,
-    )
-    .await
-    .unwrap();
+    let (status, told) = ask().await.unwrap();
     assert_eq!((status, told.0), (StatusCode::OK, json!({"reply": "done"})));
 
     let fetch = sent_with(&af, "fetch");
@@ -442,6 +443,18 @@ async fn a_task_on_the_computers_own_subscription_takes_its_package_and_hands_th
     assert!(steps.contains("Accept") && steps.contains(HEAD), "{steps}");
     assert_eq!(*DROPPED.lock().unwrap(), ["t-1"]);
     assert!(!mail.exists("package"));
+
+    // Work the ship does not take costs no answer: it says so, and the copy stays.
+    let refused = Err(copies::CopiesError::Rejected("out-of-order"));
+    let (full, _) = keeper_with(Ok(()), Ok(()), refused);
+    af.server.set_keeper(Arc::new(full));
+    let (status, told) = ask().await.unwrap();
+    let hand_in = json!({"outcome": "refused", "reason": "out_of_order"});
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(told.0, json!({"reply": "done", "handIn": hand_in}));
+    assert_eq!(*DROPPED.lock().unwrap(), ["t-1"]);
+    let (keeper, record) = good_keeper();
+    af.server.set_keeper(Arc::new(keeper));
 
     // The computer is put out: what its copy still has goes up, and only then are the copy and the rest gone.
     mail.write("bundle", b"left", 0o600).unwrap();

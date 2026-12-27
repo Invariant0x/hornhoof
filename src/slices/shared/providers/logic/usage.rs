@@ -283,6 +283,9 @@ fn parse(text: &str, now: DateTime<Utc>) -> Option<Value> {
         };
         // A window nobody has used since its reset has no such line: what follows is the next window.
         let Some(reset) = lines.peek().and_then(|l| reset(l, now)) else {
+            if percent == 0.0 {
+                windows.push(json!({"minutes":minutes,"percent":percent}));
+            }
             continue;
         };
         windows.extend(window(minutes, percent, reset, now.timestamp()));

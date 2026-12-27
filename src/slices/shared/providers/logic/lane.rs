@@ -73,7 +73,7 @@ pub(super) const OPENCODE_NO_GATEWAY: &str = "OpenCode: the profile is not conne
 /// F66: a step inside Hornhoof failed (a file of the lane, a lock): no client is to blame, none is named.
 const BROKEN: &str = "The line failed, the turn was not run";
 /// F94: the downloaded client is not the file that was checked: the next line takes another.
-const CHANGED_CLIENT: &str = "The client was changed or updated. Repeat the turn";
+pub(super) const CHANGED_CLIENT: &str = "The client was changed or updated. Repeat the turn";
 pub(super) const BUSY: &str = "An operation is already running, try again later";
 const PAUSED: &str = "The operation is paused";
 /// The tmux of the line before (a restart left it running) did not end when asked.
@@ -108,7 +108,7 @@ const OPENCODE_POLL: Duration = Duration::from_millis(500);
 /// The longest wait between two reads of a session while the model is not asked.
 const OPENCODE_SLOWEST: Duration = Duration::from_secs(30);
 /// How long one run of `session list` or `export` may take.
-const OPENCODE_RUN: Duration = Duration::from_secs(20);
+pub(super) const OPENCODE_RUN: Duration = Duration::from_secs(20);
 const SETTLE: Duration = Duration::from_millis(300);
 /// How long a paste may take to show on the screen of a loaded machine.
 const SHOWN: Duration = Duration::from_secs(10);
@@ -546,8 +546,6 @@ pub(super) struct NativeLane {
     cli: Cli,
     /// F07/F66 O5: an OpenCode lane's own gateway; its token is revoked by [`NativeLane::stop`] (and on drop).
     gateway: Option<LaneGateway>,
-    /// OpenCode's session of this lane, once its first turn made it (`session list`).
-    opencode_session: Mutex<Option<String>>,
     /// Why the last turn failed, when that is the owner's to act on; taken by [`NativeLane::failure`].
     why: Mutex<Option<failure::Reason>>,
     /// F45: what the last failed turn left in the journal, taken by [`NativeLane::left`].
@@ -794,10 +792,7 @@ impl PaneTarget for NativeLane {
                 a.extend(["--settings".into(), settings.to_string()]);
             }
             Cli::OpenCode => {
-                a.extend(opencode::args(
-                    None,
-                    self.model.as_deref().unwrap_or_default(),
-                ));
+                a.extend(opencode::args(self.model.as_deref().unwrap_or_default()));
             }
             Cli::Claude => {
                 a.extend(["--session-id".into(), self.session.clone()]);
@@ -1133,12 +1128,7 @@ impl NativeLane {
         let Some(from) = self.abandoned.lock().ok().and_then(|from| *from) else {
             return self.busy();
         };
-        let quiet = self
-            .journal_path()
-            .and_then(|path| self.home_dir.stat(path).ok())
-            .and_then(|meta| meta.modified)
-            .and_then(|at| at.elapsed().ok())
-            .unwrap_or_default();
+        let quiet = self.journal_quiet().unwrap_or_default();
         !over(&self.read_from(from).0, quiet)
     }
     pub(super) fn revoked(&self) -> bool {
@@ -1147,8 +1137,15 @@ impl NativeLane {
     pub(super) fn redactor(&self) -> Redactor {
         self.redactor.clone()
     }
+    /// Since the last letter, or since its journal was last written: a turn typed into the terminal goes on
+    /// when the terminal is closed.
     pub(super) fn idle_for(&self) -> Duration {
-        self.last.lock().map(|t| t.elapsed()).unwrap_or_default()
+        let asked = self.last.lock().map(|t| t.elapsed()).unwrap_or_default();
+        self.journal_quiet().map_or(asked, |quiet| quiet.min(asked))
+    }
+    fn journal_quiet(&self) -> Option<Duration> {
+        let written = self.home_dir.stat(self.journal_path()?).ok()?.modified?;
+        written.elapsed().ok()
     }
     fn touch(&self) {
         if let Ok(mut t) = self.last.lock() {
@@ -1268,7 +1265,6 @@ impl NativeLane {
             tag,
             cli: spec.cli,
             gateway,
-            opencode_session: Mutex::new(None),
             why: Mutex::new(None),
             left: Mutex::new(None),
             agent: agent.to_owned(),
@@ -1815,8 +1811,7 @@ impl NativeLane {
         }
         // F07/F66: OpenCode's turn goes through the lane's own gateway; its answer comes from `export`.
         if self.cli == Cli::OpenCode {
-            sent(None)?;
-            return self.opencode_turn(text, started).await;
+            return self.opencode_turn(text, started, sent).await;
         }
         self.settle().await?;
         self.busy.store(true, Ordering::SeqCst);
@@ -1887,47 +1882,34 @@ impl NativeLane {
     }
 
     /// F07/F66 (after G1, the captain's decisions): one turn of an OpenCode lane in a task's copy. A turn
-    /// is opened on the lane's own gateway (its answer, and a new session's title on its first turn only:
-    /// F65 L1), the
-    /// message is pasted into the TUI, and the answer is the session's last completed answer as `export`
-    /// shows it, new for this turn (its id is not the one before the paste). `session list` (the session's
-    /// id, once the first turn made it) and `export` run through the copy's entry with the TUI's variables
-    /// (O2). The model is the gateway's: a turn whose upstream did not answer with success fails, so does
-    /// a failed answer. A pause interrupts the TUI and cancels the upstream request.
-    async fn opencode_turn(&self, text: &str, started: u64) -> Result<String, String> {
+    /// is opened on the lane's own gateway (its answer, and a new session's title), the message is pasted into
+    /// the TUI, and the answer is the newest session's last completed answer as `export` shows it, new for this
+    /// turn (its id is not the one before the paste). `session list` and `export` run through the copy's entry
+    /// with the TUI's variables (O2). The model is the gateway's: a turn whose upstream did not answer with
+    /// success fails, so does a failed answer. A pause interrupts the TUI and cancels the upstream request.
+    async fn opencode_turn(
+        &self,
+        text: &str,
+        started: u64,
+        sent: &mut Sent<'_>,
+    ) -> Result<String, String> {
         let (Some(gateway), Some(copy)) = (self.gateway.as_ref(), self.copy.as_ref()) else {
             return Err(OPENCODE_NOT_WIRED.into());
         };
         self.busy.store(true, Ordering::SeqCst);
         let _busy = OnDrop(&self.busy, false);
         self.touch();
-        let known = self.opencode_session.lock().map_err(|_| BROKEN)?.clone();
-        let first = known.is_none();
-        let result = self
-            .opencode_turn_in(gateway, copy, text, known, started)
-            .await;
-        // F65 L1 (the edge): after any end of a first turn (answered, failed, paused, timed out), its
-        // session is read once more, so a later turn does not take an answer of this one for its own. Not for a
-        // stopped line: no turn comes after, and the run would unpack the libraries `stop` has just dropped.
-        if first && !self.revoked() {
-            let _ = self.opencode_id(copy).await;
-        }
-        result
+        self.opencode_turn_in(gateway, copy, text, started, sent)
+            .await
     }
 
-    /// The id of the lane's session, asked of `session list` while it is not known; `None`: there is none yet.
-    async fn opencode_id(&self, copy: &Lent) -> Result<Option<String>, String> {
-        if let Some(id) = self.opencode_session.lock().map_err(|_| BROKEN)?.clone() {
-            return Ok(Some(id));
-        }
-        let list = self
-            .opencode_run(opencode::session_line(copy, &self.bin))
-            .await;
-        let Some(id) = list.and_then(|list| opencode::session_of(&list)) else {
-            return Ok(None);
-        };
-        let mut session = self.opencode_session.lock().map_err(|_| BROKEN)?;
-        Ok(Some(session.get_or_insert(id).clone()))
+    /// The id of the newest session of the lane's folder; `None`: there is none yet. Asked anew each time: a TUI
+    /// started again opens another one, and so does the owner in the terminal.
+    async fn opencode_newest(&self, copy: &Lent) -> Result<Option<String>, String> {
+        self.opencode_run(opencode::session_line(copy, &self.bin))
+            .await
+            .map(|list| opencode::session_of(&list))
+            .ok_or_else(|| self.failed("the sessions of OpenCode could not be listed"))
     }
 
     /// The turn itself, its gateway's turn open from the paste to the answer (or its end).
@@ -1936,10 +1918,10 @@ impl NativeLane {
         gateway: &LaneGateway,
         copy: &Lent,
         text: &str,
-        known: Option<String>,
         started: u64,
+        sent: &mut Sent<'_>,
     ) -> Result<String, String> {
-        let before = match known {
+        let before = match self.opencode_newest(copy).await? {
             Some(id) => {
                 let export = self
                     .opencode_run(opencode::export_line(copy, &self.bin, &id))
@@ -1949,6 +1931,7 @@ impl NativeLane {
             }
             None => None,
         };
+        sent(None)?;
         let turn = LaneTurn {
             gateway,
             cancel: gateway.begin_turn(),
@@ -2014,7 +1997,7 @@ impl NativeLane {
         copy: &Lent,
         before: Option<&str>,
     ) -> Result<Option<String>, String> {
-        let Some(id) = self.opencode_id(copy).await? else {
+        let Ok(Some(id)) = self.opencode_newest(copy).await else {
             return Ok(None);
         };
         let Some(export) = self
@@ -2030,7 +2013,12 @@ impl NativeLane {
                 }
                 let seen = opencode::model_of(&export).map(|model| (model, facts_cache::now_ms()));
                 *self.seen_model.lock().unwrap_or_else(|e| e.into_inner()) = seen;
-                Ok(opencode::reply_of(&export))
+                match opencode::reply_of(&export) {
+                    Some(reply) if reply.is_empty() => {
+                        Err(self.failed("the answer of OpenCode has no words"))
+                    }
+                    reply => Ok(reply),
+                }
             }
             _ => Ok(None),
         }
@@ -2226,7 +2214,6 @@ impl NativeLane {
     }
 }
 
-/// Clears the lane's busy flag however the turn ends.
 /// An OpenCode lane's turn open on its gateway: ended (and its requests cancelled) when it is over, however
 /// it ends.
 struct LaneTurn<'a> {
@@ -2963,7 +2950,6 @@ impl Lanes {
         }
     }
 
-    /// The employee's lanes end (stopped, removed from the crew).
     /// Every lane of members excluded from the crew ends, whatever the profile.
     pub(super) async fn revoke_excluded(&self) {
         let out = app_core::exclusion::excluded();
@@ -3020,16 +3006,26 @@ impl Lanes {
                 .filter_map(|k| map.remove(&k).map(|l| (k, l)))
                 .collect()
         };
-        for ((profile, agent, cli, task), lane) in gone {
+        let mut over = Vec::new();
+        for (key, lane) in gone {
             lane.stop().await;
-            drop(lane);
+            over.push(key);
+        }
+        // A lane that ended by itself (idle) before left its folder too.
+        if let Ok(mut m) = self.ended.lock() {
+            m.retain(|key, _| {
+                let its = key.1 == agent && key.3.as_deref() == Some(task);
+                if its {
+                    over.push(key.clone());
+                }
+                !its
+            });
+        }
+        for (profile, agent, cli, task) in over {
             let rel = lane_dir(&profile, &agent, cli, task.as_deref());
             drop_temp(&rel);
             if let Ok(root) = lanes_root() {
                 let _ = root.remove_dir_all(rel);
-            }
-            if let Ok(mut m) = self.ended.lock() {
-                m.remove(&(profile, agent, cli, task));
             }
         }
         self.tags

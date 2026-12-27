@@ -1,6 +1,6 @@
 import Phones, { useOnlinePhones } from "../../slices/shared/phones/ui/web/view";
 import { flushSync } from "react-dom";
-import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { Fragment, useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useCopy, useLocale } from "#locale";
 import { Button, LostNotice, Notice, Window } from "#controls";
 import { listModels, periodLabel, readTokens, retryHandIn, runtimeFacts, useClientUpdates, useUsage, useSignIns, sameKind, twinOf, withNoTelemetry, ProviderLink, request } from "../../slices/shared/providers/ui/web";
@@ -58,7 +58,7 @@ import { Bridge, Sound, Life, Hulls, Ark, Awakening, HullIntegrityBanner, HullPi
 import styles from "./preview.module.css";
 
 import { boardProposalKey, boardShown, confirmedTitle, hasStarted, isConfirmed, startTitle, overviewShown, boardWords, goalOf, goalRecord as buildGoalRecord, lastTitle, remember, savePurpose, type Purpose } from "../../slices/shared/goals/ui/web";
-import Goals, { Overview, boardReply, hasActivity, type Goal, useBoardProposal } from "../../slices/shared/goals/ui/web";
+import Goals, { Overview, boardReply, hasActivity, type Board, type Goal, useBoardProposal } from "../../slices/shared/goals/ui/web";
 import { sendLive } from "./liveTerminal";
 import Terminal, { useLiveTerminal } from "../../slices/shared/terminals/ui/web";
 import { useWorkshop } from "./Workshop";
@@ -130,6 +130,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const [started, markStarted] = useState(() => hasStarted(saved, !!server, artOnly, !!read("started")));
   const [confirmed, markConfirmed] = useState(() => isConfirmed(saved));
   const [pending, setPending] = useState<Pending>();
+  const shownSignIn = useRef(pending);
+  shownSignIn.current = pending;
   const [publicUrl, setPublicUrl] = useState<string>();
   const [feedback, inform] = useState("");
   const [ledger, collect] = useState(localLedger);
@@ -434,7 +436,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     activeBoard,
     boardProposalKey(confirmed, subscription, mira && skillIds(mira)),
   );
-  const [previewBoard, setPreviewBoard] = useState(false);
+  /** The proposal opened for a look: the next one does not open by itself. */
+  const [previewBoard, setPreviewBoard] = useState<Board>();
   async function approveBoard() {
     if (!board.draft || !server || !canLink || paused || !confirmed) return;
     const draft = board.draft;
@@ -444,7 +447,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       return;
     }
     board.discard();
-    setPreviewBoard(false);
+    setPreviewBoard(undefined);
   }
   const shown = useRef(language);
   useEffect(() => {
@@ -496,7 +499,11 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     const data = keepHidden(server?.crew(), withNoTelemetry(next));
     if (next !== input) return commitDirectory(data);
     team(data);
-    return saveTeam(server, data);
+    return saveTeam(server, data).then((kept) => {
+      // An agent moved to another department: the server's groups are others now.
+      if (kept) groups.reread();
+      return kept;
+    });
   }
   /** The crew to show once it is written: as the server stored it, which may differ from what was sent. */
   const stored = (sent: Directory) => (server ? namedCrew(server.crew(), server.session, language) : sent);
@@ -618,15 +625,16 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       setPending(undefined);
       back();
     };
+    const open = () => shownSignIn.current === pending;
     afterSignIn(pending, close, () => {
       // F100: the same account as a record that is there joins it instead of standing beside it.
-      if (!sameKind(hiringTeam.current, pending.account).length) return connect(pending, profileId);
+      if (!sameKind(hiringTeam.current, pending.account).length) return connect(pending, profileId, open);
       void twinOf(hiringTeam.current, pending.account, profileId, backend).then((twin) => {
-        if (!twin) return connect(pending, profileId);
+        if (!twin) return connect(pending, profileId, open);
         // Signed in there already: that record takes the fresh sign-in and nothing else. Once it is written, the old
         // one is signed out, so it takes no place; deleting it would take its conversations' history with it.
         if (twin.machineId === pending.account.machineId) {
-          void connect({ ...pending, account: twin }, profileId).then((written) => {
+          void connect({ ...pending, account: twin }, profileId, open).then((written) => {
             if (!written) return;
             void leaveProfile(twin, "sign-out").catch(() => {});
           });
@@ -634,17 +642,20 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         }
         const { name, cap, enabled } = twin;
         const account = { ...pending.account, name, cap, enabled, group: groupOf(twin) };
-        connect({ ...pending, account }, profileId);
+        connect({ ...pending, account }, profileId, open);
       });
     });
   }
-  async function connect(pending: Pending, profileId: string) {
+  /** The person may leave the form while other computers are asked for a twin: the record is written, their new place stays. */
+  async function connect(pending: Pending, profileId: string, open: () => boolean) {
     const crew = hiringTeam.current;
     const linked = confirmSubscription(withNewcomer(crew, pending), pending.account, profileId, language, pending.target, gone);
     if (endsFirstRun(pending, linked.bind, canLink)) return finish(queueNewMembers(crew, linked.directory), linked.bind);
     const written = updateTeam(linked.directory);
-    setPending(undefined);
-    setPanels(["crew"]);
+    if (open()) {
+      setPending(undefined);
+      setPanels(["crew"]);
+    }
     return written;
   }
   const provider = pending && (
@@ -888,10 +899,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       setOfficerBusy(false);
     }
   }
-  // An answer the captain wrote while no model was ready: kept per captain and thread, shown as theirs,
+  // An answer the captain wrote while no model was ready: kept per captain, shown as theirs,
   // sent once per chance (the model became available), never in a loop. `chatVersion` re-reads the chat.
   const resetVersion = directory.members.filter(m=>m.memoryResetAt).map(m=>m.id+"-"+m.memoryResetAt).join(".");
-  const heldAt = heldKey(server?.session.user?.id, mission.thread) + (mira?.memoryResetAt ? "-" + mira.memoryResetAt : "");
+  const heldAt = heldKey(server?.session.user?.id) + (mira?.memoryResetAt ? "-" + mira.memoryResetAt : "");
   const heldAtRef = useRef(heldAt);
   heldAtRef.current = heldAt;
   const [held, setHeld] = useState<string>();
@@ -911,7 +922,14 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     throw savedError(new Error(""));
   }
   const askRef = useRef(askOfficer);
-  askRef.current = askOfficer;
+  // The goal approved meanwhile, what is held goes as a plain letter: its talk is over.
+  askRef.current = confirmed
+    ? async (text, idOf, _told, onSaved) => {
+        const answer = await sendChat(officerId, text, [], idOf(text));
+        onSaved?.();
+        return answer;
+      }
+    : askOfficer;
   const sendingAt = useRef(heldAt);
   const [chances] = useState(heldChances);
   const [sendHeld] = useState(() =>
@@ -936,13 +954,13 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       },
     ),
   );
-  const modelAvailable = canLink && connected && !paused && !confirmed;
+  const modelAvailable = canLink && connected && !paused;
   useEffect(() => chances.observe(modelAvailable), [modelAvailable]);
   useEffect(() => {
     // Another window may have sent it meanwhile: only what is still stored goes.
     const stored = read(heldAt);
     if (held && stored !== held) return setHeld(typeof stored === "string" && stored ? stored : undefined);
-    if (!held || !chances.take({ held: true, canLink, connected, paused, confirmed, busy: officerBusyRef.current })) return;
+    if (!held || !chances.take({ held: true, canLink, connected, paused, busy: officerBusyRef.current })) return;
     sendingAt.current = heldAt;
     void sendHeld(nextLetter(held)).then((sent) => sent && refreshChat());
   }, [held, modelAvailable, officerBusy]);
@@ -953,7 +971,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const openOfficerTurn = async (): Promise<string> => {
     const userId = server?.session.user?.id;
     if (!mira || seat !== "present" || !userId || !inbox || !subscription) return "";
-    if (!mayOpenOfficer({ ready: readiness.ready, thread: mission.thread, confirmed, lines: 0, held: !!held, typed: false, opening: officerBusyRef.current })) return "";
+    if (!mayOpenOfficer({ ready: readiness.ready, thread: mission.thread, confirmed, held: !!held, opening: officerBusyRef.current })) return "";
     const key = JSON.stringify([userId, mira.id, subscription.id, subscription.profileId, subscription.machineId, mission.serial]);
     if (openingRef.current?.key === key) return openingRef.current.run;
     officerBusyRef.current = true;
@@ -1033,7 +1051,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const actions =
     board.draft ? (
       <div className={styles.discussion}>
-        <Button variant="primary" onClick={() => setPreviewBoard(true)}>
+        <Button variant="primary" onClick={() => setPreviewBoard(board.draft)}>
           {t.showBoard}
         </Button>
         <Button variant="ghost" onClick={board.discard}>
@@ -1052,12 +1070,11 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       member.kind === "agent" && !member.excluded ? (
         <MemberTools
           member={member}
-          directory={directory}
           paused={paused}
           inbox={inbox}
         />
       ) : null,
-    [directory, paused, inbox],
+    [paused, inbox],
   );
   const renderMemberLife = useCallback(
     (member: Member) =>
@@ -1356,6 +1373,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
               key={comms.key}
               visible={panel === "chat"}
               contacts={bridgeContacts}
+              profiles={contacts}
               onTerminal={owner ? (id) => openAgentTerminal(id, "messenger") : undefined}
               onProfile={(id) => { openProfile(id); go("crew"); }}
               onExclude={owner && server ? exclusion.request : undefined}
@@ -1478,11 +1496,11 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
           <PlanCard block={card.block} />
         </Window>
       )}
-      {previewBoard && board.draft && (
-        <Window title={board.draft.label || t.dashboard} onClose={() => setPreviewBoard(false)}>
+      {board.draft && previewBoard === board.draft && (
+        <Window title={board.draft.label || t.dashboard} onClose={() => setPreviewBoard(undefined)}>
           <div className={styles.boardReview}>
             <div>
-              <Button onClick={() => setPreviewBoard(false)}>{t.discuss}</Button>
+              <Button onClick={() => setPreviewBoard(undefined)}>{t.discuss}</Button>
               <Button variant="primary" disabled={paused} onClick={() => void approveBoard()}>
                 {t.applyBoard}
               </Button>
@@ -1611,15 +1629,15 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                   loadTokens={signsIn ? loadTokens : undefined}
                   loadRuntime={canLink ? loadRuntime : undefined}
                   machineDetail={(id) => server?.session.user && (
-                    <>
-                      <ComputerAccess key={id} machine={id === "local" ? "" : id} installation={async () => {
+                    <Fragment key={id}>
+                      <ComputerAccess machine={id === "local" ? "" : id} installation={async () => {
                         const { server: ship, installer } = await fleet();
                         return { server: ship, installer: import.meta.env.VITE_HORNHOOF_KIT_ORIGIN ?? installer ?? location.origin };
                       }} />
                       {id !== "local" && (
-                        <Machines detailId={id} onChange={install} onResources={receiveResources} agents={directory.members} people={server.session.members} />
+                        <Machines detailId={id} onChange={install} onResources={receiveResources} />
                       )}
-                    </>
+                    </Fragment>
                   )}
                   machinePanel={
                     server?.session.user ? (
@@ -1629,8 +1647,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                         installerOrigin={import.meta.env.VITE_HORNHOOF_KIT_ORIGIN}
                         onChange={install}
                         onResources={receiveResources}
-                        agents={directory.members.map(({ id, name }) => ({ id, name }))}
-                        people={server.session.members}
                       />
                     ) : undefined
                   }

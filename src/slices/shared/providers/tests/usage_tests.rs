@@ -187,7 +187,18 @@ fn a_window_with_no_reset_does_not_take_the_next_one_with_it() {
     let screen =
         "Current session\n 40% used\n Resets 2pm (UTC)\n Current week (all models)\n 0% used";
     let data = answer(screen, now).unwrap();
-    assert_eq!(data["windows"].as_array().unwrap().len(), 1);
+    let at = now.timestamp();
+    assert_eq!(super::super::threshold::used(&data, false, at), Some(40.0));
+}
+
+/// Both windows were reset and nobody has worked since: nothing is used, and the crew may leave its reserve.
+#[test]
+fn windows_nobody_has_used_are_empty_and_not_unknown() {
+    let now = "2026-12-22T11:00:00Z".parse().unwrap();
+    let screen = "Current session\n 0% used\n Current week (all models)\n 0% used";
+    let data = answer(screen, now).unwrap();
+    let at = now.timestamp();
+    assert_eq!(super::super::threshold::used(&data, false, at), Some(0.0));
 }
 
 #[test]

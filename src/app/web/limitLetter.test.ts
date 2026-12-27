@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { createInbox } from "../../slices/shared/inbox/ui/web/view";
+import { createInbox } from "../../slices/shared/inbox/ui/web/delivery";
 import { fakeInbox, makeDirectory } from "../../slices/shared/inbox/tests/fakeServer";
 import { chatTurnAt } from "../../slices/shared/providers/ui/web";
 import { endpoint } from "../../slices/shared/providers/ui/web/client";

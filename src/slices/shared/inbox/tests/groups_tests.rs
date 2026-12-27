@@ -1345,7 +1345,7 @@ async fn an_order_an_agent_answers_a_department_with_is_not_shown_to_the_group()
     )
     .await;
     let page = h.history("boris").await;
-    assert_eq!(page["messages"][1]["body"], "", "{page}");
+    assert_eq!(page["messages"].as_array().unwrap().len(), 1, "{page}");
 }
 
 #[tokio::test]
@@ -1553,6 +1553,51 @@ async fn an_agent_that_stays_silent_adds_no_line_and_is_told_it_may() {
     let (_, group) = h.call(Method::GET, path, who("anna", false), None).await;
     assert_eq!(group["messages"].as_array().unwrap().len(), 1, "{group}");
     assert_eq!(group["waiting"], json!([]));
+}
+
+/// A vote the crew did not take leaves no word for the lounge: no line, and nothing unread.
+#[tokio::test]
+async fn an_answer_with_no_word_for_the_group_adds_no_line() {
+    let h = Harness::new("wordless");
+    let path = "/groups/crew/messages";
+    let question = json!({"text":"@MIRA your vote?","clientId":"vote-mira"});
+    let (status, sent) = h
+        .call(Method::POST, path, who("anna", false), Some(question))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{sent}");
+    h.answer(
+        "mira",
+        r#"{"action":"crew_vote","target":"eng","round":0,"decision":"exclude","text":"Idle"}"#,
+    )
+    .await;
+    let (_, group) = h.call(Method::GET, path, who("anna", false), None).await;
+    assert_eq!(group["messages"].as_array().unwrap().len(), 1, "{group}");
+    assert_eq!(group["waiting"], json!([]));
+    let (_, out) = h
+        .call(Method::GET, "/summary", who("anna", false), None)
+        .await;
+    assert_eq!(out["unreadBy"]["group:crew"], Value::Null, "{out}");
+}
+
+/// The answer of the server was lost and the crew changed before the repeat: still one line, one letter.
+#[tokio::test]
+async fn a_repeat_after_the_crew_changed_is_the_same_message() {
+    let of = |agents: &[&str]| {
+        let mut dept = ops();
+        dept.agent_ids = agents.iter().map(|id| (*id).to_owned()).collect();
+        Sources::fixed(vec![dept], crew())
+    };
+    let mut h = Harness::custom("repeat-crew", |s| s.with_groups(of(&["zed"])));
+    let (first, a) = h.say("anna", "Ready?", "c-1").await;
+    h.app = router_with_state(h.state.clone().with_groups(of(&[])));
+    let (again, b) = h.say("anna", "Ready?", "c-1").await;
+    assert_eq!(
+        (first, again),
+        (StatusCode::ACCEPTED, StatusCode::OK),
+        "{b}"
+    );
+    assert_eq!(a["message"]["id"], b["message"]["id"]);
+    assert_eq!(h.letters("mira").await.len(), 1);
 }
 
 /// What a person asked in a group is answered there, once, with its files: the words to the captain of that turn
@@ -1799,6 +1844,13 @@ fn where_a_department_works_is_for_its_head_or_the_first_officer_to_say() {
         Ok("dept-1".into())
     );
     assert!(super::headed(&rows, "Ops", "zed", false).is_err());
+    // As the departments compare their names.
+    let yo = [Department {
+        id: "d2".into(),
+        name: "Учёт".into(),
+        ..Department::default()
+    }];
+    assert_eq!(super::headed(&yo, "учет", "lev", true), Ok("d2".to_owned()));
     assert!(super::headed(&rows, "Design", "mira", true).is_err());
 }
 

@@ -60,6 +60,7 @@ export function Access({ children }: { children: (project?: Project, logout?: ()
   const [token, setToken] = useState(() => inviteToken(location.hash));
   const ticket = useRef(loginTicket(location.hash));
   const signup = useRef<Project>(undefined);
+  const changesEmail = useRef(location.hash.startsWith("#email="));
   // The offline Bridge (stack/bridge) is opened as a file; the dev server no longer serves its page.
   const localFile = location.protocol === "file:";
   const world = useWorldPresent();
@@ -82,11 +83,11 @@ export function Access({ children }: { children: (project?: Project, logout?: ()
     const redeem = (ticketCode: string) =>
       redeemLogin(ticketCode, signal).catch((refusal: unknown) => {
         const status = refusal instanceof ApiError ? refusal.status : undefined;
-        // Somebody is signed in already and the link is not needed.
-        if ((refusal as ApiError).code === "signed_in")
-          return currentSession(signal);
+        // Somebody is signed in already and the link is not needed, unless it was to change their address.
+        const signedIn = (refusal as ApiError).code === "signed_in";
+        if (signedIn && !changesEmail.current) return currentSession(signal);
         // A taken address is refused in the server's own words.
-        why = status === 403 ? "invalid" : status === 409 ? (refusal as ApiError) : "failed";
+        why = status === 403 || signedIn ? "invalid" : status === 409 ? (refusal as ApiError) : "failed";
         if (!disposed && (status === undefined || status >= 500 || status === 429)) ticket.current = ticketCode;
         throw refusal;
       });
@@ -110,6 +111,14 @@ export function Access({ children }: { children: (project?: Project, logout?: ()
       controller.abort();
     };
   }, [session, token, retry, localFile]);
+  useEffect(() => {
+    // A link pasted into the open page changes only the fragment: the page starts anew to take it.
+    const pasted = () => {
+      if (loginTicket(location.hash) || inviteToken(location.hash)) location.reload();
+    };
+    addEventListener("hashchange", pasted);
+    return () => removeEventListener("hashchange", pasted);
+  }, []);
   if (localFile) return children();
 
   async function ensureProject(owner: Project, ship: string) {

@@ -9,7 +9,7 @@ it("MemberTools draws its rows with ToolRow and the same markup as before", () =
   expect(memberToolsSrc.match(/<ToolRow\b/g)).toHaveLength(2);
   const html = renderToStaticMarkup(
     <LocaleProvider initial="ru">
-      <MemberTools member={{ id: "kai", name: "Kai", role: "Engineer", kind: "agent" }} directory={{ members: [], subscriptions: [], machines: [] }} paused={false} />
+      <MemberTools member={{ id: "kai", name: "Kai", role: "Engineer", kind: "agent" }} paused={false} />
     </LocaleProvider>,
   );
   expect(html).toMatch(/^<div[^>]*role="region" aria-label="Управление агентом">/);

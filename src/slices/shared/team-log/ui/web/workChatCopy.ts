@@ -20,7 +20,6 @@ type Words = {
   back: string;
   loading: string;
   loadError: string;
-  retry: string;
   empty: string;
   input: string;
   send: string;
@@ -69,7 +68,6 @@ export const workChatCopy: Copy<Words> = {
     back: "Back",
     loading: "Loading conversation…",
     loadError: "The conversation did not load.",
-    retry: "Try again",
     empty: "Write the first message.",
     input: "Message",
     send: "Send",
@@ -112,7 +110,6 @@ export const workChatCopy: Copy<Words> = {
     back: "Назад",
     loading: "Загружаю переписку…",
     loadError: "Переписка не загрузилась.",
-    retry: "Повторить",
     empty: "Напишите первое сообщение.",
     input: "Сообщение",
     send: "Отправить",
@@ -158,7 +155,6 @@ export const workChatCopy: Copy<Words> = {
     back: "Voltar",
     loading: "Carregando conversa…",
     loadError: "A conversa não carregou.",
-    retry: "Tentar de novo",
     empty: "Escreva a primeira mensagem.",
     input: "Mensagem",
     send: "Enviar",

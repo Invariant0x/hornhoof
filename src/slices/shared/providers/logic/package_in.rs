@@ -328,7 +328,14 @@ pub(in super::super) async fn apply(
     copy.write(SHIP_HEAD, format!("{head}\n").as_bytes(), 0o600)
         .map_err(|_| "storage")?;
     if !new {
-        let _ = git(copy, home, &["merge", "-q", "--ff-only", head], none()).await;
+        // The copy may stand on another branch: only the task's follows the ship's.
+        let at = git(copy, home, &["symbolic-ref", "-q", "HEAD"], none()).await;
+        let spec = format!("{ship}:{branch}");
+        let follow: &[&str] = match at {
+            Ok(at) if at.trim_ascii() == branch.as_bytes() => &["merge", "-q", "--ff-only", head],
+            _ => &["fetch", "-q", "--no-tags", ".", &spec],
+        };
+        let _ = git(copy, home, follow, none()).await;
     }
     Ok(())
 }
@@ -389,6 +396,8 @@ async fn stand_in(
     if new {
         let local = format!("refs/heads/{base}");
         git(copy, home, &["update-ref", &local, commit], Vec::new()).await?;
+        // A making torn before its end may have named it already.
+        let _ = git(copy, home, &["remote", "remove", "origin"], Vec::new()).await;
         git(copy, home, &["remote", "add", "origin", ORIGIN], Vec::new()).await?;
     }
     Ok(())

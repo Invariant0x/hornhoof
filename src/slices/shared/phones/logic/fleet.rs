@@ -192,10 +192,15 @@ fn ready(sight: &Sight, salt: &[u8; 32]) -> Vec<(String, String, Reported)> {
     };
     seen.iter().filter(ok).cloned().collect()
 }
-/// The marks of the phones a computer has connected already, so no other computer offers them as unpaired.
+/// The marks of the phones an online computer has connected already, so no other computer offers them as unpaired.
 pub(super) fn connected(sight: &Sight) -> Vec<String> {
     let of = |machine: String| sight.phones(&machine).unwrap_or_default();
-    let all = sight.fleet.machines().into_iter().flat_map(of);
+    let online = sight
+        .fleet
+        .machines()
+        .into_iter()
+        .filter(|machine| sight.state(machine) == Machine::Online);
+    let all = online.flat_map(of);
     let offline = all.filter(|p| p.standing == Standing::Offline);
     offline.map(|p| p.hardware_key).collect()
 }

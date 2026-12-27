@@ -36,9 +36,6 @@ pub(crate) enum Via {
     /// The status line at the bottom of Antigravity's TUI.
     #[serde(rename = "status-line")]
     StatusLine,
-    /// `opencode export` of the lane's session (F07/F66): the last completed answer's provider/model.
-    #[serde(rename = "export")]
-    Export,
 }
 
 fn name<T: serde::Serialize>(v: T) -> Value {

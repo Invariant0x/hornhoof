@@ -20,6 +20,8 @@ import s from "./workChat.module.css";
 type DialogProps = {
   open?: ThreadKey;
   contacts: Readonly<Record<string, Contact>>;
+  /** Names for lines already written: here an agent who left still has one. */
+  profiles?: Readonly<Record<string, Contact>>;
   groups?: Readonly<Record<string, Group>>;
   store: ChatStore;
   marks?: ReadMarks;
@@ -83,7 +85,7 @@ export function Dialog(p: DialogProps) {
       onDrop={drop}>
       {contact && <Head {...p} id={p.open.id} contact={contact} />}
       {group && <GroupHead {...p} group={group} mention={key === "group:crew" && !paused ? mention : undefined} />}
-      <Feed id={key} store={p.store} whose={whose} contacts={p.contacts} media={p.media} marks={p.marks} notes={p.notes} waiting={contact && p.waitNote?.(p.open.id)} writing={contact && p.writing?.includes(p.open.id)} unread={p.unread?.[contact ? p.open.id : key] ?? 0} />
+      <Feed id={key} store={p.store} whose={whose} contacts={p.profiles ?? p.contacts} media={p.media} marks={p.marks} notes={p.notes} waiting={contact && p.waitNote?.(p.open.id)} writing={contact && p.writing?.includes(p.open.id)} unread={p.unread?.[contact ? p.open.id : key] ?? 0} />
       {(group || !p.closed) && <Composer input={input} id={key} store={p.store} paused={paused} actions={group ? undefined : p.actions} hidden={p.visible === false} />}
     </div>
   );

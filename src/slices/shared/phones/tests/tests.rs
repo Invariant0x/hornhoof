@@ -672,3 +672,59 @@ async fn failed_open_and_unknown_ids_release_the_lease() {
     }
     assert!(!bridge.debug_holds_lease());
 }
+
+#[tokio::test]
+async fn dropping_open_mid_flight_frees_the_screen_for_another_member() {
+    let fake = Arc::new(Fake::default());
+    let mut bridge = fake.bridge();
+    let devices = bridge.adb.list(&bridge.salt).await.unwrap();
+    bridge.adb.delay = Some(Duration::from_millis(200));
+    let dropped = tokio::time::timeout(
+        Duration::from_millis(20),
+        bridge.open("a", &devices[0].id, false),
+    )
+    .await;
+    assert!(dropped.is_err());
+    assert!(!bridge.debug_holds_lease());
+    bridge.adb.delay = None;
+    let opened = bridge.open("b", &devices[0].id, false).await;
+    assert!(opened.is_ok(), "{:?}", opened.err());
+}
+
+#[tokio::test]
+async fn video_stops_without_starting_screenrecord_when_paused_or_stopped_during_setup() {
+    for by_pause in [true, false] {
+        let fake = Arc::new(Fake::default());
+        let pause = session::PauseGate::isolated();
+        let mut bridge = Bridge::with_pause(fake.adb(), pause.clone());
+        let devices = bridge.adb.list(&bridge.salt).await.unwrap();
+        let session = bridge
+            .open("a", &devices[0].id, false)
+            .await
+            .unwrap()
+            .session;
+        fake.calls.lock().unwrap().clear();
+        bridge.adb.delay = Some(Duration::from_millis(120));
+        let watching = bridge.video("a", &session);
+        let interrupt = async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            if by_pause {
+                pause.set(true);
+            } else {
+                bridge.stop("a", &session).unwrap();
+            }
+        };
+        let (result, ()) = tokio::join!(watching, interrupt);
+        assert_eq!(result.map(|_| ()), Err(Error::Gone), "by_pause={by_pause}");
+        assert!(
+            !fake
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| c.contains("--output-format=h264") || c.contains("screenrecord")),
+            "by_pause={by_pause}"
+        );
+        assert!(!bridge.debug_holds_lease(), "by_pause={by_pause}");
+    }
+}

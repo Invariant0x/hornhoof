@@ -122,13 +122,6 @@ test("formatProjectToolOutcome reports factual trial results and real errors acr
     expect(awaiting).toContain("80 мин");
     expect(awaiting).toContain("v1");
     expect(awaiting).not.toMatch(/Готово|Done|Pronto/);
-
-    const paused = formatProjectToolOutcome(
-      { kind: "paused", name: "Reader", version: 4 },
-      t,
-    );
-    expect(paused).toContain("v4");
-    expect(paused).not.toMatch(/Готово|Done|Pronto/);
   }
 });
 
@@ -149,6 +142,9 @@ test("parseProjectToolAction handles prose, valid JSON, fences and rejects injec
 
   const brokenService = parseProjectToolAction('Sorry: {"action":"project_tool","mode":"create"');
   expect(brokenService.matched && !brokenService.ok).toBe(true);
+
+  const foreignJson = parseProjectToolAction('{"action":"other","note":"\\"action\\":\\"project_tool\\""}');
+  expect(foreignJson).toEqual({ matched: false });
 
   const fenced = parseProjectToolAction("```json\n" + sampleProposalJson() + "\n```");
   expect(fenced.matched && fenced.ok).toBe(true);
@@ -277,8 +273,13 @@ test("isDirectCaptainModuleRequest handles polite requests, existing tool refine
     ),
   ).toBe(true);
   expect(isDirectCaptainModuleRequest("Создай дашборд для отслеживания релизов")).toBe(true);
+  expect(isDirectCaptainModuleRequest("Создай инструменты для релизов")).toBe(true);
   expect(isDirectCaptainModuleRequest("Можешь сделать модуль для сводки релизов?")).toBe(true);
   expect(isDirectCaptainModuleRequest("Build a tool to summarize results")).toBe(true);
+  expect(isDirectCaptainModuleRequest("Build tools for releases")).toBe(true);
+  for (const asked of ["Создайте инструмент для сводки", "Напишите скрипт", "Сделайте панель с дашбордами"]) {
+    expect(isDirectCaptainModuleRequest(asked), asked).toBe(true);
+  }
   expect(isDirectCaptainModuleRequest("Can you build a dashboard for tasks?")).toBe(true);
   expect(isDirectCaptainModuleRequest("Crie um painel de tarefas")).toBe(true);
   expect(isDirectCaptainModuleRequest("Pode criar um painel de tarefas?")).toBe(true);
@@ -295,10 +296,12 @@ test("isDirectCaptainModuleRequest handles polite requests, existing tool refine
   expect(isDirectCaptainModuleRequest("Исправь ошибку в коде", existing)).toBe(true);
   expect(isDirectCaptainModuleRequest("Убери await и используй label", existing)).toBe(true);
   expect(isDirectCaptainModuleRequest("Fix the syntax error", existing)).toBe(true);
+  expect(isDirectCaptainModuleRequest("Добавь в сводку список результатов", existing)).toBe(false);
   expect(isDirectCaptainModuleRequest("Обнови обзор", existing)).toBe(false);
   expect(isDirectCaptainModuleRequest("Измени план", existing)).toBe(false);
   expect(isDirectCaptainModuleRequest("Собери встречу", existing)).toBe(false);
   expect(isDirectCaptainModuleRequest("Поставь таймер", existing)).toBe(false);
+  expect(isDirectCaptainModuleRequest("Добавь Тео ежедневное поручение: в 9:00 проверять сборку", existing)).toBe(false);
   expect(isDirectCaptainModuleRequest("Как работает «Время чтения»?", existing)).toBe(false);
 
   // Negations and explanations/discussions must never auto-activate even with existing modules.
@@ -329,6 +332,11 @@ test("isDirectCaptainModuleRequest handles polite requests, existing tool refine
   expect(isDirectCaptainModuleRequest("Измени коэффициент на 4", catalog)).toBe(true);
   expect(isDirectCaptainModuleRequest("Обнови Metric Board: добавь часы", catalog)).toBe(true);
   expect(isDirectCaptainModuleRequest("Поправь: считай по 4", catalog)).toBe(true);
+
+  expect(isDirectCaptainModuleRequest("Уберите в нём графу часов", catalog)).toBe(true);
+  expect(isDirectCaptainModuleRequest("Check contest results", [{ id: "test", name: "Test" }])).toBe(false);
+  expect(isDirectCaptainModuleRequest("Check address of stool")).toBe(false);
+  expect(isDirectCaptainModuleRequest("Check credit of stool", catalog)).toBe(false);
 });
 
 test("shouldAutoActivateProposal enables direct captain auto-activation only when safe", () => {

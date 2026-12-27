@@ -90,30 +90,35 @@ pub async fn keep(vault: Vault, authority: impl Authority, host: String, publica
 
 /// Shows what is held and orders what is due. Returns how long nothing is left to do.
 pub async fn pass(vault: &Vault, authority: &impl Authority, host: &str) -> Result<Duration> {
-    let _one = ONE.lock().await;
+    let one = ONE.lock().await;
     let mut record: Record = vault.open()?.unwrap_or_default();
     let name = record.names.entry(host.to_owned()).or_default();
-    let now = now();
+    let at = now();
     let mut due = name.after;
     if let Some(issued) = &name.issued
         && public_tls::install(host, &issued.chain, &issued.key).is_ok()
     {
         due = due.max(issued.at + RENEW.as_secs());
     }
-    if now < due {
-        return Ok(Duration::from_secs(due - now));
+    if at < due {
+        return Ok(Duration::from_secs(due - at));
     }
-    name.after = now + STARTED.as_secs();
+    name.after = at + STARTED.as_secs();
     vault.seal(Some(&record))?;
     if record.account.is_none() {
         match authority.register().await {
             Ok(account) => record.account = Some(account),
-            Err(refused) => return put_off(vault, record, host, now, refused),
+            Err(refused) => return put_off(vault, record, host, at, refused),
         }
         vault.seal(Some(&record))?;
     }
     let account = record.account.clone().unwrap_or_default();
-    match authority.order(&account, host).await {
+    drop(one);
+    let outcome = authority.order(&account, host).await;
+    let _one = ONE.lock().await;
+    let done = now();
+    let mut record: Record = vault.open()?.unwrap_or_default();
+    match outcome {
         Ok((chain, key)) => {
             let sha = match public_tls::install(host, &chain, &key) {
                 Ok(sha) => sha,
@@ -122,20 +127,20 @@ pub async fn pass(vault: &Vault, authority: &impl Authority, host: &str) -> Resu
                         wait: UNUSABLE,
                         why: format!("the certificate cannot be used, {error}"),
                     };
-                    return put_off(vault, record, host, now, unusable);
+                    return put_off(vault, record, host, done, unusable);
                 }
             };
             let name = record.names.entry(host.to_owned()).or_default();
             name.issued = Some(Issued {
                 chain,
                 key,
-                at: now,
+                at: done,
             });
             vault.seal(Some(&record))?;
             println!("public-link: certificate for {host}, SHA-256 {sha}");
             Ok(STARTED)
         }
-        Err(refused) => put_off(vault, record, host, now, refused),
+        Err(refused) => put_off(vault, record, host, done, refused),
     }
 }
 

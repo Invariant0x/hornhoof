@@ -61,6 +61,8 @@ export default function View() {
       await load();
     } catch (error) {
       failed(error);
+      // The answer may be lost and the write kept, or another window was first: the list says how it is.
+      void load();
     } finally {
       setBusy(false);
     }
@@ -83,7 +85,7 @@ export default function View() {
 
   return (
     <section className={s.root} aria-label={t.title}>
-      {failure && (entries || panel.mode !== "list") && <Notice error>{failure}</Notice>}
+      {failure && (panel.mode === "log" ? panel.lines : entries || panel.mode !== "list") && <Notice error>{failure}</Notice>}
       {panel.mode === "add" || panel.mode === "edit" ? (
         <Card className={s.page} icon={<KeyRound aria-hidden />} heading={panel.mode === "edit" ? panel.entry.name : t.add}>
           <EntryForm
@@ -97,7 +99,7 @@ export default function View() {
         </Card>
       ) : panel.mode === "log" ? (
         <Card className={s.page} icon={<History aria-hidden />} heading={panel.entry.name} action={back}>
-          {panel.lines ? <Log lines={panel.lines} /> : <Loading text={t.loading} />}
+          {panel.lines ? <Log lines={panel.lines} /> : <Loading text={t.loading} error={failure} onRetry={() => openLog(panel.entry)} />}
         </Card>
       ) : (
         <>

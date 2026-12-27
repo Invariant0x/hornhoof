@@ -3,6 +3,7 @@ import { Back, Button, CutFrame, Notice, SearchField, Select, Tabs, dashedFrame 
 import { useCopy } from "#locale";
 import { connectionCopy } from "./connectCopy";
 import { skillIds } from "./skills";
+import { spelled } from "./profiles";
 import { ActionLine } from "./ActionLine";
 import { useCrewCopy, type CrewWords } from "./crewCopy";
 import { RemoveSubscription } from "./RemoveSubscription";
@@ -231,7 +232,6 @@ type CardProps = {
   deleted?: () => void;
 };
 
-/** A key or a local model has no sign-in to repeat. */
 /** F45: the usage of a subscription, and the project's threshold and reserve. */
 type UsageProps = Pick<CardProps, "data" | "change" | "locked" | "onSignIn"> & { item: Connection };
 function Usage({ data, item, change, locked, onSignIn }: UsageProps) {
@@ -322,7 +322,7 @@ export function Detail({ data, item, go, edit, change, locked, machineResources,
             </Button>
           )}
           {"provider" in item && onDeleteSignIn && (
-            <RemoveSubscription {...{ data, item, change, locked }} remove={onDeleteSignIn} done={() => deleted?.()} />
+            <RemoveSubscription key={item.id} {...{ data, item, change, locked }} remove={onDeleteSignIn} done={() => deleted?.()} />
           )}
         </div>
       </div>
@@ -462,9 +462,8 @@ export default function View({
   const [initialDepartments] = useState(() =>
     data.members.map((member) => member.department ?? profiles[member.id]?.department ?? ""),
   );
-  const departments = [
-    ...new Set([...initialDepartments, ...(extraDepartments ?? []).map((name) => name.trim()).filter(Boolean)]),
-  ];
+  const named = [...(extraDepartments ?? []).filter((name) => name.trim()), ...initialDepartments];
+  const departments = [...new Set([...initialDepartments, ...named].map((name) => spelled(name, named)))];
   const records: Item[] = data[tab];
   const current = records.find((i) => i.id === selected);
   const hire = data.hiring?.find((q) => q.person.id === selected);

@@ -333,3 +333,97 @@ async fn near_another_computer_are_shown_once_and_not_when_one_is_connected_ther
         .collect();
     assert_eq!(states, ["unauthorized", "unpaired"], "{near}");
 }
+
+#[tokio::test]
+async fn paused_or_offline_machine_takes_no_pair_order() {
+    for offline in [false, true] {
+        let rig = rig();
+        let (scene, bridge) = beside(&rig, Vec::new());
+        scene.hold();
+        rig.stand.announce("old adb");
+        let task = tokio::spawn({
+            let bridge = bridge.clone();
+            async move { pairs(&bridge, json!({"code": "123456"})).await }
+        });
+        let linked = bridge.linked.as_ref().unwrap();
+        let wait = async {
+            while linked.waiting() == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(2), wait)
+            .await
+            .expect("pair order queued");
+        if offline {
+            scene.machine("m1", "offline");
+        } else {
+            bridge.pause.set(true);
+        }
+        let taken = joint::at_once(&bridge, "take_order", json!({"machine": "m1"})).unwrap();
+        assert!(taken.is_null(), "offline={offline}, got {taken}");
+        let (status, _) = task.await.unwrap();
+        assert_ne!(status, 200, "offline={offline}");
+        assert!(records(&rig).is_empty(), "offline={offline}");
+    }
+}
+
+#[tokio::test]
+async fn offline_machine_does_not_hide_unpaired_phone_of_online_machine() {
+    let rig = rig();
+    let key = "3".repeat(64);
+    let seen = |standing| Reported {
+        standing,
+        transport: Transport::Wifi,
+        ..usb(key.clone())
+    };
+    let (scene, bridge) = beside(&rig, vec![seen(Standing::Offline)]);
+    scene.machine("m1", "offline");
+    scene.machine("m2", "online");
+    scene.reports("m2", Some(vec![seen(Standing::Unpaired)]));
+    let (_, near) = call(
+        &bridge,
+        captain(),
+        Method::GET,
+        "/phones/reported",
+        Value::Null,
+    )
+    .await;
+    let list = near.as_array().unwrap();
+    assert_eq!(list.len(), 1, "{near}");
+    assert_eq!(
+        (&list[0]["machine"], &list[0]["state"]),
+        (&json!("m2"), &json!("unpaired"))
+    );
+}
+
+#[tokio::test]
+async fn registered_phone_that_becomes_unauthorized_after_restart_is_not_duplicated_nearby() {
+    let rig = rig();
+    let bridge = rig.local();
+    // Use the hardware serial returned by `identity_of("7")` so the saved `serial_mark` matches the unauthorized entry.
+    rig.stand.show(
+        "List of devices attached\nPHONEAAA1 device usb:1-1 model:Usb_One transport_id:7\n\n",
+    );
+    add_phone(&bridge, captain(), "Usb One", "Kitchen phone").await;
+    let (_, before) = call(
+        &bridge,
+        captain(),
+        Method::GET,
+        "/phones/reported",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(before, json!([]));
+    bridge.registry.names.forget_all();
+    rig.stand
+        .show(&UNAUTHORIZED.replace("USBPHONE01", "PHONEAAA1"));
+    let (_, near) = call(
+        &bridge,
+        captain(),
+        Method::GET,
+        "/phones/reported",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(near, json!([]));
+}

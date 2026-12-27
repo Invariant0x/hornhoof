@@ -17,6 +17,7 @@ import {
   act,
   frame,
   gesture,
+  goesOn,
   point,
   problem,
   validInput,
@@ -124,7 +125,7 @@ export function PhoneScreen({ phone, onEnd, draft }: Props) {
         } catch (error) {
           if (ended()) return false;
           const code = problem(error);
-          if (["invalid", "text", "photo", "share"].includes(code)) setIssue(code);
+          if (goesOn(code)) setIssue(code);
           else terminate(code);
           return false;
         }

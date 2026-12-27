@@ -1,6 +1,7 @@
 //! The queues of shared/slack: what is taken from Slack once, in order, what waits to go out and for how long.
 
-use super::model::{App, Consent, Incoming, State, hex};
+use super::model::{App, Consent, Incoming, State};
+use app_platform::ports::linking::hex;
 use sha2::{Digest, Sha256};
 
 pub(crate) const MAX_INCOMING: usize = 1000;

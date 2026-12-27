@@ -250,18 +250,15 @@ fn without_rules(prompt: String, language: &str) -> String {
     }
 }
 
-/// F69 P3: the prompts of a turn on a fleet machine's line, which keeps no marks of what its session has seen:
-/// `prompt` is the message alone (the line's session holds the earlier turns) and `whole` the history and the
-/// message, which a session opened with none of them takes instead (the runtime picks).
-pub(super) fn fleet_prompts(body: &Value) -> Result<(String, String, String), String> {
+/// F69 P3: the prompt of a turn on a fleet machine's line, whose session is new each turn (the history and the
+/// message), and what stands beside it.
+pub(super) fn fleet_prompts(body: &Value) -> Result<(String, String), String> {
     let (history, message) = parse(body)?;
     let language = body["language"].as_str().unwrap_or("en");
     let standing = standing_of(&message, language);
     let message = app_core::standing::sift(&message, |_| false);
-    let asked = |history: &[(Role, String)]| {
-        without_rules(build_prompt(history, &message, language), language)
-    };
-    Ok((asked(&[]), asked(&history), standing.join("\n\n")))
+    let prompt = without_rules(build_prompt(&history, &message, language), language);
+    Ok((prompt, standing.join("\n\n")))
 }
 
 /// What a chat asks of an OpenCode line. The model only when the member chose one (API profiles
@@ -354,6 +351,8 @@ pub(super) async fn reply(
     let standing = standing_of(&message, &language);
     // Turns before this one are counted before their program tidies its old journals away.
     super::tokens::later(&target.home, &target.kind);
+    // The marks keep the letters as they were sent: what is new is counted before their files get their notes.
+    let seen = history.len() - unseen_history(&history, turn).len();
     if codex::takes_copy(&target.kind) {
         // MEDIA: Codex gets a letter's files by path, and its images as items of the turn too.
         let display = body["displayMessage"].as_str().map(str::to_owned);
@@ -367,7 +366,7 @@ pub(super) async fn reply(
         let work = task.as_ref().map(|work| work.task.clone());
         let line = turn.line(work.as_deref());
         let context = if codex_mgr.has_live_thread_in(&target.id, &turn.agent, line) {
-            unseen_history(&history, turn)
+            &history[seen..]
         } else {
             &history
         };
@@ -462,7 +461,7 @@ pub(super) async fn reply(
         None => runtime::handles(&target.kind),
     };
     let context = if continuing {
-        unseen_history(&history, turn)
+        &history[seen..]
     } else {
         &history
     };
@@ -617,16 +616,14 @@ mod tests {
             app_core::standing::mark("how to use the vault")
         );
         let body = json!({"message": letter, "history": [], "language": "ru"});
-        let (prompt, whole, system) = fleet_prompts(&body).unwrap();
+        let (asked, system) = fleet_prompts(&body).unwrap();
         assert_eq!(system, format!("{}\n\nhow to use the vault", rules("ru")));
-        for asked in [prompt, whole] {
-            assert!(
-                asked.contains("news of today") && asked.contains("Привет"),
-                "{asked}"
-            );
-            assert!(!asked.contains("how to use the vault"), "{asked}");
-            assert!(!asked.contains(RULES), "{asked}");
-        }
+        assert!(
+            asked.contains("news of today") && asked.contains("Привет"),
+            "{asked}"
+        );
+        assert!(!asked.contains("how to use the vault"), "{asked}");
+        assert!(!asked.contains(RULES), "{asked}");
     }
 
     #[test]

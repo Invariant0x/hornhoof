@@ -1076,6 +1076,32 @@ async fn what_a_left_copy_spent_goes_along_before_it_is_taken_off() {
     assert_eq!(kept(), 1);
 }
 
+/// F98: the new computer disconnected before the old one gave its copy up: the sign-in still leaves the old one.
+#[tokio::test]
+async fn a_left_copy_is_taken_off_when_the_new_computer_was_disconnected() {
+    let w = work(lane_of(Ok(Some(lane())))).await;
+    let other = w.other.identity.id.clone();
+    let crew = app_platform::documents::CrewSnapshot {
+        members: Vec::new(),
+        subscriptions: vec![json!({"id":"sub","profileId":"p1","machineId":other})],
+        locale: None,
+    };
+    w.server
+        .set_crew(CrewSource(Arc::new(move || Some(crew.clone()))));
+    w.server
+        .update(|book| {
+            book.leftovers = vec![(w.id.clone(), "p1".to_owned())];
+            book.fleet.revoke(&other)
+        })
+        .unwrap();
+    tokio::join!(sign_in::release_kept(&w.server), async {
+        let spent = json!({"spent": {"a1": {"hours": {}, "old": {"input": 5}}}});
+        answers(&w, json!({"status": 200, "body": spent})).await;
+        answers(&w, json!({"status": 200, "body": {}})).await;
+    });
+    assert_eq!(w.server.read(|book| book.leftovers.len()).unwrap(), 0);
+}
+
 /// F97: a subscription's `main` goes under another name on the computer it was carried to: the sums go where the
 /// screen said, and the note goes with the copy.
 #[tokio::test]

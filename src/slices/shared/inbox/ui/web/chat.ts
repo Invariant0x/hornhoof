@@ -1,6 +1,6 @@
 import type { Receipt } from "@contract";
+import { cleanText } from "#api";
 import type { HistoryEntry } from "./delivery";
-import { sanitizePublicHistory } from "./hostInbox";
 import { publicLine } from "./read";
 import { repairLetter, receiptOfLetter, type StoredLetter } from "./receipts";
 
@@ -31,14 +31,10 @@ const timed = (value: string | undefined): { at?: number } => {
 
 /** The public lines of a direct chat with their letter IDs and timestamps; agents' replies cleaned as on a card (`publicLine`). */
 export function publicLines(rows: readonly ChatRow[], officer: boolean, sanitizeProjectToolReply: (text: string) => string): PublicLine[] {
-  return rows.flatMap((row) =>
-    sanitizePublicHistory([row]).map((line) => ({
-      ...line,
-      text: line.role === "assistant" ? publicLine(line.text, officer, sanitizeProjectToolReply) : line.text,
-      id: row.letterId,
-      at: row.at,
-    })),
-  );
+  return rows.flatMap(({ role, text, letterId: id, at }) => {
+    if ((role !== "user" && role !== "assistant") || !cleanText(text)) return [];
+    return [{ role, text: role === "assistant" ? publicLine(text, officer, sanitizeProjectToolReply) : cleanText(text), id, at }];
+  });
 }
 
 /** Conversation bubbles with real receipts from matched assistant replies or inbox letter records; never invented. */
@@ -70,7 +66,7 @@ export function savedDirectLines(
     })
     .sort((a, b) => (parseTime(a.receivedAt) ?? 0) - (parseTime(b.receivedAt) ?? 0));
   return kept.flatMap((letter) => {
-    const body = sanitizePublicHistory([{ role: "user", text: letter.text }])[0]?.text ?? "";
+    const body = cleanText(letter.text);
     if (!body) return [];
     const receipt = receiptOfLetter(letter);
     return [{ line: { who: "me" as const, body, id: letter.id, ...timed(letter.receivedAt), ...(receipt ? { receipt } : {}) }, at: parseTime(letter.receivedAt) }];

@@ -3,20 +3,18 @@ import { mayDeliverHeld, type OfficerBubble } from "./officerRules";
 
 // The captain's answer written while no model is ready: how it waits and how it goes.
 
-type ThreadId = { kind: string; parent?: string; selected?: { id: string } };
-
-/** The officer's chat with a held answer at its end, once: a letter that waits, so what it waits for is said under it. */
+/**
+ * The officer's chat with a held answer at its end, once: a letter that waits, so what it waits for is said under it.
+ * Only a line after the officer's last word can be this answer on its way; the same word said earlier is another one.
+ */
 export function withHeld<T extends OfficerBubble>(shown: T[], held: string | undefined): (T | OfficerBubble)[] {
-  if (!held || shown.some((b) => b.who === "me" && b.body === held)) return shown;
+  const unanswered = shown.slice(shown.map((b) => b.who).lastIndexOf("mira") + 1);
+  if (!held || unanswered.some((b) => b.body === held)) return shown;
   return [...shown, { who: "me", body: held, receipt: "deferred" }];
 }
 
-/**
- * Where a held answer waits across reloads: per captain and per thread (its kind, goal and subgoal), not per
- * start of the thread, so a new serial keeps it and another captain's or thread's answer is never touched.
- */
-export const heldKey = (userId: string | undefined, thread: ThreadId | undefined) =>
-  `officerHeld:${userId ?? "captain"}:${thread ? [thread.kind, thread.parent ?? "", thread.selected?.id ?? ""].join(":") : "-"}`;
+/** Where a held answer waits across reloads: per captain, also once the goal is approved and its thread is over. */
+export const heldKey = (userId: string | undefined) => `officerHeld:${userId ?? "captain"}:main::`;
 
 /** A further answer joins the one already waiting, so none takes another's place. Returns what now waits. */
 export function holdMore(io: { read(key: string): unknown; save(key: string, value: unknown): void }, key: string, text: string): string {

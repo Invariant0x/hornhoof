@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Clock3, Inbox as InboxIcon } from "lucide-react";
 import { ToolRow } from "#controls";
 import { useCopy, type Copy } from "#locale";
-import type { Directory, Member } from "@contract";
+import type { Member } from "@contract";
 import { useQueue, type InboxController } from "../../slices/shared/inbox/ui/web";
 import Inbox from "../../slices/shared/inbox/ui/web";
 import Schedules from "../../slices/shared/schedules/ui/web";
@@ -34,12 +34,10 @@ const copy: Copy<ToolsCopy> = {
 
 export function MemberTools({
   member,
-  directory,
   paused,
   inbox,
 }: {
   member: Member;
-  directory: Directory;
   paused: boolean;
   inbox?: InboxController;
 }) {
@@ -66,7 +64,7 @@ export function MemberTools({
         open={inboxOpen}
         onToggle={() => setInboxOpen((v) => !v)}
       >
-        <Inbox directory={directory} recipientId={member.id} inbox={inbox} />
+        <Inbox recipientId={member.id} inbox={inbox} />
       </ToolRow>
     </div>
   );

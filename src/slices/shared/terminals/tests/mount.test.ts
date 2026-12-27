@@ -37,6 +37,8 @@ const lastTerm = () => terms.at(-1)!;
 let resets = 0;
 let focuses = 0;
 const sizes: [number, number][] = [];
+/** What fits the window now. */
+const fitting = { cols: 80, rows: 24 };
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     cols = 80;
@@ -77,7 +79,7 @@ vi.mock("@xterm/xterm", () => ({
     dispose() {}
   },
 }));
-vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { proposeDimensions() { return { cols: 80, rows: 24 }; } } }));
+vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { proposeDimensions() { return { ...fitting }; } } }));
 vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 
 afterEach(() => {
@@ -330,4 +332,33 @@ test("the console takes the focus once, when keys may first go to it", async () 
   receive({ type: "mirror", state: "live", screen });
   expect(focuses).toBe(1);
   view.dispose();
+});
+
+test("F66: a window changed and brought back before the server confirmed asks for the size it has now", async () => {
+  vi.useFakeTimers();
+  let resized!: () => void;
+  vi.stubGlobal("ResizeObserver", class { constructor(fn: () => void) { resized = fn; } observe() {} disconnect() {} });
+  vi.stubGlobal("document", { fonts: undefined });
+  vi.stubGlobal("requestAnimationFrame", () => 0);
+  const { mount } = await import("../ui/web/xterm");
+  let receive!: (f: TerminalFrame) => void;
+  const asked: unknown[] = [];
+  const channel: TerminalChannel = {
+    activation: "3",
+    assignment: { memberId: "a", ownerId: "h", subscriptionId: "s", machineId: "x", provider: "claude", profileId: "p" },
+    attach: (_, listener) => {
+      receive = listener;
+      return { send: (frame) => void asked.push(frame), dispose() {} };
+    },
+  };
+  const view = mount(host(), () => {}, channel);
+  receive({ type: "mirror", state: "paused", screen: { cols: 80, rows: 24, historyLines: 0, kind: "claude", busy: false } });
+  for (const cols of [100, 80]) {
+    fitting.cols = cols;
+    resized();
+    await vi.advanceTimersByTimeAsync(200);
+  }
+  expect(asked).toEqual([{ type: "resize", cols: 100, rows: 24 }, { type: "resize", cols: 80, rows: 24 }]);
+  view.dispose();
+  vi.useRealTimers();
 });

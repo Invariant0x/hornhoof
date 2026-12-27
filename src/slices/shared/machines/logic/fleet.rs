@@ -373,20 +373,6 @@ pub fn budget(machine: &FleetMachine) -> Budget {
         memory_mb: machine.memory_mb as f64 * f64::from(machine.ram_percent) / 100.0,
     }
 }
-/// The agents of the crew by the machine the crew names for them: only agents, only machines they are bound to.
-pub fn agents_by_machine(crew: &CrewSnapshot) -> BTreeMap<String, BTreeSet<String>> {
-    let mut by_machine: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for id in crew
-        .members
-        .iter()
-        .filter_map(|member| member.get("id").and_then(Value::as_str))
-    {
-        if let MachineOfMember::Machine(machine) = machine_of_member(crew, id) {
-            by_machine.entry(machine).or_default().insert(id.to_owned());
-        }
-    }
-    by_machine
-}
 /// What the fleet knows of a machine now, in the words of the contract of the platform.
 fn liveness(machine: &FleetMachine) -> Liveness {
     if machine.revoked {

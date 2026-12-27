@@ -425,7 +425,6 @@ fn legacy_storage_paths_are_scoped_strictly_to_their_registered_slices() {
 
     std::fs::create_dir_all(dir.join("state")).unwrap();
     for (id, old, current) in [
-        ("shared/welcome", "state/ship.json", "state/welcome.json"),
         (
             "directions/ship/hulls",
             "state/ship-hull.json",

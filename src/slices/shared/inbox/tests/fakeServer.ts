@@ -209,7 +209,6 @@ export function fakeInbox(worker?: (text: string) => string) {
         responseText: null,
         completedAtMs: null,
         abandonedAtMs: null,
-        error: null,
         attempts: 0,
       };
       box.letters.push(letter);
@@ -288,7 +287,6 @@ export function fakeInbox(worker?: (text: string) => string) {
           l.agentReceipt = true;
           l.responseText = body.responseText;
           l.completedAtMs = now;
-          l.error = null;
         }
       }
       const letterIds = box.lease.letterIds;
@@ -319,7 +317,6 @@ export function fakeInbox(worker?: (text: string) => string) {
         const l = box.letters.find((x) => x.id === lid);
         if (l && !l.agentReceipt) {
           l.deliveryState = "pending";
-          l.error = null;
         }
       }
       return jsonRes(200, {
@@ -405,7 +402,6 @@ export function fakeInbox(worker?: (text: string) => string) {
         id: l.id,
         deliveryState: l.deliveryState,
         responseText: l.responseText,
-        error: l.error,
         mailboxStatus: box.lease ? "busy" : "open",
       });
     }

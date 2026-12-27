@@ -104,3 +104,61 @@ async fn requires_a_proxy_acknowledgement_not_only_a_login() {
     assert!(rx.recv().await == Some(tunnel::Signal::Failed));
     assert!(rx.recv().await.is_none());
 }
+
+#[tokio::test]
+async fn maintain_retries_alias_after_partial_restore() {
+    struct FailAlias {
+        inner: Arc<Example>,
+        fail_alias: AtomicBool,
+    }
+    impl Gateway for Arc<FailAlias> {
+        fn available(&self) -> bool {
+            self.inner.available()
+        }
+        async fn reserve(&self, name: &str) -> Result<Binding> {
+            self.inner.reserve(name).await
+        }
+        async fn start(&self, binding: &Binding, publication: Publication) -> Result<Running> {
+            if binding.name == "team-8" && self.fail_alias.load(Ordering::Relaxed) {
+                return Err(Failure::START);
+            }
+            self.inner.start(binding, publication).await
+        }
+        async fn release(&self, binding: &Binding) -> Result<()> {
+            self.inner.release(binding).await
+        }
+    }
+
+    let (data, publication, fake, app) = stand();
+    let owner = || access(false, true);
+    assert_eq!(
+        call(&app, "POST", "/restore", Value::Null, owner()).await.0,
+        200
+    );
+    let primary_url = publication.origin().unwrap();
+    assert_eq!(
+        call(&app, "POST", "/", json!({"name":"team-8"}), owner())
+            .await
+            .0,
+        200
+    );
+    assert_eq!(publication.origin(), Some(fixture().url()));
+
+    let after = Publication::new(9817, None);
+    let gateway = Arc::new(FailAlias {
+        inner: fake.clone(),
+        fail_alias: AtomicBool::new(true),
+    });
+    let service = Controller::new(gateway.clone(), data.vault(Some(15)));
+
+    service.maintain_once(&after).await;
+    assert_eq!(after.transport().origin(), Some(primary_url.clone()));
+    assert_eq!(after.origin(), Some(primary_url.clone()));
+
+    let before_retry = fake.started.load(Ordering::Relaxed);
+    gateway.fail_alias.store(false, Ordering::Relaxed);
+    service.maintain_once(&after).await;
+    assert_eq!(after.origin(), Some(fixture().url()));
+    assert_eq!(after.transport().origin(), Some(primary_url));
+    assert_eq!(fake.started.load(Ordering::Relaxed), before_retry + 1);
+}

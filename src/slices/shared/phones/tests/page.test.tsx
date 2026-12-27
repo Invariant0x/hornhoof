@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ApiError } from "#api";
 import { LocaleProvider, type Language } from "#locale";
 import { AddPhone } from "../ui/web/AddPhone";
+import { useShelf } from "../ui/web/book";
 import { add, lend, offered, pair, problem, registered, type Offered, type Registered } from "../ui/web/client";
 import { copy } from "../ui/web/copy";
 import { Shelf, type ShelfProps } from "../ui/web/Phones";
@@ -44,19 +45,106 @@ const shelf = (extra: Partial<ShelfProps>, language: Language = "en") =>
 const buttons = (html: string) =>
   (html.match(/<button\b[\s\S]*?<\/button>/g) ?? []).map((b) => b.replace(/<[^>]*>/g, "").trim());
 
+type EffectSlot = { deps: readonly unknown[] | undefined; cleanup?: () => void };
+const hooks = vi.hoisted(() => ({
+  on: false,
+  at: 0,
+  cells: [] as { value: unknown }[],
+  effectAt: 0,
+  effects: [] as EffectSlot[],
+  pending: [] as { slot: EffectSlot; run: () => void | (() => void) }[],
+}));
+const cell = (initial: () => unknown) => (hooks.cells[hooks.at++] ??= { value: initial() });
+const sameDeps = (a: readonly unknown[] | undefined, b: readonly unknown[] | undefined) =>
+  a !== undefined && b !== undefined && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+vi.mock("react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react")>();
+  return {
+    ...actual,
+    useState: (initial: unknown) => {
+      if (!hooks.on) return actual.useState(initial);
+      const own = cell(() => (typeof initial === "function" ? (initial as () => unknown)() : initial));
+      return [
+        own.value,
+        (next: unknown) => {
+          own.value = typeof next === "function" ? (next as (prev: unknown) => unknown)(own.value) : next;
+        },
+      ];
+    },
+    useRef: (initial: unknown) => {
+      if (!hooks.on) return actual.useRef(initial);
+      return cell(() => ({ current: initial })).value;
+    },
+    useMemo: (compute: () => unknown, deps: readonly unknown[]) => {
+      if (!hooks.on) return actual.useMemo(compute, deps);
+      return cell(compute).value;
+    },
+    useCallback: (run: unknown, deps: readonly unknown[]) => {
+      if (!hooks.on) return actual.useCallback(run as () => unknown, deps);
+      const own = cell(() => ({ run, deps })) as { value: { run: unknown; deps: readonly unknown[] } };
+      if (!sameDeps(own.value.deps, deps)) own.value = { run, deps };
+      return own.value.run;
+    },
+    useEffect: (run: () => void | (() => void), deps?: readonly unknown[]) => {
+      if (!hooks.on) return actual.useEffect(run, deps);
+      const idx = hooks.effectAt++;
+      const slot = (hooks.effects[idx] ??= { deps: undefined });
+      if (!sameDeps(slot.deps, deps)) {
+        slot.deps = deps;
+        hooks.pending.push({ slot, run });
+      }
+    },
+  };
+});
+vi.mock("#locale", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("#locale")>();
+  return {
+    ...actual,
+    useCopy: <T,>(words: Readonly<Record<Language, T>>) => (hooks.on ? words.en : actual.useCopy(words)),
+  };
+});
+
+function render<T>(fn: () => T): T {
+  hooks.at = 0;
+  hooks.effectAt = 0;
+  hooks.pending = [];
+  const out = fn();
+  const queued = hooks.pending.splice(0);
+  for (const item of queued) {
+    item.slot.cleanup?.();
+    const cleanup = item.run();
+    item.slot.cleanup = typeof cleanup === "function" ? cleanup : undefined;
+  }
+  return out;
+}
+function cleanupHooks() {
+  for (const slot of hooks.effects) slot.cleanup?.();
+  hooks.cells = [];
+  hooks.effects = [];
+  hooks.pending = [];
+  hooks.at = 0;
+  hooks.effectAt = 0;
+  hooks.on = false;
+}
+
 const calls = vi.hoisted(() => [] as { path: string; init?: RequestInit }[]);
+const nextApi = vi.hoisted(() => ({ error: undefined as Error | undefined }));
 vi.mock("#api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("#api")>();
   return {
     ...actual,
     api: async (path: string, init?: RequestInit) => {
       calls.push({ path, init });
+      const error = nextApi.error;
+      nextApi.error = undefined;
+      if (error) throw error;
       return {};
     },
   };
 });
 afterEach(() => {
   calls.length = 0;
+  nextApi.error = undefined;
 });
 
 test("the calls go where the server has them, with nothing but what the person chose", async () => {
@@ -114,5 +202,89 @@ test("what pairing answers has its own words in every language", () => {
   for (const code of ["code", "not_seen", "paired_unseen"] as const) {
     expect(problem(new ApiError(409, code))).toBe(code);
     for (const language of ["en", "ru", "pt-BR"] as const) expect(copy[language][code].length).toBeGreaterThan(10);
+  }
+});
+
+test("add and lend pass a timeout abort signal", async () => {
+  await add("r-1", "Kitchen phone");
+  await lend("p/1", true);
+  expect(calls).toHaveLength(2);
+  for (const call of calls) {
+    expect(call.init?.signal).toBeInstanceOf(AbortSignal);
+  }
+});
+
+test("AddPhone passes an abort signal to QR polling and stops polling on the connect step", async () => {
+  const timers = new Map<number, () => void>();
+  const cleared: number[] = [];
+  let nextTimer = 1;
+  vi.stubGlobal("document", { hidden: false });
+  vi.stubGlobal("window", {
+    setTimeout: (fn: () => void) => {
+      const id = nextTimer++;
+      timers.set(id, fn);
+      return id;
+    },
+    clearTimeout: (id: number) => {
+      cleared.push(id);
+      timers.delete(id);
+    },
+  });
+  hooks.on = true;
+  try {
+    nextApi.error = new ApiError(409, "paired_unseen");
+    render(() => AddPhone({ onDone: nothing }));
+    const firstTimer = timers.get(1);
+    timers.delete(1);
+    expect(firstTimer).toBeDefined();
+    firstTimer?.();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.path).toBe("/api/shared/phones/phones/pair");
+    expect(calls[0]?.init?.signal).toBeInstanceOf(AbortSignal);
+    expect(calls[0]?.init?.signal?.aborted).toBe(false);
+    // After paired_unseen, AddPhone moves to the connect step and stops QR polling.
+    render(() => AddPhone({ onDone: nothing }));
+    expect(calls[0]?.init?.signal?.aborted).toBe(true);
+    expect(timers.size).toBe(0);
+    expect(cleared).toContain(2);
+    expect(calls).toHaveLength(1);
+  } finally {
+    cleanupHooks();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("useShelf stops polling while off and reads again when turned back on", () => {
+  hooks.on = true;
+  try {
+    render(() => useShelf(false, 0, nothing));
+    expect(calls.map((c) => c.path)).toEqual([
+      "/api/shared/phones/phones",
+      "/api/shared/phones/phones/reported",
+    ]);
+    const signals = calls.map((c) => c.init?.signal);
+    render(() => useShelf(true, 0, nothing));
+    expect(calls).toHaveLength(2);
+    for (const signal of signals) expect(signal?.aborted).toBe(true);
+    render(() => useShelf(false, 1, nothing));
+    expect(calls).toHaveLength(4);
+  } finally {
+    cleanupHooks();
+  }
+});
+
+test("a list that could not be read says why, until it is read", async () => {
+  hooks.on = true;
+  try {
+    nextApi.error = new ApiError(503, "unavailable");
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    expect(render(() => useShelf(false, 0, nothing))).toMatchObject({ read: false, unread: undefined });
+    await settle();
+    expect(render(() => useShelf(false, 0, nothing))).toMatchObject({ read: false, unread: "unavailable" });
+  } finally {
+    cleanupHooks();
   }
 });

@@ -172,6 +172,11 @@ export default function CanonApproval() {
     return () => controller.abort();
   }, [load]);
 
+  // Without an answer nobody refused: the decision may have been written.
+  const failure = (error: unknown) => {
+    const message = error instanceof Error ? error.message : "";
+    return error instanceof ApiError ? fill(t.actionError, { message }) : message;
+  };
   // An answer for a pick that a later pick or a decision overtook is dropped.
   const latest = useRef(0);
   const pick = async (id: string) => {
@@ -184,7 +189,7 @@ export default function CanonApproval() {
     } catch (error) {
       if (turn !== latest.current) return;
       setDiff(undefined);
-      setResult(fill(t.actionError, { message: error instanceof Error ? error.message : "" }));
+      setResult(failure(error));
     }
   };
   const decide = async (act: (d: Diff) => Promise<{ already: boolean }>, done: string, again: string) => {
@@ -198,7 +203,7 @@ export default function CanonApproval() {
       setDiff(undefined);
       await load();
     } catch (error) {
-      setResult(fill(t.actionError, { message: error instanceof Error ? error.message : "" }));
+      setResult(failure(error));
       await load();
     } finally {
       setBusy(false);
@@ -212,7 +217,7 @@ export default function CanonApproval() {
       {((state === "loading" && !overview) || state === "error") && (
         <Loading text={t.loading} error={state === "error" && t.loadError} onRetry={() => void load()} />
       )}
-      {state === "ready" && overview && (
+      {(state === "ready" || state === "loading") && overview && (
         <ApprovalScreen
           overview={overview}
           diff={diff}

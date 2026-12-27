@@ -239,6 +239,22 @@ fn planned(plan: &Value, crew: &Value, officer: &str, seed: &str) -> Planned {
             draft
         })
         .collect();
+    // A newcomer joins in the first department that names a task of theirs.
+    for role in &mut roles {
+        let theirs = |n: u64| {
+            let task = usize::try_from(n)
+                .ok()
+                .and_then(|n| tasks.get(n.checked_sub(1)?));
+            task.is_some_and(|t| t["ownerIds"][0] == role["id"])
+        };
+        let mut named = rows(plan, "departments").filter(|d| {
+            let tasks = rows(d, "tasks").chain([&d["lead"]]);
+            tasks.filter_map(number).any(theirs)
+        });
+        if let Some(department) = named.next() {
+            role["department"] = department["name"].clone();
+        }
+    }
     Planned {
         subgoals,
         tasks,

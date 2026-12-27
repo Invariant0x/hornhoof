@@ -5713,6 +5713,24 @@ async fn the_round_ends_idle_lines_and_a_stop_ends_all() {
     round.await.unwrap();
 }
 
+/// A turn typed into the terminal has no letter: while its journal is written, the line stays.
+#[tokio::test]
+async fn a_line_whose_journal_is_written_is_not_idle() {
+    let rig = Rig::new("typed");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    lane.ask("раз").await.unwrap();
+    *lane.last.lock().unwrap() = Instant::now().checked_sub(HOUR).unwrap();
+    lanes.reap().await;
+    assert!(lane.alive().await, "the typed turn was cut");
+    let journal = lane.home_dir.join(lane.journal_path().unwrap()).unwrap();
+    let file = fs::File::options().write(true).open(journal).unwrap();
+    file.set_modified(std::time::SystemTime::now() - HOUR)
+        .unwrap();
+    lanes.reap().await;
+    assert!(!lane.alive().await, "an idle line stayed");
+}
+
 /// tmux puts its `default-shell`, which runs nothing, into SHELL; a client runs its commands with SHELL.
 #[tokio::test]
 async fn a_lanes_client_is_told_a_shell_that_runs_commands() {

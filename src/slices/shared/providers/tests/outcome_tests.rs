@@ -250,6 +250,26 @@ async fn a_marked_letter_is_settled_by_the_journal_after_its_mark() {
     assert_eq!(case.ask(None), Outcome::Answered("готово".into()));
 }
 
+/// The program is given a note in place of each file line of the letter.
+#[tokio::test]
+async fn a_marked_letter_with_files_is_found_by_its_words_and_one_of_files_alone_by_their_notes() {
+    let file = format!("[[hh-file:{}:5:image/png:a.png]]", "a".repeat(32));
+    let note = "[attachment: attachments/a.png (image/png, 5 bytes)]";
+    let answer = said("text", "готово", Some("end_turn"));
+    for (name, words) in [
+        ("files-words", format!("{LETTER}\n\n")),
+        ("files-only", String::new()),
+    ] {
+        let case = Case::new(name);
+        case.mark("s");
+        let asked = user("/any", &format!("{words}{note}"));
+        case.journal("s", &[asked, answer.clone(), ended()], 60);
+        let letter = format!("{words}{file}");
+        let found = case.ask_of(&case.rig.target.id, &letter, Some(now()));
+        assert_eq!(found, Outcome::Answered("готово".into()), "{name}");
+    }
+}
+
 /// The same lines after a restart: a letter that is not found would be sent and paid for again.
 #[tokio::test]
 async fn a_letter_beside_a_turn_of_the_clis_own_is_found_by_its_mark() {

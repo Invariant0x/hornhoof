@@ -82,6 +82,16 @@ test("a refused recording whose recorder is gone comes back as a file of its thr
   expect(r.store.thread("direct:mira").files).toMatchObject([{ state: "ready", file: done, name: "voice.webm" }]);
 });
 
+test("a recording that never arrived is loaded again when its recorder is gone", async () => {
+  const upload = vi.fn<MediaPorts["upload"]>().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(done);
+  const r = await rig({}, { upload });
+  const file = recording();
+  await expect(r.store.sendVoice("direct:mira", file)).rejects.toThrow();
+  r.store.keepRecording("direct:mira", file);
+  await flush();
+  expect(r.store.thread("direct:mira").files).toMatchObject([{ state: "ready", file: done }]);
+});
+
 test("a voice letter to a group frees the field with the POST and is shown once", async () => {
   const saved = { who: "me" as const, body: marker(done), id: "g-01" };
   const r = await rig({ load: async () => [], send: vi.fn(async () => [saved]) });

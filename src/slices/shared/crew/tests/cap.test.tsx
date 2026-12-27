@@ -339,3 +339,12 @@ test("a waiting letter is told why only when its agent stands at the cap", () =>
   expect(capWait(team({ ...at, reserveId: "b" }), "kai", "ru")).toBeUndefined();
   expect(capWait(team(at), "0", "ru")).toBeUndefined();
 });
+
+test("a department written in another case is one section under its own name", () => {
+  const members = [{ ...agent, department: "учет" }, { ...agent, id: "leo", name: "Leo", department: "Учёт" }];
+  const html = render(
+    <Roster data={team({}, [spare], members)} tab="members" groupBy="department" items={members} confirmed={[]} departments={["Учёт"]} go={noop} change={noop} locked={false} />,
+  );
+  expect(html).toContain("Учёт");
+  expect(html).not.toContain("учет");
+});

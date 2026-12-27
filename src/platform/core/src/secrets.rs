@@ -16,7 +16,7 @@ const KEYS: [&str; 9] = [
 /// The shortest tail of a key: less is a word or an id.
 const KEY_TAIL: usize = 8;
 /// What a value is told by: it stays, the value after it goes.
-const LABELS: [&str; 10] = [
+const LABELS: [&str; 12] = [
     "authorization: bearer ",
     "bearer ",
     "access_token=",
@@ -24,6 +24,8 @@ const LABELS: [&str; 10] = [
     "api_key=",
     "api-key: ",
     "api-key:",
+    "authorization: basic ",
+    "authorization: token ",
     "authorization: ",
     "authorization:",
     "user_code=",
@@ -122,6 +124,10 @@ mod tests {
         for label in super::LABELS {
             assert_eq!(hide(&format!("{label}tok-12345"), "*"), format!("{label}*"));
         }
+        assert_eq!(
+            hide("> Authorization: Basic dXNlcjpwYXNzd29yZA==", "*"),
+            "> Authorization: Basic *"
+        );
         assert_eq!(hide("BEARER abc.def1 ü", "*"), "BEARER * ü");
         assert_eq!(hide("Bearer abc.def1.", "*"), "Bearer *.");
         assert_eq!(
@@ -139,6 +145,7 @@ mod tests {
             "Add bearer authentication.",
             "Use Bearer token-based auth",
             "Authorization: required.",
+            "Authorization: basic access is off",
             &format!("commit {hash}"),
             &format!("at 12345678:{hash}"),
             "мост sk-1 открыт в 12:30",

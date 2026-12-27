@@ -88,7 +88,6 @@ export function phaseText(phase: Phase, words: Words, attempt = 1, action?: stri
 }
 /** What a failed start is called, by the server's reason code; whether trying again can help. */
 const reasons = {
-  model_required: { text: "modelRequiredText", retry: false },
   assignment_invalid: { text: "assignmentInvalidText", retry: false },
   cli_missing: { text: "cliMissingText", retry: true },
   start_failed: { text: "startRoomText", retry: true },
@@ -177,7 +176,7 @@ export function Details({ view, machine, version }: { view: Mirrored; machine: s
     [w.cli, screen.kind && [kindName(screen.kind, w), version].filter(Boolean).join(" ")],
     [w.model, screen.model],
     [w.effort, screen.effort],
-    [w.machine, machine || screen.machineId],
+    [w.machine, machine],
   ];
   return (
     <small className={styles.meta}>

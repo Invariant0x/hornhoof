@@ -1,7 +1,6 @@
 export type Panel =
   | "invite"
   | "canon"
-  | "brief"
   | "provider"
   | "phone"
   | "terminal"

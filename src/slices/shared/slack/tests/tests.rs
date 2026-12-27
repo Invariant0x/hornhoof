@@ -1,6 +1,10 @@
 //! S1–S2: the owner connects the app and the token stays in the private place. The rest of the scenarios are
 //! in the modules below; all run over the stand of `stand.rs` and `fakes.rs`, with no network.
 
+#[path = "audit.rs"]
+mod audit;
+#[path = "audit_guards.rs"]
+mod audit_guards;
 #[path = "fakes.rs"]
 pub(super) mod fakes;
 use serde_json::{Value, json};

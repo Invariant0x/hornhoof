@@ -60,6 +60,10 @@ const MSG_UNAVAILABLE: &str = "Codex CLI is unavailable";
 const MSG_START_FAILED: &str = "Could not start the Codex session";
 const MSG_NO_REPLY: &str = "Codex did not return a reply";
 const MSG_CANCELLED: &str = "The operation is paused";
+/// Whether a failed turn never reached Codex: its line did not start, or ended before the turn began.
+pub(super) fn never_asked(error: &str) -> bool {
+    [MSG_START_FAILED, MSG_UNAVAILABLE].contains(&error)
+}
 /// A task line's copy is no longer the lent folder at its path: the line did not start (`COPY_MOVED`).
 const MOVED: StatusCode = StatusCode::PRECONDITION_FAILED;
 /// The home of a line with a gateway, in its own folder: empty at the start (no sign-in), and nothing comes back.
@@ -725,11 +729,6 @@ impl PaneTarget for Server {
     fn mark_tmux_started(&self) {
         self.tmux_started.store(true, Ordering::SeqCst);
     }
-
-    // The TUI comes up with the lane (`Lane::open`); viewing never starts it.
-    fn viewer_starts(&self) -> bool {
-        false
-    }
 }
 
 impl Server {
@@ -876,6 +875,10 @@ impl Server {
         standing: &[String],
     ) -> Result<Self, String> {
         let bin = session::codex_bin_path()?;
+        // F94: a downloaded client is checked again before each new lane.
+        if !super::clients::usable(bin.clone()).await {
+            return Err(super::lane::CHANGED_CLIENT.into());
+        }
         if of.task.is_none() && of.gate.is_none() {
             session::private_dir(&target.home)?;
         }
@@ -1579,17 +1582,21 @@ impl Lane {
         }
     }
 
+    /// A line told another address of the ship's repository than it is now is started anew, but never in a turn.
+    fn keeps(&self, server: &Server) -> bool {
+        server.at_turn.load(Ordering::SeqCst)
+            || !server.vault.as_ref().is_some_and(|v| v.moved(&self.agent))
+    }
+
     /// `standing` is for a thread this call starts.
     async fn open(&self, target: &Target, standing: &[String]) -> Result<Arc<Server>, StatusCode> {
         let mut live = self.live.lock().await;
         if *self.life.borrow() {
             return Err(StatusCode::CONFLICT);
         }
-        // A line told another address of the ship's repository than it is now is started anew.
         if let Some(server) = &live.server
             && !server.exited()
-            && (server.at_turn.load(Ordering::SeqCst)
-                || !server.vault.as_ref().is_some_and(|v| v.moved(&self.agent)))
+            && self.keeps(server)
         {
             return Ok(server.clone());
         }
@@ -2045,8 +2052,8 @@ impl Manager {
         self.has_live_thread_in(profile_id, agent, None)
     }
 
-    /// The line (of `task`, or without one) has a live thread given its context. A new one, as a
-    /// terminal opened before any letter, holds nothing: it is given the whole history.
+    /// The line (of `task`, or without one) has a live thread given its context, and the next turn goes on in
+    /// it. A new one, as a terminal opened before any letter, holds nothing: it is given the whole history.
     pub(super) fn has_live_thread_in(
         &self,
         profile_id: &str,
@@ -2054,7 +2061,7 @@ impl Manager {
         task: Option<&str>,
     ) -> bool {
         self.lane_of(profile_id, agent, task)
-            .and_then(|lane| lane.running())
+            .and_then(|lane| lane.running().filter(|server| lane.keeps(server)))
             .is_some_and(|server| server.briefed.load(Ordering::SeqCst))
     }
 
@@ -3358,6 +3365,19 @@ esac
             .unwrap();
         let conn3 = att3["connection"].as_str().unwrap().to_owned();
         assert_ne!(conn3, conn2);
+        // The owner left the TUI in the console: its server still runs, so the next look brings the TUI back.
+        let server = app.codex.server_for_test("main", "mira", None).unwrap();
+        let session = server.socket_dir.join("tmux.started");
+        drop(server);
+        fs::remove_file(&session).unwrap();
+        let back = ask(
+            json!({"expectedProfile":"main","agentId":"mira","action":"attach","takeover":true}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(back["state"], "live");
+        assert!(session.exists());
+        let conn3 = back["connection"].as_str().unwrap().to_owned();
         let det = ask(
             json!({"expectedProfile":"main","agentId":"mira","action":"detach","connection":conn3}),
         )

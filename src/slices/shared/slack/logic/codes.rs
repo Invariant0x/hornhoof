@@ -66,8 +66,8 @@ impl State {
     }
 
     /// A code seen anywhere but in a direct channel is spent and links nobody.
-    pub fn burn_code(&mut self, code: &str, now: u64) {
-        let _ = self.take_code(code, now);
+    pub fn burn_code(&mut self, code: &str, now: u64) -> bool {
+        self.take_code(code, now).is_some()
     }
 
     /// Whose code an account sent, or the machine code of the refusal. A wrong code is counted.

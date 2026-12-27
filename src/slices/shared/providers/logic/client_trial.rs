@@ -105,7 +105,7 @@ fn lane_args(client: Client) -> Vec<String> {
         Client::Kimi => contained(Cli::Kimi).collect(),
         // The TUI's own shared server would stay behind the trial (and update itself).
         Client::Codex => [vec!["--no-daemon".to_owned()], codex::contained_config()].concat(),
-        Client::OpenCode => opencode::args(None, TRIAL_MODEL),
+        Client::OpenCode => opencode::args(TRIAL_MODEL).into(),
         Client::Antigravity => vec![],
     }
 }

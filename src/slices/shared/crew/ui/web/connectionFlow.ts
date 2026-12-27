@@ -1,6 +1,7 @@
 import type { Connection, Directory, CrewPanelProps, Machine, Member } from "@contract";
 import { isMachine } from "./people";
-import { providerId, PROVIDER_NAMES, uid, hasName, displayName } from "./catalog";
+import { randomId } from "#api";
+import { providerId, PROVIDER_NAMES, hasName, displayName } from "./catalog";
 
 type LinkMode = Pick<CrewPanelProps, "onLive" | "canLink">;
 export type ConnectionProps = LinkMode & {
@@ -138,7 +139,7 @@ export function submit(
   const provider = PROVIDER_NAMES[id];
   const pending: Connection = {
     name,
-    id: uid(),
+    id: randomId(),
     provider,
     ownerId: (record.group && record.ownerId) || owner.id,
     machineId: current.id,

@@ -268,7 +268,7 @@ pub(super) async fn admit(
             // Slack archives a private channel no person is left in: it is gone, and the next look makes
             // another.
             if e.error.as_deref() == Some("is_archived") {
-                let blocked = engine.change(|s| s.block(channel, "is_archived"));
+                let blocked = engine.change_on(started, |s| s.block(channel, "is_archived"));
                 blocked.map_err(|_| WebError::unreachable())?;
                 return Err(e);
             }
@@ -458,7 +458,7 @@ async fn attempt(
         match group.await {
             Ok((None, _)) => {}
             Ok((Some(turned_down), id)) => {
-                engine.change(|s| {
+                engine.change_on(started, |s| {
                     if let Some(c) = s.channels.get_mut(&id) {
                         c.blocked = None;
                     }

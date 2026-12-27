@@ -20,7 +20,6 @@ function mirror(extra: Record<string, unknown> = {}) {
     profileId: "confirmed",
     agentId: "a",
     kind: "plan",
-    machineId: "x",
     model: "gpt-5.1",
     effort: "medium",
     cols: 120,
@@ -67,7 +66,7 @@ test("attach shows the history frame, the server's size and raw VT bytes; viewin
   expect(frames[0]).toEqual({
     type: "mirror",
     state: "live",
-    screen: { cols: 120, rows: 36, historyLines: 300, kind: "plan", model: "gpt-5.1", effort: "medium", machineId: "x", busy: false, write: false },
+    screen: { cols: 120, rows: 36, historyLines: 300, kind: "plan", model: "gpt-5.1", effort: "medium", busy: false, write: false },
   });
   // Bytes are passed on exactly as they came: alternate screen, colour, UTF-8, links.
   expect(frames[1]).toEqual({ type: "data", data: redraw });
@@ -487,5 +486,58 @@ test("the kind of the owner's decision reaches the screen, and only as a code", 
   kind = "trust";
   await tick(100);
   expect(frames.at(-1)).toMatchObject({ screen: { ownerAction: "trust" } });
+  attachment.dispose();
+});
+
+test("a link down for longer than the first retry takes the own console back, and after the server let it go asks politely", async () => {
+  vi.useFakeTimers();
+  const attaches: { at: number; takeover: boolean }[] = [];
+  let down = false;
+  const request: LiveRequest = async (_, body) => {
+    if (body.action === "attach") attaches.push({ at: Date.now(), takeover: body.takeover === true });
+    if (down) throw new Error("network");
+    // The old connection still stands on the server: without `takeover` this window would be told of another one.
+    if (body.action === "attach" && attaches.length > 1 && !body.takeover) throw new ApiError(409, "busy");
+    return mirror();
+  };
+  const { frames, attachment } = open(request);
+  await tick(50);
+  down = true;
+  await tick(1000);
+  expect(attaches.length).toBeGreaterThan(3);
+  down = false;
+  await tick(1000);
+  expect(frames.at(-1)).toMatchObject({ type: "mirror", state: "live" });
+
+  down = true;
+  const broke = Date.now();
+  await tick(17_000);
+  expect(attaches.filter((a) => a.at > broke + 15_500).every((a) => !a.takeover)).toBe(true);
+  attachment.dispose();
+});
+
+test("a size asked for during a pause is sent when the lane is live again", async () => {
+  vi.useFakeTimers();
+  let paused = false;
+  let size = { cols: 120, rows: 36 };
+  let resizes = 0;
+  const request: LiveRequest = async (_, body) => {
+    if (body.action === "resize") {
+      resizes += 1;
+      if (!paused) size = { cols: body.cols as number, rows: body.rows as number };
+    }
+    return mirror({ ...size, state: paused ? "paused" : "live" });
+  };
+  const { frames, attachment } = open(request);
+  await tick(5);
+  // The pause begins before this window has heard of it.
+  paused = true;
+  attachment.send({ type: "resize", cols: 90, rows: 20 });
+  await tick(500);
+  expect(resizes).toBe(1);
+  paused = false;
+  await tick(500);
+  expect(frames.at(-1)).toMatchObject({ type: "mirror", state: "live", screen: { cols: 90, rows: 20 } });
+  expect(resizes).toBe(2);
   attachment.dispose();
 });

@@ -1,3 +1,5 @@
+import { randomId } from "#api";
+
 function hash32(input: string, seed: number): string {
   let h = seed >>> 0;
   for (let i = 0; i < input.length; i += 1) {
@@ -8,10 +10,7 @@ function hash32(input: string, seed: number): string {
 }
 
 export function createInstanceScope(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID().replace(/-/g, "").slice(0, 16);
-  }
-  return `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  return randomId().replace(/-/g, "").slice(0, 16);
 }
 
 export function createTurnKeyGenerator(instance = createInstanceScope()): () => string {

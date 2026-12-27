@@ -26,6 +26,7 @@ mod recover;
 use app_core::access::Access;
 use app_core::clock::now_ms;
 use app_platform::documents::{CrewSnapshot, agent_owner};
+use app_platform::ports::incoming::{MAX_FILES, trailing};
 use app_platform::storage::{SliceStore, Store, StoreError};
 use app_platform::words::said_from;
 use axum::{
@@ -719,9 +720,7 @@ struct LetterMeta {
     batch_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     abandoned_at_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
-    /// §29: the stable code of `error`, which the client shows in the interface language.
+    /// §29: the stable code of why it waits or was closed, which the client shows in the interface language.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     error_code: Option<String>,
     #[serde(default)]
@@ -834,10 +833,6 @@ struct PublicLease {
     scope: String,
     claimed_at_ms: u64,
     expires_at_ms: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    holder: Option<String>,
-    #[serde(default)]
-    background: bool,
 }
 
 /// The block of an older version: read, never written.
@@ -1023,7 +1018,6 @@ impl MailboxFile {
                 )
             {
                 m.delivery_state = DeliveryState::Pending;
-                m.error = None;
                 m.error_code = None;
                 m.batch_id = Some(lease.claim_id.clone());
                 // A begun turn is asked about at once; the time to send it again is set with the answer.
@@ -1063,7 +1057,6 @@ impl MailboxFile {
                 && old(m)
             {
                 m.delivery_state = DeliveryState::Pending;
-                m.error = None;
                 m.error_code = None;
                 m.retry.check = true;
                 m.retry.lost = !off_tab_worker::can_deliver(m, &letter);
@@ -1112,8 +1105,6 @@ impl MailboxFile {
                     scope: lease.scope.clone(),
                     claimed_at_ms: lease.claimed_at_ms,
                     expires_at_ms: lease.expires_at_ms,
-                    background: lease.holder == off_tab::HOLDER,
-                    holder: Some(lease.holder.clone()),
                 }),
             ),
             _ => ("open", None),
@@ -1155,7 +1146,6 @@ impl MailboxFile {
                 m.response_compacted = false;
                 m.completed_at_ms = Some(now);
                 m.batch_id = Some(lease.claim_id.clone());
-                m.error = None;
                 m.error_code = None;
             }
         }
@@ -1414,7 +1404,6 @@ impl MailboxFile {
                 response_compacted: meta.response_compacted,
                 completed_at_ms: meta.completed_at_ms,
                 abandoned_at_ms: meta.abandoned_at_ms,
-                error: meta.error.clone(),
                 error_code: meta.error_code.clone(),
                 attempts: meta.attempts,
             }
@@ -1449,7 +1438,6 @@ impl MailboxFile {
                 response_compacted: false,
                 completed_at_ms: None,
                 abandoned_at_ms: None,
-                error: None,
                 error_code: None,
                 attempts: 0,
             }
@@ -1480,8 +1468,7 @@ pub(super) struct EnrichedLetter {
     response_compacted: bool,
     completed_at_ms: Option<u64>,
     abandoned_at_ms: Option<u64>,
-    error: Option<String>,
-    /// §29: the stable code of `error`, for the client's own words.
+    /// §29: the stable code of why, for the client's own words.
     #[serde(skip_serializing_if = "Option::is_none")]
     error_code: Option<String>,
     attempts: u32,
@@ -1774,7 +1761,6 @@ fn pending_meta(letter: &Delivery, instruction: Option<Value>, public: bool) -> 
         batch_id: None,
         retry: Retry::default(),
         abandoned_at_ms: None,
-        error: None,
         error_code: None,
         attempts: 0,
         first_claimed_at_ms: None,
@@ -1853,16 +1839,23 @@ async fn deliver(
 }
 
 impl ClaimedBatch {
-    /// What the agent reads: several letters each with the name of its sender (as `combineBatchEntries` does).
+    /// What the agent reads: several letters each with the name of its sender, and the files of them all at the
+    /// end, where a letter's files are looked for.
     pub(super) fn message(&self) -> String {
         if let [only] = self.letters.as_slice() {
             return only.text.clone();
         }
-        self.letters
-            .iter()
-            .map(|l| format!("{}: {}", l.sender.name, l.text))
-            .collect::<Vec<_>>()
-            .join("\n\n")
+        let mut files = Vec::new();
+        let mut parts: Vec<String> = Vec::new();
+        for letter in &self.letters {
+            let (words, lines) = trailing(&letter.text);
+            files.extend(lines);
+            parts.push(format!("{}: {words}", letter.sender.name));
+        }
+        if !files.is_empty() {
+            parts.push(files.join("\n"));
+        }
+        parts.join("\n\n")
     }
 
     /// Said beside the letters a member wrote: otherwise the agent takes every word for the captain's.
@@ -2092,6 +2085,8 @@ fn select_claim_batch(
     let head_sender = chosen[0].sender.clone();
     let head_line = line_of(&chosen[0]);
     let mut total: usize = chosen.iter().map(size).sum();
+    let files = |l: &Letter| trailing(&l.text).1.len();
+    let mut attached = files(&chosen[0]);
     for letter in rest.filter(|_| head_is_plain) {
         let same = doc.meta.get(&letter.id).is_some_and(|m| {
             m.delivery_state == DeliveryState::Pending
@@ -2108,7 +2103,8 @@ fn select_claim_batch(
             continue;
         }
         total += size(&letter);
-        if total > MAX_BATCH_CHARS || chosen.len() == MAX_BATCH_LETTERS {
+        attached += files(&letter);
+        if total > MAX_BATCH_CHARS || chosen.len() == MAX_BATCH_LETTERS || attached > MAX_FILES {
             break;
         }
         chosen.push(letter);
@@ -2222,14 +2218,18 @@ async fn claim_inner(
         // A letter only a tab can deliver keeps its place and stands in nobody's way.
         // Each line takes its own letters, and only when it is free.
         let mut free = Seat::ALL.map(|of| doc.place(of).is_none());
-        // Where there is one session for both lines, a person told "busy" goes before the crew's next letter.
-        free[Seat::Crew as usize] &= !mailbox.chronological_letters().iter().any(|l| {
+        // A person's letter told "busy" is not overtaken by their next one: both go when it is asked again.
+        let busy = |l: &Letter| {
             line_of(l) == Seat::Talk
                 && doc.meta.get(&l.id).is_some_and(|m| {
                     m.delivery_state == DeliveryState::Pending
                         && m.error_code.as_deref() == Some("busy")
                 })
-        });
+        };
+        let letters = mailbox.chronological_letters();
+        free[Seat::Talk as usize] &= !letters.iter().any(|l| busy(l) && doc.waits(&l.id, now));
+        // Where there is one session for both lines, a person told "busy" goes before the crew's next letter.
+        free[Seat::Crew as usize] &= !letters.iter().any(busy);
         pending_letters.retain(|l| {
             let of = line_of(l);
             free[of as usize] && seat.is_none_or(|seat| seat == of)
@@ -2434,7 +2434,6 @@ fn record_claim(
             m.delivery_state = DeliveryState::Claimed;
             m.attempts = m.attempts.saturating_add(1);
             m.first_claimed_at_ms.get_or_insert(now);
-            m.error = None;
             m.error_code = None;
         }
     }
@@ -3356,7 +3355,6 @@ async fn letter_status(
         "responseCompacted": meta.response_compacted,
         "completedAtMs": meta.completed_at_ms,
         "abandonedAtMs": meta.abandoned_at_ms,
-        "error": meta.error,
         "errorCode": meta.error_code,
         "attempts": meta.attempts,
         "mailboxStatus": mailbox_status,

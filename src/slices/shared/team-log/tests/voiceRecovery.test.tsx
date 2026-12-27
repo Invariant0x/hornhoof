@@ -36,7 +36,6 @@ test("R3: a recording under way can be cancelled: the microphone is freed and no
   expect(r.track.stop).toHaveBeenCalled();
   expect(r.recorder.stop).toHaveBeenCalledTimes(1);
   expect(r.voice.state().kind).toBe("idle");
-  expect(r.voice.take(), "a cancelled recording became a file").toBeUndefined();
 });
 
 test("R3: a recording under way has the bin, the time, the wave, the send button and the way out", () => {

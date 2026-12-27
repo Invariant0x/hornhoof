@@ -307,8 +307,6 @@ mod pressure_tests {
             atomic_write_reserve_bytes: 0,
             available_headroom_bytes: 0,
             physical_free_bytes: None,
-            last_cleanup: None,
-            limitation: "",
         }
     }
 

@@ -134,7 +134,7 @@ test("a start that failed says so and offers to try again, in every language", (
 test("a failed start carries the server's reason code; only a plain machine code is kept", async () => {
   vi.useFakeTimers();
   const seen: (string | undefined)[] = [];
-  for (const reason of ["model_required", "spawn.exit-127", "no spaces allowed", "x".repeat(65), 7]) {
+  for (const reason of ["cli_missing", "spawn.exit-127", "no spaces allowed", "x".repeat(65), 7]) {
     const request = vi.fn<LiveRequest>(async () => mirror({ state: "unavailable", write: false, connection: undefined, reason }));
     const frames: TerminalFrame[] = [];
     const view = createLiveChannel(request, options)(assignment, "act").attach({ cols: 80, rows: 24 }, (f) => frames.push(f));
@@ -144,26 +144,25 @@ test("a failed start carries the server's reason code; only a plain machine code
     expect(last.state).toBe("unavailable");
     seen.push(last.screen.reason);
   }
-  expect(seen).toEqual(["model_required", "spawn.exit-127", undefined, undefined, undefined]);
+  expect(seen).toEqual(["cli_missing", "spawn.exit-127", undefined, undefined, undefined]);
 });
 
 test("a failed start is told by its reason: own words for a known code, a general sentence and the code for the rest", () => {
   const screen = { cols: 80, rows: 24, historyLines: 0, kind: "api" as const, busy: false, write: false };
   for (const language of languages) {
     const w = copy[language];
-    expect(failure({ phase: "unavailable", screen: { ...screen, reason: "model_required" } }, w)).toEqual({ text: w.modelRequiredText, retry: false });
+    expect(failure({ phase: "unavailable", screen: { ...screen, reason: "assignment_invalid" } }, w)).toEqual({ text: w.assignmentInvalidText, retry: false });
     expect(failure({ phase: "unavailable", screen: { ...screen, reason: "spawn_failed" } }, w)).toEqual({ text: w.startFailedText, code: "spawn_failed", retry: true });
     expect(failure({ phase: "unavailable", screen }, w)).toEqual({ text: w.unavailableText, retry: true });
   }
-  // Every code fork-f73 sends has its own words, distinct from the general sentence.
+  // Every code the server sends has its own words, distinct from the general sentence.
   for (const language of languages) {
     const w = copy[language];
-    const texts = ["model_required", "assignment_invalid", "cli_missing", "start_failed"].map(
+    const texts = ["assignment_invalid", "cli_missing", "start_failed"].map(
       (reason) => failure({ phase: "unavailable", screen: { ...screen, reason } }, w).text,
     );
-    expect(new Set([...texts, w.startFailedText, w.unavailableText]).size, language).toBe(6);
+    expect(new Set([...texts, w.startFailedText, w.unavailableText]).size, language).toBe(5);
   }
-  expect(copy.ru.modelRequiredText).toBe("Модель для этого участника не назначена — назначьте её в карточке экипажа.");
   expect(copy.ru.startFailedText).toBe("Терминал не запустился.");
 });
 

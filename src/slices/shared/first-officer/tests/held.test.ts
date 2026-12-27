@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { marker, split } from "../../team-log/ui/web";
-import { heldChances, heldDelivery, heldKey, holdMore, nextLetter, releaseHeld } from "../ui/web/held";
+import { heldChances, heldDelivery, heldKey, holdMore, nextLetter, releaseHeld, withHeld } from "../ui/web/held";
 
 describe("an answer written while no model is ready", () => {
   it("goes once while it is on the way; the same text written again after it went is a new answer and goes", async () => {
@@ -56,7 +56,7 @@ describe("a held answer with more files than a letter takes", () => {
 });
 
 describe("a held answer after a refusal, a new thread start and another captain", () => {
-  const ready = { held: true, canLink: true, connected: true, paused: false, confirmed: false, busy: false };
+  const ready = { held: true, canLink: true, connected: true, paused: false, busy: false };
 
 
   it("a refused attempt is not repeated when the officer is no longer busy: only the next time the model becomes available", () => {
@@ -82,28 +82,18 @@ describe("a held answer after a refusal, a new thread start and another captain"
     expect(chances.take(ready)).toBe(false);
   });
 
-  it("is kept per captain and per thread, not per start of the thread", () => {
-    const main = { kind: "main" as const };
-    expect(heldKey("u", main)).toBe(heldKey("u", { kind: "main" }));
-    expect(heldKey("u", main)).not.toBe(heldKey("v", main));
-    expect(heldKey("u", main)).not.toBe(heldKey("u", { kind: "child", parent: "g1" }));
-    expect(heldKey("u", { kind: "child", parent: "g1" })).not.toBe(heldKey("u", { kind: "child", parent: "g2" }));
-  });
-
-  it("clearing after delivery touches only that captain's thread, and only the text that went", () => {
+  it("clearing after delivery touches only that captain's answer, and only the text that went", () => {
     const store = new Map<string, unknown>([
-      [heldKey("u", { kind: "main" }), "To Mars"],
-      [heldKey("v", { kind: "main" }), "To Venus"],
-      [heldKey("u", { kind: "child", parent: "g1" }), "Faster"],
+      [heldKey("u"), "To Mars"],
+      [heldKey("v"), "To Venus"],
     ]);
     const io = { read: (k: string) => store.get(k), save: (k: string, v: unknown) => void store.set(k, v) };
-    releaseHeld(io, heldKey("u", { kind: "main" }), "To Mars");
-    expect(store.get(heldKey("u", { kind: "main" }))).toBeNull();
-    expect(store.get(heldKey("v", { kind: "main" }))).toBe("To Venus");
-    expect(store.get(heldKey("u", { kind: "child", parent: "g1" }))).toBe("Faster");
-    store.set(heldKey("u", { kind: "main" }), "Another answer");
-    releaseHeld(io, heldKey("u", { kind: "main" }), "To Mars");
-    expect(store.get(heldKey("u", { kind: "main" }))).toBe("Another answer");
+    releaseHeld(io, heldKey("u"), "To Mars");
+    expect(store.get(heldKey("u"))).toBeNull();
+    expect(store.get(heldKey("v"))).toBe("To Venus");
+    store.set(heldKey("u"), "Another answer");
+    releaseHeld(io, heldKey("u"), "To Mars");
+    expect(store.get(heldKey("u"))).toBe("Another answer");
   });
 });
 
@@ -118,7 +108,7 @@ describe("a second answer held while the first one goes", () => {
     const io = { read: (k: string) => store.get(k) ?? null, save: (k: string, v: unknown) => void store.set(k, v) };
     const sent: string[] = [];
     const chances = heldChances();
-    const idle = { held: true, canLink: true, connected: true, paused: false, confirmed: false, busy: false };
+    const idle = { held: true, canLink: true, connected: true, paused: false, busy: false };
     holdMore(io, "held", first);
     chances.observe(true);
     expect(chances.take(idle)).toBe(true);
@@ -143,5 +133,18 @@ describe("a second answer held while the first one goes", () => {
     expect(sent).toEqual([first, second]);
     expect(io.read("held")).toBeNull();
     expect(chances.take(idle)).toBe(false);
+  });
+});
+
+describe("a held answer in the chat", () => {
+  const me = (body: string) => ({ who: "me" as const, body });
+  const mira = (body: string) => ({ who: "mira" as const, body });
+  const waiting = { who: "me", body: "yes", receipt: "deferred" };
+
+  it("is shown though the captain said the same word earlier, and once while it is on its way", () => {
+    const earlier = [me("yes"), mira("And the budget?")];
+    expect(withHeld(earlier, "yes")).toEqual([...earlier, waiting]);
+    expect(withHeld([...earlier, me("yes")], "yes")).toHaveLength(3);
+    expect(withHeld([], "yes")).toEqual([waiting]);
   });
 });

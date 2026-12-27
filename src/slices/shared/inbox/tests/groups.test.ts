@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { CREW_GROUP_ID, createGroup, listGroups, loadGroup, sendGroup } from "../ui/web/index";
+import { createGroup, listGroups, loadGroup, sendGroup } from "../ui/web/index";
+import { CREW_GROUP_ID } from "../ui/web/groups";
 
 afterEach(() => vi.unstubAllGlobals());
 

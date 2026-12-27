@@ -222,14 +222,22 @@ fn mpeg_frames(bytes: &[u8]) -> bool {
     bytes.get(first..).and_then(mpeg_frame).is_some()
 }
 
-/// The name a person sees: the last path part, no control characters, at most 120 characters.
+/// The name a person sees: the last path part, no control characters, at most 120 characters with
+/// its extension kept: the computer it is saved on opens it by that.
 pub(crate) fn clean_name(raw: &str) -> String {
     let last = raw.rsplit(['/', '\\']).next().unwrap_or("");
     let cleaned: String = last
         .chars()
         .filter(|c| !c.is_control() && !matches!(c, '"' | '<' | '>' | '|' | '*' | '?' | ':'))
-        .take(MAX_NAME_CHARS)
         .collect();
+    let cleaned = if cleaned.chars().count() > MAX_NAME_CHARS {
+        let extension = cleaned.rfind('.').map_or("", |dot| &cleaned[dot..]);
+        let room = MAX_NAME_CHARS.saturating_sub(extension.chars().count());
+        let start: String = cleaned.chars().take(room).collect();
+        (start + extension).chars().take(MAX_NAME_CHARS).collect()
+    } else {
+        cleaned
+    };
     let trimmed = cleaned.trim().trim_start_matches('.').trim();
     if trimmed.is_empty() {
         "file".to_owned()

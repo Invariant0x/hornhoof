@@ -182,6 +182,22 @@ describe("the browser's history of screens", () => {
     route.dispose();
   });
 
+  it("the app's own way back does not open the screen again: what the address does not say stays on it", async () => {
+    const { win, at } = fakeWindow();
+    const seen: Place[] = [];
+    const route = createRouteHistory(win, (p) => seen.push(p));
+    route.show({ screen: "tab", tab: "chat" });
+    route.show({ screen: "tab", tab: "tasks" });
+    route.show({ screen: "tab", tab: "chat" }); // a meeting of a task opens in the centre
+    await settle();
+    expect(at()).toBe(1);
+    expect(seen).toEqual([]);
+    win.history.back();
+    await settle();
+    expect(seen).toEqual([home]);
+    route.dispose();
+  });
+
   it("Back from a terminal opened in the Bridge's chat returns to that chat", () => {
     const { win, urls } = fakeWindow();
     const route = createRouteHistory(win, () => undefined);

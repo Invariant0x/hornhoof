@@ -2118,3 +2118,71 @@ async fn web_only_js_module_auto_grants_web_read_exposes_web_helpers_and_isolate
     assert_eq!(act3["tool"]["activeVersion"], 3);
     assert_eq!(act3["tool"]["lastGoodResult"]["summary"], "fixed");
 }
+
+#[tokio::test]
+async fn js_module_does_not_receive_task_subgoal_without_read_subgoals() {
+    let rig = Rig::new("subgoal-gate");
+    let owner = make_access("captain", true);
+    let (id, rev) = create_js_tool(
+        &rig,
+        owner.clone(),
+        "Task View",
+        json!(["tasks"]),
+        json!(["read:tasks"]),
+        "return { summary: 'ok', rows: [], tasks: input.tasks };",
+    )
+    .await;
+
+    let (st, tr) = rig
+        .call(
+            Method::POST,
+            &format!("/{id}/versions/1/trial"),
+            Some(json!({ "expectedRevision": rev, "snapshot": sample_snapshot() })),
+            owner.clone(),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(tr["trial"]["passed"], true);
+    assert_eq!(tr["trial"]["rawOutput"]["tasks"][0]["title"], "Черновик");
+    assert!(
+        tr["trial"]["rawOutput"]["tasks"][0]
+            .get("subgoal")
+            .is_none(),
+        "task.subgoal must not leak without read:subgoals"
+    );
+    let rev = tr["revision"].as_u64().unwrap();
+
+    // Granting subgoals + read:subgoals exposes task.subgoal.
+    let (st, p2) = rig
+        .call(
+            Method::POST,
+            &format!("/{id}/versions"),
+            Some(json!({
+                "expectedRevision": rev,
+                "initiator": "captain",
+                "purpose": "Include subgoals",
+                "inputs": ["tasks", "subgoals"],
+                "permissions": ["read:tasks", "read:subgoals"],
+                "verificationHint": "Check task.subgoal",
+                "source": "return { summary: 'ok', rows: [], tasks: input.tasks };"
+            })),
+            owner.clone(),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let rev = p2["revision"].as_u64().unwrap();
+    let (st, tr2) = rig
+        .call(
+            Method::POST,
+            &format!("/{id}/versions/2/trial"),
+            Some(json!({ "expectedRevision": rev, "snapshot": sample_snapshot() })),
+            owner,
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(tr2["trial"]["passed"], true);
+    assert_eq!(
+        tr2["trial"]["rawOutput"]["tasks"][0]["subgoal"],
+        "Подготовка"
+    );
+}

@@ -15,7 +15,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering::SeqCst},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -229,6 +229,30 @@ struct Inner {
     slot: Mutex<Option<Arc<Turn>>>,
     /// The profile folder the tokens of its answers are counted to.
     spent: std::sync::OnceLock<std::path::PathBuf>,
+    /// When its last admitted request came or was answered.
+    last: Mutex<Instant>,
+}
+
+/// A request being answered.
+struct Answering<'a>(&'a Inner);
+
+impl<'a> Answering<'a> {
+    fn of(g: &'a Inner) -> Self {
+        g.touch();
+        Self(g)
+    }
+}
+
+impl Drop for Answering<'_> {
+    fn drop(&mut self) {
+        self.0.touch();
+    }
+}
+
+impl Inner {
+    fn touch(&self) {
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+    }
 }
 
 impl Turn {
@@ -319,6 +343,7 @@ impl Gateway {
             current,
             slot: Mutex::new(None),
             spent: Default::default(),
+            last: Mutex::new(Instant::now()),
         });
         let (down, rx) = watch::channel(false);
         let shared = inner.clone();
@@ -429,6 +454,12 @@ impl Gateway {
             .map_or((0, false), |t| {
                 (t.asked.load(SeqCst), Arc::strong_count(t) > 1)
             })
+    }
+
+    /// Since when nothing goes through it; `None`: a request is being answered.
+    pub(super) fn idle_since(&self) -> Option<Instant> {
+        let last = *self.inner.last.lock().unwrap_or_else(|e| e.into_inner());
+        (!self.requests().1).then_some(last)
     }
 
     pub(super) fn stop(&self) {
@@ -662,6 +693,7 @@ async fn serve(g: Arc<Inner>, mut s: TcpStream) {
     let Some(turn) = Some(turn).filter(|t| !pause::is_paused() && !*t.cancel.borrow()) else {
         return reply(&mut s, 403, "").await;
     };
+    let _answering = Answering::of(&g);
     // The one place the person's model becomes the name the provider is called by.
     let renamed = !g.model.served.is_empty();
     if renamed {
