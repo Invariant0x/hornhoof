@@ -2485,3 +2485,28 @@ async fn a_letter_refused_by_a_restarting_server_is_taken_again_at_once() {
     let (_, again) = post("/mira/claim", json!({ "binding": binding_a() })).await;
     assert_eq!(again["claimed"], json!(true), "{again}");
 }
+
+#[tokio::test]
+async fn a_box_is_read_again_only_after_it_changed() {
+    let tmp = TempDir::new("box-stamp");
+    let state = InboxState::new(Store::new(tmp.0.clone(), 1 << 20), Arc::new(|| 1));
+    let read = async || {
+        let doc = state.read_doc("mira").await.unwrap();
+        doc.waiting_owner_action
+    };
+    let mut doc = MailboxFile {
+        waiting_owner_action: Some("one".into()),
+        ..MailboxFile::default()
+    };
+    state.save_doc("mira", doc.clone()).await.unwrap();
+    assert_eq!(read().await.as_deref(), Some("one"));
+    // What is kept stands for the file while the file is the same.
+    state.boxes.lock().unwrap().get_mut("mira").unwrap().2 = MailboxFile {
+        waiting_owner_action: Some("kept".into()),
+        ..MailboxFile::default()
+    };
+    assert_eq!(read().await.as_deref(), Some("kept"));
+    doc.waiting_owner_action = Some("two".into());
+    state.save_doc("mira", doc).await.unwrap();
+    assert_eq!(read().await.as_deref(), Some("two"));
+}

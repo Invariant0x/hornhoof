@@ -27,7 +27,7 @@ use app_core::access::Access;
 use app_core::clock::now_ms;
 use app_platform::documents::{CrewSnapshot, agent_owner};
 use app_platform::ports::incoming::{MAX_FILES, trailing};
-use app_platform::storage::{SliceStore, Store, StoreError};
+use app_platform::storage::{FileStamp, SliceStore, Store, StoreError};
 use app_platform::words::said_from;
 use axum::{
     Extension, Json, Router,
@@ -80,6 +80,10 @@ type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 type PauseEpoch = Arc<dyn Fn() -> u64 + Send + Sync>;
 pub(super) type Failure = (StatusCode, Json<Value>);
 
+/// By recipient: the stamp of the box's file, the memory reset it was read under, and the box. Messengers and open
+/// pages ask after every box about once a second, and parsing them all each time took half a processor.
+type Boxes = Arc<std::sync::Mutex<HashMap<String, (FileStamp, u64, MailboxFile)>>>;
+
 #[derive(Clone)]
 pub(super) struct InboxState {
     pub(super) store: SliceStore,
@@ -90,6 +94,8 @@ pub(super) struct InboxState {
     excluded: Arc<dyn Fn(&str) -> bool + Send + Sync>,
     /// READ: mailboxes already in the index of `read::summary`.
     indexed: Arc<std::sync::Mutex<HashSet<String>>>,
+    /// The boxes as they were last read, so that one that did not change is not read again.
+    boxes: Boxes,
     /// F45: the crew as the platform sees it, with what each agent is bound to.
     seats: Seats,
     /// The server's own instruction blocks for a turn the tab takes.
@@ -177,6 +183,7 @@ impl InboxState {
             hiring: Arc::new(|_| json!({})),
             excluded: Arc::new(app_core::exclusion::is_excluded),
             indexed: Arc::default(),
+            boxes: Boxes::default(),
             groups: groups::Sources::configured(),
             media: attachments::media_op,
             off_tab: Arc::new(off_tab::OffTabRuntime::default()),
@@ -255,23 +262,13 @@ impl InboxState {
     }
 
     async fn read_doc(&self, recipient: &str) -> Result<MailboxFile, Failure> {
-        let store = self.store.clone();
-        let rel = storage_path(recipient);
-        tokio::task::spawn_blocking(move || store.read_json::<MailboxFile>(&rel))
+        let (store, boxes) = (self.store.clone(), self.boxes.clone());
+        let name = recipient.to_owned();
+        tokio::task::spawn_blocking(move || read_box(&store, &boxes, name))
             .await
-            .map_err(|_| {
-                fail(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Could not read the mailbox",
-                )
-            })?
-            .map(|opt| {
-                opt.unwrap_or_default()
-                    .for_generation(app_core::exclusion::memory_reset_at(recipient))
-                    .requeue_old()
-                    .pruned(KEPT_PER_CONVERSATION)
-            })
-            .map_err(|_| {
+            .ok()
+            .and_then(Result::ok)
+            .ok_or_else(|| {
                 fail(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Could not read the mailbox",
@@ -294,6 +291,29 @@ impl InboxState {
             .map_err(map_store_error)
             .inspect(|_| self.off_tab.observe(recipient, ready, owes))
     }
+}
+
+fn read_box(store: &SliceStore, boxes: &Boxes, recipient: String) -> std::io::Result<MailboxFile> {
+    let rel = storage_path(&recipient);
+    let reset = app_core::exclusion::memory_reset_at(&recipient);
+    // Looked at before it is read: a write in between is read again next time.
+    let stamp = store.stamp(&rel)?;
+    if let (Some(stamp), Ok(known)) = (stamp, boxes.lock())
+        && let Some((of, under, doc)) = known.get(&recipient)
+        && (*of, *under) == (stamp, reset)
+    {
+        return Ok(doc.clone());
+    }
+    let doc = store
+        .read_json::<MailboxFile>(&rel)?
+        .unwrap_or_default()
+        .for_generation(reset)
+        .requeue_old()
+        .pruned(KEPT_PER_CONVERSATION);
+    if let (Some(stamp), Ok(mut known)) = (stamp, boxes.lock()) {
+        known.insert(recipient, (stamp, reset, doc.clone()));
+    }
+    Ok(doc)
 }
 
 fn map_store_error(err: StoreError) -> Failure {

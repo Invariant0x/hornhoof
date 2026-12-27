@@ -16,7 +16,7 @@ use super::{
 /// What tells one version of a file from another without reading it. An atomic replacement is another
 /// file; a rewrite in place moves its times.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FileStamp {
+pub struct FileStamp {
     len: u64,
     file: (u64, u64),
     times: (i64, i64, i64, i64),

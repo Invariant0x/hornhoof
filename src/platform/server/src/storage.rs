@@ -19,7 +19,7 @@ mod pressure;
 mod room;
 pub mod seal;
 mod usage;
-pub(crate) use blobs::FileStamp;
+pub use blobs::FileStamp;
 pub use full::Full;
 pub use lock::StoreLock;
 pub use pressure::{OverLimit, over_limit, start_pressure_monitor};
@@ -508,6 +508,14 @@ impl Store {
         Err(err.into())
     }
 
+    /// The stamp of the file at `rel`, `None` when there is none: a look that reads nothing of it.
+    fn stamp(&self, rel: &str) -> io::Result<Option<FileStamp>> {
+        let Some(file) = self.open_confined(rel)? else {
+            return Ok(None);
+        };
+        Ok(Some(FileStamp::of(&file.metadata()?)))
+    }
+
     /// Opens the regular file at `rel` inside the root: no symlink on the way, and none at its end.
     fn open_confined(&self, rel: &str) -> io::Result<Option<File>> {
         let Some(path) = self.resolve_existing(rel, &validate_rel(rel)?)? else {
@@ -644,6 +652,13 @@ impl SliceStore {
 
     pub fn used_bytes(&self) -> io::Result<u64> {
         self.store.used_bytes()
+    }
+
+    /// See [`FileStamp`].
+    pub fn stamp(&self, rel: &str) -> io::Result<Option<FileStamp>> {
+        validate_slice_path(&self.owner, rel, self.private)
+            .map_err(|error| io::Error::new(ErrorKind::PermissionDenied, error.to_string()))?;
+        self.store.stamp(rel)
     }
 
     pub fn read_json<T: DeserializeOwned>(&self, rel: &str) -> io::Result<Option<T>> {
