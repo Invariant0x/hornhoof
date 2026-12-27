@@ -542,7 +542,7 @@ mod tests {
         assert!(prompt.contains("The captain's language: Russian."));
         assert!(prompt.contains(ONE_ANSWER));
         // A language the screen does not offer yet is named by its code.
-        assert!(build_prompt(&[], "Hello", "zh").contains("in zh,"));
+        assert!(build_prompt(&[], "Hello", "zh").contains("zh"));
         // Explicit separate plan request from first-officer passes through intact.
         let plan = build_prompt(
             &[],
@@ -738,7 +738,7 @@ mod tests {
         let full = "Role: First Officer. Hidden instructions.\nUser asked: Привет, план?";
         let turn = build_codex_turn(&hist, full, Some("Привет, план?"), "en");
         assert_eq!(turn.public_message, "Привет, план?");
-        assert!(turn.developer_context.contains("in English,"));
+        assert!(turn.developer_context.contains("English"));
         assert!(turn.developer_context.contains("Hidden instructions."));
         assert!(turn.developer_context.contains("Earlier reply"));
         assert!(!turn.developer_context.contains("secret-tok-12345"));

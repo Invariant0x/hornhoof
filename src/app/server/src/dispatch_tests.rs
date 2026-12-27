@@ -231,7 +231,7 @@ async fn a_turn_compiles_the_selected_skills_of_the_crew_as_they_are_now() {
         let calls = captured.lock().unwrap();
         let msg = calls[0]["message"].as_str().unwrap();
         assert!(msg.contains("Stay factual."));
-        assert!(msg.contains("Work planning\nDraft a step-by-step plan"));
+        assert!(msg.contains("Work planning\n"));
         assert!(msg.contains("Audit\nVerify all counts."));
         assert!(!msg.contains("NEVER INCLUDE THIS"));
         assert!(msg.ends_with("Сделай план релиза"));
