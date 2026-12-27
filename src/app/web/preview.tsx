@@ -1,7 +1,7 @@
 import Phones, { useOnlinePhones } from "../../slices/shared/phones/ui/web/view";
 import { flushSync } from "react-dom";
 import { Fragment, useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { useCopy, useLocale } from "#locale";
+import { useCopy, useLocale, useShipLanguage } from "#locale";
 import { Button, LostNotice, Notice, Window } from "#controls";
 import { listModels, periodLabel, readTokens, retryHandIn, runtimeFacts, useClientUpdates, useUsage, useSignIns, sameKind, twinOf, withNoTelemetry, ProviderLink, problem, request } from "../../slices/shared/providers/ui/web";
 import { backend } from "./route";
@@ -108,6 +108,7 @@ const leaveProfile = (account: Connection, action: "delete" | "sign-out" = "dele
 
 export default function Preview({ server, logout }: { server?: Project; logout?: () => void }) {
   const { language } = useLocale();
+  useShipLanguage(server?.crew()?.locale);
   const t = {
     ...useCopy(words),
     ...useCopy(consentWords),

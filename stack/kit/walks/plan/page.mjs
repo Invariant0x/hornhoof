@@ -8,7 +8,7 @@ const [playwright, url, out] = process.argv.slice(2);
 const { chromium } = createRequire(path.join(playwright, "x"))("playwright");
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-await page.addInitScript(() => localStorage.setItem("hornhoof.locale.v1", "en"));
+await page.addInitScript(() => localStorage.setItem("hornhoof.locale.v2", "en"));
 const wait = (ms) => page.waitForTimeout(ms);
 const js = (expression) => page.evaluate(expression).catch(() => undefined);
 const press = (text) => js(`(()=>{const t=${JSON.stringify(text)}; const b=[...document.querySelectorAll("button,summary,a,[role=button],[role=tab]")].find(b=>b.getClientRects().length&&(b.getAttribute("aria-label")===t||b.textContent.trim()===t||b.getAttribute("title")===t)); b?.click(); return !!b})()`);

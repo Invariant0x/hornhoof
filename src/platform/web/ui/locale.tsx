@@ -3,16 +3,29 @@ import { createContext, useContext, useLayoutEffect, useState, type ReactNode } 
 export const languages = { en: "English", ru: "Русский", "pt-BR": "Português (Brasil)" } as const;
 export type Language = keyof typeof languages;
 export type Copy<T> = Readonly<Record<Language, T>>;
-const key = "hornhoof.locale.v1";
+const key = "hornhoof.locale.v2";
 export function languageFor(value: unknown): Language {
   return typeof value === "string" && Object.hasOwn(languages, value) ? (value as Language) : "en";
 }
-export function initialLanguage(): Language {
+/** Only what the person chose by hand is kept. */
+function chosenLanguage(): Language | undefined {
   try {
-    return languageFor(localStorage.getItem(key));
+    const value = localStorage.getItem(key);
+    return value ? languageFor(value) : undefined;
   } catch {
-    return "en";
+    return undefined;
   }
+}
+function browserLanguage(): Language {
+  const tag = typeof navigator === "undefined" ? "" : String(navigator.language);
+  return tag.startsWith("pt") ? "pt-BR" : languageFor(tag.split("-")[0]);
+}
+/** The person's choice in this browser, else the open ship's language, else the browser's, else English. */
+export function pageLanguage(chosen: Language | undefined, ship?: string): Language {
+  return chosen ?? (ship ? languageFor(ship) : browserLanguage());
+}
+export function initialLanguage(): Language {
+  return pageLanguage(chosenLanguage());
 }
 let selected = initialLanguage();
 export function currentLanguage() {
@@ -35,27 +48,35 @@ export function formatNumber(value: number, language: Language): string {
   return new Intl.NumberFormat(locale).format(value);
 }
 
-const Locale = createContext<{ language: Language; setLanguage: (language: Language) => void }>({
+const Locale = createContext<{ language: Language; setLanguage: (language: Language) => void; follow: (ship: string) => void }>({
   language: "en",
   setLanguage: () => {},
+  follow: () => {},
 });
 export function LocaleProvider({ children, initial }: { children: ReactNode; initial?: Language }) {
-  const [language, change] = useState<Language>(initial ?? initialLanguage);
+  const [chosen, choose] = useState(() => initial ?? chosenLanguage());
+  const [ship, follow] = useState("");
+  const language = pageLanguage(chosen, ship);
+  selected = language;
   function setLanguage(value: Language) {
     selected = value;
-    change(value);
+    choose(value);
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // The choice still works for this visit when storage is unavailable.
+    }
   }
   useLayoutEffect(() => {
-    selected = language;
     document.documentElement.lang = language;
     document.documentElement.dir = "ltr";
-    try {
-      localStorage.setItem(key, language);
-    } catch {
-      /* Private browsing can disable storage. */
-    }
   }, [language]);
-  return <Locale.Provider value={{ language, setLanguage }}>{children}</Locale.Provider>;
+  return <Locale.Provider value={{ language, setLanguage, follow }}>{children}</Locale.Provider>;
+}
+/** The open ship's language, for a person who chose none here. Set before the first paint. */
+export function useShipLanguage(ship: string | undefined) {
+  const { follow } = useContext(Locale);
+  useLayoutEffect(() => follow(ship ?? ""), [follow, ship]);
 }
 export function useLocale() {
   return useContext(Locale);
