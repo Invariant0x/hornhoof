@@ -181,10 +181,9 @@ fn model_effort(body: &Value) -> Result<()> {
             s.len() > 256 || s.is_empty() || s.starts_with('-') || s.chars().any(char::is_control)
         })
     }) || body.get("effort").is_some()
-        && !matches!(
-            body["effort"].as_str(),
-            Some("auto" | "low" | "medium" | "high" | "xhigh")
-        )
+        && !body["effort"]
+            .as_str()
+            .is_some_and(|e| e == "auto" || app_core::EFFORTS.contains(&e))
     {
         return Err(Error::INVALID);
     }

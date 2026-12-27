@@ -3,6 +3,7 @@
 
 use super::super::document::officer::{first_officer, officers_role, officers_skill};
 use super::super::document::{LEGACY_PROVIDERS, PROVIDERS};
+use app_core::EFFORTS;
 use app_core::access::Principal;
 use app_core::fold::fold;
 use app_platform::blocks::{Block, cut};
@@ -14,7 +15,6 @@ use serde_json::{Value, json};
 const KEY: &str = "shared/crew";
 /// The most an agent's compiled instructions may take (`maxAgentPrompt` of the page).
 const MAX_AGENT_PROMPT: usize = 12_000;
-const EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 /// The names and the standing duties the page hires with too (`ui/web/avatars.ts`, `duties.ts`).
 const NAMES: &str = include_str!("../contract/names.json");
 const DUTIES: &str = include_str!("../contract/duties.json");

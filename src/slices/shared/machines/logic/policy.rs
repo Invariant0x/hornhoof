@@ -67,7 +67,7 @@ fn models(data: &Value) -> Result<Value> {
                 .as_array()?
                 .iter()
                 .filter_map(|e| short(e, 32))
-                .filter(|e| matches!(*e, "low" | "medium" | "high" | "xhigh"))
+                .filter(|e| app_core::EFFORTS.contains(e))
                 .take(16)
                 .collect();
             Some(
