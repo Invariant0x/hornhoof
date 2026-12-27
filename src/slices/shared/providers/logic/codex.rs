@@ -52,7 +52,6 @@ use tokio_tungstenite::{
 type Selected = (Arc<Lane>, Option<Arc<Lane>>);
 
 const IDLE_TTL: Duration = Duration::from_secs(5 * 60);
-const RPC_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_WS_FRAME: usize = 2 * 1024 * 1024;
 const MAX_BUFFERED_ITEMS: usize = 32;
 
@@ -836,7 +835,7 @@ impl Server {
             .map_err(|_| MSG_UNAVAILABLE.to_string())
     }
 
-    async fn rpc_call(&self, method: &str, params: Value, wait: Duration) -> Result<Value, String> {
+    async fn rpc_call(&self, method: &str, params: Value) -> Result<Value, String> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         self.send_json(&json!({
             "jsonrpc": "2.0",
@@ -864,7 +863,8 @@ impl Server {
                 }
             }
         };
-        timeout(wait, fut)
+        // A slow computer answers as slowly as it starts.
+        timeout(super::lane::CLIENT_START, fut)
             .await
             .map_err(|_| MSG_UNAVAILABLE.to_string())?
     }
@@ -1037,7 +1037,7 @@ impl Server {
         ws_cfg.max_message_size = Some(MAX_WS_FRAME);
         ws_cfg.max_frame_size = Some(MAX_WS_FRAME);
         let (ws_stream, _) = timeout(
-            RPC_TIMEOUT,
+            super::lane::CLIENT_START,
             client_async_with_config("ws://localhost/", stream, Some(ws_cfg)),
         )
         .await
@@ -1168,7 +1168,6 @@ impl Server {
                     "clientInfo": { "name": "hornhoof", "version": env!("CARGO_PKG_VERSION") },
                     "capabilities": { "experimentalApi": true },
                 }),
-                RPC_TIMEOUT,
             )
             .await
             .map_err(|_| MSG_START_FAILED.to_string())?;
@@ -1206,7 +1205,7 @@ impl Server {
             start_params["developerInstructions"] = json!(server.standing);
         }
         let started = server
-            .rpc_call("thread/start", start_params, RPC_TIMEOUT)
+            .rpc_call("thread/start", start_params)
             .await
             .map_err(|_| MSG_START_FAILED.to_string())?;
         let thread_id = started
@@ -1223,7 +1222,6 @@ impl Server {
             .rpc_call(
                 "thread/name/set",
                 json!({"threadId":thread_id,"name":"Hornhoof"}),
-                RPC_TIMEOUT,
             )
             .await
             .map_err(|_| MSG_START_FAILED.to_string())?;
@@ -1283,30 +1281,26 @@ impl Server {
 
         // 1. Inject isolated hidden developer context once per turn before turn/start.
         if !developer_context.trim().is_empty() {
-            let inject_res = self
-                .rpc_call(
-                    "thread/inject_items",
-                    json!({
-                        "threadId": self.thread_id,
-                        "items": [
-                            {
-                                "type": "message",
-                                "role": "developer",
-                                "content": [
-                                    {
-                                        "type": "input_text",
-                                        "text": developer_context
-                                    }
-                                ]
-                            }
-                        ]
-                    }),
-                    RPC_TIMEOUT,
-                )
-                .await;
-            if inject_res.is_err() {
-                return Err(MSG_NO_REPLY.to_string());
-            }
+            // A call that got no answer says so: `turn/start` was not sent and no model was asked.
+            self.rpc_call(
+                "thread/inject_items",
+                json!({
+                    "threadId": self.thread_id,
+                    "items": [
+                        {
+                            "type": "message",
+                            "role": "developer",
+                            "content": [
+                                {
+                                    "type": "input_text",
+                                    "text": developer_context
+                                }
+                            ]
+                        }
+                    ]
+                }),
+            )
+            .await?;
         }
         self.briefed.store(true, Ordering::SeqCst);
 
