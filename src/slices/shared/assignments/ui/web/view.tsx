@@ -49,6 +49,7 @@ import {
   TaskError,
   unassigned,
   firstOf,
+  agentsTurn,
   visibleRows,
   watchLocalDay,
   workloads,
@@ -92,8 +93,9 @@ function useLocalToday() {
   return today;
 }
 /** Why a task stands, in the reader's words: its own reason, else why its agent cannot be asked. */
+// A result nobody can accept now: that stands before the words of where the task was left.
 const causeOf = (item: WorkItem, index: Index | undefined, language: Parameters<typeof say>[1]) =>
-  item.reason ? say(item.reason, language) : index?.waits(item);
+  (!agentsTurn(item) && index?.waits(item)) || (item.reason ? say(item.reason, language) : index?.waits(item));
 function TaskTitle({ row, today, index }: { row: Row; today: string; index?: Index }) {
   const t = useCopy(copy);
   const { language } = useLocale();
@@ -503,7 +505,7 @@ export function Panel({
   const answers = responsible(item, index);
   const cause = causeOf(item, index, language);
   // The words of a task in work or closed are no reason of waiting.
-  const waits = !item.reason || (item.status !== "active" && item.status !== "done" && item.status !== "cancelled");
+  const waits = !item.reason || cause === index.waits(item) || (item.status !== "active" && item.status !== "done" && item.status !== "cancelled");
   const theirs = owner || (!!viewer && viewer === answers);
   const canAccept = canAcceptTask(item, { owner: theirs, locked: assignOnly, draft, canWrite });
   const [words, setWords] = useState("");
@@ -874,7 +876,7 @@ export default function View({
   waiting,
 }: AssignmentsProps & {
   /** Why an agent cannot be asked now, in the host's words. */
-  waiting?: (agentId: string) => string | undefined;
+  waiting?: (agentId?: string, owners?: readonly string[]) => string | undefined;
   /** The task of the address: its card is open; `onOpen` tells the address which card the user opens. */
   openId?: string;
   onOpen?: (id: string | undefined) => void;

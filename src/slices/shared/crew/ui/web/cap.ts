@@ -75,6 +75,6 @@ export function capWait(data: Directory, agentId: string, language: Parameters<t
 /** A threshold of the captain's own that is reached: only these are read on every panel, so it does not come and go. */
 export const capNews = (data: Directory, language: Parameters<typeof crewCopyFor>[0]) =>
   data.members
-    .filter((m) => data.subscriptions.some((s) => s.id === m.subscriptionId && capOf(s) < 100))
+    .filter((m) => !m.excluded && data.subscriptions.some((s) => s.id === m.subscriptionId && capOf(s) < 100))
     .map((m) => capWait(data, m.id, language))
     .find(Boolean);

@@ -767,6 +767,17 @@ test("the card gives a reason of waiting only to a task that waits", () => {
   }
 });
 
+test("a result nobody can accept now says why, over the words of where the task was left", () => {
+  const output = { text: "Report ready", agentId: "b", at: 1 };
+  const item: WorkItem = { ...task, status: "active", ownerIds: ["b"], output, reason: "Handed in" };
+  const card = renderToStaticMarkup(
+    <Panel item={item} subgoals={[]} today="2026-12-27" index={directoryIndex(linked, [item], (id) => (id ? undefined : "Threshold reached"))}
+      assignOnly={false} draft={false} canWrite owner viewer="captain" close={() => undefined} save={() => undefined} accept={() => undefined} />,
+  );
+  expect(card).toContain("Threshold reached");
+  expect(card).not.toContain("Handed in");
+});
+
 test("an open task says why its agent cannot be asked; a finished one and a reason of its own do not", () => {
   const card = (row: Partial<WorkItem>) =>
     renderToStaticMarkup(

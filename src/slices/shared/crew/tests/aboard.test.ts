@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Directory, Member } from "@contract";
-import { dismissedIds, firstAgentId, goneIds, OFFICER_ID, officerOf, reachable, rosterOf } from "../ui/web/aboard";
+import { dismissedIds, firstAgentId, goneIds, keeperOf, OFFICER_ID, officerOf, reachable, rosterOf } from "../ui/web/aboard";
 
 const member = (id: string, patch: Partial<Member> = {}) => ({ id, name: id, role: "r", kind: "agent", ...patch }) as Member;
 const directory = {
@@ -95,4 +95,16 @@ test("the first officer is whom the server names; a crew it has not stored yet i
   expect(officerOf({ ...team, firstOfficer: "mira" })?.id).toBe("mira");
   expect(officerOf({ ...team, firstOfficer: null })).toBeUndefined();
   expect(officerOf(team)?.id).toBe("mira");
+});
+
+test("a result is accepted by the task manager, else the officer, and never by one of its owners", () => {
+  const member = (id: string, skills: string[] = []): Member => ({ id, name: id, role: "r", kind: "agent", subscriptionId: "s", skills });
+  const crew = { members: [member("off"), member("tm", ["ops-task-manager"]), member("dev")], subscriptions: [], machines: [], firstOfficer: "off" } as Directory;
+  expect(keeperOf(crew, ["dev"])?.id).toBe("tm");
+  // The task manager did the task: the officer takes it, so the officer's threshold is what it waits for.
+  expect(keeperOf(crew, ["tm"])?.id).toBe("off");
+  // The officer did it and keeps the board: no agent is asked, the captain accepts.
+  const alone = { ...crew, members: [member("off"), member("dev")] };
+  expect(keeperOf(alone, ["off"])).toBeUndefined();
+  expect(keeperOf(crew, ["tm", "off"])).toBeUndefined();
 });

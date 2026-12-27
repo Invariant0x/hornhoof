@@ -89,3 +89,15 @@ test("the officer at a turn nobody typed for is seen typing in the empty chat", 
   expect(dialog(true)).toContain("<i></i><i></i><i></i>");
   expect(dialog(false)).not.toContain("<i></i><i></i><i></i>");
 });
+
+test("a waiting note that is said elsewhere leaves no empty line and nobody typing", () => {
+  const html = renderToStaticMarkup(
+    createElement(Dialog, {
+      mode: "chat", change: () => undefined, notice: "", waitNote: "", writing: true, reply: () => "", portrait: "/p.png",
+      person: { name: "Мира", role: "Координатор", subscription: "Claude", online: true }, floating: false, greeting: false,
+      messages: [{ who: "me", body: "Hello", receipt: "deferred" }], add: () => undefined,
+    }),
+  );
+  expect(html).not.toContain("<i></i><i></i><i></i>");
+  expect(statusOf(html)?.[1]).toBe("");
+});

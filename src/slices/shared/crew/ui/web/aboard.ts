@@ -70,6 +70,17 @@ export function officerOf(directory: Directory): Member | undefined {
   return directory.members.find((m) => m.id === id && m.kind === "agent");
 }
 
+/** Who is asked to accept a result, as the server picks (`turns.rs`): the agent with the task manager's duty, else
+ * the officer; nobody decides on their own work, so one among the task's `owners` passes it to the officer, and with
+ * the officer among them too no agent is asked. */
+export function keeperOf(directory: Directory, owners: readonly string[] = []): Member | undefined {
+  const keeper =
+    directory.members.find((m) => m.kind === "agent" && !m.excluded && m.subscriptionId && m.skills?.includes("ops-task-manager")) ?? officerOf(directory);
+  if (!keeper || !owners.includes(keeper.id)) return keeper;
+  const officer = officerOf(directory);
+  return officer && !owners.includes(officer.id) ? officer : undefined;
+}
+
 /** The ids stored as dismissed (gone through the airlock): only strings are kept. */
 export function dismissedIds(stored: unknown): readonly string[] {
   return Array.isArray(stored) ? stored.filter((x): x is string => typeof x === "string") : [];
