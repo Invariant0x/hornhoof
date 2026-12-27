@@ -38,7 +38,7 @@
     "rule": "takes a waiting letter out unanswered; one that is with the agent, done, or waits for the owner's consent stays"
   },
   "withdraw": {
-    "callers": ["shared/task-turns"],
+    "callers": ["shared/task-turns", "shared/operations"],
     "serviceActors": { "shared/task-turns": "task-turns" },
     "caller": "the sender of the letters",
     "input": { "agent": "the recipient", "ids": "ids given to send" },

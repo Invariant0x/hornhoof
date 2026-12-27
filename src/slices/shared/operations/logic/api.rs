@@ -255,7 +255,6 @@ fn troubles(seen: &Seen, ask: &Ask) -> Option<Vec<(String, String)>> {
             State::Failure => "the turn ended with an error",
             State::Timeout => "the turn broke off without an answer",
             State::SignIn => "the subscription asks to sign in",
-            State::Limit => "the subscription refused at its limit",
             _ => continue,
         };
         if agents(seen.crew).any(|a| a["id"] == signal.agent.as_str()) {
@@ -276,13 +275,10 @@ fn troubles(seen: &Seen, ask: &Ask) -> Option<Vec<(String, String)>> {
         let answer = ask("usage", json!({ "profiles": ids }))?;
         for (id, title) in profiles {
             let usage = &answer["usage"][id];
-            let how = if usage["confirmed"] == false {
-                "the sign-in is not confirmed"
-            } else if usage["percent"].as_f64().is_some_and(|p| p >= 100.0) {
-                "the limit is used up"
-            } else {
+            if usage["confirmed"] != false {
                 continue;
-            };
+            }
+            let how = "the sign-in is not confirmed";
             found.push((
                 format!("subscription:{id}:{how}"),
                 format!("subscription \"{title}\": {how}"),
@@ -405,11 +401,8 @@ fn patrol(seen: &Seen, ask: &Ask, duty: &mut Duty) {
             duty.noted.push(key);
         }
     }
-    // While its letter is with the engineer, no second one is sent.
-    if duty.open.is_some() {
-        return;
-    }
-
+    // The engineer is not told of its own letter: the owner hears of that one.
+    stuck.retain(|l| l.0 != *engineer || l.2 != "operations");
     stuck.truncate(LETTERS_MAX);
     let mut keys: Vec<String> = stuck
         .iter()
@@ -466,6 +459,18 @@ fn patrol(seen: &Seen, ask: &Ask, duty: &mut Duty) {
     for id in unseen {
         let of = format!("screen:{id}:");
         keys.extend(duty.told.iter().filter(|k| k.starts_with(&of)).cloned());
+    }
+    // While its letter is with the engineer, no second one is sent. One that still waits while nothing it
+    // tells stands is taken back: read later, it would not be true.
+    if let Some(open) = &duty.open {
+        if duty.told.iter().any(|k| keys.contains(k)) {
+            return;
+        }
+        let back = json!({ "agent": engineer, "ids": [open.id] });
+        if ask("withdraw", back).is_none_or(|a| a["withdrawn"] != 1) {
+            return;
+        }
+        duty.open = None;
     }
     if keys.iter().all(|k| duty.told.contains(k)) {
         duty.told = keys;
