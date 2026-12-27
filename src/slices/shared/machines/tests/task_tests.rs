@@ -157,7 +157,7 @@ async fn a_task_turn_on_the_computers_own_subscription_is_remembered_over_a_rest
         "chat".into(),
         Some(chat_for_task("t-1", Some("work"))),
         Some(crew),
-        FleetCall::none(),
+        FleetCall::default(),
     );
     let (told, ()) = tokio::join!(turn, answers(&w, ok_reply("done")));
     assert_eq!(told.unwrap().0, StatusCode::OK);

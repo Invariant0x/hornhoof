@@ -1088,7 +1088,7 @@ async fn proxy_get(
     } else {
         None
     };
-    proxy(dir, id, path, body, None, FleetCall::none()).await
+    proxy(dir, id, path, body, None, FleetCall::default()).await
 }
 /// What the server's own callers put beside a request to a computer.
 type Within = (
@@ -1132,9 +1132,9 @@ async fn proxy_post(
     }
     proxy(dir, id, path, Some(body), crew, call).await
 }
-/// Whether a person or the crew named a level: an empty one and "auto" are none.
-fn named(effort: &Value) -> bool {
-    effort
+/// Whether a person or the crew named a model or a level: an empty one and "auto" are none.
+fn named(choice: &Value) -> bool {
+    choice
         .as_str()
         .is_some_and(|v| !v.is_empty() && v != "auto")
 }
@@ -1181,6 +1181,7 @@ fn has_reply(data: &Value) -> bool {
 }
 
 /// What a call through a machine of the fleet needs besides the crew: how the lane of an agent is asked, and for whom.
+#[derive(Default)]
 struct FleetCall {
     lane: Option<fleet::LaneOf>,
     files: Option<fleet::LetterFiles>,
@@ -1188,17 +1189,6 @@ struct FleetCall {
     judge: Option<caps::Judge>,
     /// The first officer of this server's crew: the computer keeps no crew record to ask.
     officer: Option<String>,
-}
-impl FleetCall {
-    fn none() -> Self {
-        Self {
-            lane: None,
-            files: None,
-            user: None,
-            judge: None,
-            officer: None,
-        }
-    }
 }
 struct FleetThrough<'a> {
     id: &'a str,
@@ -1536,11 +1526,8 @@ where
     }
     if let Some(member) = crew.members.iter().find(|m| m["id"] == agent) {
         for key in ["model", "effort"] {
-            if let Some(chosen) = member[key]
-                .as_str()
-                .filter(|v| !v.is_empty() && *v != "auto")
-            {
-                opening[key] = json!(chosen);
+            if named(&member[key]) {
+                opening[key] = member[key].clone();
             }
         }
     }
@@ -1586,19 +1573,13 @@ async fn proxy(
         }
     }
     let is_chat = path == "chat";
-    let chat_agent = is_chat
-        .then(|| {
-            body.as_ref()
-                .and_then(|request| delegation::field(request, "agentId").ok())
-                .map(str::to_owned)
-        })
-        .flatten();
     // The agent a call acts for: a chat that names one, and a session.
     let bound_agent = body
         .as_ref()
         .filter(|_| matches!(path.as_str(), "chat" | "session"))
         .and_then(|request| delegation::field(request, "agentId").ok())
         .map(str::to_owned);
+    let chat_agent = bound_agent.clone().filter(|_| is_chat);
     let pause_epoch = pause::epoch();
     // A chat for an agent of the machine is an order for it.
     let Some(live) = fleet else {
