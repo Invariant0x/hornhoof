@@ -3,7 +3,7 @@
 //! Dropping a Session kills the process and removes the directory, so
 //! cancel, failure and timeout all clean up the same way.
 use super::super::super::TempDir;
-use super::super::lane::opencode::{AGENT_PROMPT, plugin_installed, reply_of};
+use super::super::lane::opencode::{plugin_installed, reply_of};
 use super::super::vault_line::VaultLine;
 use super::Dir;
 use super::endpoint::{Endpoint, Protocol};
@@ -80,7 +80,7 @@ pub(super) fn config(m: &ClientModel) -> Value {
             // An agent has no time limit for thinking: OpenCode's 5 minutes for the headers and between chunks go.
             "options": {"baseURL": m.url, "apiKey": m.key,
                 "headerTimeout": false, "chunkTimeout": false}, "models": models}},
-        "agent": {"orchestrator": {"mode": "primary", "prompt": AGENT_PROMPT, "tools": {"*": true},
+        "agent": {"orchestrator": {"mode": "primary", "tools": {"*": true},
             // Its question waits in a terminal nobody may be watching: the agent asks in its answer instead.
             "permission": {"*": "allow", "question": "deny"}}}
     })

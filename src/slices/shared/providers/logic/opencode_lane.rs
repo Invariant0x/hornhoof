@@ -27,10 +27,6 @@ use std::{
 /// The lane's own folder for OpenCode, beside its socket.
 pub(super) const DIR: &str = "opencode";
 
-/// Takes the place of OpenCode's own text for a coding CLI, which argued with how an agent writes to people
-/// ("fewer than 4 lines").
-pub(in super::super) const AGENT_PROMPT: &str = "You work on a computer of your own with tools.";
-
 /// The server's gateway for this lane: its address, the token it gives this lane alone, and the model it
 /// relays to. OpenCode never sees the provider's key.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -154,7 +150,7 @@ pub(super) fn config(gateway: &Gateway) -> Value {
             "options": {"baseURL": gateway.url, "apiKey": gateway.token,
                 "headerTimeout": false, "chunkTimeout": false},
             "models": models}},
-        "agent": {"task": {"mode": "primary", "prompt": AGENT_PROMPT, "tools": {"*": true},
+        "agent": {"task": {"mode": "primary", "tools": {"*": true},
             // Its question waits in a terminal nobody may be watching: the agent asks in its answer instead.
             "permission": {"*": "allow", "external_directory": "allow", "question": "deny"}}}
     })

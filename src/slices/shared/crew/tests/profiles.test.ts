@@ -15,12 +15,7 @@ test("the catalog holds the owner's 18 broad profiles, each named and described 
   for (const p of profiles) {
     expect(p.id).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
     for (const language of languages) {
-      const [name, about, instruction, acceptance] = p[language];
-      // The captain's basis: the instruction and the acceptance go into the agent's prompt.
-      expect(instruction?.trim().length, p.id + " " + language).toBeGreaterThan(0);
-      expect((instruction?.length ?? 0), p.id + " " + language).toBeLessThanOrEqual(700);
-      expect(acceptance?.trim().length, p.id + " " + language).toBeGreaterThan(0);
-      expect((acceptance?.length ?? 0), p.id + " " + language).toBeLessThanOrEqual(300);
+      const [name, about] = p[language];
       // A chip carries the name: it stays short enough for the card in every language.
       expect(name?.trim().length, p.id + " " + language).toBeGreaterThan(0);
       expect((name?.length ?? 0), p.id + " " + language).toBeLessThanOrEqual(40);
@@ -99,38 +94,9 @@ test("the captain's request/negative pairs are data to check the officer's choic
   for (const p of profiles) expect(Object.keys(p), p.id).not.toContain("cues");
 });
 
-test("3d-animation names the game model's checks in every language, only as needed; the catalog keeps its profiles", () => {
+test("the catalog keeps its profiles", () => {
   expect(profiles.map((p) => p.id)).toEqual([
     "software", "release-ops", "security", "product", "ux-ui", "brand", "3d-animation", "video-audio", "research",
     "data-analytics", "marketing", "content", "sales", "support", "finance", "markets", "operations", "coordination",
   ]);
-  const markers = {
-    en: {
-      game: /\bgame\b/, needed: /\b(?:if|where|as) needed\b/, source: /\bsources?\b/, retopology: /\bretopology\b/,
-      uv: /\buvs?\b/, bake: /\bbak(?:e|ing)\b/, reimport: /\bre-?import/, silhouette: /\bsilhouette/,
-      seams: /\b(?:seams?|joints?)\b/, frame: /\bframe\b/, device: /\bdevice\b/,
-    },
-    ru: {
-      game: /игров/, needed: /при необходимости/, source: /исходник/, retopology: /ретопологи/, uv: /\buv\b/,
-      bake: /запек/, reimport: /повторн\S* импорт/, silhouette: /силуэт/, seams: /стык/, frame: /кадр/, device: /устройств/,
-    },
-    "pt-BR": {
-      game: /\bjogos?\b/, needed: /\b(?:se|quando) necessário\b/, source: /\bfontes?\b/, retopology: /\bretopologia\b/,
-      uv: /\buvs?\b/, bake: /\bbak(?:e|ing)\b/, reimport: /\breimporta/, silhouette: /\bsilhueta/,
-      seams: /\b(?:encaixes?|costuras?)\b/, frame: /\bquadro\b/, device: /\bdispositivo/,
-    },
-  } satisfies Record<(typeof languages)[number], Record<string, RegExp>>;
-  const animation = profiles.find((p) => p.id === "3d-animation");
-  for (const language of languages) {
-    const [, , instruction = "", acceptance = ""] = animation?.[language] ?? [];
-    const text = fold(instruction + " " + acceptance);
-    for (const [name, marker] of Object.entries(markers[language])) expect(text, language + " " + name).toMatch(marker);
-    // Not a demand to rework every asset: the game model only, as needed.
-    expect(fold(instruction), language).not.toMatch(/\b(?:all|every) assets?\b|все ассеты|todos os assets/);
-    // The captain's final text: short sentences, each check named once.
-    expect(instruction, language).not.toContain(";");
-    const once = (marker: RegExp) => fold(instruction).match(new RegExp(marker.source, "g"))?.length ?? 0;
-    expect(once(markers[language].silhouette), language + " silhouette once").toBe(1);
-    expect(once(markers[language].seams), language + " seams once").toBe(1);
-  }
 });

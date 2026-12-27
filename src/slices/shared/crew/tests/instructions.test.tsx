@@ -98,15 +98,14 @@ test("a profile is one id: checking it copies no skills, and unchecking restores
   expect(setProfile(lara, profile("security"), true)).toEqual({ profiles: ["security"] });
 });
 
-test("each chosen profile puts one short instruction into the prompt, its instruction and acceptance, never twice", () => {
-  const [, , instruction, acceptance] = profile("software").en;
+test("each chosen profile puts its name and description into the prompt, never twice", () => {
+  const [, about] = profile("software").en;
   const prompt = agentPrompt({ ...lara, profiles: ["software", "software", "security"] }, "en");
-  expect(prompt.split(instruction ?? "?")).toHaveLength(2);
-  expect(prompt.split(acceptance ?? "?")).toHaveLength(2);
-  expect(prompt).toContain(profile("security").en[2]);
-  // Its own words, not the old long instructions of the profile's skills.
-  expect(prompt).not.toContain(skillCatalog.find((row) => row.id === "eng-code-review")?.en[1] ?? "?");
-  expect(prompt.indexOf("Keep it short")).toBeLessThan(prompt.indexOf(instruction ?? "?"));
+  expect(prompt.split(about ?? "?")).toHaveLength(2);
+  expect(prompt).toContain(profile("security").en[1]);
+  // The profile's skills are not copied in.
+  expect(prompt).not.toContain(skillCatalog.find((row) => row.id === "eng-code-review")?.en[0] ?? "?");
+  expect(prompt.indexOf("Keep it short")).toBeLessThan(prompt.indexOf(about ?? "?"));
 });
 
 test("the first officer's coordination is the officer's alone: never offered, found or granted to anyone else", () => {
