@@ -324,6 +324,24 @@ async fn a_call_that_ends_with_its_order_given_and_no_answer_tells_nothing() {
 }
 
 #[tokio::test]
+async fn a_call_whose_machine_was_started_again_tells_nothing() {
+    let _pause_guard = app_platform::work::pause_test_guard().await;
+    let (w, slice) = numbering().await;
+    let ((status, _), ()) = tokio::join!(chat_with(&w, numbered("l-1")), async {
+        next_order(&w.server, &w.machine).await;
+        w.server
+            .update(|book| {
+                book.fleet.lose_unheld(&w.id, &[]);
+                Ok(())
+            })
+            .unwrap();
+    });
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!((slice.asked(), slice.inputs()), (1, Vec::new()));
+    assert_eq!(numbers_held(&w.server), 0);
+}
+
+#[tokio::test]
 async fn a_call_of_a_machine_that_was_ended_tells_nothing() {
     let _pause_guard = app_platform::work::pause_test_guard().await;
     let (w, slice) = numbering().await;

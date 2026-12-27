@@ -528,20 +528,25 @@ enum RpcEvent {
         thread_id: String,
         turn_id: String,
         completed: bool,
-        /// The turn failed because the sign-in is not accepted.
-        signed_out: bool,
+        /// Why the turn failed, when that is the owner's to act on.
+        refused: Option<super::failure::Reason>,
         fallback_text: Option<String>,
     },
 }
 
-/// A failed turn's `codexErrorInfo` for a sign-in that is not accepted: `"unauthorized"` (a token that
-/// could not be refreshed), or a request answered 401 (no sign-in at all). A 403 is often the region, the network
-/// or the model, and closing the profile would end other turns on it.
-fn refused_sign_in(info: &Value) -> bool {
+/// The reason a failed turn's `codexErrorInfo` names: `"unauthorized"` (a token that could not be refreshed) or a
+/// request answered 401 (no sign-in at all), `"usageLimitExceeded"` or a request answered 429. A 403 is often the
+/// region, the network or the model, and closing the profile would end other turns on it.
+fn refusal(info: &Value) -> Option<super::failure::Reason> {
+    use super::failure::Reason;
     let status = info
         .as_object()
         .and_then(|kind| kind.values().next()?["httpStatusCode"].as_u64());
-    info == "unauthorized" || status == Some(401)
+    match (info.as_str(), status) {
+        (Some("unauthorized"), _) | (_, Some(401)) => Some(Reason::SignIn),
+        (Some("usageLimitExceeded"), _) | (_, Some(429)) => Some(Reason::Limit),
+        _ => None,
+    }
 }
 
 fn extract_agent_message(item: &Value) -> Option<String> {
@@ -1122,7 +1127,7 @@ impl Server {
                                                 .unwrap_or_default()
                                                 .to_owned(),
                                             completed: turn["status"] == "completed",
-                                            signed_out: refused_sign_in(&turn["error"]["codexErrorInfo"]),
+                                            refused: refusal(&turn["error"]["codexErrorInfo"]),
                                             fallback_text: extract_turn_fallback(turn),
                                         }
                                     }
@@ -1425,7 +1430,7 @@ impl Server {
                         Some(RpcEvent::Worked { thread_id }) => {
                             worked |= thread_id == self.thread_id;
                         }
-                        Some(RpcEvent::TurnCompleted { thread_id, turn_id, completed, signed_out, fallback_text }) => {
+                        Some(RpcEvent::TurnCompleted { thread_id, turn_id, completed, refused, fallback_text }) => {
                             if thread_id != self.thread_id {
                                 continue;
                             }
@@ -1439,8 +1444,7 @@ impl Server {
                             if !completed {
                                 // With a word said or anything done, no reason is given, so the letter is
                                 // not given again.
-                                let reason = (signed_out && !worked && answer.is_empty())
-                                    .then_some(super::failure::Reason::SignIn);
+                                let reason = refused.filter(|_| !worked && answer.is_empty());
                                 return Err(super::failure::marked(reason, MSG_NO_REPLY.to_string()));
                             }
                             if answer.trim().is_empty()
@@ -2779,16 +2783,20 @@ mod tests {
                                 continue;
                             }
                             // A turn Codex ends without an answer.
-                            if pub_text.ends_with("SignedOut") || pub_text == "Failed" {
+                            if pub_text.ends_with("SignedOut")
+                                || matches!(pub_text.as_str(), "Failed" | "SpentLimit")
+                            {
                                 if pub_text == "WorkedSignedOut" {
                                     let ran = json!({"jsonrpc": "2.0", "method": "item/completed",
                                         "params": {"threadId": thread_id, "turnId": turn_id,
                                             "item": {"type": "commandExecution"}}});
                                     let _ = ws.send(Message::Text(ran.to_string().into())).await;
                                 }
-                                let info = pub_text.ends_with("SignedOut").then(
-                                    || json!({"httpConnectionFailed": {"httpStatusCode": 401}}),
-                                );
+                                let info = match pub_text.as_str() {
+                                    "Failed" => Value::Null,
+                                    "SpentLimit" => json!("usageLimitExceeded"),
+                                    _ => json!({"httpConnectionFailed": {"httpStatusCode": 401}}),
+                                };
                                 let failed = json!({"jsonrpc": "2.0", "method": "turn/completed",
                                     "params": {"threadId": thread_id,
                                         "turn": {"id": turn_id, "status": "failed", "items": [],
