@@ -7,7 +7,7 @@ import panel from "../assets/bridge/panel.svg";
 import type { Contact, Transcript } from "./communications";
 import { latestReply, readThrough, useReadThrough } from "./radioPreview";
 import { outgoing, wasSaved, type Log } from "./outgoing";
-import { mediaCode, refusalWords } from "../../../../../../shared/team-log/ui/web";
+import { letterWords, mediaCode, refusalWords } from "../../../../../../shared/team-log/ui/web";
 import styles from "./Bridge.module.css";
 
 export type Mode = "note" | "chat" | "hidden";
@@ -157,7 +157,7 @@ export function Dialog({
   const input = useRef<HTMLInputElement>(null);
   const expanded = mode === "chat";
   const face = resolvePortrait(person, portrait, greeting);
-  const note = preview ?? latestReply(history);
+  const note = letterWords(preview ?? latestReply(history));
   const action = note && !closed ? tr("Ответить") : tr("Открыть чат");
   useReadThrough(log, expanded ? readThrough(history) : undefined, onRead);
   useLayoutEffect(() => {
@@ -282,7 +282,7 @@ export function Dialog({
             <Fragment key={i}>
               <DayLabel at={days[i]} />
               <div data-who={who}>
-                {voice && who === "me" ? <voice.Body body={body} agentId={voice.agentId} /> : <Markdown text={body} />}
+                {voice ? <voice.Body body={body} agentId={voice.agentId} /> : <Markdown text={letterWords(body)} />}
                 <MessageFoot at={at}>{who === "me" && receipt && <ReceiptMark receipt={receipt} />}</MessageFoot>
               </div>
             </Fragment>

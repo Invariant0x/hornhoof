@@ -3,7 +3,7 @@ import type { Feature } from "@contract";
 import { Button, Notice, Loading, clockTime } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import type { InboxController, InboxLetter, InboxPage } from "./delivery";
-import { split } from "../../../team-log/ui/web";
+import { letterWords } from "../../../team-log/ui/web";
 import { inboxCopy, type InboxCopy } from "./locale";
 import styles from "./view.module.css";
 
@@ -37,12 +37,6 @@ function fromWhere(copy: InboxCopy, letter: InboxLetter): string {
   if (letter.scope === "group:crew") return copy.from.lounge;
   if (letter.scope.startsWith("group:")) return copy.from.group;
   return letter.scope.startsWith("direct:") ? copy.from.chat : letter.source;
-}
-
-/** A waiting letter is told in words: its text, then the names of its files. */
-export function waitingWords(body: string) {
-  const { text, files } = split(body);
-  return [text, ...files.map((f) => f.name)].filter(Boolean).join("\n");
 }
 
 export default function InboxView({
@@ -110,7 +104,7 @@ export default function InboxView({
                 {letter.deliveryState === "claimed" && <span className={styles.reading}>{copy.reading}</span>}
                 <time dateTime={letter.receivedAt}>{formatTime(letter.receivedAt, language)}</time>
               </div>
-              <p className={styles.text}>{waitingWords(letter.text)}</p>
+              <p className={styles.text}>{letterWords(letter.text)}</p>
             </li>
           ))}
         </ul>

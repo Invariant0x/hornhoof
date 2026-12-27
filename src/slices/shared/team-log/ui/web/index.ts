@@ -15,5 +15,5 @@ export { consentWords } from "./words";
 export { WorkChat, type WorkChatProps } from "./WorkChat";
 export { workChatCopy } from "./workChatCopy";
 export { refusalWords } from "./refusal";
-export { MAX_FILES, compose, marker, mediaCode, split, type MediaFile } from "./attachments";
+export { MAX_FILES, compose, letterWords, marker, mediaCode, split, type MediaFile } from "./attachments";
 export { FileBody, VoiceReply } from "./VoiceReply";

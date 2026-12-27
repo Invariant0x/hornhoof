@@ -35,7 +35,7 @@ export type BridgeVoice = Readonly<{
         yet): the chat must not take `Record` away then. False again when it is sent or thrown away, or it goes. */
     onHold?: (held: boolean) => void;
   }>;
-  /** One of the reader's own lines: its text, and a player for each recording its letter carries. */
+  /** One line of the chat: its text, and the files its letter carries (a recording plays in place). */
   Body: import("react").ComponentType<{ body: string; agentId: string }>;
 }>;
 /** Sends a recording to this agent as one reply, with the dialog so far as history. `body` is what the letter carried
