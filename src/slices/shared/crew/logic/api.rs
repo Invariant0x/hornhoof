@@ -9,7 +9,7 @@ use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, State, rejection::JsonRejection},
     http::StatusCode,
-    routing::post,
+    routing::{get, post},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -56,7 +56,9 @@ pub(super) fn router() -> Router {
     routes(live()).merge(own::router())
 }
 fn routes(ports: Ports) -> Router {
+    // A slice with a screen answers at its root.
     Router::new()
+        .route("/", get(async || StatusCode::NO_CONTENT))
         .route("/exclude", post(exclude))
         .route("/reset-memory", post(decisions::reset))
         .layer(DefaultBodyLimit::max(2048))
