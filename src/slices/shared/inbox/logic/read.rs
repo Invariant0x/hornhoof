@@ -108,8 +108,13 @@ pub(super) fn with_plan(text: &str, meta: Option<&LetterMeta>, locale: Option<&s
     };
     let of = |v: &Value, key: &str| v[key].as_str().unwrap_or_default().trim().to_owned();
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
-    let title = format!("\n{}", of(&plan, "title"));
-    let mut parts = vec![text.to_owned(), title, of(&plan, "result")];
+    let mut parts = vec![text.to_owned()];
+    // A plan shown without words is told by its title already.
+    let title = of(&plan, "title");
+    if text.trim() != title {
+        parts.push(format!("\n{title}"));
+    }
+    parts.push(of(&plan, "result"));
     let mut roles: Vec<String> = Vec::new();
     for (at, branch) in list(&plan["branches"]).iter().enumerate() {
         let tasks = list(&branch["tasks"]);

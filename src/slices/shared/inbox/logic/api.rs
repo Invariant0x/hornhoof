@@ -2782,7 +2782,7 @@ async fn settle_complete(
     let mut idle = None;
     // The plan of this answer is started already: it is told once more, not to be started again.
     let again = said["plan"].as_str().is_some_and(|plan| {
-        let mut told = doc.meta.values().filter(|m| m.scope == scope);
+        let mut told = doc.meta.values();
         told.any(|m| m.plan_started && m.plan.as_deref() == Some(plan))
     });
     if said["go"] == true {
