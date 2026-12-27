@@ -50,6 +50,7 @@ impl Ship {
                 "usage" => self.usage.clone(),
                 "fleet_machines" => self.machines.clone(),
                 "screen" => self.screens[input["agent"].as_str().unwrap()].clone(),
+                "withdraw" => json!({ "withdrawn": 1 }),
                 _ => json!({ "state": "pending" }),
             })
         };
@@ -62,7 +63,7 @@ impl Ship {
             &call,
             duty,
         );
-        let acts = ["send", "drop", "note", "press"];
+        let acts = ["send", "drop", "note", "press", "withdraw"];
         self.asked
             .take()
             .into_iter()
@@ -119,7 +120,7 @@ fn what_stands_goes_to_the_engineer_in_one_letter_and_only_once() {
 #[test]
 fn the_same_refusal_repeated_is_told_once_until_a_turn_goes_well() {
     let mut ship = Ship {
-        signals: vec![signal("lev", State::Limit)],
+        signals: vec![signal("lev", State::SignIn)],
         answer: json!({ "state": "completed", "text": "Вижу." }),
         ..Ship::default()
     };
@@ -130,12 +131,70 @@ fn the_same_refusal_repeated_is_told_once_until_a_turn_goes_well() {
     // A round that falls on the attempt itself forgets nothing.
     ship.signals = vec![signal("lev", State::Working)];
     assert!(ship.round(&crew(), NOW + 900_000, &mut duty).is_empty());
-    ship.signals = vec![signal("lev", State::Limit)];
+    ship.signals = vec![signal("lev", State::SignIn)];
     assert!(ship.round(&crew(), NOW + 1_200_000, &mut duty).is_empty());
     assert_eq!(duty.told.len(), 1);
     // A good turn between two rounds makes the next refusal news.
     ship.signals[0].done_ms = NOW + 1_500_000;
     assert_eq!(ship.round(&crew(), NOW + 1_800_000, &mut duty).len(), 1);
+}
+
+#[test]
+fn a_limit_is_no_letter() {
+    let ship = Ship {
+        signals: vec![signal("lev", State::Limit)],
+        usage: json!({ "usage": { "p1": { "confirmed": true, "percent": 100.0 } } }),
+        ..Ship::default()
+    };
+    assert!(
+        ship.round(&crew(), NOW, &mut Duty::default()).is_empty(),
+        "the engineer can do nothing about it, and every screen says it"
+    );
+}
+
+#[test]
+fn a_waiting_letter_is_taken_back_once_nothing_it_tells_stands() {
+    let mut ship = Ship {
+        signals: vec![signal("lev", State::SignIn)],
+        answer: json!({ "state": "waiting" }),
+        ..Ship::default()
+    };
+    let mut duty = Duty::default();
+    let sent = ship.round(&crew(), NOW, &mut duty);
+    let id = sent[0].1["id"].clone();
+    assert!(
+        ship.round(&crew(), NOW + 600_000, &mut duty).is_empty(),
+        "it still stands"
+    );
+    // The turn went well since.
+    ship.signals.clear();
+    let acts = ship.round(&crew(), NOW + 1_200_000, &mut duty);
+    assert_eq!(acts.len(), 1);
+    assert_eq!(acts[0].0, "withdraw");
+    assert_eq!(acts[0].1["ids"], json!([id]));
+    assert!(duty.open.is_none() && duty.told.is_empty());
+}
+
+#[test]
+fn the_engineer_is_not_told_of_its_own_late_letter() {
+    let mut ship = Ship {
+        signals: vec![signal("lev", State::SignIn)],
+        answer: json!({ "state": "waiting" }),
+        ..Ship::default()
+    };
+    let mut duty = Duty::default();
+    let sent = ship.round(&crew(), NOW, &mut duty);
+    let own =
+        json!({ "agent": "eng", "id": sent[0].1["id"], "sender": "operations", "sinceMs": 1 });
+    ship.waiting = json!({ "letters": [own] });
+    ship.signals.clear();
+    let acts = ship.round(&crew(), NOW + 1_200_000, &mut duty);
+    let names: Vec<&str> = acts.iter().map(|a| a.0.as_str()).collect();
+    assert_eq!(
+        names,
+        ["note", "withdraw"],
+        "the owner hears of the silence, no new letter goes"
+    );
 }
 
 #[test]
