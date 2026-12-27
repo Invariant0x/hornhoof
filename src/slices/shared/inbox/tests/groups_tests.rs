@@ -1379,6 +1379,25 @@ async fn questions_of_two_tasks_go_apart_and_a_dropped_one_is_told() {
 }
 
 #[tokio::test]
+async fn a_letter_that_did_not_leave_comes_back_without_a_cause() {
+    let h = Harness::new("undelivered");
+    let owner = || who("captain", true);
+    let send = json!({ "id": "c-1", "text": "Ask", "binding": binding() });
+    h.call(Method::POST, "/mira/send", owner(), Some(send))
+        .await;
+    h.answer(
+        "mira",
+        r#"{"action":"direct","to":"Nobody","text":"Fuel?"}"#,
+    )
+    .await;
+    assert_eq!(h.mail("mira", "direct:mira", 1).await, 1);
+    let body = Some(json!({ "binding": binding() }));
+    let (_, claimed) = h.call(Method::POST, "/mira/claim", owner(), body).await;
+    let back = claimed["batch"]["letters"][0]["text"].as_str().unwrap();
+    assert!(back.ends_with("not delivered."), "{claimed}");
+}
+
+#[tokio::test]
 async fn a_published_line_with_a_name_is_a_letter_and_the_group_tells_how_to_ask() {
     let h = Harness::new("publish-ask");
     let path = "/groups/dept-1/messages";

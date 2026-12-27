@@ -431,7 +431,7 @@ fn events(
             events.push((
                 letter_id(id, "stop", over(task), count),
                 // The ship stopped it itself: whoever keeps the board is the only one who knows.
-                format!("The task \"{title}\" ({id}) is waiting. {why}. Nobody else has been told, neither the officer nor the captain. To tell the captain: {{\"action\":\"captain\",\"text\":\"…\"}}"),
+                format!("The task \"{title}\" ({id}) is waiting. {why}. Nobody else has been told, neither the officer nor the captain."),
             ));
         }
         for late in lates(task) {

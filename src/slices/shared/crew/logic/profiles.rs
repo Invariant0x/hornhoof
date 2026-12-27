@@ -1,6 +1,6 @@
 //! F06: the broad profiles of the crew (contract/profile-catalog.json, one file for the client and the server).
 //! An agent holds catalog ids, each once; the team's coordination only on the first officer. Each chosen profile puts
-//! its name and what it is into the prompt (profiles.ts mirrors it).
+//! its name and its texts into the prompt (profiles.ts mirrors it).
 //! Holding a profile grants no right: the officer's rights come from its role, not from this list.
 
 use serde_json::Value;
@@ -11,7 +11,7 @@ const CATALOG: &str = include_str!("../contract/profile-catalog.json");
 
 struct Profile {
     officer_only: bool,
-    /// The name and what it is, in English.
+    /// The name and the texts, in English.
     text: String,
 }
 
@@ -20,14 +20,13 @@ fn catalog() -> &'static HashMap<String, Profile> {
     CELL.get_or_init(|| {
         let rows: Vec<Value> = serde_json::from_str(CATALOG).unwrap_or_default();
         let short = |row: &Value| {
-            [0, 1]
-                .iter()
-                .filter_map(|&i| {
-                    row["en"][i]
-                        .as_str()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                })
+            row["en"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
                 .join("\n")
         };

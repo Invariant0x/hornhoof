@@ -480,11 +480,6 @@ fn said(
     if yes && owners && unreadable {
         refused.push("the yes beside it started nothing".to_owned());
     }
-    let start = if go {
-        "Here we go."
-    } else {
-        "Waiting for the captain's yes."
-    };
     // People read what stands around the blocks; a board's own "text" only when nothing does.
     let changes = blocks.iter().flatten().filter(|b| b["action"] == "tasks");
     let inside = changes.filter_map(|b| b["text"].as_str());
@@ -493,18 +488,14 @@ fn said(
         true => inside.join("\n"),
         false => words,
     };
-    let first = first_the_plan(locale);
+    // A plan with no words around it is named by its own title.
+    let title = plan.as_ref().and_then(|plan| plan["title"].as_str());
     let text = if !spoken.is_empty() {
         spoken
     } else if !hires.is_empty() {
         hires.join("\n")
-    } else if yes {
-        word(start, locale, &[])
-    } else if lost || board.is_some() {
-        // The mailbox tells it, once it is known what was written.
-        String::new()
     } else {
-        first.clone()
+        title.unwrap_or_default().to_owned()
     };
     let ordered = |b: &Block| matches!(b, Ok(b) if b["action"] == "hire");
     let text = match unpaid && blocks.iter().any(ordered) {
@@ -533,7 +524,8 @@ fn said(
     }
     if yes {
         out["go"] = json!(go);
-        out["unshown"] = json!(first);
+        // What the chat says of a start that came with no words.
+        out["started"] = json!(word("Here we go.", locale, &[]));
     }
     // Only the captain's own word ends a voyage.
     if lost && owners {
@@ -581,11 +573,6 @@ fn unread(plan: &Value) -> Option<&'static str> {
 fn word(english: &str, locale: &str, values: &[&str]) -> String {
     let table = include_str!("../contract/said.json");
     app_platform::words::said_from(table, english, locale, values)
-}
-
-/// What stands in the chat for an answer that brought no card and no words of its own.
-fn first_the_plan(locale: &str) -> String {
-    word("Let me show you the plan.", locale, &[])
 }
 
 /// The one JSON object of an answer, fenced or not; talk is no choice of a model.

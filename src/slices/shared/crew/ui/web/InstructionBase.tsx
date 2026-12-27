@@ -16,7 +16,7 @@ const page = 12;
 
 /**
  * The one base of an agent's work: its profiles and skills as checkboxes under one search, each one can be looked at,
- * a skill rewritten as the agent's own and a new one written. A profile is one id (its short instruction goes into the
+ * a skill rewritten as the agent's own and a new one written. A profile is one id (its name and texts go into the
  * prompt); it copies no skills. It edits the card's draft, saved with the card.
  */
 export function InstructionBase({ member, patch, rulesOpen = false, officerId }: Props & { rulesOpen?: boolean; officerId: string }) {
@@ -66,7 +66,7 @@ function Profiles({ member, patch, profiles, language, officerId }: Props & { pr
             checked={on}
             fixed={fixedProfile(profile)}
             toggle={() => patch(setProfile(member, profile, !on))}
-            detail={[profile[language][1], profile[language][2], profile[language][3]].join("\n\n")}
+            detail={profile[language].slice(1).join("\n\n")}
           />
         );
       })}

@@ -690,9 +690,11 @@ async fn a_person_aboard_decides_in_any_turn_and_in_a_moment_of_their_own() {
     op(&fx, "world", "send", moment).await.unwrap();
     let (_, body) = fx.claim("mira", binding_a(), "tab").await;
     complete(&fx, &body["batch"], "Here is the plan.").await;
-    let doc = fx.state.load_doc("mira").await.unwrap();
-    let carded = |m: &&super::LetterMeta| m.scope == "direct:captain" && m.plan.is_some();
-    assert_eq!(doc.meta.values().filter(carded).count(), 1);
+    let access = Some(super::tests::owner_access());
+    let (_, body) = fx
+        .call(axum::http::Method::GET, "/summary", access, None)
+        .await;
+    assert_eq!(body["plan"]["block"], "PLAN", "{body}");
 
     // A turn that may have been sent and left no answer: the moment has passed.
     fx.state.outcomes = std::sync::Arc::new(|_, _| Some(json!({ "outcome": "unknown" })));

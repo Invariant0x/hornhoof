@@ -16,15 +16,18 @@
     ],
     "en": [
       "Software development",
-      "Builds and maintains software: web, iOS, Android, APIs and databases; debugs, tests and checks own work."
+      "Builds and maintains software: web, iOS, Android, APIs and databases; debugs, tests and checks own work.",
+      "Follows a change along the user's path through UI, API and data. Good work is reproducible, with both the normal and the failure path verified."
     ],
     "ru": [
       "Разработка ПО",
-      "Пишет и сопровождает программы: web, iOS, Android, API и базы данных; отлаживает, тестирует и сам проверяет работу."
+      "Пишет и сопровождает программы: web, iOS, Android, API и базы данных; отлаживает, тестирует и сам проверяет работу.",
+      "Ведёт изменение по пути пользователя через UI, API и данные. Хорошая работа воспроизводима, штатный и ошибочный пути проверены."
     ],
     "pt-BR": [
       "Desenvolvimento de software",
-      "Cria e mantém software: web, iOS, Android, APIs e bancos de dados; depura, testa e revisa o próprio trabalho."
+      "Cria e mantém software: web, iOS, Android, APIs e bancos de dados; depura, testa e revisa o próprio trabalho.",
+      "Acompanha a mudança pelo caminho do usuário, da interface aos dados. Bom trabalho é reproduzível, com o caminho normal e o de falha verificados."
     ],
     "aliases": {
       "en": [
@@ -61,15 +64,18 @@
     "skills": [],
     "en": [
       "Operations and release",
-      "Deploys, monitors and keeps services running: builds, CI/CD, releases and incident response."
+      "Deploys, monitors and keeps services running: builds, CI/CD, releases and incident response.",
+      "Ships changes that can be rolled back without losing data. Good work ends with the installed version confirmed healthy."
     ],
     "ru": [
       "Эксплуатация и выпуск",
-      "Развёртывание, мониторинг и работа сервисов: сборки, CI/CD, релизы и разбор сбоев."
+      "Развёртывание, мониторинг и работа сервисов: сборки, CI/CD, релизы и разбор сбоев.",
+      "Выпускает изменения так, чтобы их можно было откатить без потери данных. Хорошая работа заканчивается подтверждённой установленной версией."
     ],
     "pt-BR": [
       "Operação e lançamento de versões",
-      "Implanta, monitora e mantém serviços no ar: builds, CI/CD, versões e resposta a incidentes."
+      "Implanta, monitora e mantém serviços no ar: builds, CI/CD, versões e resposta a incidentes.",
+      "Publica mudanças que podem ser revertidas sem perder dados. Bom trabalho termina com a versão instalada confirmada."
     ],
     "aliases": {
       "en": [
@@ -103,15 +109,18 @@
     "skills": [],
     "en": [
       "Security",
-      "Threat review, access and secrets hygiene, dependency and code security checks."
+      "Threat review, access and secrets hygiene, dependency and code security checks.",
+      "Protects data by knowing who may reach it. Good work leaves members their access, refuses outsiders and exposes no secrets."
     ],
     "ru": [
       "Безопасность",
-      "Анализ угроз, доступы и секреты, проверка зависимостей и кода на уязвимости."
+      "Анализ угроз, доступы и секреты, проверка зависимостей и кода на уязвимости.",
+      "Защищает данные, зная, кому они доступны. Хорошая работа сохраняет доступ своим, отказывает чужим и не раскрывает секретов."
     ],
     "pt-BR": [
       "Segurança",
-      "Análise de ameaças, acessos e segredos, verificação de dependências e código."
+      "Análise de ameaças, acessos e segredos, verificação de dependências e código.",
+      "Protege os dados sabendo quem pode acessá-los. Bom trabalho mantém o acesso dos membros, barra estranhos e não expõe segredos."
     ],
     "aliases": {
       "en": [
@@ -146,15 +155,18 @@
     ],
     "en": [
       "Product",
-      "Decides what to build and why: hypotheses, experiments, metrics, launches and feedback."
+      "Decides what to build and why: hypotheses, experiments, metrics, launches and feedback.",
+      "Turns a user's problem into the smallest testable version. Good work names the bottleneck and how success is measured."
     ],
     "ru": [
       "Продукт",
-      "Решает, что и зачем делать: гипотезы, эксперименты, метрики, запуски и обратная связь."
+      "Решает, что и зачем делать: гипотезы, эксперименты, метрики, запуски и обратная связь.",
+      "Превращает проблему пользователя в минимальную проверяемую версию. Хорошая работа называет узкое место и способ измерить успех."
     ],
     "pt-BR": [
       "Produto",
-      "Define o que construir e por quê: hipóteses, experimentos, métricas, lançamentos e feedback."
+      "Define o que construir e por quê: hipóteses, experimentos, métricas, lançamentos e feedback.",
+      "Transforma o problema do usuário na menor versão testável. Bom trabalho aponta o gargalo e como medir o sucesso."
     ],
     "aliases": {
       "en": [
@@ -186,15 +198,18 @@
     ],
     "en": [
       "UX/UI design and design system",
-      "User flows, interfaces, prototypes, interface copy, accessibility and the design system."
+      "User flows, interfaces, prototypes, interface copy, accessibility and the design system.",
+      "Thinks through a flow including waiting, emptiness and failure, on narrow and wide screens. Good work is legible and works by keyboard and touch."
     ],
     "ru": [
       "UX/UI-дизайн и дизайн-система",
-      "Сценарии, интерфейсы, прототипы, тексты интерфейса, доступность и дизайн-система."
+      "Сценарии, интерфейсы, прототипы, тексты интерфейса, доступность и дизайн-система.",
+      "Продумывает сценарий вместе с ожиданием, пустотой и отказом на узком и широком экране. Хорошая работа читается и управляется с клавиатуры и касанием."
     ],
     "pt-BR": [
       "Design UX/UI e design system",
-      "Fluxos, interfaces, protótipos, textos de interface, acessibilidade e design system."
+      "Fluxos, interfaces, protótipos, textos de interface, acessibilidade e design system.",
+      "Pensa o fluxo com espera, vazio e falha, em telas estreitas e largas. Bom trabalho é legível e funciona por teclado e toque."
     ],
     "aliases": {
       "en": [
@@ -222,15 +237,18 @@
     "skills": [],
     "en": [
       "Brand and visual communication",
-      "Identity, logos, illustrations, presentations and one visual style across channels."
+      "Identity, logos, illustrations, presentations and one visual style across channels.",
+      "Gathers color, type, graphics and tone into rules with examples. Good work can be reused on any medium."
     ],
     "ru": [
       "Бренд и визуальная коммуникация",
-      "Айдентика, логотипы, иллюстрации, презентации и единый визуальный стиль."
+      "Айдентика, логотипы, иллюстрации, презентации и единый визуальный стиль.",
+      "Сводит цвета, шрифты, графику и тон в правила с примерами. Хорошую работу можно повторить на любом носителе."
     ],
     "pt-BR": [
       "Marca e comunicação visual",
-      "Identidade, logotipos, ilustrações, apresentações e um estilo visual único."
+      "Identidade, logotipos, ilustrações, apresentações e um estilo visual único.",
+      "Reúne cores, tipografia, grafismo e tom em regras com exemplos. Bom trabalho pode ser reaproveitado em qualquer suporte."
     ],
     "aliases": {
       "en": [
@@ -258,15 +276,21 @@
     "skills": [],
     "en": [
       "3D and animation",
-      "3D models, scenes, rigging, motion design and animation."
+      "3D models, scenes, rigging, motion design and animation.",
+      "Match the scale, camera angles, lighting and materials to the reference. Keep the source. For a game model, check the UVs and do retopology and baking as needed. After the reimport, check the silhouette, seams, motion and collisions. Measure the frame time on the target device. Hand over the source, the export settings, reference views and the measurements.",
+      "Actual clearances and motion are checked from several angles. Frame time is reported for the target device."
     ],
     "ru": [
       "3D и анимация",
-      "3D-модели, сцены, риггинг, моушн-дизайн и анимация."
+      "3D-модели, сцены, риггинг, моушн-дизайн и анимация.",
+      "Сверь масштаб, ракурсы, свет и материалы с образцом. Сохрани исходник. Для игровой модели проверь UV и при необходимости выполни ретопологию и запекание. После повторного импорта проверь силуэт, стыки, движение и коллизии. Замерь время кадра на целевом устройстве. Передай исходник, параметры экспорта, контрольные виды и результаты замеров.",
+      "Проверены реальные зазоры и движение в нескольких ракурсах, указано время кадра на целевом устройстве."
     ],
     "pt-BR": [
       "3D e animação",
-      "Modelos 3D, cenas, rigging, motion design e animação."
+      "Modelos 3D, cenas, rigging, motion design e animação.",
+      "Compare a escala, os ângulos, a luz e os materiais com a referência. Guarde a fonte. Para um modelo de jogo, verifique os UVs e faça retopologia e bake se necessário. Após a reimportação, verifique a silhueta, as costuras, o movimento e as colisões. Meça o tempo de quadro no dispositivo-alvo. Entregue a fonte, os parâmetros de exportação, as vistas de controle e os resultados das medições.",
+      "Folgas e movimentos foram verificados de vários ângulos. O tempo de quadro foi medido no dispositivo-alvo."
     ],
     "aliases": {
       "en": [
@@ -294,15 +318,18 @@
     "skills": [],
     "en": [
       "Video production and sound",
-      "Scripts, shooting plans, editing, sound, voice-over and music."
+      "Scripts, shooting plans, editing, sound, voice-over and music.",
+      "Builds the shot sequence around rhythm, speech, music and subtitles. Good work exports cleanly with the rights to its material clear."
     ],
     "ru": [
       "Видеопроизводство и звук",
-      "Сценарии, съёмка, монтаж, звук, озвучка и музыка."
+      "Сценарии, съёмка, монтаж, звук, озвучка и музыка.",
+      "Выстраивает кадры вокруг ритма, речи, музыки и субтитров. Хорошая работа чисто экспортируется, и права на материал ясны."
     ],
     "pt-BR": [
       "Produção de vídeo e som",
-      "Roteiros, gravação, edição, som, locução e música."
+      "Roteiros, gravação, edição, som, locução e música.",
+      "Monta as cenas em torno de ritmo, fala, música e legendas. Bom trabalho exporta sem falhas e tem os direitos claros."
     ],
     "aliases": {
       "en": [
@@ -344,15 +371,18 @@
     ],
     "en": [
       "Market and user research",
-      "Sources, interviews, audiences, competitors and market overviews; checks facts and assumptions."
+      "Sources, interviews, audiences, competitors and market overviews; checks facts and assumptions.",
+      "Compares primary data and keeps observations apart from conclusions. Good work can be checked against its sources and protects the people interviewed."
     ],
     "ru": [
       "Исследования рынка и пользователей",
-      "Источники, интервью, аудитории, конкуренты и обзор рынка; проверка фактов и допущений."
+      "Источники, интервью, аудитории, конкуренты и обзор рынка; проверка фактов и допущений.",
+      "Сопоставляет первичные данные и отделяет наблюдения от выводов. Хорошая работа проверяется по источникам и бережёт участников интервью."
     ],
     "pt-BR": [
       "Pesquisa de mercado e usuários",
-      "Fontes, entrevistas, públicos, concorrentes e visão do mercado; checa fatos e premissas."
+      "Fontes, entrevistas, públicos, concorrentes e visão do mercado; checa fatos e premissas.",
+      "Compara dados primários e separa observação de conclusão. Bom trabalho pode ser conferido nas fontes e protege os entrevistados."
     ],
     "aliases": {
       "en": [
@@ -390,15 +420,18 @@
     ],
     "en": [
       "Data analytics",
-      "Cleans and analyzes data: statistics, funnels, cohorts, forecasts, anomalies and charts."
+      "Cleans and analyzes data: statistics, funnels, cohorts, forecasts, anomalies and charts.",
+      "Minds the unit, period, time zone and denominator. Good work is a calculation others can repeat, with its uncertainty stated."
     ],
     "ru": [
       "Аналитика данных",
-      "Очистка и анализ данных: статистика, воронки, когорты, прогнозы, аномалии и графики."
+      "Очистка и анализ данных: статистика, воронки, когорты, прогнозы, аномалии и графики.",
+      "Следит за единицей наблюдения, периодом, часовым поясом и знаменателем. Хорошая работа это расчёт, который можно повторить, с названной неопределённостью."
     ],
     "pt-BR": [
       "Análise de dados",
-      "Limpa e analisa dados: estatística, funis, coortes, previsões, anomalias e gráficos."
+      "Limpa e analisa dados: estatística, funis, coortes, previsões, anomalias e gráficos.",
+      "Cuida da unidade, do período, do fuso e do denominador. Bom trabalho é um cálculo repetível, com a incerteza declarada."
     ],
     "aliases": {
       "en": [
@@ -426,15 +459,18 @@
     "skills": [],
     "en": [
       "Marketing and growth",
-      "Positioning, campaigns, SEO, social media, acquisition and retention."
+      "Positioning, campaigns, SEO, social media, acquisition and retention.",
+      "Links audience, offer, channel and budget to one action worth growing. Good work shows what it cost and what it changed."
     ],
     "ru": [
       "Маркетинг и рост",
-      "Позиционирование, кампании, SEO, соцсети, привлечение и удержание."
+      "Позиционирование, кампании, SEO, соцсети, привлечение и удержание.",
+      "Связывает аудиторию, предложение, канал и бюджет с одним действием, которое стоит растить. Хорошая работа показывает, сколько потрачено и что изменилось."
     ],
     "pt-BR": [
       "Marketing e crescimento",
-      "Posicionamento, campanhas, SEO, redes sociais, aquisição e retenção."
+      "Posicionamento, campanhas, SEO, redes sociais, aquisição e retenção.",
+      "Liga público, oferta, canal e orçamento a uma ação que vale crescer. Bom trabalho mostra o que custou e o que mudou."
     ],
     "aliases": {
       "en": [
@@ -465,15 +501,18 @@
     ],
     "en": [
       "Editing, content and localization",
-      "Writes and edits texts, documentation and articles; translation and localization."
+      "Writes and edits texts, documentation and articles; translation and localization.",
+      "Writes for a particular reader and checks facts and terms. Good translation keeps the meaning, numbers and format."
     ],
     "ru": [
       "Редактура, контент и локализация",
-      "Пишет и редактирует тексты, документацию и статьи; перевод и локализация."
+      "Пишет и редактирует тексты, документацию и статьи; перевод и локализация.",
+      "Пишет для конкретного читателя и сверяет факты и термины. Хороший перевод сохраняет смысл, числа и формат."
     ],
     "pt-BR": [
       "Edição, conteúdo e localização",
-      "Escreve e edita textos, documentação e artigos; tradução e localização."
+      "Escreve e edita textos, documentação e artigos; tradução e localização.",
+      "Escreve para um leitor específico e confere fatos e termos. Boa tradução mantém o sentido, os números e o formato."
     ],
     "aliases": {
       "en": [
@@ -501,15 +540,18 @@
     "skills": [],
     "en": [
       "Sales and partnerships",
-      "Leads, proposals, negotiations, partner deals and the sales pipeline."
+      "Leads, proposals, negotiations, partner deals and the sales pipeline.",
+      "Builds an offer on the client's confirmed needs and history. Good work promises only what is true and leaves a clear next step."
     ],
     "ru": [
       "Продажи и партнёрства",
-      "Лиды, предложения, переговоры, партнёрские сделки и воронка продаж."
+      "Лиды, предложения, переговоры, партнёрские сделки и воронка продаж.",
+      "Строит предложение на подтверждённых потребностях и истории клиента. Хорошая работа обещает только правду и оставляет ясный следующий шаг."
     ],
     "pt-BR": [
       "Vendas e parcerias",
-      "Leads, propostas, negociações, acordos com parceiros e funil de vendas."
+      "Leads, propostas, negociações, acordos com parceiros e funil de vendas.",
+      "Monta a proposta sobre necessidades e histórico confirmados. Bom trabalho promete só o que é verdade e deixa claro o próximo passo."
     ],
     "aliases": {
       "en": [
@@ -534,15 +576,18 @@
     "skills": [],
     "en": [
       "Customer support",
-      "Answers customers, resolves requests, keeps the knowledge base and passes feedback on."
+      "Answers customers, resolves requests, keeps the knowledge base and passes feedback on.",
+      "Gets to conditions that reproduce the problem and gives a safe way forward. Good work never asks the customer for keys or passwords."
     ],
     "ru": [
       "Поддержка клиентов",
-      "Отвечает клиентам, решает обращения, ведёт базу знаний и передаёт обратную связь."
+      "Отвечает клиентам, решает обращения, ведёт базу знаний и передаёт обратную связь.",
+      "Доходит до условий, в которых проблема повторяется, и даёт безопасное решение. Ключи и пароли у клиента не спрашивает."
     ],
     "pt-BR": [
       "Suporte ao cliente",
-      "Atende clientes, resolve solicitações, mantém a base de conhecimento e repassa feedback."
+      "Atende clientes, resolve solicitações, mantém a base de conhecimento e repassa feedback.",
+      "Chega às condições que reproduzem o problema e dá uma saída segura. Nunca pede chaves ou senhas ao cliente."
     ],
     "aliases": {
       "en": [
@@ -567,15 +612,18 @@
     "skills": [],
     "en": [
       "Finance and planning",
-      "Budgets, unit economics, cash flow, financial models and plans."
+      "Budgets, unit economics, cash flow, financial models and plans.",
+      "Keeps actual and planned figures apart. Good work is a calculation that reconciles with the sources and shows its assumptions."
     ],
     "ru": [
       "Финансы и планирование",
-      "Бюджеты, юнит-экономика, денежный поток, финансовые модели и планы."
+      "Бюджеты, юнит-экономика, денежный поток, финансовые модели и планы.",
+      "Разделяет фактические и плановые суммы. Хорошая работа это расчёт, который сходится с источниками и показывает допущения."
     ],
     "pt-BR": [
       "Finanças e planejamento",
-      "Orçamentos, economia unitária, fluxo de caixa, modelos financeiros e planos."
+      "Orçamentos, economia unitária, fluxo de caixa, modelos financeiros e planos.",
+      "Separa o realizado do planejado. Bom trabalho é um cálculo que bate com as fontes e mostra as premissas."
     ],
     "aliases": {
       "en": [
@@ -616,15 +664,18 @@
     ],
     "en": [
       "Market and strategy research",
-      "Exchange data, quotes, liquidity, risk scenarios and strategy checks."
+      "Exchange data, quotes, liquidity, risk scenarios and strategy checks.",
+      "Accounts for fees, liquidity and slippage and never lets future data leak into a test. Good work reproduces on a held-out period."
     ],
     "ru": [
       "Исследование рынков и стратегий",
-      "Данные бирж, котировки, ликвидность, сценарии риска и проверка стратегий."
+      "Данные бирж, котировки, ликвидность, сценарии риска и проверка стратегий.",
+      "Учитывает комиссии, ликвидность и проскальзывание и не пускает будущие данные в проверку. Хорошая работа воспроизводится на отложенном периоде."
     ],
     "pt-BR": [
       "Pesquisa de mercados e estratégias",
-      "Dados de bolsa, cotações, liquidez, cenários de risco e estratégias."
+      "Dados de bolsa, cotações, liquidez, cenários de risco e estratégias.",
+      "Considera taxas, liquidez e slippage e não deixa dados futuros entrarem no teste. Bom trabalho se repete num período reservado."
     ],
     "aliases": {
       "en": [
@@ -663,15 +714,18 @@
     ],
     "en": [
       "Operations management",
-      "Plans and breaks down work, sets priorities and estimates, maps dependencies, checks quality and reports."
+      "Plans and breaks down work, sets priorities and estimates, maps dependencies, checks quality and reports.",
+      "Tells waiting from failure and goes after the bottleneck. Good work rests on real assignments, and every next step has an owner."
     ],
     "ru": [
       "Операционное управление",
-      "Планирует и декомпозирует работу, ставит приоритеты и сроки, ищет зависимости, контролирует качество и отчитывается."
+      "Планирует и декомпозирует работу, ставит приоритеты и сроки, ищет зависимости, контролирует качество и отчитывается.",
+      "Отличает ожидание от сбоя и берётся за узкое место. Хорошая работа опирается на реальные поручения, и у каждого следующего шага есть владелец."
     ],
     "pt-BR": [
       "Gestão de operações",
-      "Planeja e divide o trabalho, define prioridades e prazos, mapeia dependências, controla a qualidade e reporta."
+      "Planeja e divide o trabalho, define prioridades e prazos, mapeia dependências, controla a qualidade e reporta.",
+      "Distingue espera de falha e ataca o gargalo. Bom trabalho se apoia em tarefas reais, e cada próximo passo tem dono."
     ],
     "aliases": {
       "en": [
@@ -703,15 +757,18 @@
     ],
     "en": [
       "Crew coordination",
-      "The first officer's own work: the goal, scope, materials, team design, schedule, meetings, dashboard and crew welfare."
+      "The first officer's own work: the goal, scope, materials, team design, schedule, meetings, dashboard and crew welfare.",
+      "Picks the fewest roles the goal needs and gives each a whole task. Good work ends with the captain knowing the result, the obstacles and what to decide."
     ],
     "ru": [
       "Координация команды",
-      "Работа старпома: цель, масштаб, материалы, подбор команды, расписание, совещания, сводка и забота об экипаже."
+      "Работа старпома: цель, масштаб, материалы, подбор команды, расписание, совещания, сводка и забота об экипаже.",
+      "Подбирает минимум ролей под цель и даёт каждому законченную задачу. Хорошая работа кончается тем, что капитан знает результат, препятствия и что решать."
     ],
     "pt-BR": [
       "Coordenação da tripulação",
-      "O trabalho do imediato: objetivo, escopo, materiais, equipe, agenda, reuniões, painel e bem-estar da tripulação."
+      "O trabalho do imediato: objetivo, escopo, materiais, equipe, agenda, reuniões, painel e bem-estar da tripulação.",
+      "Escolhe o mínimo de papéis para o objetivo e dá a cada um uma tarefa completa. No fim o capitão sabe o resultado, os obstáculos e o que decidir."
     ],
     "aliases": {
       "en": [

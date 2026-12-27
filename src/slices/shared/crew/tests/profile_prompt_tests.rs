@@ -19,7 +19,7 @@ fn each_profile_adds_one_short_instruction_after_the_prompt_and_before_the_skill
     let parts: Vec<&str> = text.split("\n\n").collect();
     assert_eq!(parts[0], "Hi");
     assert!(parts[1].starts_with("Software development\nBuilds and maintains software"));
-    assert_eq!(parts[2], "Work planning");
+    assert!(parts[2].starts_with("Work planning\n"));
     assert_eq!(
         parts.len(),
         3,

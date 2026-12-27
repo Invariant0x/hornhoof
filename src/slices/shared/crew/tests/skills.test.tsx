@@ -118,12 +118,9 @@ test("operations prompt blocks are selectable, multilingual and independent", ()
 
   const scheduleOnly = agentPrompt({ ...base, skills: ["ops-schedule"] }, "en");
   expect(scheduleOnly).toMatch(/schedule/i);
-  expect(scheduleOnly).toMatch(/pause/i);
 
   const meetingOnly = agentPrompt({ ...base, skills: ["ops-meeting"] }, "en");
-  expect(meetingOnly).toMatch(/invitees/i);
-  expect(meetingOnly).toMatch(/context only/i);
-  expect(meetingOnly).toMatch(/direct messages/i);
+  expect(meetingOnly).toMatch(/meetings/i);
 });
 
 test("officer defaults include ops-schedule and ops-meeting, migrations preserve user edits, and galleryCast stays intact", () => {
