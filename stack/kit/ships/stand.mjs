@@ -122,7 +122,6 @@ export async function seed(i) {
     subscriptions: [{ id: "s", name: "Stand-in", provider: "Local model", ownerId: "captain", machineId: "local", profileId: profile, enabled: true }],
     members: [crew?.value?.members?.find((m) => m.kind === "human") ?? { id: "captain", name: "Owner", role: "Owner", kind: "human" }, ...agents],
   } } });
-  await call("POST", "/api/shared/welcome/ship", { name: name(i) });
   fs.writeFileSync(path.join(io, `binding-${i}.json`), JSON.stringify({ subscriptionId: "s", machineId: "local", profileId: profile }));
 }
 
