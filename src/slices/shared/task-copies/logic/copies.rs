@@ -238,17 +238,16 @@ pub(super) struct Status {
     pub(super) uncommitted: Vec<String>,
 }
 
-/// The mirrors of an earlier version this process took as plain outside a step (F65), by absolute name,
+/// The mirrors of an earlier version the server took as plain outside a step (F65), by absolute name,
 /// with their config's fingerprint then: read with as they are until a step seals them, and a config
 /// other than that one is the owner's note (`unsealed_moved`). It is compared at the start of
 /// take_mirror, before a step writes the config itself, and forgotten when a step has made the mirror
 /// anew (after its `init`, which writes the config key by key: a reader may have remembered a part of it,
 /// UN1′) or seals it.
 ///
-/// Its limits (F65): this memory is each process's own (the server's, each `app-server work`'s), and
-/// lives no longer than the process: only a change after this process took the mirror is caught, a change
-/// before it, or seen only by another process, is not. And the window: only mirrors of an earlier version,
-/// from the update until their first step (which seals them); a sealed mirror is held to its seal.
+/// Its limits (F65): this memory lives no longer than the process: only a change after the server took the
+/// mirror is caught, a change before it is not. And the window: only mirrors of an earlier version, from the
+/// update until their first step (which seals them); a sealed mirror is held to its seal.
 ///
 /// A mirror the server makes anew (`refresh`) is sealed as `init` left it (P0) before any other git runs on
 /// it (UN1): what a reader remembered of it while the step ran is, after a prepare that failed, either of
@@ -576,9 +575,9 @@ impl Place {
     }
 
     /// G1b outside a step (Mac, F65): a reader outside a step that found the mirror's config not as kept
-    /// (not plain, or not the sealed one) tries step.lock without waiting (W1: it never waits). Held by a
-    /// step (another process's, or another thread's of this one): the change may be that step's own,
-    /// half way, so it is refused with no alarm, and the step judges it itself. Free: no step is half
+    /// (not plain, or not the sealed one) tries step.lock without waiting (W1: it never waits). Held by
+    /// another's step: the change may be that step's own, half way, so it is refused with no alarm, and the
+    /// step judges it itself. Free: no step is half
     /// way, so the reader is inside a step of its own and looks `again`, since a step may have ended and
     /// sealed the config between the first look and the lock: as kept now, it goes on with no alarm; not,
     /// the alarm is written as in any step, and putting the config back does not lift it. Inside a step

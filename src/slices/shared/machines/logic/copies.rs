@@ -1,6 +1,6 @@
 //! F69 step 4C.3: the copy of a task goes down to the machine that works on it. The server asks `export_bundle` of task-copies once for a
-//! session (the task's branch of the mirror, packed), holds that export for as long as the call lives (task-copies keeps its own mark until the
-//! task is exported again), and gives the machine the package in chunks by `Fetch{session, token, offset, have}`. What task-copies lends is read through
+//! session (the task's branch of the mirror, packed), holds that export for as long as the call lives (its file stays until the task is
+//! exported again), and gives the machine the package in chunks by `Fetch{session, token, offset, have}`. What task-copies lends is read through
 //! `BundleFile`; the application's source asks the operation, the tests give their own. Nothing here makes up data: a source that is not
 //! connected is 503 `copies-not-connected`.
 use super::{
@@ -174,7 +174,7 @@ impl Directory {
         let done = offset + bytes.len() as u64 >= size;
         Ok(json!({"size": size, "offset": offset, "data": STANDARD.encode(&bytes), "done": done}))
     }
-    /// The call is over: its export is let go (task-copies keeps its own mark until the task is exported again).
+    /// The call is over: its export is let go (the file stays until the task is exported again).
     pub(super) fn release_export(&self, session: &str) {
         if let Ok(mut exports) = self.exports.lock() {
             exports.remove(session);

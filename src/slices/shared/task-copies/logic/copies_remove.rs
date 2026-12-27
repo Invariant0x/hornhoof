@@ -43,8 +43,8 @@ impl Place {
     /// are neither in the base nor in the repository, or anything in the agent's clone the mirror does not hold (proven
     /// by reading it as data, `proof`). A copy made by an earlier version is never removed by the server
     /// (`copy_outdated`): the owner moves its work over and removes it by hand. Other copies and the
-    /// mirror are untouched. The task's slot marks go with the copy unless a live process holds one
-    /// (`drop_incoming`); its kept bundles stay.
+    /// mirror are untouched. What is on its way in and out goes with the copy (`drop_passing`); its kept
+    /// bundles stay.
     /// `between` is run on the clone moved aside between the two passes of its proof.
     pub(in super::super) fn remove_as(
         &self,
@@ -106,8 +106,7 @@ impl Place {
             let branch_ref = format!("refs/heads/{}", target.branch());
             self.must(&mirror, &["update-ref", "-d", &branch_ref, &status.tip])?;
         }
-        self.drop_incoming(&target.task_id);
-        self.drop_exports(&target.task_id);
+        self.drop_passing(&target.task_id);
         Ok(removed)
     }
 

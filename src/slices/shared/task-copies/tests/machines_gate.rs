@@ -1,7 +1,6 @@
 //! F69 (the fleet): a machine hands a session's work over through four operations of F66 D (`open_kept_slot`,
-//! `export_bundle`, `keep_session`, `accept_kept`), which until now were the owner's alone. The rule changes for
-//! these four only: the owner, or the machines slice through its service account (`crew:machines`). `open_kept_slot` joined the first three by the decision of
-//! Liza (the gap F74 found: a machine returns a package by open_kept_slot, keep_session, accept_kept).
+//! `export_bundle`, `keep_session`, `accept_kept`): they are the machines slice's alone, through its service
+//! account (`crew:machines`).
 use super::*;
 
 const CONTRACT: &str = include_str!("../contract/operations.json");
@@ -20,10 +19,6 @@ fn person(id: &str) -> Principal {
         email: String::new(),
         owner: false,
     }
-}
-
-fn machines() -> Principal {
-    app_platform::documents::crew_principal("machines", "Machines")
 }
 
 #[test]
@@ -50,11 +45,7 @@ fn the_contract_lets_machines_call_the_four_operations_as_its_service_account_an
             // F101: a computer the ship has put out forgets the ship's copies.
             assert!(named && rule.get("serviceActors").is_none(), "{op}");
         } else if FOUR.contains(&op.as_str()) {
-            assert!(named, "{op}: machines is a caller");
-            assert!(
-                callers.contains(&"shared/providers"),
-                "{op}: providers stays"
-            );
+            assert_eq!(callers, ["shared/machines"], "{op}");
             assert_eq!(
                 rule["serviceActors"],
                 json!({ "shared/machines": "machines" }),
@@ -68,35 +59,24 @@ fn the_contract_lets_machines_call_the_four_operations_as_its_service_account_an
 }
 
 #[test]
-fn the_four_operations_go_on_for_machines_as_they_do_for_the_owner() {
+fn the_four_operations_are_the_machines_slices_alone() {
     let d = desk("d-machines-gate");
     let agent_input = json!({ "taskId": "t1", "agentId": "mira", "have": "" });
     let kept_input = json!({
         "taskId": "t1", "sessionId": SESSION, "agentId": "mira", "commit": "0".repeat(40)
     });
     let export = |who: &Principal| {
-        export_bundle_in(
-            &d.store,
-            &d.w.place,
-            &ready_turn(),
-            who,
-            &agent_input,
-            &hex32(1),
-        )
-        .err()
+        export_bundle_in(&d.store, &d.w.place, &ready_turn(), who, &agent_input).err()
     };
     let open_slot = |who: &Principal| d.open_slot_as(who, SESSION).err();
     let keep = |who: &Principal| d.keep(who, SESSION);
     let accept = |who: &Principal| d.accept_kept(who, &ready_turn(), kept_input.clone());
-    assert_ne!(export(&machines()), Some(OperationError::Forbidden));
-    assert_eq!(export(&machines()), export(&owner()));
-    assert_ne!(open_slot(&machines()), Some(OperationError::Forbidden));
-    assert_eq!(open_slot(&machines()), open_slot(&owner()));
+    assert_eq!(export(&machines()), None);
+    assert_eq!(open_slot(&machines()), None);
     assert_ne!(keep(&machines()), Err(OperationError::Forbidden));
-    assert_eq!(keep(&machines()), keep(&owner()));
     assert_ne!(accept(&machines()), Err(OperationError::Forbidden));
-    assert_eq!(accept(&machines()), accept(&owner()));
     for who in [
+        owner(),
         person("anna"),
         person("crew:telegram"),
         person("crew:mira"),

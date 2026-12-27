@@ -82,7 +82,6 @@
       "Invalid(\"invalid_input\")": "taskId, taskTurn or commit missing or malformed",
       "Forbidden": "anyone the task is not assigned to",
       "Invalid(\"repository_changed\")": "the task's repository or base is not the one its copy was made from",
-      "Invalid(\"busy\")": "another hand-in of the task is being taken (A5)",
       "Invalid(\"no_room\")": "less room on the file system of the copies' own root than the bundle and twice its size (A3, B2)",
       "Invalid(\"no_bundle\"|\"unsafe_path\"|\"wrong_commit\"|\"invalid_bundle\"|\"not_on_base\")": "as Place::accept_from and accept: nothing of the bundle reaches the mirror; `base_moved` (the ship's own repository: the bundle's base went apart from the mirror's): the branch is taken and the base is not, accept_kept the same; for the ship's own repository accept_work takes the branch forward only, as accept_kept does (`branch_moved`: somebody else pushed into it)",
       "Invalid(<gate>)": "every refusal of open_copy (no_copy, removed, unsafe_path)",
@@ -108,51 +107,50 @@
     "rule": "takes that turn's mark away, never another turn's (H2); nothing else changes"
   },
   "export_bundle": {
-    "callers": ["shared/providers", "shared/machines"],
+    "callers": ["shared/machines"],
     "serviceActors": {"shared/machines": "machines"},
     "returns": "dir",
-    "caller": "the local owner only (Liza, F66 D): the process `work` calls as the local owner from ReadOwner (the local command's input), never as the agent; for this operation also a machine of the fleet (F69): the machines slice, as its service account crew:machines, never a person who is not the owner and never another service; through the platform's call that hands a folder over (operations::open). `app-server work` calls it as the owner, and the server process calls it for the machines slice: the mark of what it lends is held by the process that made it (HELD) until its next export of the task or its end; the server holds at most one export per task (the next export of the task takes the previous one away; there is no separate release), and machines allows one live session of a machine per task",
+    "caller": "the machines slice, for a computer of the fleet (F69), as its service account crew:machines; never a person and never another service; through the platform's call that hands a folder over (operations::open)",
     "input": {
       "taskId": "the task",
       "agentId": "the session's agent, who may work on the task",
       "have": "the commit the computer already has, or empty"
     },
-    "output": "exports/<taskId>/<nonce>/ of this slice's grant `git`, lent for one read, never a path: holds task-<taskId>.bundle, the task's branch of the mirror for a computer without the mirror (F91): the head on the first line, then a pack of what the head holds and `have` does not (empty or unknown: the head alone, without history); in the ship's own repository, between them `base <name>`, `<commit> <ref>` of every branch and an empty line, and the pack holds what they hold and `have` does not (empty or unknown: whole history)",
+    "output": "exports/<taskId>/ of this slice's grant `git`, lent for one read, never a path: holds task-<taskId>.bundle, the task's branch of the mirror for a computer without the mirror (F91): the head on the first line, then a pack of what the head holds and `have` does not (empty or unknown: the head alone, without history); in the ship's own repository, between them `base <name>`, `<commit> <ref>` of every branch and an empty line, and the pack holds what they hold and `have` does not (empty or unknown: whole history)",
     "refusals": {
-      "Forbidden": "the caller is neither the owner nor the machines service account, or the agent is not one the task is assigned to",
+      "Forbidden": "the caller is not the machines service account, or the agent is not one the task is assigned to",
       "Invalid(\"invalid_input\")": "taskId, agentId or have missing or malformed",
       "Invalid(<gate>)": "every refusal of open_copy for the agent (no_copy, removed, unsafe_path)",
       "Invalid(\"too_large\")": "the package is past 256 MiB; nothing stays",
-      "Invalid(\"busy\")": "T3: the task has 4 exports held by live processes",
       "Invalid(\"git\")": "Git could not pack the branch on the mirror",
       "Internal": "the record, the board or the copies' folder cannot be read or written"
     },
-    "rule": "Git on the mirror only, under its guard (G1b), never in the agent's clone, under the step's lock between processes (step.lock of the grant, flock, before the process's own Mutex); KP4, T3: each export is exports/<taskId>/<nonce>/ with a fresh 32-hex nonce and is held by the live process that made it (flock on exports/<taskId>/<nonce>.open, not lent) until that process exports the task again or ends; an export removes every earlier export of the task no live process holds, never one still being read; past 4 held exports of the task: Invalid(\"busy\"); exports/ is never lent to an agent or a lane"
+    "rule": "Git on the mirror only, under its guard (G1b), never in the agent's clone, under the step's lock (step.lock of the grant); KP4: a task has one export, the next one takes it away, and so does the removal of the task's copy; exports/ is never lent to an agent or a lane"
   },
   "open_kept_slot": {
-    "callers": ["shared/providers", "shared/machines"],
+    "callers": ["shared/machines"],
     "serviceActors": {"shared/machines": "machines"},
     "returns": "dir",
-    "caller": "the local owner only (Liza, F66 D): the process `work` calls as the local owner from ReadOwner (the local command's input), never as the agent; for this operation also a machine of the fleet (F69): the machines slice, as its service account crew:machines, never a person who is not the owner and never another service; through operations::open. `app-server work` calls it as the owner, and the server process calls it for the machines slice: the mark of what it lends is held by the process that opened the slot (for machines, the server) until its keep of the session, its next export or its end",
+    "caller": "the machines slice, for a computer of the fleet (F69), as its service account crew:machines; never a person and never another service; through operations::open",
     "input": {
       "taskId": "a task with a copy record (removed counts)",
       "sessionId": "the session, 32 lowercase hex"
     },
-    "output": "incoming/<taskId>/<sessionId>/ of this slice's grant `git`, empty and lent, for providers to write task-<taskId>.bundle into before keep_session",
+    "output": "incoming/<taskId>/<sessionId>/ of this slice's grant `git`, empty and lent, for machines to write task-<taskId>.bundle into before keep_session",
     "refusals": {
-      "Forbidden": "the caller is neither the owner nor the machines service account",
+      "Forbidden": "the caller is not the machines service account",
       "Invalid(\"invalid_input\")": "taskId or sessionId missing or malformed",
       "Invalid(\"no_copy\")": "the task has no copy record",
-      "Invalid(\"busy\")": "KP2, T1: a live process holds the session's slot (its opening not yet ended by keep_session or by the end of that process), however long its writer takes",
+      "Invalid(\"busy\")": "KP2, T1: the session's slot is open and not yet ended by keep_session, however long its writer takes",
       "Invalid(\"unsafe_path\")": "a folder on the way is a link",
       "Internal": "the record or the folder cannot be read or written"
     },
-    "rule": "KP1: no gate of the agent (a revoked or removed session's work is kept too); KP2, T1: one slot per session, held by the live process that opened it through a flock on incoming/<taskId>/<sessionId>.open (beside the slot, not lent), never by age; once no process holds it, what a writer that is gone left is removed at the next opening; T2: keep_session, whatever its end, lets the slot go; incoming/ is never lent to an agent"
+    "rule": "KP1: no gate of the agent (a revoked or removed session's work is kept too); KP2, T1: one slot per session, its writer's from the opening until keep_session, never by age; what a server before this one left in it is removed at the next opening; T2: keep_session, whatever its end, lets the slot go; incoming/ is never lent to an agent"
   },
   "keep_session": {
-    "callers": ["shared/providers", "shared/machines"],
+    "callers": ["shared/machines"],
     "serviceActors": {"shared/machines": "machines"},
-    "caller": "the local owner only (Liza, F66 D): the process `work` calls as the local owner from ReadOwner (the local command's input), never as the agent; for this operation also a machine of the fleet (F69): the machines slice, as its service account crew:machines, never a person who is not the owner and never another service",
+    "caller": "the machines slice, for a computer of the fleet (F69), as its service account crew:machines; never a person and never another service",
     "input": {
       "taskId": "the task",
       "sessionId": "the session whose slot holds its bundle"
@@ -162,11 +160,10 @@
       "bytes": "the bundle's size"
     },
     "refusals": {
-      "Forbidden": "the caller is neither the owner nor the machines service account",
+      "Forbidden": "the caller is not the machines service account",
       "Invalid(\"invalid_input\")": "taskId or sessionId missing or malformed",
       "Invalid(\"no_copy\")": "the task has no copy record",
-      "Invalid(\"no_bundle\")": "the slot holds no bundle, or the slot is not held by this process (what a writer that is gone left is never kept); the slot goes either way",
-      "Invalid(\"busy\")": "T1: another live process holds the session's slot",
+      "Invalid(\"no_bundle\")": "the slot holds no bundle, or nobody opened it (what a server before this one left is never kept); the slot goes either way",
       "Invalid(\"unsafe_path\")": "the slot's file is not a plain file (a link, a folder), looked at without following it; the slot goes",
       "Invalid(\"invalid_bundle\")": "KB1 (F65): the bundle fails check B, the one accept runs (a quarantine reading the mirror's objects; one value of task-<task>; every prerequisite in the mirror, its base in it; no loose objects; index-pack --strict; its head a commit whose history is whole and shares a commit with the base, which may have moved on since the session began (accept's is on the base's head now); not_on_base is invalid_bundle here), with no commit to compare; what is kept is the checked copy, never the slot's file. The slot goes, and what is kept stays as it was",
       "Invalid(\"too_large\")": "the bundle is past 256 MiB; the slot goes",
@@ -177,9 +174,9 @@
     "rule": "KP1: no gate of the agent; the slot's file is moved (rename, never copied through a link) into kept/<taskId>/<sessionId>/task-<taskId>.bundle; kept/ is never lent to an agent or a lane"
   },
   "accept_kept": {
-    "callers": ["shared/providers", "shared/machines"],
+    "callers": ["shared/machines"],
     "serviceActors": {"shared/machines": "machines"},
-    "caller": "the local owner only (Liza, F66 D): the process `work` calls as the local owner from ReadOwner (the local command's input), never as the agent; for this operation also a machine of the fleet (F69): the machines slice, as its service account crew:machines, never a person who is not the owner and never another service",
+    "caller": "the machines slice, for a computer of the fleet (F69), as its service account crew:machines; never a person and never another service",
     "input": {
       "taskId": "the task",
       "sessionId": "the session whose bundle is kept",
@@ -191,13 +188,13 @@
       "commit": "the commit named"
     },
     "refusals": {
-      "Forbidden": "the caller is neither the owner nor the machines service account, or the agent is not one the task is assigned to",
+      "Forbidden": "the caller is not the machines service account, or the agent is not one the task is assigned to",
       "Invalid(\"invalid_input\")": "an input missing or malformed",
       "Invalid(<gate>)": "every refusal of open_copy for the agent; the bundle stays",
       "Invalid(\"repository_changed\")": "as accept_work",
       "Invalid(\"no_kept\")": "no bundle of the session is kept",
       "Invalid(\"no_room\")": "as accept_work; the bundle stays",
-      "Invalid(\"busy\"|\"unsafe_path\"|\"wrong_commit\"|\"invalid_bundle\")": "as Place::accept_from and accept: nothing reaches the mirror, and the bundle stays",
+      "Invalid(\"unsafe_path\"|\"wrong_commit\"|\"invalid_bundle\")": "as Place::accept_from and accept: nothing reaches the mirror, and the bundle stays",
       "Invalid(\"not_on_base\")": "the work shares no commit with the task's base: nothing reaches the mirror, and the bundle stays",
       "Invalid(\"branch_moved\")": "the task's branch has work that the commit does not continue, or it moved while the bundle was looked at: nothing of the branch changes, and the bundle stays",
       "Internal": "the record, the board or the folders cannot be read or written"

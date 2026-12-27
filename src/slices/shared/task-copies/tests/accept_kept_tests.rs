@@ -24,11 +24,11 @@ fn objects(d: &Desk) -> Vec<std::path::PathBuf> {
     found
 }
 
-/// The owner accepts the bundle kept as session `n` at `commit`, for the task's executor.
+/// Machines accepts the bundle kept as session `n` at `commit`, for the task's executor.
 fn take(d: &Desk, n: u8, commit: &str) -> Result<Value, OperationError> {
     let input =
         json!({ "taskId": "t1", "sessionId": hex32(n), "commit": commit, "agentId": "mira" });
-    d.accept_kept(&owner(), &ready_turn(), input)
+    d.accept_kept(&machines(), &ready_turn(), input)
 }
 
 /// The next commit of the sessions' own line (it begins on the base), kept as the work of session `n`: its head and
@@ -265,7 +265,7 @@ fn left_work_the_branch_does_not_take_gets_a_branch_of_its_own() {
     let newer = handed_in(&d, "a.txt");
     let (late, _) = keep_work(&d, 1);
     let input = json!({ "taskId": "t1", "sessionId": hex32(1), "commit": late, "agentId": "mira", "left": true });
-    let answer = d.accept_kept(&owner(), &ready_turn(), input).unwrap();
+    let answer = d.accept_kept(&machines(), &ready_turn(), input).unwrap();
     assert_eq!(answer["outcome"], "aside", "{answer}");
     assert_eq!(branch(&d), newer);
     let aside = format!("refs/heads/left-task-t1-{}", &late[..8]);
@@ -286,7 +286,7 @@ fn left_work_of_no_agent_gets_a_branch_of_its_own() {
     };
     let before = branches();
     let input = json!({ "taskId": "t1", "sessionId": hex32(1), "commit": late, "agentId": "", "left": true });
-    let answer = d.accept_kept(&owner(), &ready_turn(), input).unwrap();
+    let answer = d.accept_kept(&machines(), &ready_turn(), input).unwrap();
     assert_eq!(answer["outcome"], "aside", "{answer}");
     assert_eq!(
         d.w.mirror_ref(&format!("refs/heads/left-task-t1-{}", &late[..8])),
@@ -317,7 +317,7 @@ fn left_work_of_a_task_given_to_another_is_in_the_repository() {
     let d = desk("late-given");
     let (late, _) = keep_work(&d, 1);
     let input = json!({ "taskId": "t1", "sessionId": hex32(1), "commit": late, "agentId": "nobody-of-it", "left": true });
-    let answer = d.accept_kept(&owner(), &ready_turn(), input).unwrap();
+    let answer = d.accept_kept(&machines(), &ready_turn(), input).unwrap();
     assert_eq!(answer["outcome"], "aside", "{answer}");
     let aside = format!("left-task-t1-{}", &late[..8]);
     assert_eq!(sh(&d.w.remote, &["rev-parse", &aside]), late);

@@ -7,6 +7,7 @@ use super::*;
 use app_platform::storage::DEFAULT_QUOTA_BYTES;
 use std::path::Path as FsPath;
 use std::process::Command;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// Git for setting up the scene (not the slice's runner): fixed identity, local transport allowed.
@@ -2901,30 +2902,6 @@ fn a_changed_base_or_assignment_refuses_the_hand_in() {
     assert_eq!(d.w.mirror_ref("refs/heads/task-t1"), before);
 }
 
-/// A5: one hand-in of a task at a time: while one is being taken, another is `busy`, and the place's own
-/// `accept` too.
-#[test]
-fn a_second_hand_in_of_a_task_meanwhile_is_busy() {
-    let d = desk("hand-in-busy");
-    let mira = app_platform::documents::crew_principal("mira", "Mira");
-    let head = d.bundle_work(&mira, "a.txt");
-    let held = d.w.place.accepting(&d.t).unwrap();
-    assert_eq!(
-        d.accept(&mira, work_turn(&head)),
-        Err(OperationError::Invalid("busy"))
-    );
-    let file = std::fs::File::open(d.w.place.root().join("outbox/t1/task-t1.bundle")).unwrap();
-    assert_eq!(
-        d.w.place.accept(&d.t, file, &head).err().map(|r| r.code),
-        Some("busy")
-    );
-    drop(held);
-    assert_eq!(
-        d.accept(&mira, work_turn(&head)).unwrap()["outcome"],
-        "taken"
-    );
-}
-
 /// Liza B: a turn marked with this server's boot keeps the copy (`turn_running`); a mark of an earlier
 /// boot is stale and keeps nothing. The lane's end of the turn (stop, close) takes the mark away.
 #[test]
@@ -3124,11 +3101,16 @@ fn owner() -> Principal {
     }
 }
 
-// ── F66 D: a session's work kept and taken, the task's branch exported (ports of task-copies) ─────────
-// Liza's signatures: every port is called by the owner (the process `work` never speaks as the agent);
-// export_bundle and accept_kept hold the agent (`agentId`) to the gates of a turn, the others do not (KP1).
+/// The machines slice, for a computer of the fleet.
+fn machines() -> Principal {
+    app_platform::documents::crew_principal("machines", "Machines")
+}
 
-/// A session id or an export's nonce: 32 hex.
+// ── F66 D: a session's work kept and taken, the task's branch exported (ports of task-copies) ─────────
+// Every port is called by machines; export_bundle and accept_kept hold the agent (`agentId`) to the gates of
+// a turn, the others do not (KP1).
+
+/// A session id: 32 hex.
 fn hex32(n: u8) -> String {
     format!("{n:032x}")
 }
@@ -3178,10 +3160,9 @@ impl Desk {
         open_kept_slot_in(&self.store, &self.w.place, who, &d_input(session))
     }
 
-    /// The owner opens the slot of `session` and writes `bytes` into it as the session's bundle; the
-    /// slot's folder.
+    /// The slot of `session` opened and `bytes` written into it as the session's bundle; the slot's folder.
     fn slot(&self, session: &str, bytes: &[u8]) -> Result<std::path::PathBuf, OperationError> {
-        let lent = self.open_slot_as(&owner(), session)?;
+        let lent = self.open_slot_as(&machines(), session)?;
         std::fs::write(lent.path().join("task-t1.bundle"), bytes).unwrap();
         Ok(lent.path().to_path_buf())
     }
@@ -3190,10 +3171,10 @@ impl Desk {
         keep_session_in(&self.store, &self.w.place, who, &d_input(session))
     }
 
-    /// The owner keeps `bytes` as the bundle of `session`.
+    /// `bytes` kept as the bundle of `session`.
     fn kept(&self, session: &str, bytes: &[u8]) {
         self.slot(session, bytes).unwrap();
-        assert_eq!(self.keep(&owner(), session).unwrap()["outcome"], "kept");
+        assert_eq!(self.keep(&machines(), session).unwrap()["outcome"], "kept");
     }
 
     /// How many bundles the task keeps and their bytes.
@@ -3217,13 +3198,13 @@ fn head_of(package: &[u8]) -> String {
     String::from_utf8(line.to_vec()).unwrap()
 }
 
-/// D (export_bundle): the owner, for a session of an agent that passes the gates of a turn now, gets the
-/// task's branch from the mirror, at its head, in a folder of task-copies' own (`exports/<task>/<nonce>/`).
-/// Another export finds nothing of the one before (KP4). The agent itself (`crew_principal`, not the owner):
-/// `Forbidden`; an agent the task is not assigned to: `Forbidden`; one a gate holds: its reason; no agent
-/// named, nothing said of what the computer has, or no commit named there: `invalid_input`.
+/// D (export_bundle): machines, for a session of an agent that passes the gates of a turn now, gets the
+/// task's branch from the mirror, at its head, in a folder of task-copies' own (`exports/<task>/`).
+/// Another export finds nothing of the one before (KP4). The agent itself: `Forbidden`; an agent the task is
+/// not assigned to: `Forbidden`; one a gate holds: its reason; no agent named, nothing said of what the
+/// computer has, or no commit named there: `invalid_input`.
 #[test]
-fn export_bundle_gives_the_owner_only_the_tasks_branch_from_the_mirror() {
+fn export_bundle_gives_only_the_tasks_branch_from_the_mirror() {
     let d = desk("d-export");
     let mira = app_platform::documents::crew_principal("mira", "Mira");
     let head = d.bundle_work(&mira, "a.txt");
@@ -3232,34 +3213,25 @@ fn export_bundle_gives_the_owner_only_the_tasks_branch_from_the_mirror() {
         "taken"
     );
     let input = json!({ "taskId": "t1", "agentId": "mira", "have": "" });
-    let export = |who: &Principal, turn: &Turn, input: &Value, nonce: u8| {
-        export_bundle_in(&d.store, &d.w.place, turn, who, input, &hex32(nonce))
+    let export = |who: &Principal, input: &Value| {
+        export_bundle_in(&d.store, &d.w.place, &ready_turn(), who, input)
     };
-    let first = export(&owner(), &ready_turn(), &input, 1).unwrap();
     let exports = d.w.place.root().join("exports/t1");
-    assert!(first.path().starts_with(&exports), "{:?}", first.path());
-    let bundle = first.path().join("task-t1.bundle");
-    assert_eq!(files_under(first.path()), vec![bundle.clone()]);
-    assert_eq!(head_of(&std::fs::read(bundle).unwrap()), head);
-    let first_dir = first.path().to_path_buf();
-    drop(first);
-    let again = export(&owner(), &ready_turn(), &input, 2).unwrap();
-    assert!(!first_dir.exists(), "an export of the one before stays");
-    // Beside the bundles stand only the marks of the exports a live process holds (`<nonce>.open`).
-    let bundles: Vec<_> = files_under(&exports)
-        .into_iter()
-        .filter(|f| f.extension().is_none_or(|e| e != "open"))
-        .collect();
-    assert_eq!(bundles, vec![again.path().join("task-t1.bundle")]);
-    drop(again);
+    // The second finds an export of the one before, and what an earlier version left beside it.
+    for _ in 0..2 {
+        let lent = export(&machines(), &input).unwrap();
+        assert_eq!(lent.path(), exports);
+        let bundle = exports.join("task-t1.bundle");
+        assert_eq!(files_under(&exports), vec![bundle.clone()]);
+        assert_eq!(head_of(&std::fs::read(bundle).unwrap()), head);
+        std::fs::create_dir(exports.join(hex32(1))).unwrap();
+        std::fs::write(exports.join(format!("{}.open", hex32(1))), b"").unwrap();
+    }
 
-    assert_eq!(
-        export(&mira, &ready_turn(), &input, 3).err(),
-        Some(OperationError::Forbidden)
-    );
+    assert_eq!(export(&mira, &input).err(), Some(OperationError::Forbidden));
     let lev = json!({ "taskId": "t1", "agentId": "lev", "have": "" });
     assert_eq!(
-        export(&owner(), &ready_turn(), &lev, 4).err(),
+        export(&machines(), &lev).err(),
         Some(OperationError::Forbidden)
     );
     for input in [
@@ -3268,7 +3240,7 @@ fn export_bundle_gives_the_owner_only_the_tasks_branch_from_the_mirror() {
         json!({ "taskId": "t1", "agentId": "mira", "have": "main" }),
     ] {
         assert_eq!(
-            export(&owner(), &ready_turn(), &input, 6).err(),
+            export(&machines(), &input).err(),
             Some(OperationError::Invalid("invalid_input")),
             "{input}"
         );
@@ -3282,17 +3254,10 @@ fn export_bundle_gives_the_owner_only_the_tasks_branch_from_the_mirror() {
 fn a_package_for_another_computer_carries_the_head_and_then_only_what_is_new() {
     let d = desk("d-package");
     let mira = app_platform::documents::crew_principal("mira", "Mira");
-    let package = |have: &str, nonce: u8| {
+    let package = |have: &str| {
         let input = json!({ "taskId": "t1", "agentId": "mira", "have": have });
-        let lent = export_bundle_in(
-            &d.store,
-            &d.w.place,
-            &ready_turn(),
-            &owner(),
-            &input,
-            &hex32(nonce),
-        )
-        .unwrap();
+        let lent =
+            export_bundle_in(&d.store, &d.w.place, &ready_turn(), &machines(), &input).unwrap();
         let bytes = std::fs::read(lent.path().join("task-t1.bundle")).unwrap();
         let head = head_of(&bytes);
         let pack = bytes[head.len() + 1..].to_vec();
@@ -3316,7 +3281,7 @@ fn a_package_for_another_computer_carries_the_head_and_then_only_what_is_new() {
 
     let first = d.bundle_work(&mira, "a.txt");
     d.accept(&mira, work_turn(&first)).unwrap();
-    let (head, pack) = package("", 1);
+    let (head, pack) = package("");
     assert_eq!(head, first);
     take(&pack);
     std::fs::write(air.join(".git/shallow"), format!("{head}\n")).unwrap();
@@ -3327,7 +3292,7 @@ fn a_package_for_another_computer_carries_the_head_and_then_only_what_is_new() {
 
     let second = d.bundle_work(&mira, "b.txt");
     d.accept(&mira, work_turn(&second)).unwrap();
-    let (next, pack) = package(&first, 2);
+    let (next, pack) = package(&first);
     assert_eq!(next, second);
     take(&pack);
     sh(&air, &["merge-base", "--is-ancestor", &first, &second]);
@@ -3351,7 +3316,7 @@ fn a_package_for_another_computer_carries_the_head_and_then_only_what_is_new() {
     let second = theirs;
 
     // A commit the mirror does not know is no base to start from: the head alone, as to an empty computer.
-    let (head, _) = package(&"a".repeat(40), 3);
+    let (head, _) = package(&"a".repeat(40));
     assert_eq!(head, second);
 }
 
@@ -3374,14 +3339,14 @@ fn a_received_tasks_folders_stand_apart_and_go_whole() {
     assert!(d.w.place.lend_received("../t1", "copy").is_err());
 }
 
-/// D (open_kept_slot, keep_session): only the owner keeps a session's bundle, from the session's slot
+/// D (open_kept_slot, keep_session): a session's bundle is kept from the session's slot
 /// (`incoming/<task>/<session>/`), moved into `kept/<task>/<session>/task-<task>.bundle`. KP1: no gate of
 /// the agent holds it: the work of a session whose copy was removed is kept all the same. A repeat with the
 /// same bytes is `kept`, with other bytes `exists`; a slot's file that is a link is refused; one past
 /// 256 MiB is `too_large` and goes; the slot opened again while it stands is `busy` (KP2); the fifth
 /// session's bundle is `kept_full` and the four kept stay whole; `kept_of` counts the kept ones only.
 #[test]
-fn only_the_owner_keeps_a_sessions_bundle_within_its_limits() {
+fn a_sessions_bundle_is_kept_within_its_limits() {
     let d = desk("d-keep");
     let mira = app_platform::documents::crew_principal("mira", "Mira");
     let (s1, s2) = (hex32(1), hex32(2));
@@ -3396,7 +3361,7 @@ fn only_the_owner_keeps_a_sessions_bundle_within_its_limits() {
     assert!(slot.starts_with(d.w.place.root().join("incoming/t1").join(&s1)));
     assert_eq!(d.keep(&mira, &s1), Err(OperationError::Forbidden));
     assert_eq!(
-        d.keep(&owner(), &s1).unwrap(),
+        d.keep(&machines(), &s1).unwrap(),
         json!({ "outcome": "kept", "bytes": one.len() })
     );
     assert_eq!(std::fs::read(d.kept_file(&s1)).unwrap(), one);
@@ -3404,7 +3369,7 @@ fn only_the_owner_keeps_a_sessions_bundle_within_its_limits() {
     d.kept(&s1, &one);
     d.slot(&s1, &two).unwrap();
     assert_eq!(
-        d.keep(&owner(), &s1),
+        d.keep(&machines(), &s1),
         Err(OperationError::Invalid("exists"))
     );
     assert_eq!(std::fs::read(d.kept_file(&s1)).unwrap(), one);
@@ -3413,7 +3378,7 @@ fn only_the_owner_keeps_a_sessions_bundle_within_its_limits() {
     let upper = "A".repeat(32);
     for session in ["x", "../t2", upper.as_str()] {
         assert_eq!(
-            d.keep(&owner(), session),
+            d.keep(&machines(), session),
             Err(OperationError::Invalid("invalid_input")),
             "{session}"
         );
@@ -3425,7 +3390,7 @@ fn only_the_owner_keeps_a_sessions_bundle_within_its_limits() {
     std::fs::write(&elsewhere, b"not the session's").unwrap();
     std::os::unix::fs::symlink(&elsewhere, slot.join("task-t1.bundle")).unwrap();
     assert_eq!(
-        d.keep(&owner(), &s2),
+        d.keep(&machines(), &s2),
         Err(OperationError::Invalid("unsafe_path"))
     );
     assert!(!d.kept_file(&s2).exists());
@@ -3438,14 +3403,14 @@ fn only_the_owner_keeps_a_sessions_bundle_within_its_limits() {
         .set_len(super::copies::MAX_BUNDLE + 1)
         .unwrap();
     assert_eq!(
-        d.keep(&owner(), &s2),
+        d.keep(&machines(), &s2),
         Err(OperationError::Invalid("too_large"))
     );
     assert!(!slot.exists(), "a slot too large stays");
     // KP2: the slot is its call's own: opened again while it stands, busy, and its bytes stay.
     d.slot(&s2, &two).unwrap();
     assert_eq!(d.slot(&s2, b"mixed"), Err(OperationError::Invalid("busy")));
-    assert_eq!(d.keep(&owner(), &s2).unwrap()["outcome"], "kept");
+    assert_eq!(d.keep(&machines(), &s2).unwrap()["outcome"], "kept");
     assert_eq!(std::fs::read(d.kept_file(&s2)).unwrap(), two);
 
     // KP1: the copy removed (the session revoked with it): its work is kept all the same.
@@ -3458,7 +3423,7 @@ fn only_the_owner_keeps_a_sessions_bundle_within_its_limits() {
     // The fifth: kept_full, and the four stay whole.
     d.slot(&hex32(5), &five).unwrap();
     assert_eq!(
-        d.keep(&owner(), &hex32(5)),
+        d.keep(&machines(), &hex32(5)),
         Err(OperationError::Invalid("kept_full"))
     );
     assert!(!d.kept_file(&hex32(5)).exists());
@@ -3471,15 +3436,14 @@ fn only_the_owner_keeps_a_sessions_bundle_within_its_limits() {
     // A task with no record keeps nothing.
     let t3 = json!({ "taskId": "t3", "sessionId": s1 });
     assert_eq!(
-        open_kept_slot_in(&d.store, &d.w.place, &owner(), &t3).err(),
+        open_kept_slot_in(&d.store, &d.w.place, &machines(), &t3).err(),
         Some(OperationError::Invalid("no_copy"))
     );
 }
 
-/// KP3 (F65 T1, T2): a slot is held by the process that opened it, never by its age: opened again while
-/// it is held (by this process too), it is `busy`; its keep, whatever the end, lets it go, and the next
-/// opening finds it empty. Another session's slot and what is kept are untouched, and `kept_of` never
-/// counts a slot. Between processes: `a_live_writer_holds_its_slot_and_a_dead_writers_slot_opens_at_once`.
+/// KP3 (F65 T1, T2): a slot is its writer's from its opening on, never let go by its age: opened again, it is
+/// `busy`; its keep, whatever the end, lets it go, and the next opening finds it empty. Another session's slot
+/// and what is kept are untouched, and `kept_of` never counts a slot.
 #[test]
 fn a_slot_is_held_by_its_opener_until_its_keep_ends() {
     let d = desk("d-slots");
@@ -3490,14 +3454,14 @@ fn a_slot_is_held_by_its_opener_until_its_keep_ends() {
     let other = d.slot(&s2, b"other").unwrap();
     assert_eq!(d.kept_of(), (1, one.len() as u64));
     assert_eq!(
-        d.open_slot_as(&owner(), &s1).err(),
+        d.open_slot_as(&machines(), &s1).err(),
         Some(OperationError::Invalid("busy"))
     );
     assert_eq!(
-        d.keep(&owner(), &s1),
+        d.keep(&machines(), &s1),
         Err(OperationError::Invalid("exists"))
     );
-    let fresh = d.open_slot_as(&owner(), &s1).unwrap();
+    let fresh = d.open_slot_as(&machines(), &s1).unwrap();
     assert_eq!(files_under(fresh.path()), Vec::<std::path::PathBuf>::new());
     drop(fresh);
     assert_eq!(
@@ -3508,7 +3472,30 @@ fn a_slot_is_held_by_its_opener_until_its_keep_ends() {
     assert_eq!(d.kept_of(), (1, one.len() as u64));
 }
 
-/// D (accept_kept, D5.17): the owner takes a kept bundle for an agent that passes the gates of a turn now
+/// What a server before this one left in a slot is nobody's: it is never kept, and the slot opens empty.
+#[test]
+fn what_an_earlier_server_left_in_a_slot_is_not_kept() {
+    let d = desk("d-slot-left");
+    let session = hex32(1);
+    let bytes = d.work_bundle(1);
+    let slot = d.w.place.root().join("incoming/t1").join(&session);
+    let leave = || {
+        std::fs::create_dir_all(&slot).unwrap();
+        std::fs::write(slot.join("task-t1.bundle"), &bytes).unwrap();
+    };
+    let no_bundle = Err(OperationError::Invalid("no_bundle"));
+    leave();
+    assert_eq!(d.keep(&machines(), &session), no_bundle);
+    assert!(!slot.exists());
+    leave();
+    let fresh = d.open_slot_as(&machines(), &session).unwrap();
+    assert_eq!(files_under(fresh.path()), Vec::<std::path::PathBuf>::new());
+    // A keep that found no bundle lets the slot go too.
+    assert_eq!(d.keep(&machines(), &session), no_bundle);
+    assert!(d.open_slot_as(&machines(), &session).is_ok());
+}
+
+/// D (accept_kept, D5.17): machines takes a kept bundle for an agent that passes the gates of a turn now
 /// (the agent itself is `Forbidden`; a gate holding the agent refuses, and the bundle stays), through
 /// `accept_from` and its quarantine, at exactly the named commit: only `task-<task>` moves, whatever else
 /// the bundle holds (the base branch moved, a tag, HEAD); every other ref of the mirror and its HEAD stay
@@ -3549,14 +3536,14 @@ fn accept_kept_moves_only_the_tasks_branch_and_keeps_the_bundle_on_a_refusal() {
     assert!(d.kept_file(&s1).exists(), "a refusal took the bundle");
     // The base branch's head of the bundle named as the commit: nothing moves, and the bundle stays.
     assert!(
-        d.accept_kept(&owner(), &ready_turn(), input(&s1, &past))
+        d.accept_kept(&machines(), &ready_turn(), input(&s1, &past))
             .is_err()
     );
     assert_eq!(others(), refs_before);
     assert!(d.kept_file(&s1).exists(), "a refusal took the bundle");
 
     let taken = d
-        .accept_kept(&owner(), &ready_turn(), input(&s1, &head))
+        .accept_kept(&machines(), &ready_turn(), input(&s1, &head))
         .unwrap();
     assert_eq!(taken, json!({ "outcome": "taken", "commit": head }));
     assert_eq!(d.w.mirror_ref("refs/heads/task-t1"), head);
@@ -3568,13 +3555,13 @@ fn accept_kept_moves_only_the_tasks_branch_and_keeps_the_bundle_on_a_refusal() {
     let s2 = hex32(2);
     d.kept(&s2, &bytes);
     assert_eq!(
-        d.accept_kept(&owner(), &ready_turn(), input(&s2, &head))
+        d.accept_kept(&machines(), &ready_turn(), input(&s2, &head))
             .unwrap()["outcome"],
         "unchanged"
     );
     assert!(!d.kept_file(&s2).exists(), "an unchanged bundle stays");
     assert_eq!(
-        d.accept_kept(&owner(), &ready_turn(), input(&hex32(3), &head)),
+        d.accept_kept(&machines(), &ready_turn(), input(&hex32(3), &head)),
         Err(OperationError::Invalid("no_kept"))
     );
 }
@@ -3589,17 +3576,7 @@ fn the_kept_the_incoming_and_the_exports_are_never_an_agents() {
     d.kept(&hex32(1), &d.work_bundle(1));
     d.slot(&hex32(2), b"half").unwrap();
     let input = json!({ "taskId": "t1", "agentId": "mira", "have": "" });
-    drop(
-        export_bundle_in(
-            &d.store,
-            &d.w.place,
-            &ready_turn(),
-            &owner(),
-            &input,
-            &hex32(1),
-        )
-        .unwrap(),
-    );
+    drop(export_bundle_in(&d.store, &d.w.place, &ready_turn(), &machines(), &input).unwrap());
     let a = "a".repeat(32);
     let copy = open_turn_in(&d.store, &d.w.place, &ready_turn(), &mira, "t1", &a, 5).unwrap();
     let outbox = open_outbox_in(&d.store, &d.w.place, &ready_turn(), &mira, "t1").unwrap();
@@ -3631,561 +3608,112 @@ fn the_kept_the_incoming_and_the_exports_are_never_an_agents() {
     }
 }
 
-// ── F66 D between processes (F65 T1-T4): `app-server work` calls the ports of D from a process of its
-// own beside the server's. Each test runs in processes of its own over one scene: the outer test makes the
-// scene and runs the lead; the lead sets the copy up and runs helpers in roles. All of them reach the same
-// folder through the slice's own grant `git` (their APP_DATA_DIR is the scene's).
-
-const D_ROLE: &str = "HORNHOOF_TASK_COPIES_D_ROLE";
-const D_SCENE: &str = "HORNHOOF_TASK_COPIES_D_SCENE";
-
-/// The role of this process and the scene; `None` in the outer test, which ran the lead and checked it.
-fn d_role() -> Option<(String, std::path::PathBuf)> {
-    super::super::ensure_catalog();
-    if let (Ok(role), Some(scene)) = (std::env::var(D_ROLE), std::env::var_os(D_SCENE)) {
-        return Some((role, scene.into()));
-    }
-    let scene = super::super::resources().temp("dproc").unwrap();
-    for made in ["data", "private"] {
-        std::fs::create_dir_all(scene.path().join(made)).unwrap();
-    }
-    let out = d_process(scene.path(), "lead").output().unwrap();
-    assert!(
-        out.status.success(),
-        "stdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(scene.path().join("passed").exists(), "the lead ran");
-    None
-}
-
-/// This test again, in a process of its own, in `role`, over `scene`.
-fn d_process(scene: &FsPath, role: &str) -> Command {
-    let mut cmd = Command::new(std::env::current_exe().unwrap());
-    cmd.arg("--exact")
-        .arg(std::thread::current().name().unwrap())
-        .arg("--nocapture")
-        .env_clear()
-        .env(D_ROLE, role)
-        .env(D_SCENE, scene)
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", scene)
-        .env("TMPDIR", scene)
-        .env("APP_DATA_DIR", scene.join("data"))
-        .env("HORNHOOF_PRIVATE_DIR", scene.join("private"));
-    cmd
-}
-
-/// A helper process, killed (SIGKILL) and reaped when dropped.
-struct Helper(std::process::Child);
-
-impl Helper {
-    fn spawn(scene: &FsPath, role: &str) -> Self {
-        Self(d_process(scene, role).spawn().unwrap())
-    }
-
-    fn kill(mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-
-    /// Waits for the helper to end on its own; whether it passed.
-    fn passed(mut self) -> bool {
-        self.0.wait().unwrap().success()
-    }
-}
-
-impl Drop for Helper {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-/// Waits (up to 30 s) until `name` stands in the scene.
-fn wait_for(scene: &FsPath, name: &str) {
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while !scene.join(name).exists() {
-        assert!(std::time::Instant::now() < until, "{name} never came");
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
-
-fn touch(scene: &FsPath, name: &str) {
-    std::fs::write(scene.join(name), b"").unwrap();
-}
-
-/// One process's view of the scene: the copies through the grant `git`, the record, the task.
-struct Shared {
-    scene: std::path::PathBuf,
-    place: Place,
-    store: SliceStore,
-    t: Target,
-}
-
-impl Shared {
-    /// The lead (`fresh`) makes the department's remote and the task's copy first.
-    fn of(scene: &FsPath, fresh: bool) -> Self {
-        let remote = scene.join("remote.git");
-        if fresh {
-            sh(scene, &["init", "-q", "--bare", "remote.git"]);
-            sh(scene, &["clone", "-q", remote.to_str().unwrap(), "other"]);
-            let other = scene.join("other");
-            sh(&other, &["symbolic-ref", "HEAD", "refs/heads/main"]);
-            commit(&other, "README.md", "shop\n", "start");
-            sh(&other, &["push", "-q", "origin", "main"]);
-        }
-        let root = super::super::resources().dir(GIT_DIR).unwrap();
-        let place = Place::open(root, Transports::HttpsAndLocal);
-        let t = Target {
-            task_id: "t1".into(),
-            department_id: "dept-1".into(),
-            repository_id: "repo-1".into(),
-            url: remote.to_string_lossy().into_owned(),
-            base: "main".into(),
-            folder: "shop".into(),
-        };
-        let data_dir = scene.join("store");
-        std::fs::create_dir_all(&data_dir).unwrap();
-        let store = Store::new(data_dir, DEFAULT_QUOTA_BYTES)
-            .for_slice(SLICE_ID)
-            .unwrap();
-        if fresh {
-            place.prepare(&t).unwrap();
-            let mut data = Copies::default();
-            data.copies.insert("t1".into(), entry(&t));
-            assert!(save(&store, &data).is_ok());
-        }
-        Self {
-            scene: scene.to_path_buf(),
-            place,
-            store,
-            t,
-        }
-    }
-
-    fn open_slot(&self, session: &str) -> Result<Lent, OperationError> {
-        open_kept_slot_in(&self.store, &self.place, &owner(), &d_input(session))
-    }
-
-    fn export(&self, nonce: u8) -> Result<Lent, OperationError> {
-        let input = json!({ "taskId": "t1", "agentId": "mira", "have": "" });
-        export_bundle_in(
-            &self.store,
-            &self.place,
-            &ready_turn(),
-            &owner(),
-            &input,
-            &hex32(nonce),
-        )
-    }
-
-    fn passed(&self) {
-        touch(&self.scene, "passed");
-    }
-}
-
-/// T1 (F65): a slot is held by the live process that opened it, not by its age. While its writer lives,
-/// the session's slot is `busy`, even past an hour (a slow stdin is no abandoned slot); once the writer is
-/// gone (SIGKILL), the slot opens at once, empty: what the dead writer left goes.
+/// T4 (F65, the whole table): every operation that goes through the record's step waits for a step that
+/// runs, and goes on after it: open_copy, open_kept_slot, keep_session, export_bundle, accept_kept,
+/// accept_work, end_turn.
 #[test]
-fn a_live_writer_holds_its_slot_and_a_dead_writers_slot_opens_at_once() {
-    let Some((role, scene)) = d_role() else {
-        return;
-    };
-    let s1 = hex32(1);
-    if role == "hold-slot" {
-        let p = Shared::of(&scene, false);
-        let slot = p.open_slot(&s1).unwrap();
-        std::fs::write(slot.path().join("task-t1.bundle"), b"half").unwrap();
-        touch(&scene, "ready");
-        std::thread::sleep(std::time::Duration::from_secs(60));
-        return;
-    }
-    let p = Shared::of(&scene, true);
-    let writer = Helper::spawn(&scene, "hold-slot");
-    wait_for(&scene, "ready");
-    assert_eq!(
-        p.open_slot(&s1).err(),
-        Some(OperationError::Invalid("busy"))
-    );
-    // Its mark an hour and more old: the writer lives, so the slot is still its own.
-    let mark = p
-        .place
-        .root()
-        .join("incoming/t1")
-        .join(format!("{s1}.open"));
-    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 60 * 60);
-    std::fs::File::options()
-        .write(true)
-        .open(&mark)
-        .unwrap()
-        .set_modified(old)
-        .unwrap();
-    assert_eq!(
-        p.open_slot(&s1).err(),
-        Some(OperationError::Invalid("busy")),
-        "a live writer's slot was taken for its age"
-    );
-    writer.kill();
-    let fresh = p.open_slot(&s1).unwrap();
-    assert_eq!(files_under(fresh.path()), Vec::<std::path::PathBuf>::new());
-    p.passed();
-}
-
-/// T3 (F65): two exports of one task at once are both read whole: an export removes only what no live
-/// process holds, so the second never takes the first's bundle away before it is read.
-#[test]
-fn two_exports_of_a_task_at_once_are_both_read_whole() {
-    let Some((role, scene)) = d_role() else {
-        return;
-    };
-    if role == "export-read" {
-        let p = Shared::of(&scene, false);
-        let lent = p.export(1).unwrap();
-        touch(&scene, "ready");
-        wait_for(&scene, "go");
-        let bytes = std::fs::read(lent.path().join("task-t1.bundle"))
-            .expect("the first export, read after the second began");
-        std::fs::write(scene.join("first.bundle"), bytes).unwrap();
-        touch(&scene, "read");
-        return;
-    }
-    let p = Shared::of(&scene, true);
-    let head = sh(
-        &p.place.root().join("mirrors/dept-1/shop.git"),
-        &["rev-parse", "refs/heads/task-t1"],
-    );
-    let first = Helper::spawn(&scene, "export-read");
-    wait_for(&scene, "ready");
-    let second = p.export(2).unwrap();
-    let mine = std::fs::read(second.path().join("task-t1.bundle")).unwrap();
-    touch(&scene, "go");
-    assert!(first.passed(), "the first export was taken away");
-    let theirs = std::fs::read(scene.join("first.bundle")).unwrap();
-    assert_eq!(head_of(&mine), head);
-    assert_eq!(head_of(&theirs), head);
-    p.passed();
-}
-
-/// T4 (F65): every step that writes the mirror, the quarantine or the record takes the step's lock between
-/// processes (`step.lock` in the grant `git`, flock) before its own Mutex: while another process holds it,
-/// a kept bundle's keeping and taking, a hand-in and a turn's end all wait, and go on once it is let go.
-#[test]
-fn every_step_waits_for_the_step_lock_another_process_holds() {
-    let Some((role, scene)) = d_role() else {
-        return;
-    };
-    if role == "hold-step" {
-        let p = Shared::of(&scene, false);
-        let lock = std::fs::File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(p.place.root().join("step.lock"))
-            .unwrap();
-        lock.lock().unwrap();
-        touch(&scene, "ready");
-        wait_for(&scene, "release");
-        drop(lock);
-        return;
-    }
-    let p = Shared::of(&scene, true);
+fn every_operation_through_the_record_waits_for_the_step_that_runs() {
+    let d = desk("d-step-waits");
+    let (store, place, t) = (&d.store, &d.w.place, &d.t);
     let mira = app_platform::documents::crew_principal("mira", "Mira");
-    let turn = ready_turn();
-    // Before the lock is held: a session's bundle in its slot, the same work kept for another session and
-    // handed in by the work turn, and a turn's mark.
-    let copy = p.place.root().join("copies/t1");
+    let (machines, turn) = (machines(), ready_turn());
+    let copy = place.root().join("copies/t1");
     let head = commit(&copy, "a.txt", "work\n", "Work");
-    let work = scene.join("work.bundle");
-    bundle_of(&copy, &work, &["task-t1"]);
-    let bytes = std::fs::read(&work).unwrap();
-    let (s1, s2) = (hex32(1), hex32(2));
-    let slot = p.open_slot(&s2).unwrap();
-    std::fs::write(slot.path().join("task-t1.bundle"), &bytes).unwrap();
-    keep_session_in(&p.store, &p.place, &owner(), &d_input(&s2)).unwrap();
-    let slot = p.open_slot(&s1).unwrap();
-    std::fs::write(slot.path().join("task-t1.bundle"), &bytes).unwrap();
-    let outbox = open_outbox_in(&p.store, &p.place, &turn, &mira, "t1").unwrap();
-    std::fs::write(outbox.path().join("task-t1.bundle"), &bytes).unwrap();
-    let token = "a".repeat(32);
-    drop(open_turn_in(&p.store, &p.place, &turn, &mira, "t1", &token, 5).unwrap());
-
-    let holder = Helper::spawn(&scene, "hold-step");
-    wait_for(&scene, "ready");
-    let given = |_: &Principal, _: &str| -> Result<Target, Refusal> { Ok(p.t.clone()) };
-    let kept = json!({ "taskId": "t1", "sessionId": s2, "commit": head, "agentId": "mira" });
-    let results = std::thread::scope(|scope| {
-        let steps = vec![
-            (
-                "keep_session",
-                scope.spawn(|| keep_session_in(&p.store, &p.place, &owner(), &d_input(&s1))),
-            ),
-            (
-                "accept_kept",
-                scope.spawn(|| accept_kept_in(&p.store, &p.place, &given, &turn, &owner(), &kept)),
-            ),
-            (
-                "accept_work",
-                scope.spawn(|| {
-                    accept_work_in(&p.store, &p.place, &given, &turn, &mira, &work_turn(&head))
-                }),
-            ),
-            (
-                "end_turn",
-                scope.spawn(|| end_turn_in(&p.store, &p.place, &mira, "t1", Some(token.as_str()))),
-            ),
-        ];
-        std::thread::sleep(std::time::Duration::from_millis(800));
-        let early: Vec<&str> = steps
-            .iter()
-            .filter(|(_, step)| step.is_finished())
-            .map(|(name, _)| *name)
-            .collect();
-        touch(&scene, "release");
-        let done: Vec<(&str, Result<Value, OperationError>)> = steps
-            .into_iter()
-            .map(|(name, step)| (name, step.join().unwrap()))
-            .collect();
-        (early, done)
-    });
-    assert!(holder.passed());
-    let (early, done) = results;
-    assert_eq!(
-        early,
-        Vec::<&str>::new(),
-        "went on under another process's step lock"
-    );
-    for (name, result) in done {
-        assert!(result.is_ok(), "{name}: {result:?}");
-    }
-    assert!(!p.place.root().join("quarantine/t1").exists());
-    assert_eq!(d_mirror_head(&p), head);
-    p.passed();
-}
-
-fn d_mirror_head(p: &Shared) -> String {
-    sh(
-        &p.place.root().join("mirrors/dept-1/shop.git"),
-        &["rev-parse", "refs/heads/task-t1"],
-    )
-}
-
-/// T2 (F65): a keep that ended without a bundle (providers' bad tar: exit 4 with no keep_session, or a
-/// keep_session that found none) never leaves the session's slot busy: in the same process the slot opens
-/// again at once after keep_session's `no_bundle`, and after a writer process that ended, it opens at once,
-/// empty.
-#[test]
-fn a_slot_whose_keep_failed_or_whose_writer_ended_opens_again_at_once() {
-    let Some((role, scene)) = d_role() else {
-        return;
-    };
-    let (s1, s2) = (hex32(1), hex32(2));
-    if role == "write-and-end" {
-        let p = Shared::of(&scene, false);
-        let slot = p.open_slot(&s2).unwrap();
-        std::fs::write(slot.path().join("task-t1.bundle"), b"half a tar").unwrap();
-        return;
-    }
-    let p = Shared::of(&scene, true);
-    drop(p.open_slot(&s1).unwrap());
-    assert_eq!(
-        keep_session_in(&p.store, &p.place, &owner(), &d_input(&s1)),
-        Err(OperationError::Invalid("no_bundle"))
-    );
-    assert!(
-        p.open_slot(&s1).is_ok(),
-        "a keep with no bundle left its slot busy"
-    );
-
-    assert!(Helper::spawn(&scene, "write-and-end").passed());
-    let fresh = p.open_slot(&s2).expect("an ended writer's slot left busy");
-    assert_eq!(files_under(fresh.path()), Vec::<std::path::PathBuf>::new());
-    p.passed();
-}
-
-impl Shared {
-    /// The copy of `task` made at its first use, as the server makes it.
-    fn prepare(&self, task: &str) -> Result<(), OperationError> {
-        let t = self.t.clone();
-        let resolve = move |_: &Principal, task: &str| -> Result<Target, Refusal> {
-            Ok(Target {
-                task_id: task.into(),
-                ..t.clone()
-            })
-        };
-        prepare_for(
-            &self.store,
-            &self.place,
-            &resolve,
-            &ready_turn(),
-            &owner(),
-            task,
-            1_700_000_000_000,
-        )
-    }
-}
-
-/// T4 (F65, the whole table): every operation that goes through the record's step waits while another
-/// process holds `step.lock`, and goes on once it is let go: open_copy, open_kept_slot, keep_session,
-/// export_bundle, accept_kept, accept_work, end_turn.
-#[test]
-fn every_operation_through_the_record_waits_for_the_step_lock_another_process_holds() {
-    let Some((role, scene)) = d_role() else {
-        return;
-    };
-    if role == "hold-step" {
-        let p = Shared::of(&scene, false);
-        let lock = std::fs::File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(p.place.root().join("step.lock"))
-            .unwrap();
-        lock.lock().unwrap();
-        touch(&scene, "ready");
-        wait_for(&scene, "release");
-        drop(lock);
-        return;
-    }
-    let p = Shared::of(&scene, true);
-    let mira = app_platform::documents::crew_principal("mira", "Mira");
-    let turn = ready_turn();
-    let copy = p.place.root().join("copies/t1");
-    let head = commit(&copy, "a.txt", "work\n", "Work");
-    let work = scene.join("work.bundle");
+    let work = d.w.dir.join("work.bundle");
     bundle_of(&copy, &work, &["task-t1"]);
     let bytes = std::fs::read(&work).unwrap();
     let (s1, s2, s3) = (hex32(1), hex32(2), hex32(3));
-    {
-        let slot = p.open_slot(&s2).unwrap();
-        std::fs::write(slot.path().join("task-t1.bundle"), &bytes).unwrap();
-        keep_session_in(&p.store, &p.place, &owner(), &d_input(&s2)).unwrap();
-    }
-    let slot = p.open_slot(&s1).unwrap();
-    std::fs::write(slot.path().join("task-t1.bundle"), &bytes).unwrap();
-    let outbox = open_outbox_in(&p.store, &p.place, &turn, &mira, "t1").unwrap();
+    d.kept(&s2, &bytes);
+    d.slot(&s1, &bytes).unwrap();
+    let outbox = open_outbox_in(store, place, &turn, &mira, "t1").unwrap();
     std::fs::write(outbox.path().join("task-t1.bundle"), &bytes).unwrap();
     let (a, b) = ("a".repeat(32), "b".repeat(32));
-    drop(open_turn_in(&p.store, &p.place, &turn, &mira, "t1", &a, 5).unwrap());
+    drop(open_turn_in(store, place, &turn, &mira, "t1", &a, 5).unwrap());
 
-    let holder = Helper::spawn(&scene, "hold-step");
-    wait_for(&scene, "ready");
-    let given = |_: &Principal, _: &str| -> Result<Target, Refusal> { Ok(p.t.clone()) };
+    let given = |_: &Principal, _: &str| -> Result<Target, Refusal> { Ok(t.clone()) };
     let kept = json!({ "taskId": "t1", "sessionId": s2, "commit": head, "agentId": "mira" });
+    let export = json!({ "taskId": "t1", "agentId": "mira", "have": "" });
+    let (slot1, slot3, hand_in) = (d_input(&s1), d_input(&s3), work_turn(&head));
     let ok = |r: Result<Value, OperationError>| r.map(drop).map_err(|e| format!("{e:?}"));
     let lent = |r: Result<Lent, OperationError>| r.map(drop).map_err(|e| format!("{e:?}"));
     type Step<'a> = Box<dyn FnOnce() -> Result<(), String> + Send + 'a>;
     let table: Vec<(&str, Step)> = vec![
         (
             "open_copy",
-            Box::new(|| lent(open_turn_in(&p.store, &p.place, &turn, &mira, "t1", &b, 6))),
+            Box::new(|| lent(open_turn_in(store, place, &turn, &mira, "t1", &b, 6))),
         ),
-        ("open_kept_slot", Box::new(|| lent(p.open_slot(&s3)))),
+        (
+            "open_kept_slot",
+            Box::new(|| lent(open_kept_slot_in(store, place, &machines, &slot3))),
+        ),
         (
             "keep_session",
-            Box::new(|| ok(keep_session_in(&p.store, &p.place, &owner(), &d_input(&s1)))),
+            Box::new(|| ok(keep_session_in(store, place, &machines, &slot1))),
         ),
-        ("export_bundle", Box::new(|| lent(p.export(9)))),
+        (
+            "export_bundle",
+            Box::new(|| lent(export_bundle_in(store, place, &turn, &machines, &export))),
+        ),
         (
             "accept_kept",
             Box::new(|| {
                 ok(accept_kept_in(
-                    &p.store,
-                    &p.place,
-                    &given,
-                    &turn,
-                    &owner(),
-                    &kept,
+                    store, place, &given, &turn, &machines, &kept,
                 ))
             }),
         ),
         (
             "accept_work",
-            Box::new(|| {
-                ok(accept_work_in(
-                    &p.store,
-                    &p.place,
-                    &given,
-                    &turn,
-                    &mira,
-                    &work_turn(&head),
-                ))
-            }),
+            Box::new(|| ok(accept_work_in(store, place, &given, &turn, &mira, &hand_in))),
         ),
         (
             "end_turn",
-            Box::new(|| {
-                ok(end_turn_in(
-                    &p.store,
-                    &p.place,
-                    &mira,
-                    "t1",
-                    Some(a.as_str()),
-                ))
-            }),
+            Box::new(|| ok(end_turn_in(store, place, &mira, "t1", Some(a.as_str())))),
         ),
     ];
-    let (early, done) = std::thread::scope(|scope| {
-        let steps: Vec<_> = table
-            .into_iter()
-            .map(|(name, step)| (name, scope.spawn(step)))
-            .collect();
-        std::thread::sleep(std::time::Duration::from_millis(800));
-        let early: Vec<&str> = steps
-            .iter()
-            .filter(|(_, step)| step.is_finished())
-            .map(|(name, _)| *name)
-            .collect();
-        touch(&scene, "release");
-        let done: Vec<(&str, Result<(), String>)> = steps
-            .into_iter()
-            .map(|(name, step)| (name, step.join().unwrap()))
-            .collect();
-        (early, done)
+    std::thread::scope(|scope| {
+        let mut steps = Vec::new();
+        during_anothers_step(place, || {
+            for (name, step) in table {
+                steps.push((name, scope.spawn(step)));
+            }
+            std::thread::sleep(Duration::from_millis(800));
+            let early = steps.iter().filter(|(_, step)| step.is_finished());
+            let early: Vec<&str> = early.map(|(name, _)| *name).collect();
+            assert_eq!(early, Vec::<&str>::new(), "went on during another's step");
+        });
+        for (name, step) in steps {
+            assert_eq!(step.join().unwrap(), Ok(()), "{name}");
+        }
     });
-    assert!(holder.passed());
-    assert_eq!(
-        early,
-        Vec::<&str>::new(),
-        "went on under another process's step lock"
-    );
-    for (name, result) in done {
-        assert_eq!(result, Ok(()), "{name}");
-    }
-    p.passed();
 }
 
-/// T4 (F65): two processes writing the record at once (the server preparing here and there) lose
-/// nothing: every task either prepared is in the record after both.
+/// T4 (F65): copies made for several tasks at once lose nothing: every one is in the record after.
 #[test]
-fn two_processes_writing_the_record_at_once_lose_nothing() {
-    let Some((role, scene)) = d_role() else {
-        return;
-    };
-    let tasks = |ids: &[&str], p: &Shared| {
-        for id in ids {
-            assert_eq!(p.prepare(id), Ok(()), "{id}");
+fn copies_made_at_once_are_all_in_the_record() {
+    let d = desk("d-made-at-once");
+    let (store, place, t) = (&d.store, &d.w.place, &d.t);
+    std::thread::scope(|scope| {
+        for tasks in [["t2", "t3", "t4"], ["t5", "t6", "t7"]] {
+            scope.spawn(move || {
+                let resolve = |_: &Principal, task: &str| -> Result<Target, Refusal> {
+                    Ok(Target {
+                        task_id: task.into(),
+                        ..t.clone()
+                    })
+                };
+                for task in tasks {
+                    let now = 1_700_000_000_000;
+                    let made =
+                        prepare_for(store, place, &resolve, &ready_turn(), &owner(), task, now);
+                    assert_eq!(made, Ok(()), "{task}");
+                }
+            });
         }
-    };
-    if role == "prepare-there" {
-        let p = Shared::of(&scene, false);
-        wait_for(&scene, "go");
-        tasks(&["t2", "t3", "t4"], &p);
-        return;
-    }
-    let p = Shared::of(&scene, true);
-    let there = Helper::spawn(&scene, "prepare-there");
-    touch(&scene, "go");
-    tasks(&["t5", "t6", "t7"], &p);
-    assert!(there.passed());
-    let data = load(&p.store).ok().unwrap();
+    });
+    let data = load(store).ok().unwrap();
     let recorded: Vec<&str> = data.copies.keys().map(String::as_str).collect();
     assert_eq!(recorded, ["t1", "t2", "t3", "t4", "t5", "t6", "t7"]);
-    p.passed();
 }
 
 // ── F65: the mirror's seal and alarm are written only inside the step (under step.lock) ──────────────
@@ -4235,8 +3763,7 @@ fn outside_a_step_a_plain_mirror_is_worked_with_and_only_the_next_step_seals_it(
     assert!(!alarm.exists());
 }
 
-/// Another's step: step.lock held by another thread of this process while `f` runs (flock is the open
-/// file's: a try of the lock from here finds it held), let go after.
+/// Another's step: step.lock held by another thread while `f` runs, let go after.
 fn during_anothers_step(place: &Place, f: impl FnOnce()) {
     let place = place.clone();
     let (held, is_held) = std::sync::mpsc::channel::<()>();
@@ -4590,7 +4117,7 @@ fn keep_checks_a_bundle_as_accept_does_before_it_is_kept() {
         let session = hex32(u8::try_from(n + 1).unwrap());
         let slot = d.slot(&session, &bytes).unwrap();
         assert_eq!(
-            d.keep(&owner(), &session),
+            d.keep(&machines(), &session),
             Err(OperationError::Invalid("invalid_bundle")),
             "{why}"
         );
@@ -4624,7 +4151,7 @@ fn keep_and_accept_take_work_begun_on_an_earlier_base() {
     let session = hex32(1);
     d.slot(&session, &work).unwrap();
     assert_eq!(
-        d.keep(&owner(), &session).unwrap(),
+        d.keep(&machines(), &session).unwrap(),
         json!({ "outcome": "kept", "bytes": work.len() })
     );
     assert_eq!(std::fs::read(d.kept_file(&session)).unwrap(), work);
@@ -4632,72 +4159,22 @@ fn keep_and_accept_take_work_begun_on_an_earlier_base() {
     assert_eq!(d.w.place.accept(&d.t, bundle, &head).unwrap(), head);
 }
 
-// ── The slot marks of a removed copy (F65) ─────────────────────────────────────────────────────────────
-// A slot's mark `incoming/<task>/<session>.open` stays after its keep (a session's next slot takes the same
-// file). It goes with the task's copy, in the step that removes the copy, when no live process holds any
-// mark of the task; while one is held, `incoming/<task>` stays as it is. A keep never removes one.
-
-/// The copy removed, no mark held: `incoming/<task>` goes with it.
+/// The copy removed: what is left in `incoming/<task>` goes with it, but not under a slot being written.
 #[test]
-fn a_removed_copys_slot_marks_go_with_it() {
+fn a_removed_copys_slots_go_with_it_unless_one_is_being_written() {
     let d = desk("d-incoming-gone");
-    d.kept(&hex32(1), &d.work_bundle(1));
-    d.slot(&hex32(2), &d.work_bundle(2)).unwrap();
-    assert_eq!(d.keep(&owner(), &hex32(2)).unwrap()["outcome"], "kept");
     let incoming = d.w.place.root().join("incoming/t1");
-    assert!(
-        incoming.join(format!("{}.open", hex32(1))).exists(),
-        "a keep removed its mark"
-    );
-    assert!(incoming.join(format!("{}.open", hex32(2))).exists());
+    let slot = d.slot(&hex32(1), b"half").unwrap();
+    d.w.place.drop_passing("t1");
+    assert!(slot.join("task-t1.bundle").exists());
+    assert!(d.keep(&machines(), &hex32(1)).is_err());
+    assert!(incoming.exists());
     assert_eq!(d.remove(9), Ok(()));
-    assert!(!incoming.exists(), "the slot marks outlived the copy");
-}
-
-/// The copy removed while another live process holds a slot of the task: `incoming/<task>` stays, the
-/// held mark and the slot's bundle in it.
-#[test]
-fn a_removed_copys_slot_marks_held_by_a_live_process_stay() {
-    let Some((role, scene)) = d_role() else {
-        return;
-    };
-    let s1 = hex32(1);
-    if role == "hold-slot-remove" {
-        let p = Shared::of(&scene, false);
-        let slot = p.open_slot(&s1).unwrap();
-        std::fs::write(slot.path().join("task-t1.bundle"), b"half").unwrap();
-        touch(&scene, "ready");
-        std::thread::sleep(std::time::Duration::from_secs(60));
-        return;
-    }
-    let p = Shared::of(&scene, true);
-    let writer = Helper::spawn(&scene, "hold-slot-remove");
-    wait_for(&scene, "ready");
-    assert_eq!(p.remove("t1"), Ok(()));
-    let incoming = p.place.root().join("incoming/t1");
-    assert!(
-        incoming.join(format!("{s1}.open")).exists(),
-        "a held mark removed with the copy"
-    );
-    assert!(incoming.join(&s1).join("task-t1.bundle").exists());
-    writer.kill();
-    p.passed();
-}
-
-impl Shared {
-    /// The removal of `task`'s copy in a step of the record, as the server makes it.
-    fn remove(&self, task: &str) -> Result<(), OperationError> {
-        record_step(&self.store, &self.place, |data| {
-            remove_entry(&self.place, data, task, 9).map_err(refused)?;
-            Ok(((), true))
-        })
-    }
+    assert!(!incoming.exists(), "the slots outlived the copy");
 }
 
 #[path = "accept_kept_tests.rs"]
 mod accept_kept_tests;
-#[path = "export_marks.rs"]
-mod export_marks;
 #[path = "machines_gate.rs"]
 mod machines_gate;
 #[path = "room_tests.rs"]

@@ -8,16 +8,9 @@
 //! lane leaves its bundle in the outbox `open_outbox` lends to the same turn, and hands it in with
 //! `accept_work`; `end_turn` takes the mark away when the lane stops.
 //!
-//! F66 D, the owner's alone (F69: `open_kept_slot`, `export_bundle`, `keep_session` and `accept_kept` also for the
-//! machines slice, through its service account, so that a machine of the fleet hands a session's work over): a
-//! session's work kept (`open_kept_slot`, `keep_session`), taken into the
-//! task's branch (`accept_kept`), and the task's branch
-//! exported for a session (`export_bundle`), in folders of task-copies' own never lent to an agent.
-//! `open_kept_slot` and `export_bundle` are called from the process `app-server work` as the owner, and by the
-//! server for the machines slice. The mark of what they lend (the
-//! export, the slot) lives in the process that made it (HELD) until its next export of the task, its keep of the
-//! session, or its end. The server holds at most one export per task: the next export of the task takes the
-//! previous one away, and there is no separate release; machines allows one live session of a machine per task.
+//! F66 D, F69, for the machines slice alone, through its service account: the work of a session on another
+//! computer kept (`open_kept_slot`, `keep_session`) and taken into the task's branch (`accept_kept`), and the
+//! task's branch exported for it (`export_bundle`), in folders of task-copies' own never lent to an agent.
 
 use super::Lent;
 use app_core::access::Principal;
@@ -46,7 +39,6 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
         "received_tasks" => super::api::received_tasks(),
         "keep_result" => super::api::keep_result(&input),
         "forget_ship" => super::api::forget_ship(),
-        // F66 D: the owner's alone (the process `work` calls as the owner, never as the agent).
         "keep_session" => super::api::keep_session(who, &input),
         "accept_kept" => super::api::accept_kept(who, &input),
         "end_turn" => {
@@ -68,7 +60,7 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
 }
 
 /// The operations that lend a folder (`"returns": "dir"`), registered by the build as this slice's open
-/// handler: `open_copy` and `open_outbox`, and `export_bundle` and `open_kept_slot` (F66 D, F69: the owner's and the machines slice's).
+/// handler: `open_copy` and `open_outbox`, and `export_bundle` and `open_kept_slot` (F66 D, F69: the machines slice's).
 pub(super) fn open(who: &Principal, op: &str, input: Value) -> Result<Lent, OperationError> {
     match op {
         "export_bundle" => return super::api::export_bundle(who, &input),
