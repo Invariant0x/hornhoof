@@ -126,26 +126,35 @@ pub(super) fn named<'a>(
         .as_str()
 }
 
-/// Room of a work letter in the mailbox, with a little left for the names of its files; and of one result
-/// it follows.
+/// Room of a work letter in the mailbox, with a little left for the names of its files.
 const LETTER: usize = 15_000;
 const FILES: usize = 1_300;
-const BEFORE: usize = 1_500;
-/// A result given back to its agent: what follows it in the letter stays whole.
-const PREVIOUS: usize = 6_000;
-/// The details and the criteria of a task whose result is decided on: the result keeps its room.
-const BRIEF: usize = 4_000;
+const CUT: &str = "… (cut)";
 
-/// `text` cut to `room` bytes, saying where the rest is.
+/// `text` cut to `room` bytes, saying so.
 fn shortened(text: &str, room: usize) -> String {
     if text.len() <= room {
         return text.to_owned();
     }
-    let mut end = room - 64;
+    let mut end = room.saturating_sub(CUT.len());
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}… (the rest is on the board)", &text[..end])
+    format!("{}{CUT}", &text[..end])
+}
+
+/// The letter `write` makes when each of its long parts takes up to `room` bytes, with the most room that
+/// fits [`LETTER`]: the long parts share what the rest of it leaves, a shorter one stays whole.
+fn fitted(write: impl Fn(usize) -> String) -> String {
+    let (mut fits, mut most) = (0, LETTER);
+    while fits < most {
+        let room = (fits + most).div_ceil(2);
+        match write(room).len() <= LETTER {
+            true => fits = room,
+            false => most = room - 1,
+        }
+    }
+    shortened(&write(fits), LETTER)
 }
 
 /// A work letter with the names of its task's files, within what the mailbox takes (16 KiB).
@@ -162,19 +171,16 @@ fn name<'a>(crew: &'a Value, id: &str) -> &'a str {
 
 /// What a work letter says beside the task: who answers for it, what came of the tasks it follows, the
 /// people aboard, and how to ask one of them or a colleague for a part.
-fn with_facts(mut letter: Value, board: &Value, task: &Value, crew: &Value) -> Value {
-    let before: Vec<Value> = rows(task, "after")
+fn with_facts(
+    mut letter: Value,
+    board: &Value,
+    task: &Value,
+    crew: &Value,
+    remark: Option<&str>,
+) -> Value {
+    let before: Vec<&Value> = rows(task, "after")
         .filter_map(|id| rows(board, "items").find(|row| row["id"] == *id))
         .filter(|row| row["status"] == "done" && row["output"]["text"].is_string())
-        .map(|row| {
-            let by = row["output"]["agentId"].as_str().unwrap_or_default();
-            let said = row["output"]["text"].as_str().unwrap_or_default();
-            let mut done = json!({ "task": row["title"], "by": name(crew, by), "said": shortened(said, BEFORE) });
-            if let Some(asked) = row["acceptanceCriteria"].as_str() {
-                done["acceptanceCriteria"] = json!(shortened(asked, BEFORE));
-            }
-            done
-        })
         .collect();
     let people: Vec<&Value> = rows(crew, "members")
         .filter(|m| m["kind"] == "human")
@@ -182,17 +188,33 @@ fn with_facts(mut letter: Value, board: &Value, task: &Value, crew: &Value) -> V
         .collect();
     let responsible = super::super::document::responsible(task, crew);
     letter["responsible"] = json!(responsible);
-    let mut facts = json!({
-        "responsible": name(crew, responsible),
-        "people": people,
+    let text = fitted(|room| {
+        let cut = |of: &Value| of.as_str().map(|of| shortened(of, room));
+        let done: Vec<Value> = before
+            .iter()
+            .map(|row| {
+                let by = row["output"]["agentId"].as_str().unwrap_or_default();
+                let said = cut(&row["output"]["text"]);
+                let mut done = json!({ "task": row["title"], "by": name(crew, by), "said": said });
+                if let Some(asked) = cut(&row["acceptanceCriteria"]) {
+                    done["acceptanceCriteria"] = json!(asked);
+                }
+                done
+            })
+            .collect();
+        let mut facts = json!({
+            "responsible": name(crew, responsible),
+            "people": people,
+        });
+        if !done.is_empty() {
+            facts["before"] = json!(done);
+        }
+        format!(
+            "{}\n{HELP}\n{facts}",
+            letter_text(board, task, remark, room)
+        )
     });
-    if !before.is_empty() {
-        facts["before"] = json!(before);
-    }
-    if let Some(text) = letter["text"].as_str() {
-        let whole = format!("{text}\n{HELP}\n{facts}");
-        letter["text"] = json!(shortened(&whole, LETTER));
-    }
+    letter["text"] = json!(text);
     letter
 }
 
@@ -243,7 +265,8 @@ fn worker<'a>(task: &'a Value, crew: &Value, excluded: &BTreeSet<String>) -> Opt
         .find(|id| worker_is(task, id, crew, excluded))
 }
 
-fn letter_text(board: &Value, task: &Value, remark: Option<&str>) -> String {
+fn letter_text(board: &Value, task: &Value, remark: Option<&str>, room: usize) -> String {
+    let remark = remark.or(task["remark"].as_str());
     let subgoal = rows(board, "subgoals").find(|g| g["id"] == task["goalId"]);
     let mut facts = Map::new();
     for (name, value) in [
@@ -260,7 +283,7 @@ fn letter_text(board: &Value, task: &Value, remark: Option<&str>) -> String {
             facts.insert(name.into(), value.clone());
         }
     }
-    // What a long letter loses is its end: the remark stands first, the previous result last.
+    // What a long letter loses is its end: the remark stands first.
     let mut text = "Do the task in your copy of the project's repository, on the branch checked out there. Your answer is its result, the files you hand in lie beside it.".to_owned();
     if let Some(remark) = remark {
         // Nothing was handed in yet: the words are more of what is asked, and may find the work under way.
@@ -275,7 +298,7 @@ fn letter_text(board: &Value, task: &Value, remark: Option<&str>) -> String {
         Value::Object(facts)
     ));
     if let (Some(_), Some(result)) = (remark, task["output"]["text"].as_str()) {
-        let result = shortened(result, PREVIOUS);
+        let result = shortened(result, room);
         text.push_str(&format!("\nYour previous result:\n{result}"));
     }
     text
@@ -297,16 +320,14 @@ pub(in super::super) fn work_id(task: &Value) -> String {
     letter_id(id, &turn, over(task), tries(task))
 }
 
-fn work_letter(board: &Value, task: &Value, agent: &str, remark: Option<&str>) -> Value {
+/// The letter of a task's work without its text ([`with_facts`]).
+fn work_letter(board: &Value, task: &Value, agent: &str) -> Value {
     // Given back by the first officer: the same result once more, with what to fix.
-    let notes = task["remark"].as_str();
-    let back = notes.is_some();
-    let remark = remark.or(notes);
+    let back = task["remark"].is_string();
     json!({
         "taskId": task["id"],
         "agent": agent,
         "id": work_id(task),
-        "text": letter_text(board, task, remark),
         // A task with a result is run again only when it is given back, or by the owner's button (`wanted`).
         "send": if (back || task["output"].is_null()) && !waits(board, task) { "free" } else { "never" },
         "turn": "work",
@@ -563,18 +584,21 @@ pub(super) fn result_letters(
             };
             aboard(crew, reader, excluded)?;
             let part = |key: &str| task[key].as_str().unwrap_or_default();
-            let text = format!(
-                "A result of your team waits for a decision. Status done accepts it; \"remark\" gives it back to its executor.\nTask {id}: {}\nDetails: {}\nReadiness criteria: {}\nBy: {}\nResult:\n{result}",
-                part("title"),
-                shortened(part("detail"), BRIEF),
-                shortened(part("acceptanceCriteria"), BRIEF),
-                name(crew, task["output"]["agentId"].as_str().unwrap_or_default()),
-            );
+            let by = name(crew, task["output"]["agentId"].as_str().unwrap_or_default());
+            let text = fitted(|room| {
+                format!(
+                    "A result of your team waits for a decision. Status done accepts it; \"remark\" gives it back to its executor.\nTask {id}: {}\nDetails: {}\nReadiness criteria: {}\nBy: {by}\nResult:\n{}",
+                    part("title"),
+                    shortened(part("detail"), room),
+                    shortened(part("acceptanceCriteria"), room),
+                    shortened(result, room),
+                )
+            });
             let turn = format!("result\n{reader}");
             Some(json!({
                 "agent": reader,
                 "id": letter_id(id, &turn, over(task), returns(task)),
-                "text": shortened(&text, LETTER),
+                "text": text,
                 "send": "free",
             }))
         })
@@ -595,8 +619,8 @@ pub(super) fn due(
             && (task["status"] == "active" || !waits(board, task))
             && let Some(agent) = worker(task, crew, excluded)
         {
-            let letter = work_letter(board, task, agent, None);
-            let letter = with_facts(letter, board, task, crew);
+            let letter = work_letter(board, task, agent);
+            let letter = with_facts(letter, board, task, crew, None);
             letters.push(with_others(letter, task, crew, excluded));
         }
     }
@@ -629,7 +653,7 @@ pub(super) fn held(board: &Value, crew: &Value, excluded: &BTreeSet<String>) -> 
             rows(task, "ownerIds")
                 .filter_map(Value::as_str)
                 .filter(|id| worker_is(task, id, crew, excluded))
-                .map(|agent| work_letter(board, task, agent, None))
+                .map(|agent| work_letter(board, task, agent))
         })
         .map(|letter| json!({ "agent": letter["agent"], "id": letter["id"] }))
         .collect()
@@ -649,9 +673,9 @@ pub(super) fn wanted(
         .find(|row| row["id"] == task)
         .filter(|row| open(row) && !waits(board, row))?;
     worker_is(row, agent, crew, excluded).then(|| {
-        let mut letter = work_letter(board, row, agent, remark);
+        let mut letter = work_letter(board, row, agent);
         letter["send"] = json!("free");
-        let letter = with_facts(letter, board, row, crew);
+        let letter = with_facts(letter, board, row, crew, remark);
         with_others(letter, row, crew, excluded)
     })
 }

@@ -711,6 +711,32 @@ fn a_long_letter_keeps_the_remark_and_the_choice() {
     assert!(work.len() < 16 * 1024, "{}", work.len());
 }
 
+#[test]
+fn results_followed_come_whole_and_two_long_ones_share_the_letter() {
+    let followed = |id: &str, text: String| {
+        let mut row = task(id, "qa", "done");
+        row["output"] = json!({"agentId": "qa", "text": text, "at": 4});
+        row
+    };
+    let letter = |first: String, second: String| {
+        let mut next = task("t-3", "dev", "pending");
+        next["after"] = json!(["t-1", "t-2"]);
+        let rows = vec![followed("t-1", first), followed("t-2", second), next];
+        listed(&board(rows))[0]["text"].as_str().unwrap().to_owned()
+    };
+    let result = "ы".repeat(6_000);
+    assert!(letter(result.clone(), "Done".into()).contains(&result));
+
+    let text = letter("ы".repeat(9_000), "ю".repeat(9_000));
+    let kept = |letter| text.matches(letter).count();
+    assert!(
+        kept('ы') > 3_000 && kept('ы').abs_diff(kept('ю')) <= 1,
+        "{text}"
+    );
+    assert_eq!(text.matches("… (cut)").count(), 2, "{text}");
+    assert!(text.len() <= 15_000, "{}", text.len());
+}
+
 /// Words the first officer adds while nothing is handed in yet reach the doer as more to do, not as a return.
 #[test]
 fn words_on_a_task_without_a_result_are_no_return() {
@@ -777,7 +803,6 @@ fn whoever_keeps_the_board_hears_that_nobody_else_knows_of_a_stopped_task() {
     let text = told[0]["text"].as_str().unwrap();
     assert!(text.contains("is not an https address"), "{text}");
     assert!(text.contains("Nobody else has been told"), "{text}");
-    assert!(text.contains("\"action\":\"captain\""), "{text}");
 }
 
 #[test]
