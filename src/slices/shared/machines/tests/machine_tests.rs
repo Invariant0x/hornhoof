@@ -9,11 +9,6 @@ enum Line {
     Speaks,
     /// Replies at once with this status and body.
     Says(u16, Value),
-    /// Writes "chat" in this log (the order of the steps of a call is read from it) and replies with this status: 200 `{reply: done}`, else an error.
-    Notes {
-        log: Arc<Mutex<Vec<String>>>,
-        status: u16,
-    },
     /// Waits (the test works on the relay meanwhile) until released.
     Waits {
         started: Arc<Notify>,
@@ -46,15 +41,6 @@ fn lane_runtime_line(line: Line) -> Wired {
             match line {
                 Line::Says(code, body) => {
                     (StatusCode::from_u16(code).unwrap(), Json(body)).into_response()
-                }
-                Line::Notes { log, status } => {
-                    log.lock().unwrap().push("chat".into());
-                    let body = if status == 200 {
-                        json!({"reply": "done"})
-                    } else {
-                        json!({"error": "line-failed"})
-                    };
-                    (StatusCode::from_u16(status).unwrap(), Json(body)).into_response()
                 }
                 Line::Waits { started, release } => {
                     started.notify_one();

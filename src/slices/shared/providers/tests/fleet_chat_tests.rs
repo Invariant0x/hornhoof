@@ -156,54 +156,6 @@ async fn a_letter_with_a_file_is_refused_before_the_fleet_line_and_only_the_lett
     assert!(calls.load(SeqCst) >= 2);
 }
 
-fn unasked(
-    _: &app_core::access::Principal,
-    op: &str,
-    _: Value,
-) -> Result<Value, app_platform::operations::OperationError> {
-    panic!("a fleet chat asked task-copies for {op}")
-}
-
-fn unlent(
-    _: &app_core::access::Principal,
-    op: &str,
-    _: Value,
-) -> Result<super::super::super::Lent, app_platform::operations::OperationError> {
-    panic!("a fleet chat asked task-copies to lend for {op}")
-}
-
-/// An installation whose fleet line is answered by a model that counts its calls, and whose task-copies must not
-/// be asked for anything.
-fn counted() -> (Shared, Arc<AtomicUsize>) {
-    let calls = Arc::new(AtomicUsize::new(0));
-    let count = calls.clone();
-    let mock: runtime::gateway::MockHandler = Arc::new(move |_| {
-        let count = count.clone();
-        Box::pin(async move {
-            count.fetch_add(1, SeqCst);
-            Some(runtime::gateway::MockRes {
-                status: 200,
-                content_type: "application/json".into(),
-                chunks: vec![
-                    json!({"choices":[{"message":{"content": "done"}}]})
-                        .to_string()
-                        .into_bytes(),
-                ],
-            })
-        })
-    });
-    let app = Arc::new(Bridge {
-        fleet: runtime::fleet_chat::Sessions::with_test_mock(mock),
-        copies: task_copy::Copies {
-            path_of: unasked,
-            open: unlent,
-            call: unasked,
-        },
-        ..Bridge::default()
-    });
-    (app, calls)
-}
-
 async fn status_and_body(response: Response) -> (StatusCode, Value) {
     let status = response.status();
     let bytes = axum::body::to_bytes(response.into_body(), MAX_BODY)
@@ -213,45 +165,6 @@ async fn status_and_body(response: Response) -> (StatusCode, Value) {
         status,
         serde_json::from_slice(&bytes).unwrap_or(Value::Null),
     )
-}
-
-/// A turn of the session `s-1` on task `t7`.
-fn in_session(session: &str) -> Value {
-    let mut request = asked("http://127.0.0.1:4711");
-    request["runtime"]["session"] = json!(session);
-    request["taskId"] = json!("t7");
-    request
-}
-
-/// F69 135: nothing opens a task's session on a fleet machine yet, so a point that names one has no copy for its
-/// line to work in: 409 `no_copy`, with a task or without, before the line and the model, and task-copies is not
-/// asked. A session that is no name stays 400. The same conversation with no session goes on.
-#[tokio::test]
-async fn a_chat_with_a_session_is_refused_before_the_line_and_the_model() {
-    if own_process("HORNHOOF_FLEET_SESSION").is_none() {
-        return;
-    }
-    let (app, calls) = counted();
-    let _held = app.removal.write().await;
-    for name in ["", "a b", "a/b"] {
-        let res = fleet_chat(&app, true, in_session(name)).await;
-        assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{name:?}");
-    }
-    let mut taskless = in_session("s-1");
-    taskless.as_object_mut().unwrap().remove("taskId");
-    for request in [in_session("s-1"), taskless] {
-        let (status, body) = status_and_body(fleet_chat(&app, true, request).await).await;
-        assert_eq!(status, StatusCode::CONFLICT, "{body}");
-        assert_eq!(body["reason"], "no_copy", "{body}");
-        assert!(body["error"].is_string(), "{body}");
-        assert!(body.get("reply").is_none(), "{body}");
-    }
-    assert_eq!(calls.load(SeqCst), 0);
-    assert_eq!(app.fleet.folders_for_test(), 0);
-
-    let answer = decoded(fleet_chat(&app, true, asked("http://127.0.0.1:4711")).await).await;
-    assert_eq!(answer["reply"], "done", "{answer}");
-    assert_eq!(app.fleet.folders_for_test(), 0);
 }
 
 /// A machine's chat through the platform's port, as `shared/machines` calls it.

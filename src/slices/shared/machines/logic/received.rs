@@ -208,12 +208,11 @@ impl Directory {
         let have = copy
             .read_to_string(".git/ship-head")
             .map(|commit| commit.trim().to_owned())
+            .ok()
+            .filter(|have| have.len() == 40 && have.bytes().all(|b| b.is_ascii_hexdigit()))
             .unwrap_or_default();
-        let have = Some(have.as_str()).filter(|have| {
-            have.is_empty() || have.len() == 40 && have.bytes().all(|b| b.is_ascii_hexdigit())
-        });
         let package = self
-            .fetch_package(client, session.name, session.token, have.or(Some("")))
+            .fetch_package(client, session.name, session.token, &have)
             .await;
         let package = match package {
             Ok(package) => package,

@@ -384,27 +384,30 @@ async fn a_letter_sent_by_send_never_binds_files_to_a_group_and_an_empty_task_is
     assert_eq!(calls("attach")[0]["thread"], "direct:mira");
 }
 
+/// They were passed into the lounge before it: the note takes any number of them, and binds none.
 #[tokio::test]
-async fn a_shared_result_confirms_attachments_without_starting_any_model() {
+async fn an_agents_note_stands_with_more_files_than_a_letter_takes() {
     forget();
     let h = Harness::custom("crew-files", |s| s.with_media(media));
     let access = Access {
         user: Some(app_platform::documents::crew_principal("mira", "Mira")),
         ..who("mira", false)
     };
+    let file = format!("\n[[hh-file:{FILE}:5:image/png:a.png]]");
+    let note = format!("@Zed, look{}", file.repeat(5));
     let (status, sent) = h
         .call(
             Method::POST,
             "/groups/crew/messages",
             access,
-            Some(json!({"text":WITH_FILE,"clientId":"report","via":"crew"})),
+            Some(json!({"text":note,"clientId":"report","via":"crew"})),
         )
         .await;
     assert_eq!(status, StatusCode::ACCEPTED, "{sent}");
     assert_eq!(sent["message"]["who"], "agent");
-    assert_eq!(sent["pending"], json!([]));
-    assert_eq!(recipients(&calls("confirm")), ["mira", "zed"]);
-    assert!(calls("attach").iter().all(|c| c["thread"] == "group:crew"));
+    assert_eq!(sent["message"]["body"], note);
+    assert_eq!(sent["pending"], json!(["zed"]));
+    assert!(calls("attach").is_empty());
 }
 
 #[tokio::test]

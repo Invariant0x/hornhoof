@@ -7,8 +7,6 @@ use serde_json::Value;
 pub(crate) struct Assigned {
     pub profile_id: String,
     pub excluded: bool,
-    /// The subscription is switched on and on this machine, as is the member.
-    pub here: bool,
 }
 
 pub(crate) fn assignment(crew: &Value, agent: &str) -> Option<Assigned> {
@@ -27,9 +25,6 @@ pub(crate) fn assignment(crew: &Value, agent: &str) -> Option<Assigned> {
     Some(Assigned {
         profile_id: sub["profileId"].as_str()?.to_owned(),
         excluded: !member["excluded"].is_null(),
-        here: (member["machineId"].is_null() || member["machineId"] == "local")
-            && sub["enabled"] == true
-            && sub["machineId"] == "local",
     })
 }
 

@@ -355,7 +355,7 @@ async fn keep_lines(
         }
         // A crew that could not be read ends no line.
         if let Some(crew) = crew {
-            state.lanes.stop_unassigned(Some(&crew)).await;
+            state.lanes.stop_unassigned(&crew).await;
             state.close_old_lines(&crew).await;
         }
         state.reap_lines().await;
@@ -1655,13 +1655,6 @@ async fn fleet_chat(state: &Shared, delegated: bool, request: Value) -> Response
     // letter is looked at, so a file of an earlier one does not close the conversation.
     if attachments::names_files(asked["message"].as_str().unwrap_or_default()) {
         return refused_as(chat::ATTACHMENTS_UNSUPPORTED, "attachments_unsupported");
-    }
-    // A session is a task's, and nothing opens one on a fleet machine yet (F69 135): no copy, so no line.
-    if point.session.is_some() {
-        return refused_as(
-            "The task's copy on the fleet machine is unavailable, the line was not started",
-            "no_copy",
-        );
     }
     let (prompt, system) = match chat::fleet_prompts(&asked) {
         Ok(prompts) => prompts,

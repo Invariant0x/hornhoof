@@ -3,14 +3,14 @@
 //! the lane the server named and the loopback endpoint of a relay that lives as long as the call. The line of the machine speaks to that relay,
 //! and the relay sends only the body of what it was asked to the server, in parts (`Model`), and takes the answer in pieces (`Answer`). The
 //! answer of the call goes up as a Reply.
-//! A call that carries a task needs a working copy of it (a `Workspace`): until there is one, it is refused `workspace-not-ready`.
+//! A call that carries a task needs a working copy of it, and nothing makes one for such a call: it is refused `workspace-not-ready`.
 use super::{
     Result,
     client::Client,
     copies::CHUNK,
     directory::Directory,
     fleet::{Lane, MAX_BYTES, MODEL_MOST, tag_holds, token_tag},
-    package::{MAX_PACKAGE, is_commit},
+    package::MAX_PACKAGE,
     protocol::{Command, UP_CHUNK, nonce},
 };
 use app_platform::ports::{Caller, Port};
@@ -332,46 +332,6 @@ impl Relay {
     }
 }
 
-/// The copy of a task a call works in, on this machine: made from the package the server sent, and given back as a package of what the agent
-/// made. Who makes it (task-copies on this machine, F68) is not this slice's: the seam is all it knows. The folder never comes to this slice, and
-/// the body of the chat never carries a path: providers lends it by the session.
-pub trait Workspace: Send + Sync {
-    /// Can a copy be made at all: asked before anything is fetched.
-    fn ready(&self) -> bool;
-    /// The copy of the task for the session, from the bundle the server sent.
-    fn make(
-        &self,
-        session: &str,
-        task: &str,
-        bundle: Vec<u8>,
-    ) -> std::result::Result<(), WorkspaceError>;
-    /// What the session made: None when it made nothing to hand in.
-    fn bundle(&self, session: &str) -> std::result::Result<Option<Made>, WorkspaceError>;
-}
-/// What a session made, as task-copies gives it: the bundle and the head commit of the task's branch in it (task-copies reads the bundle; this slice
-/// reads no Git).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Made {
-    pub bundle: Vec<u8>,
-    pub commit: String,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorkspaceError {
-    NotReady,
-}
-/// The workspace of a build that has none: nothing is made up.
-pub(super) struct NoWorkspace;
-impl Workspace for NoWorkspace {
-    fn ready(&self) -> bool {
-        false
-    }
-    fn make(&self, _: &str, _: &str, _: Vec<u8>) -> std::result::Result<(), WorkspaceError> {
-        Err(WorkspaceError::NotReady)
-    }
-    fn bundle(&self, _: &str) -> std::result::Result<Option<Made>, WorkspaceError> {
-        Err(WorkspaceError::NotReady)
-    }
-}
 /// A reply that says no: the number of the status and the word, as the caller of the call is told.
 fn refused(code: u16, word: &str) -> (&'static str, Value) {
     ("refused", json!({"status": code, "body": {"error": word}}))
@@ -425,7 +385,7 @@ impl Directory {
         client: &Client,
         session: &str,
         token: &str,
-        have: Option<&str>,
+        have: &str,
     ) -> std::result::Result<Vec<u8>, Failure> {
         let remote = client.server_remote();
         let bad = || failure(502, "bad-package");
@@ -440,7 +400,7 @@ impl Directory {
                         session: session.to_owned(),
                         token: token.to_owned(),
                         offset: bytes.len() as u64,
-                        have: have.map(str::to_owned),
+                        have: Some(have.to_owned()),
                     },
                 )
                 .await
@@ -533,45 +493,22 @@ impl Directory {
         }
         Ok(())
     }
-    /// What the call comes to: the status word of the reply and its data. A call that carries a task needs a copy of it: the workspace says first
-    /// whether one can be made (else `workspace-not-ready`, and nothing is fetched), the package comes down, the copy is made, and only then the
-    /// chat runs; when the chat is a 200 what the agent made goes up before the reply. No port or no relay is a runtime that is not ready; what
-    /// the chat answers goes up as it is (`ok` for a 200, `refused` for the rest), and a reply that is more than a reply may carry is said so here.
+    /// What the call comes to: the status word of the reply and its data. No port or no relay is a runtime that is not ready; what the chat
+    /// answers goes up as it is (`ok` for a 200, `refused` for the rest), and a reply that is more than a reply may carry is said so here.
     async fn do_call(self: &Arc<Self>, client: &Client, order: &Order) -> (&'static str, Value) {
-        match self.call_through(client, order).await {
-            Ok(done) => done,
-            Err((code, word)) => refused(code, &word),
+        // The copy of a task is made only for a turn on this machine's own subscription (`received.rs`).
+        if order.task.is_some() {
+            return refused(503, "workspace-not-ready");
         }
-    }
-    async fn call_through(
-        self: &Arc<Self>,
-        client: &Client,
-        order: &Order,
-    ) -> std::result::Result<(&'static str, Value), Failure> {
-        let workspace = self.workspace();
-        if order.task.is_some() && !workspace.ready() {
-            return Err(failure(503, "workspace-not-ready"));
-        }
-        let port = self
-            .port()
-            .ok_or_else(|| failure(503, "runtime-not-ready"))?;
-        if let Some(task) = &order.task {
-            let package = self
-                .fetch_package(client, &order.session, &order.token, None)
-                .await?;
-            let (copy, session, task) = (workspace.clone(), order.session.clone(), task.clone());
-            tokio::task::spawn_blocking(move || copy.make(&session, &task, package))
-                .await
-                .map_err(|_| failure(503, "workspace-failed"))?
-                .map_err(|error| match error {
-                    WorkspaceError::NotReady => failure(503, "workspace-not-ready"),
-                })?;
-        }
-        let relay = Running::start(self, client, order)
-            .await
-            .map_err(|_| failure(503, "runtime-not-ready"))?;
+        let not_ready = || refused(503, "runtime-not-ready");
+        let Some(port) = self.port() else {
+            return not_ready();
+        };
+        let Ok(relay) = Running::start(self, client, order).await else {
+            return not_ready();
+        };
         let mut body = order.request.clone();
-        // The form providers reads: the session only for a call with a task (it lends the copy of the task by it), and inside `runtime`.
+        // The form providers reads.
         body["runtime"] = json!({
             "kind": order.lane.kind,
             "protocol": order.lane.protocol,
@@ -579,33 +516,16 @@ impl Directory {
             "endpoint": relay.endpoint(),
             "token": relay.local,
         });
-        if order.task.is_some() {
-            body["runtime"]["session"] = json!(order.session);
-        }
         let answered = chat(&port, body).await;
         drop(relay);
-        let (code, answer) = answered.ok_or_else(|| failure(503, "runtime-not-ready"))?;
-        if let (200, Some(_)) = (code, &order.task) {
-            let (copy, session) = (workspace, order.session.clone());
-            let made = tokio::task::spawn_blocking(move || copy.bundle(&session))
-                .await
-                .map_err(|_| failure(503, "workspace-failed"))?
-                .map_err(|_| failure(503, "workspace-failed"))?;
-            // Nothing made is nothing to hand in.
-            if let Some(Made { bundle, commit }) = made.filter(|made| !made.bundle.is_empty()) {
-                // Refused here, before a byte goes up, what the server would refuse at the last chunk.
-                if bundle.len() as u64 > MAX_PACKAGE || !is_commit(&commit) {
-                    return Err(failure(502, "bad-package"));
-                }
-                self.hand_in(client, &order.session, &order.token, &bundle, &commit)
-                    .await?;
-            }
-        }
+        let Some((code, answer)) = answered else {
+            return not_ready();
+        };
         let data = json!({"status": code, "body": answer});
         if data.to_string().len() > MAX_BYTES {
-            return Err(failure(502, "reply-too-large"));
+            return refused(502, "reply-too-large");
         }
-        Ok((if code == 200 { "ok" } else { "refused" }, data))
+        (if code == 200 { "ok" } else { "refused" }, data)
     }
     /// Does the call and answers the order, whatever went wrong in it.
     pub(super) async fn run_call(self: &Arc<Self>, client: &Client, order: Order) -> Result<()> {

@@ -18,6 +18,7 @@ use app_core::access::{Access, Principal};
 use app_core::fold::fold;
 use app_core::relay::LineAuthor;
 use app_platform::documents::{crew_actor, crew_principal};
+use app_platform::ports::incoming::trailing;
 use app_platform::work::written_machine;
 #[path = "group_roster.rs"]
 mod roster;
@@ -755,7 +756,7 @@ async fn ask(state: &InboxState, dept: &str, file: &mut GroupFile, id: &str, ask
         return;
     };
     let members = agents(&d, &crew);
-    let text = attachments::caption(&body).unwrap_or_default();
+    let text = trailing(&body).0;
     // F93: an answer to a colleague calls nobody by @all.
     let named = roster::named(text, &members, &crew, askers.is_empty()).unwrap_or_default();
     let to = askers
@@ -1195,13 +1196,11 @@ async fn post_as(
     let members = agents(&dept, &crew);
     let to = match &body.to {
         // An agent's line wakes only the colleagues it names.
-        _ if actor.is_some() => {
-            roster::named(attachments::caption(&text)?, &members, &crew, !body.answers)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|a| actor != Some(a.as_str()))
-                .collect()
-        }
+        _ if actor.is_some() => roster::named(trailing(&text).0, &members, &crew, !body.answers)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|a| actor != Some(a.as_str()))
+            .collect(),
         None => roster::addressed(attachments::caption(&text)?, &members, &crew),
         Some(to) if to.iter().all(|a| members.contains(a)) => {
             members.iter().filter(|a| to.contains(a)).cloned().collect()
@@ -1223,9 +1222,8 @@ async fn post_as(
     let call = state.media;
     let scope = format!("{SCOPE_PREFIX}{id}");
     let letter_of = |agent: &str| request_id(&id, &client, &user.id, agent);
-    // An agent's files were passed into the thread already, as those of its answers are. Only in the lounge does
-    // message-media let an agent bind them to letters; a department's group would refuse the whole line.
-    let binds = actor.is_none() || id == CREW_ID;
+    // An agent's files were passed into the thread already, as those of its answers are.
+    let binds = actor.is_none();
 
     // Under the group lock: the person's line, what the group now waits for, the client id. No mailbox is
     // touched here, so the lock order is always group, then (later and separately) mailbox.
