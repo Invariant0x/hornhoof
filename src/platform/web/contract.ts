@@ -385,7 +385,7 @@ export type AssignmentsProps = Partial<Feature> & {
   subgoals?: readonly Subgoal[];
   /** How many done tasks of each sub-goal ("" without one) are no longer among `items`: closed long ago. */
   past?: Readonly<Record<string, number>>;
-  onGoal?: (selected?: Subgoal) => void;
+  onGoal?: () => void;
   onRun?: (taskId: string, agentId: string) => Promise<void>;
   /** Gives a task's result back to the agent with the owner's remark. */
   onReturn?: (taskId: string, agentId: string, remark: string) => Promise<void>;

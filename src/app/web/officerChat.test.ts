@@ -167,8 +167,8 @@ describe("written while the officer's first turn runs", () => {
 
 describe("the host wiring", () => {
   it("a member's letter to the officer goes to the server, never into the held answer that only the captain sends", () => {
-    expect(previewSrc).toMatch(/const member = !!server\?\.session\.user && !canLink;/);
-    expect(previewSrc).toMatch(/seat === "present" && !member\s+\?/);
+    expect(previewSrc).toMatch(/const invited = !!server\?\.session\.user && !server\.owner;/);
+    expect(previewSrc).toMatch(/seat === "present" && !invited\s+\?/);
   });
 
   it("no written greeting, no unblock button, and no technical readiness notice survive in the host", () => {

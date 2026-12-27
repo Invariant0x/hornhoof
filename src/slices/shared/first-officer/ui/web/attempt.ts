@@ -1,7 +1,7 @@
 import { stableRequestId } from "../../../inbox/ui/web";
 /** What the captain is trying to send: one attempt is one kind of letter to one addressee in one scope with one text. */
 export type Attempt = {
-  kind: "chat" | "mission" | "direct";
+  kind: "chat" | "mission";
   recipient: string;
   /** The captain's own scope and thread (for example the held key); another captain or thread is another attempt. */
   scope: string;
@@ -37,7 +37,7 @@ export function attemptAnswered(io: Store, attempt: Pick<Attempt, "scope" | "kin
 
 /** Ends the attempt whose letter this is, so the same text written again is a new letter; other attempts keep theirs. */
 export function forgetAttempt(io: Store, recipientId: string, letter: { requestId: string; text: string }, scopes: readonly string[]): void {
-  for (const kind of ["chat", "mission", "direct"] as const) {
+  for (const kind of ["chat", "mission"] as const) {
     for (const scope of scopes) {
       const stored = io.read(attemptStoreKey(scope, kind, recipientId));
       const key = typeof stored === "object" && stored && "key" in stored ? String(stored.key) : "";

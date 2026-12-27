@@ -61,7 +61,7 @@ export default function Goals({ goal, subgoals, rows, past = {}, onGoal, open, a
               aria-label={t.editGoal + " · " + label}
               title={t.editGoal}
               disabled={paused}
-              onClick={() => onGoal(node)}
+              onClick={onGoal}
             >
               <Pencil />
             </button>
@@ -116,7 +116,7 @@ export default function Goals({ goal, subgoals, rows, past = {}, onGoal, open, a
         </div>
         <Progress rows={rows} past={pastOf(past)} />
         {onGoal && (
-          <Button variant="primary" disabled={paused} onClick={() => onGoal()}>
+          <Button variant="primary" disabled={paused} onClick={onGoal}>
             {t.addGoal}
             <ArrowUpRight aria-hidden />
           </Button>

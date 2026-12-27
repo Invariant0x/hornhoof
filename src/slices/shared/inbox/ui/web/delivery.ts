@@ -1,5 +1,5 @@
 import { api, apiWrite, ApiError, told } from "#api";
-import type { Connection, Directory, Member } from "@contract";
+import type { Directory } from "@contract";
 import { takenOff } from "./receipts";
 
 export type HistoryEntry = {
@@ -37,9 +37,6 @@ export type InboxReason =
   | "interrupted"
   | "instructions_lost"
   | "owner_action_required"
-  | "owner_action_trust"
-  | "owner_action_login"
-  | "owner_action_terms"
   | "lease_expired";
 
 export type ConversationTurn = {
@@ -91,13 +88,6 @@ export type ActiveLeaseSummary = {
   expiresAtMs: number;
 };
 
-export type QueuedDeliveryError = Error & {
-  code: "paused" | "unavailable";
-  queued: true;
-  letterId: string;
-  requestId: string;
-};
-
 export type InboxPage = {
   recipientId: string;
   status: MailboxStatus;
@@ -137,8 +127,6 @@ export type InboxOptions = {
     signal?: AbortSignal,
     letter?: { requestId: string; letterId?: string; hasOverride?: boolean; instruction?: unknown; crewContext?: string },
   ) => Promise<string>;
-  paused?: () => boolean;
-  endpoint?: string;
   pollMs?: number;
 };
 
@@ -158,19 +146,8 @@ export type InboxController = {
 };
 
 export type ResolvedBinding =
-  | {
-      available: true;
-      binding: Binding;
-      member: Member;
-      subscription: Connection;
-    }
-  | {
-      available: false;
-      reason: string;
-      code: InboxReason;
-      binding: Binding;
-      member?: Member;
-    };
+  | { available: true; binding: Binding }
+  | { available: false; reason: string; code: InboxReason; binding: Binding };
 
 type SendResponse = {
   created: boolean;
@@ -213,7 +190,6 @@ type Waiter = {
   letterId: string;
   history: readonly HistoryEntry[];
   signal?: AbortSignal;
-  possiblyRemote?: boolean;
   /** Only this tab can deliver the letter: its full prompt is here and nowhere else. */
   own: boolean;
   resolve: (reply: string) => void;
@@ -233,34 +209,13 @@ function serverCode(err: unknown): string | undefined {
 }
 
 function isOwnerActionRequired(err: unknown): boolean {
-  if (!(err instanceof ApiError) || err.status !== 409) return false;
-  const code: unknown = "code" in err ? err.code : undefined;
-  return code === OWNER_ACTION_REQUIRED || err.message === OWNER_ACTION_REQUIRED;
+  return err instanceof ApiError && err.status === 409 && err.message === OWNER_ACTION_REQUIRED;
 }
 
-function ownerActionReasonCode(err: unknown): InboxReason {
-  const raw =
-    err && typeof err === "object"
-      ? "kind" in err && typeof err.kind === "string"
-        ? err.kind
-        : err instanceof ApiError && typeof err.reason === "string"
-          ? err.reason
-          : undefined
-      : undefined;
-  if (raw === "trust") return "owner_action_trust";
-  if (raw === "login") return "owner_action_login";
-  if (raw === "terms") return "owner_action_terms";
-  return OWNER_ACTION_REQUIRED;
-}
-
-const DEFAULT_ENDPOINT = "/api/shared/inbox";
-const DEFAULT_POLL_MS = 400;
+const ENDPOINT = "/api/shared/inbox";
 /** How often the tab looks at its letter while the server has the agent busy. */
 const WATCH_MS = 2_000;
-const MAX_RECENT_RESULTS = 64;
-const MAX_RECENT_RESULT_CHARS = 256 * 1024;
 const MAX_ENTRY_CHARS = 16_384;
-const MAX_HISTORY_ENTRIES = 240;
 const AGENT_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 
 function isValidAgentId(id: string): boolean {
@@ -268,7 +223,6 @@ function isValidAgentId(id: string): boolean {
 }
 
 async function boxPage(
-  endpoint: string,
   recipientId: string,
   opts: { before?: string; limit?: number; scope?: string; queue?: boolean } = {},
 ): Promise<InboxPage> {
@@ -281,7 +235,7 @@ async function boxPage(
   if (opts.limit !== undefined) params.set("limit", String(opts.limit));
   if (opts.scope) params.set("scope", opts.scope);
   const qs = params.toString();
-  const res = await api<InboxPage>(`${endpoint}/${encodeURIComponent(recipientId)}/page${qs ? `?${qs}` : ""}`);
+  const res = await api<InboxPage>(`${ENDPOINT}/${encodeURIComponent(recipientId)}/page${qs ? `?${qs}` : ""}`);
   return {
     ...res,
     conversation: Array.isArray(res.conversation) ? res.conversation : [],
@@ -289,10 +243,7 @@ async function boxPage(
 }
 
 /** The box as a member reads it: the server gives them their own letters only, the waiting ones too. */
-export const ownBox = {
-  page: (recipientId: string, opts?: { limit?: number; scope?: string; queue?: boolean }) =>
-    boxPage(DEFAULT_ENDPOINT, recipientId, opts),
-};
+export const ownBox = { page: boxPage };
 
 function hasDisallowedControl(text: string): boolean {
   for (let i = 0; i < text.length; i += 1) {
@@ -307,65 +258,17 @@ function hasDisallowedControl(text: string): boolean {
   return false;
 }
 
-function validateHistory(history: readonly HistoryEntry[]): HistoryEntry[] {
-  if (!Array.isArray(history)) {
-    throw new Error(told("The conversation history must be a list of messages"));
-  }
-  if (history.length > MAX_HISTORY_ENTRIES) {
-    throw new Error(told("The conversation history is over the allowed length"));
-  }
-  const normalized: HistoryEntry[] = [];
-  for (const item of history) {
-    if (!item || typeof item !== "object") {
-      throw new Error(told("Invalid entry in the conversation history"));
-    }
-    if (item.role !== "user" && item.role !== "assistant") {
-      throw new Error(told("The history takes only public user and assistant lines"));
-    }
-    if (typeof item.text !== "string") {
-      throw new Error(told("A history line's text must be a string"));
-    }
-    const text = item.text.trim();
-    if (!text || text.length > MAX_ENTRY_CHARS || hasDisallowedControl(text)) {
-      throw new Error(told("Invalid text in the conversation history"));
-    }
-    normalized.push({ role: item.role, text });
-  }
-  return normalized;
-}
-
 export function resolveBinding(
   directory: Directory,
   recipientId: string,
 ): ResolvedBinding {
+  const no = (code: InboxReason, reason: string, binding: Binding = { subscriptionId: "" }): ResolvedBinding =>
+    ({ available: false, reason, code, binding });
   const member = directory.members.find((m) => m.id === recipientId);
-  if (!member) {
-    return {
-      available: false,
-      reason: "The recipient is not in the team",
-      code: "recipient_missing",
-      binding: { subscriptionId: "" },
-    };
-  }
-  if (member.kind !== "agent") {
-    return {
-      available: false,
-      reason: "The recipient is not an agent",
-      code: "not_agent",
-      binding: { subscriptionId: "" },
-      member,
-    };
-  }
+  if (!member) return no("recipient_missing", "The recipient is not in the team");
+  if (member.kind !== "agent") return no("not_agent", "The recipient is not an agent");
   const subscriptionId = member.subscriptionId?.trim() ?? "";
-  if (!subscriptionId) {
-    return {
-      available: false,
-      reason: "No subscription is assigned to the agent",
-      code: "no_subscription",
-      binding: { subscriptionId: "" },
-      member,
-    };
-  }
+  if (!subscriptionId) return no("no_subscription", "No subscription is assigned to the agent");
   const sub = directory.subscriptions.find((s) => s.id === subscriptionId);
   const memberMachine = member.machineId?.trim();
   const subMachine = sub?.machineId?.trim();
@@ -380,48 +283,13 @@ export function resolveBinding(
     ...(owner?.profileId ? { profileId: owner.profileId } : {}),
     ...(machineId ? { machineId } : {}),
   };
-
-  if (!sub) {
-    return {
-      available: false,
-      reason: "The agent's assigned subscription is unavailable",
-      code: "subscription_missing",
-      binding,
-      member,
-    };
-  }
-  if (!sub.enabled) {
-    return {
-      available: false,
-      reason: "The agent's subscription is turned off",
-      code: "subscription_disabled",
-      binding,
-      member,
-    };
-  }
-  if (memberMachine && subMachine && memberMachine !== subMachine) {
-    return {
-      available: false,
-      reason: "The agent's machine does not match the subscription's machine",
-      code: "machine_mismatch",
-      binding,
-      member,
-    };
-  }
-  if (machineId) {
-    const machine = directory.machines.find((m) => m.id === machineId);
-    if (!machine || !machine.online) {
-      return {
-        available: false,
-        reason: "The agent's machine is offline",
-        code: "machine_offline",
-        binding,
-        member,
-      };
-    }
-  }
-
-  return { available: true, binding, member, subscription: sub };
+  if (!sub) return no("subscription_missing", "The agent's assigned subscription is unavailable", binding);
+  if (!sub.enabled) return no("subscription_disabled", "The agent's subscription is turned off", binding);
+  if (memberMachine && subMachine && memberMachine !== subMachine)
+    return no("machine_mismatch", "The agent's machine does not match the subscription's machine", binding);
+  if (machineId && !directory.machines.find((m) => m.id === machineId)?.online)
+    return no("machine_offline", "The agent's machine is offline", binding);
+  return { available: true, binding };
 }
 
 export function sameBinding(a: Binding, b: Binding): boolean {
@@ -430,19 +298,6 @@ export function sameBinding(a: Binding, b: Binding): boolean {
     (a.profileId ?? "") === (b.profileId ?? "") &&
     (a.machineId ?? "") === (b.machineId ?? "")
   );
-}
-
-function makeQueuedError(
-  message: string,
-  code: "paused" | "unavailable",
-  letter: InboxLetter,
-): QueuedDeliveryError {
-  return Object.assign(new Error(message), {
-    code,
-    queued: true as const,
-    letterId: letter.id,
-    requestId: letter.requestId,
-  });
 }
 
 function makeAbortError(message = "Delivery cancelled"): Error {
@@ -545,9 +400,7 @@ function letterInfoFor(letter: InboxLetter): { requestId: string; hasOverride?: 
 }
 
 export function createInbox(options: InboxOptions): InboxController {
-  const endpoint = (options.endpoint ?? DEFAULT_ENDPOINT).replace(/\/+$/, "");
-  const pollMs = Math.max(20, options.pollMs ?? DEFAULT_POLL_MS);
-  const watchMs = options.pollMs === undefined ? WATCH_MS : pollMs;
+  const watchMs = options.pollMs ?? WATCH_MS;
   const holder = `tab-${Math.random().toString(36).slice(2, 10)}`;
 
   let disposed = false;
@@ -555,9 +408,6 @@ export function createInbox(options: InboxOptions): InboxController {
   const listeners = new Set<(recipientId: string) => void>();
   const draining = new Map<string, Promise<void>>();
   const waitersByRecipient = new Map<string, Map<string, Waiter[]>>();
-  const recentResults = new Map<string, string>();
-  let recentResultChars = 0;
-  const activeTimers = new Set<ReturnType<typeof setTimeout>>();
   // Recipients whose line waits for its owner, and how many times each line was reported live.
   const waitingForOwner = new Set<string>();
   const retryingAtLimit = new Set<string>();
@@ -590,50 +440,19 @@ export function createInbox(options: InboxOptions): InboxController {
     }
   }
 
-  function recordResult(letterId: string, reply: string) {
-    const prev = recentResults.get(letterId);
-    if (prev !== undefined) {
-      recentResultChars -= prev.length;
-      recentResults.delete(letterId);
-    }
-    if (reply.length > MAX_RECENT_RESULT_CHARS) {
-      return;
-    }
-    recentResults.set(letterId, reply);
-    recentResultChars += reply.length;
-    while (
-      recentResults.size > MAX_RECENT_RESULTS ||
-      recentResultChars > MAX_RECENT_RESULT_CHARS
-    ) {
-      const oldest = recentResults.keys().next().value;
-      if (oldest === undefined) break;
-      const oldVal = recentResults.get(oldest);
-      if (oldVal !== undefined) recentResultChars -= oldVal.length;
-      recentResults.delete(oldest);
-    }
-  }
-
-  function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-    if (disposed || signal?.aborted) {
-      return Promise.reject(makeAbortError());
-    }
+  /** Fails once the client is stopped. */
+  function sleep(ms: number): Promise<void> {
+    if (disposed) return Promise.reject(makeAbortError());
     return new Promise((resolve, reject) => {
       const onAbort = () => {
         clearTimeout(timer);
-        activeTimers.delete(timer);
         reject(makeAbortError());
       };
       const timer = setTimeout(() => {
-        activeTimers.delete(timer);
-        signal?.removeEventListener("abort", onAbort);
         disposeController.signal.removeEventListener("abort", onAbort);
         resolve();
       }, ms);
-      activeTimers.add(timer);
-      signal?.addEventListener("abort", onAbort, { once: true });
-      disposeController.signal.addEventListener("abort", onAbort, {
-        once: true,
-      });
+      disposeController.signal.addEventListener("abort", onAbort, { once: true });
     });
   }
 
@@ -668,9 +487,6 @@ export function createInbox(options: InboxOptions): InboxController {
     outcome: { ok: true; reply: string } | { ok: false; error: Error },
   ) {
     for (const lid of letterIds) {
-      if (outcome.ok) {
-        recordResult(lid, outcome.reply);
-      }
       const list = takeWaiters(recipientId, lid);
       for (const w of list) {
         if (w.settled) continue;
@@ -704,23 +520,6 @@ export function createInbox(options: InboxOptions): InboxController {
     return !!byLetter && [...byLetter.values()].some((list) => list.some((w) => w.own && !w.settled));
   }
 
-  function collectRemoteCandidateIds(
-    recipientId: string,
-    excludeIds: ReadonlySet<string>,
-    includeAll: boolean,
-  ): Set<string> {
-    const byLetter = waitersByRecipient.get(recipientId);
-    const out = new Set<string>();
-    if (!byLetter) return out;
-    for (const [lid, list] of byLetter) {
-      if (excludeIds.has(lid)) continue;
-      if (list.some((w) => !w.settled && (includeAll || w.possiblyRemote))) {
-        out.add(lid);
-      }
-    }
-    return out;
-  }
-
   function collectBatchWaiters(
     recipientId: string,
     letterIds: readonly string[],
@@ -736,22 +535,14 @@ export function createInbox(options: InboxOptions): InboxController {
   }
 
   function recipientPath(recipientId: string, suffix: string): string {
-    return `${endpoint}/${encodeURIComponent(recipientId)}${suffix}`;
+    return `${ENDPOINT}/${encodeURIComponent(recipientId)}${suffix}`;
   }
 
-  const page = (recipientId: string, opts?: Parameters<typeof boxPage>[2]) => boxPage(endpoint, recipientId, opts);
-
-  async function syncWaitersFromServer(
-    recipientId: string,
-    onlyLetterIds?: ReadonlySet<string>,
-  ): Promise<boolean> {
+  async function syncWaitersFromServer(recipientId: string): Promise<boolean> {
     const byLetter = waitersByRecipient.get(recipientId);
     if (!byLetter || byLetter.size === 0) return false;
     let stillPending = false;
     for (const lid of Array.from(byLetter.keys())) {
-      if (onlyLetterIds && !onlyLetterIds.has(lid)) {
-        continue;
-      }
       const list = byLetter.get(lid);
       if (!list || list.every((w) => w.settled)) {
         continue;
@@ -763,7 +554,7 @@ export function createInbox(options: InboxOptions): InboxController {
         if (st.deliveryState === "completed") {
           settleWaiters(recipientId, [lid], {
             ok: true,
-            reply: st.responseText ?? recentResults.get(lid) ?? "",
+            reply: st.responseText ?? "",
           });
         } else if (st.deliveryState === "abandoned") {
           settleWaiters(recipientId, [lid], {
@@ -803,7 +594,7 @@ export function createInbox(options: InboxOptions): InboxController {
     notify(recipientId);
   }
 
-  type DrainState = { ownerNotified?: boolean; openConflicts: number; external: boolean; leaseKey: string };
+  type DrainState = { ownerNotified?: boolean; openConflicts: number; leaseKey: string };
   /** How the drain loop goes on after a step: claim the next batch, or end. */
   type Step = "next" | "stop";
 
@@ -850,7 +641,7 @@ export function createInbox(options: InboxOptions): InboxController {
         return "stop";
       }
       // A cut request says nothing of the agent: look again.
-      seen = await page(recipientId, { limit: 1, queue: true }).catch(() => null);
+      seen = await boxPage(recipientId, { limit: 1, queue: true }).catch(() => null);
       if (await over()) return "stop";
     } while (!disposed && (!seen || seen.status === "busy" || !hasOwnWaiters(recipientId)));
     return "next";
@@ -875,9 +666,8 @@ export function createInbox(options: InboxOptions): InboxController {
   }
 
   async function onClaimConflict(recipientId: string, err: ApiError, s: DrainState): Promise<Step> {
-    s.external = true;
     // Without the page nothing is known of the mailbox: look again.
-    const status = await page(recipientId, { limit: 1 }).catch(() => null);
+    const status = await boxPage(recipientId, { limit: 1 }).catch(() => null);
     if (!status || status.status === "busy") return waitWhileBusy(recipientId, status, s);
     if (status.status === "open") return retryOpenMailbox(recipientId, status, err, s);
     await syncWaitersFromServer(recipientId);
@@ -886,14 +676,10 @@ export function createInbox(options: InboxOptions): InboxController {
 
   /** Claims the next batch: the server's answer, or how the loop goes on after a refusal. */
   async function claimNext(recipientId: string, s: DrainState): Promise<ClaimResponse | Step> {
-    if (options.paused?.()) return stopWaiters(recipientId, new Error(told("Work is paused. The message stays in the queue.")));
     const resolved = resolveBinding(options.directory(), recipientId);
     if (!resolved.available) return stopWaiters(recipientId, new Error(`${told(resolved.reason)}. ${told("The message stays in the queue.")}`));
     // An ordinary letter is the server's: the tab only waits for its receipt.
-    if (hasWaiters(recipientId) && !hasOwnWaiters(recipientId)) {
-      s.external = true;
-      return waitWhileBusy(recipientId, null, s);
-    }
+    if (hasWaiters(recipientId) && !hasOwnWaiters(recipientId)) return waitWhileBusy(recipientId, null, s);
     try {
       const claimed = await apiWrite<ClaimResponse>(recipientPath(recipientId, "/claim"), {
         method: "POST",
@@ -902,8 +688,7 @@ export function createInbox(options: InboxOptions): InboxController {
       // A durable letter stays with the server even if the tab closes before the reply.
       // Wait at the ordinary polling interval and stop as soon as its receipt is visible.
       if (!claimed.claimed && hasWaiters(recipientId)) {
-        s.external = true;
-        const status = await page(recipientId, { limit: 1, queue: true }).catch(() => null);
+        const status = await boxPage(recipientId, { limit: 1, queue: true }).catch(() => null);
         return waitWhileBusy(recipientId, status, s);
       }
       s.openConflicts = 0;
@@ -919,15 +704,13 @@ export function createInbox(options: InboxOptions): InboxController {
   async function refusedBeforeSend(recipientId: string, batch: ClaimBatch, letterIds: readonly string[], abort: BatchAbort): Promise<boolean> {
     const preCheck = resolveBinding(options.directory(), recipientId);
     const aborted = abort.controller.signal.aborted;
-    if (!disposed && !options.paused?.() && !aborted && preCheck.available && sameBinding(preCheck.binding, batch.binding)) return false;
+    if (!disposed && !aborted && preCheck.available && sameBinding(preCheck.binding, batch.binding)) return false;
     abort.release();
-    const [reason, code]: [string, InboxReason] = options.paused?.()
-      ? ["Work is paused", "paused"]
-      : aborted
-        ? ["Delivery cancelled before sending", "cancelled_before_send"]
-        : !preCheck.available
-          ? [preCheck.reason, preCheck.code]
-          : ["The agent's profile or machine changed before sending", "binding_changed_before_send"];
+    const [reason, code]: [string, InboxReason] = aborted
+      ? ["Delivery cancelled before sending", "cancelled_before_send"]
+      : !preCheck.available
+        ? [preCheck.reason, preCheck.code]
+        : ["The agent's profile or machine changed before sending", "binding_changed_before_send"];
     await reportFail(recipientId, batch.claimId, reason, false, code);
     settleWaiters(recipientId, letterIds, { ok: false, error: aborted ? makeAbortError(reason) : new Error(told(reason)) });
     await rejectRemaining(recipientId, new Error(told(reason)));
@@ -943,9 +726,8 @@ export function createInbox(options: InboxOptions): InboxController {
     recipientId: string,
     claimId: string,
     liveBefore: number,
-    reasonCode: InboxReason = OWNER_ACTION_REQUIRED,
   ): Promise<Step> {
-    await reportFail(recipientId, claimId, OWNER_ACTION_REQUIRED, false, reasonCode);
+    await reportFail(recipientId, claimId, OWNER_ACTION_REQUIRED, false, OWNER_ACTION_REQUIRED);
     if ((liveSignals.get(recipientId) ?? 0) !== liveBefore) return "next";
     waitingForOwner.add(recipientId);
     options.onOwnerAction?.(recipientId);
@@ -955,17 +737,18 @@ export function createInbox(options: InboxOptions): InboxController {
   /** F45: asks the queue again in a minute, as long as somebody still waits; a move to the reserve keeps the binding,
    * so the letter goes there. Under another binding nothing is asked until it is the letter's own again. */
   function retryAtLimit(recipientId: string, binding: ClaimBatch["binding"]) {
-    if (disposed || retryingAtLimit.has(recipientId)) return;
+    if (retryingAtLimit.has(recipientId)) return;
     retryingAtLimit.add(recipientId);
-    const timer = setTimeout(() => {
-      activeTimers.delete(timer);
-      retryingAtLimit.delete(recipientId);
-      if (!hasWaiters(recipientId)) return;
-      const now = resolveBinding(options.directory(), recipientId);
-      if (now.available && sameBinding(now.binding, binding)) void startDrain(recipientId);
-      else retryAtLimit(recipientId, binding);
-    }, LIMIT_RETRY_MS);
-    activeTimers.add(timer);
+    void sleep(LIMIT_RETRY_MS).then(
+      () => {
+        retryingAtLimit.delete(recipientId);
+        if (!hasWaiters(recipientId)) return;
+        const now = resolveBinding(options.directory(), recipientId);
+        if (now.available && sameBinding(now.binding, binding)) void startDrain(recipientId);
+        else retryAtLimit(recipientId, binding);
+      },
+      () => undefined,
+    );
   }
 
   /** The agent's reply, or how the loop goes on once the failure is handled. */
@@ -983,7 +766,7 @@ export function createInbox(options: InboxOptions): InboxController {
     } catch (err) {
       abort.release();
       if (isOwnerActionRequired(err)) {
-        return waitForOwner(recipientId, batch.claimId, liveBefore, ownerActionReasonCode(err));
+        return waitForOwner(recipientId, batch.claimId, liveBefore);
       }
       // F45: at the threshold the letter goes back to the queue unconfirmed and its sender keeps waiting. The
       // server refuses before any model is asked, so a repeat is not a second paid turn.
@@ -1055,13 +838,13 @@ export function createInbox(options: InboxOptions): InboxController {
   }
 
   /** Delivers one claimed batch; "next" only once its answer is completed. */
-  async function deliverBatch(recipientId: string, batch: ClaimBatch, external: boolean): Promise<Step> {
+  async function deliverBatch(recipientId: string, batch: ClaimBatch): Promise<Step> {
     const letterIds = batch.letters.map((l) => l.id);
-    notify(recipientId);
-    const remoteCandidates = collectRemoteCandidateIds(recipientId, new Set(letterIds), external);
-    if (remoteCandidates.size > 0) await syncWaitersFromServer(recipientId, remoteCandidates);
+    // Before the look at the other letters: a pause that comes during it gives the batch back to the queue.
     const batchWaiters = collectBatchWaiters(recipientId, letterIds);
     const active = batchWaiters.filter((w) => !w.settled);
+    notify(recipientId);
+    await syncWaitersFromServer(recipientId);
     if (
       batch.letters.some((l) => isSpecializedLetter(l) && l.instruction === undefined) &&
       active.length === 0
@@ -1089,14 +872,13 @@ export function createInbox(options: InboxOptions): InboxController {
 
     let shouldRecheckWaiters = false;
     const run = (async () => {
-      const s: DrainState = { openConflicts: 0, external: false, leaseKey: "" };
+      const s: DrainState = { openConflicts: 0, leaseKey: "" };
       while (!disposed) {
         const claimed = await claimNext(recipientId, s);
         if (claimed === "stop") return;
         if (claimed === "next") continue;
         s.leaseKey = "";
         if (!claimed.claimed || !claimed.batch) {
-          await syncWaitersFromServer(recipientId);
           notify(recipientId);
           shouldRecheckWaiters = true;
           return;
@@ -1104,7 +886,7 @@ export function createInbox(options: InboxOptions): InboxController {
         const { claimId } = claimed.batch;
         holding.set(claimId, { recipientId, opening: claimed.batch.letters.some((l) => l.deliveryKind === "opening") });
         try {
-          if ((await deliverBatch(recipientId, claimed.batch, s.external)) === "stop") return;
+          if ((await deliverBatch(recipientId, claimed.batch)) === "stop") return;
         } finally {
           holding.delete(claimId);
         }
@@ -1134,16 +916,11 @@ export function createInbox(options: InboxOptions): InboxController {
     if (!entry || entry.length > MAX_ENTRY_CHARS || hasDisallowedControl(entry)) {
       throw new Error(told("The letter's text must be a non-empty public message"));
     }
-    const safeHistory = validateHistory(request.history);
 
     const dir = options.directory();
     const resolved = resolveBinding(dir, request.recipientId);
-    if (!resolved.member || resolved.member.kind !== "agent") {
-      throw new Error(
-        resolved.available
-          ? told("The recipient is unavailable")
-          : told(resolved.reason),
-      );
+    if (!resolved.available && (resolved.code === "recipient_missing" || resolved.code === "not_agent")) {
+      throw new Error(told(resolved.reason));
     }
 
     const { party, defaultSource } = senderFromDirectory(dir, request.senderId);
@@ -1172,12 +949,7 @@ export function createInbox(options: InboxOptions): InboxController {
     notify(request.recipientId);
 
     if (sent.letter.deliveryState === "completed") {
-      const reply =
-        sent.letter.responseText ?? recentResults.get(sent.letter.id) ?? "";
-      if (sent.letter.responseText !== null) {
-        recordResult(sent.letter.id, sent.letter.responseText);
-      }
-      return reply;
+      return sent.letter.responseText ?? "";
     }
 
     if (sent.letter.deliveryState === "abandoned") {
@@ -1188,33 +960,15 @@ export function createInbox(options: InboxOptions): InboxController {
 
     request.onTaken?.();
 
-    if (options.paused?.()) {
-      throw makeQueuedError(
-        told("Work is paused. The message is queued."),
-        "paused",
-        sent.letter,
-      );
-    }
-
     if (!resolved.available) {
-      throw makeQueuedError(
-        `${told(resolved.reason)}. ${told("The message is queued.")}`,
-        "unavailable",
-        sent.letter,
-      );
-    }
-
-    const cached = recentResults.get(sent.letter.id);
-    if (cached !== undefined) {
-      return cached;
+      throw Object.assign(new Error(`${told(resolved.reason)}. ${told("The message is queued.")}`), { code: "unavailable", queued: true });
     }
 
     return new Promise<string>((resolve, reject) => {
       const waiter: Waiter = {
         letterId: sent.letter.id,
-        history: safeHistory,
+        history: request.history,
         signal: request.signal,
-        possiblyRemote: !sent.created || sent.mailboxStatus === "busy",
         own:
           request.instruction === undefined &&
           (!!request.hasOverride || (!!request.deliveryKind && request.deliveryKind !== "plain")),
@@ -1261,10 +1015,6 @@ export function createInbox(options: InboxOptions): InboxController {
     disposed = true;
     globalThis.removeEventListener?.("pagehide", giveBack);
     disposeController.abort();
-    for (const timer of activeTimers) {
-      clearTimeout(timer);
-    }
-    activeTimers.clear();
     for (const recipientId of Array.from(waitersByRecipient.keys())) {
       rejectAllWaiters(recipientId, makeAbortError("The mail client is stopped"));
     }
@@ -1273,7 +1023,7 @@ export function createInbox(options: InboxOptions): InboxController {
 
   return {
     deliver,
-    page,
+    page: boxPage,
     subscribe,
     lineLive,
     dispose,

@@ -367,7 +367,7 @@ describe("inbox delivery controller", () => {
     inbox.dispose();
   });
 
-  test("validates agent IDs and rejects non-public history entries", async () => {
+  test("validates agent IDs", async () => {
     createFakeServer();
     const dir = makeDirectory();
     const ask = vi.fn(async () => "ok");
@@ -393,21 +393,6 @@ describe("inbox delivery controller", () => {
         history: [],
       }),
     ).rejects.toThrow(/sender/i);
-
-    await expect(
-      inbox.deliver({
-        hasOverride: true,
-        id: "bad-3",
-        recipientId: "nav",
-        entry: "Hello",
-        history: [
-          {
-            role: "system" as unknown as "user",
-            text: "hidden instruction",
-          },
-        ],
-      }),
-    ).rejects.toThrow(/public/i);
 
     expect(ask).not.toHaveBeenCalled();
     inbox.dispose();
@@ -469,7 +454,7 @@ describe("inbox delivery controller", () => {
       stored.responseCompacted = true;
     }
 
-    // Fresh controller without local recentResults cache replays the same id
+    // A page opened later replays the same id
     const freshInbox = createInbox({ directory: () => dir, ask });
     const replayed = await freshInbox.deliver({
       hasOverride: true,
@@ -566,17 +551,10 @@ describe("inbox delivery controller", () => {
     reloaded.dispose();
   });
 
-  test("respects paused state and exposes filtered direct conversation via page", async () => {
+  test("exposes filtered direct conversation via page", async () => {
     createFakeServer((text) => (text === "Emit JSON" ? "{\"plan\":true}" : `Ans: ${text}`));
     const dir = makeDirectory();
-    let isPaused = false;
-    const ask = vi.fn(async () => "MUST NOT RUN");
-
-    const inbox = createInbox({
-      directory: () => dir,
-      ask,
-      paused: () => isPaused,
-    });
+    const inbox = createInbox({ directory: () => dir, ask: async () => "MUST NOT RUN" });
 
     await inbox.deliver({
       id: "c1",
@@ -599,17 +577,6 @@ describe("inbox delivery controller", () => {
       deliveryKind: "plan",
     });
 
-    // Pause blocks new execution without calling ask
-    isPaused = true;
-    await expect(
-      inbox.deliver({
-        hasOverride: true,
-        id: "c4",
-        recipientId: "nav",
-        entry: "While paused",
-        history: [],
-      }),
-    ).rejects.toThrow(/paused/i);
     const p = await inbox.page("nav");
     expect(p.conversation.map((t) => ({ role: t.role, text: t.text }))).toEqual([
       { role: "user", text: "Course check" },
@@ -870,7 +837,7 @@ describe("inbox pause", () => {
     inbox.dispose();
   });
 
-  test("an answer that arrives while the client knows about the pause goes to /complete, not to /fail", async () => {
+  test("an answer that arrives on a pause goes to /complete, not to /fail", async () => {
     const server = createFakeServer();
     const baseFetch = server.fetchMock.getMockImplementation()!;
     let paused = false;
@@ -888,7 +855,7 @@ describe("inbox pause", () => {
       paused = true;
       return "Paid answer";
     });
-    const inbox = createInbox({ directory: () => makeDirectory(), ask, paused: () => paused });
+    const inbox = createInbox({ directory: () => makeDirectory(), ask });
     await expect(
       inbox.deliver({ hasOverride: true, id: "pause-1", recipientId: "nav", entry: "Course check", history: [] }),
     ).rejects.toThrow(/answer is saved/);

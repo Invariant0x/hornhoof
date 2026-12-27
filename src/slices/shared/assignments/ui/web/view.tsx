@@ -65,7 +65,7 @@ import Graph from "./Graph";
 import { Avatar, DifficultyBadge, DifficultySelect, Due, TaskMeta, Who, State } from "./TaskParts";
 import TaskRun, { type Execution } from "./TaskRun";
 import TaskFiles from "./TaskFiles";
-import { boardSave, taskSubmitter, whenSaved, type SaveFailure } from "./save";
+import { whenSaved, type SaveFailure } from "./save";
 import { HandInStatus, withHandIn, type HandInRetry } from "./handIn";
 import { useCopy, useLocale } from "#locale";
 import { randomId, say } from "#api";
@@ -506,12 +506,6 @@ export function Panel({
   const canAccept = canAcceptTask(item, { owner: theirs, locked: assignOnly, draft, canWrite });
   const [words, setWords] = useState("");
   const people = [...index.people.values()];
-  // One save per press; closing the form cancels the request still under way.
-  const [submitter] = useState(taskSubmitter);
-  useEffect(() => {
-    submitter.open();
-    return () => submitter.cancel();
-  }, [submitter]);
   const goalTitle = subgoals.find((g) => g.id === item.goalId)?.title;
   const patch = (next: FormEdits) => {
     change((prev) => editsAfter(item, prev, next));
@@ -530,9 +524,7 @@ export function Panel({
     setSaving(true);
     try {
       // A refusal leaves the form as it is: the draft stays to be corrected.
-      const refused = await submitter.submit(form, (next) => save(next, statusSeen));
-      if (refused === "busy" || refused === "cancelled") return;
-      if (refused) return fail(refused);
+      if ((await save(form, statusSeen)) === false) return fail("notSaved");
       edit(false);
     } catch (e) {
       // The choice is dropped, so the form shows the status the task has now; everything else typed stays.
@@ -909,7 +901,7 @@ export default function View({
   const active = Boolean(filters.owner || filters.status || filters.subscription);
   const narrowed = active || Boolean(filters.query.trim());
   // The host's onSave answers whether the project took the list; an older host has only the canon onChange.
-  const write = boardSave(onSave, localChange);
+  const write = onSave ?? localChange;
   const canWrite = !!write && !paused;
   const latest = useRef<BoardNow["current"]>({ items, write, running });
   latest.current = { items, write, running };
@@ -928,18 +920,6 @@ export default function View({
     pick(false);
     select({ id: item.id });
   };
-  const meet = onMeeting
-    ? (item: WorkItem) => {
-        if (paused || selected?.draft || !items.some((t) => t.id === item.id)) return;
-        onMeeting(item);
-      }
-    : undefined;
-  const sendToPhone = onSendToPhone
-    ? (item: WorkItem) => {
-        if (selected?.draft || !item.output?.text.trim() || !items.some((t) => t.id === item.id)) return;
-        onSendToPhone(item);
-      }
-    : undefined;
   // The host owns the provider and document transaction. Never retry a paid
   // request on a render, a status change or an acknowledgement failure.
   async function request(agentId: string, remark?: string): Promise<boolean> {
@@ -1223,8 +1203,8 @@ export default function View({
           canAttach={canAttach}
           paused={paused}
           run={onRun ? request : undefined}
-          onMeeting={meet}
-          onSendToPhone={sendToPhone}
+          onMeeting={onMeeting}
+          onSendToPhone={onSendToPhone}
           runningTask={running}
           failure={failure?.taskId === chosen.id ? failure.message : undefined}
           index={index}

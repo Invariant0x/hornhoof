@@ -323,7 +323,6 @@ function MemberCard({ data, item, go, moves, selected, drop }: Listing<Member> &
 }
 
 function Chips({ data, people, moves }: { data: Directory; people: Member[]; moves?: Transfers }) {
-  const words = useCrewCopy();
   return (
     <div className={css.chips}>
       {people.map((person) => (
@@ -343,7 +342,6 @@ function Chips({ data, people, moves }: { data: Directory; people: Member[]; mov
           )}
         </CutFrame>
       ))}
-      {!people.length && <span className={css.dim}>{words.emptyAssignment}</span>}
     </div>
   );
 }
@@ -776,7 +774,7 @@ export default function Roster({
         </section>
       ))}
       {unassigned.length > 0 && (
-        <section className={css.unassigned} {...moves.target("")}>
+        <section {...moves.target("")}>
           <h4 className={css.title}>
             {words.noSubscription}
             <span>{unassigned.length}</span>
