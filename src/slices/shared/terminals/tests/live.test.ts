@@ -38,7 +38,7 @@ const tick = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
 function open(request: LiveRequest, size = { cols: 80, rows: 24 }, takeover?: true) {
   const frames: TerminalFrame[] = [];
-  const attachment = createLiveChannel(request, options)(assignment, "act").attach(
+  const attachment = createLiveChannel(request, options)(assignment).attach(
     size,
     (f) => frames.push(f),
     takeover ? { takeover } : undefined,
@@ -454,27 +454,6 @@ test("F66: busy elsewhere names no CLI the server has not reported, and keeps th
   await tick(1000);
   expect(known.frames.at(-1)).toMatchObject({ state: "busy-elsewhere", screen: { kind: "claude" } });
   known.attachment.dispose();
-});
-
-test("F66: a connection with no terminal is unavailable for that reason, not a lane another window holds", async () => {
-  vi.useFakeTimers();
-  const request = vi.fn<LiveRequest>(async () => {
-    throw new ApiError(409, "Подключение без терминала", undefined, undefined, "profile_not_supported");
-  });
-  const a = open(request);
-  await tick(2000);
-  expect(a.frames).toHaveLength(1);
-  expect(a.frames[0]).toMatchObject({ type: "mirror", state: "unavailable", screen: { reason: "profile_not_supported" } });
-  expect(request).toHaveBeenCalledTimes(1);
-});
-
-test("F66: a 409 with any other reason is still a lane held elsewhere", async () => {
-  vi.useFakeTimers();
-  const b = open(async () => {
-    throw new ApiError(409, "busy", undefined, undefined, "something_else");
-  });
-  await tick(20);
-  expect(b.frames[0]).toMatchObject({ type: "mirror", state: "busy-elsewhere" });
 });
 
 test("the kind of the owner's decision reaches the screen, and only as a code", async () => {

@@ -20,6 +20,7 @@ test("a long line is folded with a way to open it", async () => {
         contacts={{ mira: { name: "Mira", role: "Officer", online: true, subscription: "Codex" } }}
         store={store}
         paused={false}
+        groupPaused={false}
         onBack={none}
         onTerminal={none}
         onProfile={none}

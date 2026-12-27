@@ -10,7 +10,6 @@ use std::{
 
 pub(in super::super) const PROMPT_BYTES: usize = app_platform::TEXT_BYTES;
 pub(in super::super) const REPLY_BYTES: usize = app_platform::TEXT_BYTES;
-pub(super) const CAPTURE_MAX: usize = 128 << 10;
 pub(super) const FRAME: usize = 16384;
 pub(super) const BODY: usize = 32 << 20;
 pub(super) const ARCHIVE: usize = 34 << 20;

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 import { LocaleProvider } from "#locale";
 import View from "../ui/web/view";
-import { parseSnapshot } from "../ui/web/client";
+import type { SchedulePlan } from "../ui/web/client";
 
 // There is no browser here: the state is kept between two drawings, the effects are run by hand and the buttons are pressed by hand.
 const drawn = vi.hoisted(() => ({
@@ -48,7 +48,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const PLAN = {
+const PLAN: SchedulePlan = {
   id: "sched-1",
   agentId: "dev-1",
   order: "Verify deployment health",
@@ -58,7 +58,7 @@ const PLAN = {
   profileChanged: false,
   nextDueAtMs: 2,
 };
-const snapshot = (plans: unknown[]) => ({ paused: false, workerConnected: true, plans });
+const snapshot = (plans: SchedulePlan[]) => ({ workerConnected: true, plans });
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -69,7 +69,7 @@ function draw() {
   drawn.buttons = [];
   return renderToStaticMarkup(
     <LocaleProvider initial="en">
-      <View memberId="dev-1" initialData={parseSnapshot(snapshot([PLAN]))} />
+      <View memberId="dev-1" initialData={snapshot([PLAN])} />
     </LocaleProvider>,
   );
 }

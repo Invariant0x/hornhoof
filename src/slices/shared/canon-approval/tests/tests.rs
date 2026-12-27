@@ -563,7 +563,10 @@ async fn every_line_is_a_link_of_the_chain_and_a_broken_chain_stops_decisions() 
     let lines: Vec<String> = f.raw_history().lines().map(str::to_owned).collect();
     assert_eq!(lines.len(), 2);
     let second: Value = serde_json::from_str(&lines[1]).unwrap();
-    assert_eq!(second["prev"], json!(chain::digest(&lines[0])));
+    assert_eq!(
+        second["prev"],
+        json!(release::sha256_hex(lines[0].as_bytes()))
+    );
     let (_, ok) = f.call(&owner(), false, "/", None).await;
     assert_eq!(ok["integrity"]["ok"], json!(true));
     let good = f.raw_history();
@@ -752,40 +755,6 @@ async fn a_cut_off_tail_with_an_approve_or_a_decline_stops_the_decisions() {
 }
 
 #[tokio::test]
-async fn the_refusals_over_the_limit_survive_a_restart_and_are_written_when_the_server_starts() {
-    let f = fixture(Some("sys-owner"));
-    let (id, hash) = f.release("1.0", &rules(&[]));
-    let agent = session(Some(principal("alice", false)), false);
-    for _ in 0..25 {
-        f.approve(&agent, &id, &hash, None).await;
-    }
-    // The five counted refusals are on disk, not only in the memory of this process.
-    let pending: Value =
-        serde_json::from_slice(&fs::read(f.canon().join("pending.json")).unwrap()).unwrap();
-    assert_eq!(pending, json!({ "alice": 5 }));
-    let before = f.history().len();
-    // The server starts again: the counts become their links, and the file is gone.
-    flush_pending(&f.canon_dir(), f.clock.load(Ordering::SeqCst) + 10);
-    let history = f.history();
-    assert_eq!(history.len(), before + 1);
-    let last = history.last().unwrap();
-    assert_eq!(
-        (
-            last["code"].clone(),
-            last["count"].clone(),
-            last["principal_id"].clone()
-        ),
-        (json!("suppressed"), json!(5), json!("alice"))
-    );
-    assert!(!f.canon().join("pending.json").exists());
-    let (_, body) = f.call(&owner(), false, "/", None).await;
-    assert_eq!(body["integrity"]["ok"], json!(true), "{body}");
-    // Nothing waiting: a start writes nothing.
-    flush_pending(&f.canon_dir(), f.clock.load(Ordering::SeqCst) + 11);
-    assert_eq!(f.history().len(), before + 1);
-}
-
-#[tokio::test]
 async fn a_repeat_puts_into_force_an_approval_a_stop_left_out_of_it() {
     let f = fixture(Some("sys-owner"));
     let (id, hash) = f.release("1.0", &rules(&[]));
@@ -858,154 +827,38 @@ async fn an_approve_line_a_later_decline_overrode_is_not_taken_again() {
     assert_eq!(b["approval"]["history_line"]["seq"], json!(3));
 }
 
-/// Runs itself again under a file size limit, so that the history takes only the first few links.
-#[test]
-fn a_count_already_written_does_not_wait_for_the_next_start() {
-    const CHILD: &str = "CANON_FLUSH_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        let module = module_path!().split_once("::").unwrap().1;
-        let out = std::process::Command::new("sh")
-            .args(["-c", "trap '' XFSZ; ulimit -f 1; exec \"$0\" \"$@\""])
-            .arg(std::env::current_exe().unwrap())
-            .arg(format!(
-                "{module}::a_count_already_written_does_not_wait_for_the_next_start"
-            ))
-            .arg("--exact")
-            .env(CHILD, "1")
-            .output()
-            .unwrap();
-        let text = String::from_utf8_lossy(&out.stdout);
-        assert!(out.status.success() && text.contains("1 passed"), "{text}");
-        return;
-    }
-    let f = fixture(Some("sys-owner"));
-    let canon = f.canon_dir();
-    let waiting = (1..=8).map(|n| (format!("p{n}"), n)).collect();
-    pending::store(&canon, &waiting).unwrap();
-    flush_pending(&canon, 1);
-    let written: Vec<String> = f
-        .raw_history()
-        .split_inclusive('\n')
-        .filter(|row| row.ends_with('\n'))
-        .map(|row| {
-            let line: chain::Line = serde_json::from_str(row).unwrap();
-            line.principal_id.unwrap()
-        })
-        .collect();
-    assert!((1..8).contains(&written.len()), "{written:?}");
-    let left = pending::load(&canon);
-    assert_eq!(left.len(), 8 - written.len(), "{left:?} after {written:?}");
-    assert!(written.iter().all(|p| !left.contains_key(p)));
-    // Nor is a number the history did not take forgotten at the next refusal.
-    let who = left.keys().last().unwrap();
-    let deps = Deps::new(
-        Arc::new(|| Ok(None)),
-        Arc::new(|| 1),
-        Arc::new(|| unreachable!()),
-        Arc::new(|| unreachable!()),
-    );
-    note(&deps, &canon, Some(who), None, "not_system_owner");
-    assert_eq!(pending::load(&canon), left);
-}
-
 #[tokio::test]
-async fn refusals_are_recorded_without_the_request_and_over_the_limit_they_are_counted() {
+async fn refusals_are_recorded_without_the_request_and_a_loop_of_them_stops_growing_the_history() {
     let f = fixture(Some("sys-owner"));
     let (id, hash) = f.release("1.0", &rules(&[]));
     let agent = session(Some(principal("alice", false)), false);
     let other = session(Some(principal("bob", false)), false);
+    let of = |who: &str| -> Vec<Value> {
+        let mut lines = f.history();
+        lines.retain(|l| l["principal_id"] == who);
+        lines
+    };
     for _ in 0..25 {
         f.approve(&agent, &id, &hash, None).await;
     }
-    let mine: Vec<Value> = f
-        .history()
-        .into_iter()
-        .filter(|l| l["principal_id"] == json!("alice"))
-        .collect();
-    let plain = mine
-        .iter()
-        .filter(|l| l["code"] == json!("not_system_owner"))
-        .count();
-    let suppressed: Vec<&Value> = mine
-        .iter()
-        .filter(|l| l["code"] == json!("suppressed"))
-        .collect();
-    assert_eq!(
-        (plain, suppressed.len()),
-        (REFUSALS_PER_HOUR, 1),
-        "{mine:?}"
-    );
-    assert_eq!(suppressed[0]["count"], json!(0));
+    let mine = of("alice");
+    assert_eq!(mine.len(), REFUSALS_PER_HOUR);
     assert!(
-        mine.iter()
-            .all(|l| l["sha256"].is_null() && l["expected_active"].is_null()),
+        mine.iter().all(|l| l["code"] == "not_system_owner"
+            && l["sha256"].is_null()
+            && l["expected_active"].is_null()),
         "a refusal kept the body of the request"
     );
-    // Another principal has a limit of their own.
+    // Another principal has a limit of their own, and after the hour there is room again.
     f.approve(&other, &id, &hash, None).await;
-    assert!(
-        f.history()
-            .iter()
-            .any(|l| l["principal_id"] == json!("bob"))
-    );
-    // Past the window the counted refusals are written once, as a link with their number, before the new refusal.
+    assert_eq!(of("bob").len(), 1);
     f.clock.fetch_add(WINDOW + 1, Ordering::SeqCst);
     f.approve(&agent, &id, &hash, None).await;
-    let history = f.history();
-    let flushed = history
-        .iter()
-        .find(|l| l["code"] == json!("suppressed") && l["count"] == json!(5))
-        .expect("the count of the suppressed refusals is written");
-    assert!(history.iter().position(|l| l == flushed).unwrap() < history.len() - 1);
+    assert_eq!(of("alice").len(), REFUSALS_PER_HOUR + 1);
     // The whole file is still one chain.
     let (_, body) = f.call(&owner(), false, "/", None).await;
     assert_eq!(body["integrity"]["ok"], json!(true), "{body}");
     assert!(f.approvals().is_empty());
-}
-
-/// The clock of a test is its own: other tests set up their fixtures at the same time (the tests of the process run in
-/// parallel), and none of them may move the time of this one. The noise sets up fixtures without a pause while the
-/// window of the refusals is passed again and again.
-#[tokio::test]
-async fn the_window_of_the_refusals_passes_while_other_tests_set_up_their_fixtures() {
-    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let noise: Vec<_> = (0..4)
-        .map(|_| {
-            let stop = stop.clone();
-            std::thread::spawn(move || {
-                while !stop.load(Ordering::SeqCst) {
-                    drop(fixture(Some("sys-owner")));
-                }
-            })
-        })
-        .collect();
-    for round in 0..40 {
-        let f = fixture(Some("sys-owner"));
-        let (id, hash) = f.release("1.0", &rules(&[]));
-        let agent = session(Some(principal("alice", false)), false);
-        for _ in 0..(REFUSALS_PER_HOUR + 2) {
-            f.approve(&agent, &id, &hash, None).await;
-        }
-        f.clock.fetch_add(WINDOW + 1, Ordering::SeqCst);
-        f.approve(&agent, &id, &hash, None).await;
-        let counted = f
-            .history()
-            .iter()
-            .any(|l| l["code"] == json!("suppressed") && l["count"] == json!(2));
-        if !counted {
-            stop.store(true, Ordering::SeqCst);
-            for thread in noise {
-                let _ = thread.join();
-            }
-            panic!(
-                "round {round}: the window did not pass, the count of the refusals was not written"
-            );
-        }
-    }
-    stop.store(true, Ordering::SeqCst);
-    for thread in noise {
-        thread.join().unwrap();
-    }
 }
 
 #[tokio::test]

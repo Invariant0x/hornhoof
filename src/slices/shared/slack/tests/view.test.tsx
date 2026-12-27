@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ApiError, errorCode } from "#api";
 import { LocaleProvider } from "#locale";
-import { client, parseCode, parseOverview } from "../ui/web/client";
+import { slack } from "../ui/web/client";
 import { words } from "../ui/web/copy";
 import { Logo } from "../ui/web/logo";
 import { CREATE_APP, Unknown } from "../ui/web/owner";
@@ -52,21 +52,11 @@ test("every code has words in three languages", () => {
   for (const language of ["ru", "pt-BR"] as const) expect(Object.keys(words[language].errors).sort()).toEqual(keys);
 });
 
-test("the answers are checked before anything is shown", () => {
-  const view = parseOverview({ ...working, link: { state: "pending", slackId: "U1" } });
-  expect(view.link.state).toBe("pending");
-  expect(parseOverview(working).admin).toBeUndefined();
-  expect(() => parseOverview({ ready: "yes", status: "idle", link: none })).toThrow();
-  expect(() => parseOverview({ ...working, link: { state: "pending" } })).toThrow();
-  expect(parseCode({ instruction: "link abc" }).instruction).toBe("link abc");
-  expect(() => parseCode({ code: "abc" })).toThrow();
-});
-
 test("the panel shows the owner setup and no token", () => {
   vi.stubGlobal("fetch", () => new Promise(() => {}));
   const html = renderToStaticMarkup(
     <LocaleProvider initial="ru">
-      <View endpoint="/api/shared/slack" />
+      <View />
     </LocaleProvider>,
   );
   expect(html).toContain("Slack");
@@ -101,7 +91,7 @@ test("the confirming button says the id once", () => {
 test("the press that moves the centre tells the bot the language of the screen", async () => {
   const sent = vi.fn(async (_path: string, _init?: RequestInit) => new Response("{}"));
   vi.stubGlobal("fetch", sent);
-  await client("/api/shared/slack").repeat("ru");
+  await slack.repeat("ru");
   expect(sent.mock.calls[0]![1]!.body).toBe(JSON.stringify({ language: "ru" }));
 });
 
@@ -123,10 +113,10 @@ test("the card says whom a message of unknown fate was for, with its start only 
 
 test("a revoked token offers the token form in place of disconnecting", () => {
   const admin = { privateStorage: true, links: [], channels: [], stuck: { incoming: 0, outgoing: 0 }, unknown: [], refused: [] };
-  loaded.data = parseOverview({ ...working, status: "token_revoked", admin });
+  loaded.data = { ...working, status: "token_revoked", admin };
   const html = renderToStaticMarkup(
     <LocaleProvider initial="ru">
-      <View endpoint="/api/shared/slack" />
+      <View />
     </LocaleProvider>,
   );
   expect(html).toContain(words.ru.errors.token_revoked);

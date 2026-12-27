@@ -29,7 +29,6 @@ const directory: Directory = {
   machines: [{ id: "x", name: "x", online: true, platform: "macOS" }],
 };
 const channel: TerminalChannel = {
-  activation: "1",
   assignment: { memberId: "a", subscriptionId: "s", ownerId: "h", provider: "codex", machineId: "x", profileId: "p" },
   attach: () => ({ send() {}, dispose() {} }),
 };

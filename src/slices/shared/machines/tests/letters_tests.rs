@@ -8,18 +8,12 @@ fn numbered(id: &str) -> Value {
     body["requestId"] = json!(id);
     body
 }
-fn number(id: &str) -> Option<fleet::LetterId> {
-    Some(fleet::LetterId {
-        id: id.to_owned(),
-        task: None,
-    })
-}
 /// What `fleet_done` is told of a letter with this number and no reply.
 fn no_reply(agent: &str, id: &str) -> Value {
     json!({"agent": agent, "request": {"id": id}})
 }
 /// Who the work slice was asked about a lane, with the number of the letter.
-type LaneAsked = (String, Option<fleet::LetterId>);
+type LaneAsked = (String, Option<String>);
 /// The work slice as these tests need it: who it was asked about a lane, what it was told of the end of a letter, and the replies it keeps.
 #[derive(Clone, Default)]
 struct Slice {
@@ -33,9 +27,9 @@ impl Slice {
     fn lanes(&self) -> fleet::LaneOf {
         let slice = self.clone();
         fleet::LaneOf(Arc::new(move |_, agent, _, letter| {
-            let asked = (agent.to_owned(), letter.cloned());
+            let asked = (agent.to_owned(), letter.map(str::to_owned));
             slice.asked.lock().unwrap().push(asked);
-            let kept = letter.and_then(|l| slice.kept.lock().unwrap().get(&l.id).cloned());
+            let kept = letter.and_then(|id| slice.kept.lock().unwrap().get(id).cloned());
             match kept {
                 Some(reply) => lane_of_answer(&json!({"reply": reply})),
                 None => Ok(Some(in_lane(lane()))),
@@ -131,20 +125,18 @@ async fn a_repeat_of_an_answered_letter_gets_the_same_reply_and_no_order() {
 }
 
 #[tokio::test]
-async fn the_work_slice_is_told_the_reply_once_with_the_task_while_the_number_is_still_held() {
+async fn the_work_slice_is_told_the_reply_once_while_the_number_is_still_held() {
     let _pause_guard = app_platform::work::pause_test_guard().await;
     let (w, slice) = numbering().await;
-    let mut letter = numbered("l-1");
-    letter["taskId"] = json!("t-1");
-    let ((status, _), ()) = tokio::join!(chat_with(&w, letter), answers(&w, ok_reply("done")));
+    let ((status, _), ()) = tokio::join!(
+        chat_with(&w, numbered("l-1")),
+        answers(&w, ok_reply("done"))
+    );
     assert_eq!(status, StatusCode::OK);
-    let told = json!({"agent": "a1", "request": {"id": "l-1", "task": "t-1"}, "reply": "done"});
+    let told = json!({"agent": "a1", "request": {"id": "l-1"}, "reply": "done"});
     assert_eq!(*slice.told.lock().unwrap(), [(told, 0, 1)]);
-    let asked = fleet::LetterId {
-        id: "l-1".into(),
-        task: Some("t-1".into()),
-    };
-    assert_eq!(*slice.asked.lock().unwrap(), [("a1".into(), Some(asked))]);
+    let asked = ("a1".into(), Some("l-1".into()));
+    assert_eq!(*slice.asked.lock().unwrap(), [asked]);
     assert_eq!(numbers_held(&w.server), 0);
 }
 
@@ -383,13 +375,11 @@ async fn a_letter_without_a_number_is_as_before() {
 }
 
 /// The answer of a letter `l-1` when `fleet_lane` answers this: nothing is queued, nothing is told, and the number is free.
-async fn refused_by_the_lane(
-    answer: Value,
-) -> (u16, Value, Vec<(String, Option<fleet::LetterId>)>) {
+async fn refused_by_the_lane(answer: Value) -> (u16, Value, Vec<LaneAsked>) {
     let slice = Slice::default();
     let seen = slice.asked.clone();
     let lanes = fleet::LaneOf(Arc::new(move |_, agent, _, letter| {
-        let asked = (agent.to_owned(), letter.cloned());
+        let asked = (agent.to_owned(), letter.map(str::to_owned));
         seen.lock().unwrap().push(asked);
         lane_of_answer(&answer)
     }));
@@ -428,7 +418,7 @@ async fn the_refusals_of_a_repeat_are_told_in_the_work_slices_words() {
             (status, told),
             (409, json!({"error": "the words", "code": code}))
         );
-        assert_eq!(asked, [("a1".into(), number("l-1"))]);
+        assert_eq!(asked, [("a1".into(), Some("l-1".into()))]);
     }
     let answer = json!({"refused": {"code": "unavailable"}});
     let (status, told, _) = refused_by_the_lane(answer).await;
@@ -475,16 +465,8 @@ fn a_kept_reply_and_the_refusals_of_a_repeat_are_read_in_one_form_only() {
 #[test]
 fn the_input_of_fleet_lane_has_the_number_only_when_there_is_one() {
     assert_eq!(
-        lane_input("a1", Some("hi"), number("l-1").as_ref()),
+        lane_input("a1", Some("hi"), Some("l-1")),
         json!({"agent": "a1", "message": "hi", "request": {"id": "l-1"}})
-    );
-    let letter = fleet::LetterId {
-        id: "l-1".into(),
-        task: Some("t-1".into()),
-    };
-    assert_eq!(
-        lane_input("a1", None, Some(&letter)),
-        json!({"agent": "a1", "request": {"id": "l-1", "task": "t-1"}})
     );
     assert_eq!(lane_input("a1", None, None), json!({"agent": "a1"}));
 }

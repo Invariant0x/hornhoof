@@ -431,21 +431,17 @@ pub(super) async fn for_turn<R: Send + 'static>(
 }
 
 /// What the turn made of each file is kept with the file (message-media `delivered`), as the
-/// agent; `cli` comes from the agent's profile. Whether every outcome was kept. Names and contents never go to
-/// the log.
-fn report_with(call: Call, agent: &str, cli: &str, outcomes: &[(String, Outcome)]) -> bool {
+/// agent; `cli` comes from the agent's profile. Names and contents never go to the log.
+fn report_with(call: Call, agent: &str, cli: &str, outcomes: &[(String, Outcome)]) {
     let me = app_platform::documents::crew_principal(agent, agent);
     let thread = format!("direct:{agent}");
-    let mut all = true;
     for (id, outcome) in outcomes {
         let input = json!({ "thread": thread, "id": id, "cli": cli, "outcome": outcome.word() });
         let kept = call(&me, "delivered", input).is_ok_and(|out| out["outcome"] == "recorded");
         if !kept {
             eprintln!("[providers] a file's delivery outcome was not kept");
-            all = false;
         }
     }
-    all
 }
 
 /// [`report_with`] once the turn answered, off the async workers.
@@ -549,9 +545,6 @@ fn export(
         return None;
     }
     let data = STANDARD.decode(out["data"].as_str()?).ok()?;
-    if data.len() as u64 > PIECE {
-        return None;
-    }
     Some(Piece {
         name: out["name"].as_str()?.to_owned(),
         mime: out["type"].as_str()?.to_owned(),

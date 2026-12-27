@@ -132,20 +132,13 @@ pub struct Laned {
     pub lane: Lane,
     pub letter: Option<String>,
 }
-/// The number of a letter and the task it is of, as `fleet_lane` and `fleet_done` are told them.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct LetterId {
-    pub id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub task: Option<String>,
-}
 /// What the work slice tells of a letter for an agent: the lane it goes in, or the reply it already has.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Told {
     Lane(Laned),
     Reply(String),
 }
-/// Where the work slice is told how a numbered letter ended (`fleet_done` of `shared/providers`): `{agent, request: {id, task?}, reply?}`;
+/// Where the work slice is told how a numbered letter ended (`fleet_done` of `shared/providers`): `{agent, request: {id}, reply?}`;
 /// it answers `{kept}`. The application asks the operation; the tests give their own.
 #[derive(Clone)]
 pub struct LetterDone(pub std::sync::Arc<AskGateway>);
@@ -155,12 +148,7 @@ pub struct LetterDone(pub std::sync::Arc<AskGateway>);
 #[derive(Clone)]
 pub struct LaneOf(pub std::sync::Arc<AskLane>);
 /// The question itself: who asks, the agent, the text of the letter and its number.
-pub type AskLane = dyn Fn(
-        &Principal,
-        &str,
-        Option<&str>,
-        Option<&LetterId>,
-    ) -> std::result::Result<Option<Told>, NoLane>
+pub type AskLane = dyn Fn(&Principal, &str, Option<&str>, Option<&str>) -> std::result::Result<Option<Told>, NoLane>
     + Send
     + Sync;
 /// What the model gateway of the work slice is asked (`relay_model` of `shared/providers`) on behalf of a machine: `{agent, request}`;
@@ -177,7 +165,7 @@ pub struct LetterFiles(pub std::sync::Arc<AskGateway>);
 /// The ship's vault (`agent` of `shared/vault`): the status and the body it answers an agent with.
 #[derive(Clone)]
 pub struct ShipVault(pub std::sync::Arc<dyn Fn(Value) -> Value + Send + Sync>);
-/// A call for an agent on a machine: waiting for the machine's reply, or answered (the word of the reply and its data).
+/// A call for an agent on a machine: waiting for the machine's reply, or answered with the data of it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CallSlot {
     Waiting {
@@ -188,7 +176,6 @@ pub enum CallSlot {
     Answered {
         session: String,
         task: Option<String>,
-        status: String,
         data: Value,
     },
 }
@@ -204,10 +191,7 @@ impl CallSlot {
 #[derive(Clone, Debug, PartialEq)]
 pub enum CallState {
     Waiting,
-    Answered {
-        status: String,
-        data: Value,
-    },
+    Answered(Value),
     /// The slot is gone: the machine was ended while the call waited.
     Gone,
 }
@@ -466,8 +450,10 @@ impl Fleet {
         if let (Some(session), Some(tag)) = (&session, tag) {
             self.tokens.insert(session.clone(), tag);
         }
-        if let (Some(task), Some(agent)) = (&task, agent) {
-            self.gave(machine, task, &agent);
+        if let (Some(task), Some(agent), Some(found)) =
+            (&task, agent, self.machines.get_mut(machine))
+        {
+            found.left.insert(task.clone(), Left { agent, taken: None });
         }
         self.calls.insert(
             order.clone(),
@@ -488,7 +474,6 @@ impl Fleet {
         crew: &CrewSnapshot,
         machine: &str,
         agent: &str,
-        task: Option<String>,
         lane: Lane,
         request: Value,
     ) -> Result<String> {
@@ -504,29 +489,25 @@ impl Fleet {
             Refusal::Offline => Error::MACHINE_OFFLINE,
             _ => Error::DENIED,
         })?;
-        self.room_for(machine, task.as_deref())?;
+        self.room_for(machine, None)?;
         let (order, session, token) = (nonce()?, nonce()?, nonce()?);
         let tag = token_tag(&token)?;
         self.enqueue(WireOrder::Call {
             order: order.clone(),
             machine_id: machine.to_owned(),
             agent: agent.to_owned(),
-            task: task.clone(),
             session: session.clone(),
             token,
             lane,
             request,
         })?;
         self.tokens.insert(session.clone(), tag);
-        if let Some(task) = &task {
-            self.gave(machine, task, agent);
-        }
         self.calls.insert(
             order.clone(),
             CallSlot::Waiting {
                 machine: machine.to_owned(),
                 session,
-                task,
+                task: None,
             },
         );
         Ok(order)
@@ -553,20 +534,18 @@ impl Fleet {
         self.given.remove(order);
         self.fill_call(
             order,
-            "refused",
             serde_json::json!({"status": status, "body": {"error": word}}),
         );
         Ok(())
     }
     /// The slot of a call that waits takes the answer; a slot that is not there (the call is over) takes nothing.
-    fn fill_call(&mut self, order: &str, status: &str, data: Value) {
+    fn fill_call(&mut self, order: &str, data: Value) {
         if let Some(slot) = self.calls.get_mut(order)
             && let CallSlot::Waiting { session, task, .. } = slot.clone()
         {
             *slot = CallSlot::Answered {
                 session,
                 task,
-                status: status.to_owned(),
                 data,
             };
         }
@@ -588,7 +567,6 @@ impl Fleet {
             self.given.remove(&id);
             self.fill_call(
                 &id,
-                "refused",
                 serde_json::json!({"status": 409, "body": {"error": "outcome_unknown", "code": "outcome_unknown"}}),
             );
         }
@@ -607,10 +585,7 @@ impl Fleet {
         match self.calls.get(order) {
             None => CallState::Gone,
             Some(CallSlot::Waiting { .. }) => CallState::Waiting,
-            Some(CallSlot::Answered { status, data, .. }) => CallState::Answered {
-                status: status.clone(),
-                data: data.clone(),
-            },
+            Some(CallSlot::Answered { data, .. }) => CallState::Answered(data.clone()),
         }
     }
     /// Whether no poll of its machine has taken the order yet.
@@ -672,11 +647,10 @@ impl Fleet {
         if go_together([&order]) == 0 {
             return Err(Error::TOO_LARGE);
         }
-        let waiting = self.queue.entry(order.machine_id().to_owned()).or_default();
-        if waiting.len() >= MAX_WAITING {
-            return Err(Error::LIMIT);
-        }
-        waiting.push(order);
+        self.queue
+            .entry(order.machine_id().to_owned())
+            .or_default()
+            .push(order);
         Ok(())
     }
 }
@@ -709,7 +683,6 @@ pub enum WireOrder {
         order: String,
         machine_id: String,
         agent: String,
-        task: Option<String>,
         session: String,
         token: String,
         lane: Lane,
@@ -821,15 +794,6 @@ impl Fleet {
             return Err(Error::DENIED);
         }
         Ok(())
-    }
-    fn gave(&mut self, machine: &str, task: &str, agent: &str) {
-        if let Some(found) = self.machines.get_mut(machine) {
-            let left = Left {
-                agent: agent.to_owned(),
-                taken: None,
-            };
-            found.left.insert(task.to_owned(), left);
-        }
     }
     /// What a disconnected machine may still say of `task`; of any other machine, nothing. A task it is not
     /// recorded for (given before the ship kept that) has no agent: task-copies then takes the work only as a
@@ -965,7 +929,7 @@ impl Fleet {
                 return Err(Error::INVALID);
             }
             self.given.remove(order);
-            self.fill_call(order, status, data.clone());
+            self.fill_call(order, data.clone());
             return Ok(());
         }
         let word = !status.is_empty()
@@ -975,7 +939,7 @@ impl Fleet {
             return Err(Error::INVALID);
         }
         self.given.remove(order);
-        self.fill_call(order, status, data.clone());
+        self.fill_call(order, data.clone());
         Ok(())
     }
     /// May this machine ask the model with this id and token, and for which agent: the session of a call it was given (its agent must still be the
@@ -988,20 +952,25 @@ impl Fleet {
         id: &str,
         token: &str,
     ) -> Result<String> {
-        match self.find_call(machine, id) {
-            Some((agent, _)) => {
-                self.check_call(crew, machine, &agent, id, token)?;
-                Ok(agent)
-            }
-            None => {
-                self.live(machine)?;
-                Err(Error::DENIED)
-            }
-        }
+        let asking = self.given.values().find_map(|order| match order {
+            WireOrder::Call {
+                machine_id,
+                session,
+                agent,
+                ..
+            } if machine_id == machine && session == id => Some(agent),
+            _ => None,
+        });
+        let Some(agent) = asking else {
+            self.live(machine)?;
+            return Err(Error::DENIED);
+        };
+        self.check_call(crew, machine, agent, id, token)?;
+        Ok(agent.clone())
     }
     /// F64: may this machine take from the vault for the agent it names: any agent the crew binds to it, whether the ship
     /// ordered the turn or it was typed by hand in the agent's terminal. Returns the server's id of the agent and, for the
-    /// log, the task of its call if one is given now. A line on the machine's own profile runs there under the machine's
+    /// log, the task of its turn if one is given now. A line on the machine's own profile runs there under the machine's
     /// name for the agent (`fleet_provider`), made of this server's id `server`, the profile and the agent.
     pub fn vault_ask(
         &self,
@@ -1031,37 +1000,14 @@ impl Fleet {
             })
             .ok_or(Error::DENIED)?;
         let task = self.given.values().find_map(|order| match order {
-            WireOrder::Call {
-                machine_id,
-                agent: of,
-                task,
-                ..
-            } if machine_id == machine && of == agent => task.clone(),
+            WireOrder::Provider {
+                machine_id, body, ..
+            } if machine_id == machine && body["agentId"] == agent => {
+                body["taskId"].as_str().map(str::to_owned)
+            }
             _ => None,
         });
         Ok((agent.to_owned(), task))
-    }
-    /// The agent and the task of the call that was given to this machine under this session id, while it lives.
-    fn find_call(&self, machine: &str, session: &str) -> Option<(String, Option<String>)> {
-        self.given.values().find_map(|order| match order {
-            WireOrder::Call {
-                machine_id,
-                session: id,
-                agent,
-                task,
-                ..
-            } if machine_id == machine && id == session => Some((agent.clone(), task.clone())),
-            WireOrder::Provider {
-                machine_id,
-                session: Some(id),
-                body,
-                ..
-            } if machine_id == machine && id == session => Some((
-                body["agentId"].as_str()?.to_owned(),
-                body["taskId"].as_str().map(str::to_owned),
-            )),
-            _ => None,
-        })
     }
     /// A call of this machine may be spoken for: its agent is still the machine's own, the machine live, and the token the one of the session.
     fn check_call(
@@ -1082,8 +1028,8 @@ impl Fleet {
         .map_err(|_| Error::DENIED)?;
         self.token_holds(session, token)
     }
-    /// May this machine fetch or send a package with this session and token, and for which agent and task: the call given to it, its agent still its own, the
-    /// token held by its tag. A call that has no task has no bundle.
+    /// May this machine fetch or send a package with this session and token, and for which agent and task: the turn on a task given to it, its
+    /// agent still its own, the token held by its tag.
     pub fn call_task(
         &self,
         crew: &CrewSnapshot,
@@ -1091,9 +1037,20 @@ impl Fleet {
         session: &str,
         token: &str,
     ) -> Result<(String, String)> {
-        let (agent, task) = self.find_call(machine, session).ok_or(Error::DENIED)?;
-        self.check_call(crew, machine, &agent, session, token)?;
-        Ok((agent, task.ok_or(Error::NO_TASK)?))
+        let given = self.given.values().find_map(|order| match order {
+            WireOrder::Provider {
+                machine_id,
+                session: Some(id),
+                body,
+                ..
+            } if machine_id == machine && id == session => {
+                Some((body["agentId"].as_str()?, body["taskId"].as_str()?))
+            }
+            _ => None,
+        });
+        let (agent, task) = given.ok_or(Error::DENIED)?;
+        self.check_call(crew, machine, agent, session, token)?;
+        Ok((agent.to_owned(), task.to_owned()))
     }
     /// Does this token hold for the session of a call: the tag the book keeps, and only that.
     fn token_holds(&self, id: &str, token: &str) -> Result<()> {

@@ -2,8 +2,7 @@ import type { Member, ModelOption } from "@contract";
 // The order of the levels and the officer's one: the server that runs the turns reads the same table.
 import efforts from "../../contract/efforts.json";
 
-/** What the providers slice tells of a work: each value with its source (F46 v2: cli, cli-cached, setting). Kept
- * structural, so the older sources (protocol, journal, status-line) fit too. */
+/** What the providers slice tells of a work: each value with its source (F46 v2: cli, cli-cached, setting). */
 export type Facts = { model?: string; effort?: string; modelSource?: string; effortSource?: string };
 /** What the CLI itself said of the session, and when: now (its line is live) or before (cached from the last one). */
 export type Said = { model?: string; effort?: string; when?: "now" | "before" };
@@ -11,7 +10,7 @@ export type RunsOn = { model?: { id: string; name: string }; effort?: string; le
 /** Claude Code runs its models at medium unless told otherwise, as in V1 (CLAUDE_DEFAULT_EFFORT). */
 const CLAUDE_EFFORT = "medium";
 /** What a CLI said itself, now or before; anything else is the setting it was given. */
-const SAID = new Set(["cli", "cli-cached", "protocol", "journal", "status-line"]);
+const SAID = new Set(["cli", "cli-cached"]);
 
 /** V1 rule: a person's pick stays while the model takes it. Else the role fits down to a level the model takes, else
  * its lowest. With no role level or no known levels nothing is named. */

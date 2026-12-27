@@ -4,19 +4,14 @@ export const BASE = "/api/shared/canon-approval";
 
 export type Candidate = {
   release_id: string;
-  version?: string;
-  sha256?: string;
-  parent?: string | null;
   verified: boolean;
   approved: boolean;
-  code?: string;
 };
-export type Integrity = { ok: true; lines: number } | { ok: false; line: number; reason: string };
+export type Integrity = { ok: true } | { ok: false; line: number; reason: string };
 export type Overview = {
-  active: { release_id: string; since: number; approved_by: string } | null;
+  active: { release_id: string } | null;
   candidates: Candidate[];
   integrity: Integrity;
-  principal_id: string;
 };
 export type RuleChange = { rule: string; value?: unknown; before?: unknown; after?: unknown };
 export type Diff = {

@@ -321,47 +321,13 @@ fn tui_line(
 
 /// Ends the gateway's turn of a line when dropped (V2): the slot closes and what still streams is
 /// cut, before the next turn can begin.
-struct TurnEnd<'a>(Option<&'a Gate>);
+struct TurnEnd<'a>(Option<&'a Arc<dyn TaskAccess>>);
 
 impl Drop for TurnEnd<'_> {
     fn drop(&mut self) {
         if let Some(gate) = self.0 {
-            gate.access.end_turn();
+            gate.end_turn();
         }
-    }
-}
-
-/// A `codex_api` line's gateway; a subscription's line has none.
-struct Gate {
-    access: Arc<dyn TaskAccess>,
-    /// The gateway's mark of the line's turn begun last; 0 before the first.
-    turn: AtomicU64,
-}
-
-impl Gate {
-    fn new(access: Arc<dyn TaskAccess>) -> Self {
-        Self {
-            access,
-            turn: AtomicU64::new(0),
-        }
-    }
-
-    /// A turn of the line begins: the gateway marks it, and from here on the line's model is this turn's.
-    fn begin_turn(&self) {
-        self.turn.store(self.access.begin_turn(), Ordering::SeqCst);
-    }
-
-    /// F91: the model of the turn is the gateway's word for that very turn (V2), never a setting, what
-    /// Codex said at its start, or an earlier turn's; `None` when the gateway did not say, and
-    /// independence is then not confirmed. V1: the contract has no source for the gateway's word yet, and
-    /// it is not the CLI's, so the model has no source until fork-repos adds one.
-    fn facts(&self, mut facts: super::lane::RuntimeFacts) -> super::lane::RuntimeFacts {
-        facts.model = match self.turn.load(Ordering::SeqCst) {
-            0 => None,
-            turn => self.access.ran_model(turn),
-        };
-        facts.model_source = None;
-        facts
     }
 }
 
@@ -437,12 +403,12 @@ pub(super) const TASK_UNAVAILABLE: &str = "codex_task_unavailable";
 pub(super) trait TaskAccess: Send + Sync {
     /// The gateway's Responses API base for this line and the line's own key to it (not the profile's).
     fn gateway(&self) -> (String, String);
-    /// Before a turn of this line: the gateway's mark of the turn (V2). From here on it tells the model of
-    /// this turn only; what an earlier turn ran is not this turn's.
-    fn begin_turn(&self) -> u64;
-    /// The model the upstream named for the turn `turn` (a mark `begin_turn` gave); `None`: that turn did
-    /// not reach the gateway, or the gateway did not say, so not confirmed.
-    fn ran_model(&self, turn: u64) -> Option<String>;
+    /// Before a turn of this line (V2). From here on the gateway tells the model of this turn only; what an
+    /// earlier turn ran is not this turn's.
+    fn begin_turn(&self);
+    /// The model the upstream named for the turn begun last; `None`: that turn did not reach the gateway, or
+    /// the gateway did not say, so not confirmed.
+    fn ran_model(&self) -> Option<String>;
     /// The turn `begin_turn` began is over (V2): the gateway closes its slot and cuts what still streams.
     fn end_turn(&self) {}
 }
@@ -868,7 +834,7 @@ impl Server {
         // With a gateway the line has a home of its own that holds no sign-in; else the profile's.
         let home = match gate {
             Some(gate) => {
-                let (base_url, secret) = gate.access.gateway();
+                let (base_url, secret) = gate.gateway();
                 args.extend(through_gateway(&base_url));
                 key = Some(secret);
                 socket
@@ -1440,7 +1406,7 @@ struct Live {
 #[derive(Clone, Copy, Default)]
 struct LineOf<'a> {
     task: Option<&'a TaskLine>,
-    gate: Option<&'a Gate>,
+    gate: Option<&'a Arc<dyn TaskAccess>>,
     /// See `Lane::tag`.
     tag: &'a str,
 }
@@ -1455,7 +1421,7 @@ struct Lane {
     /// `None`: the line without a task, in its own empty folder.
     copy: Option<TaskLine>,
     /// A `codex_api` line's gateway, opened once, before the line's server first starts.
-    gate: OnceCell<Gate>,
+    gate: OnceCell<Arc<dyn TaskAccess>>,
     prefs: StdMutex<Prefs>,
     life: watch::Sender<bool>,
     busy: Mutex<()>,
@@ -1527,13 +1493,17 @@ impl Lane {
         Some(self.facts(self.running()?.as_ref()))
     }
 
-    /// What the line runs with (F46); a gateway's line has the model of its turn from it (F91).
+    /// What the line runs with (F46). F91: a gateway's line has the model of its turn by the gateway's word for
+    /// that very turn (V2), never a setting, what Codex said at its start, or an earlier turn's; `None` when the
+    /// gateway did not say, and independence is then not confirmed. V1: the contract has no source for the
+    /// gateway's word yet, and it is not the CLI's, so the model has no source until fork-repos adds one.
     fn facts(&self, server: &Server) -> super::lane::RuntimeFacts {
-        let facts = runtime_facts(&self.prefs(), &server.launched, &server.started);
-        match self.gate.get() {
-            Some(gate) => gate.facts(facts),
-            None => facts,
+        let mut facts = runtime_facts(&self.prefs(), &server.launched, &server.started);
+        if let Some(gate) = self.gate.get() {
+            facts.model = gate.ran_model();
+            facts.model_source = None;
         }
+        facts
     }
 
     /// A line told another address of the ship's repository than it is now is started anew, but never in a turn.
@@ -2061,16 +2031,13 @@ impl Manager {
         &self,
         target: &Target,
         lane: &'a Lane,
-    ) -> Result<Option<&'a Gate>, &'static str> {
+    ) -> Result<Option<&'a Arc<dyn TaskAccess>>, &'static str> {
         if target.kind == "plan" {
             return Ok(None);
         }
         let task = lane.copy.as_ref().map_or("", |line| line.task.as_str());
-        let opened = lane.gate.get_or_try_init(|| async {
-            let access = (self.access)(target, &lane.agent, task).await;
-            access.map(Gate::new)
-        });
-        opened.await.map(Some)
+        let open = || (self.access)(target, &lane.agent, task);
+        lane.gate.get_or_try_init(open).await.map(Some)
     }
 
     /// Opening the terminal starts the work's lane (TERMINAL-ETA 1): Codex, its thread and the TUI
@@ -2440,6 +2407,37 @@ mod tests {
         lane.life.send_replace(false);
         drop(held);
         assert!(!manager.starting("p1", "mira"));
+    }
+
+    /// A paired computer that watches a line is told it starts again, not that the line was taken away.
+    #[tokio::test]
+    async fn a_line_that_starts_again_is_not_revoked_for_the_paired_computer_that_watches_it() {
+        use super::super::mirror::{Caller, handle_for_caller, input_for};
+        let app: Shared = Arc::new(Bridge::default());
+        let target = Target {
+            id: "p1".into(),
+            kind: "plan".into(),
+            home: std::env::temp_dir(),
+        };
+        let alias = format!("peer_{}", "a".repeat(64));
+        let (lane, _) = app
+            .codex
+            .select_or_insert_in("p1", &alias, None, None, Prefs::default())
+            .unwrap();
+        let _held = lane.live.lock().await;
+        let ask = |extra: Value| {
+            let mut v = json!({"expectedProfile": "p1", "agentId": alias, "connection": "c-1"});
+            v.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            v
+        };
+        let read = ask(json!({"action": "read", "cursor": 0}));
+        let read = handle_for_caller(&app, &target, read, Caller::Delegated).await;
+        assert_eq!(read.unwrap()["state"], "starting");
+        let typed = ask(json!({"action": "input", "seq": 1, "data": "a"}));
+        let typed = input_for(&app, &target, typed, Caller::Delegated).await;
+        assert_eq!(typed.unwrap_err().1, "connection_stale");
     }
 
     #[tokio::test]

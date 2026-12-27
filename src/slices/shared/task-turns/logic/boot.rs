@@ -191,16 +191,10 @@ pub(super) fn tick(calls: &dyn Calls, paused: bool) {
     }
     for letter in unsent {
         let agent = letter["agent"].as_str().unwrap_or_default();
-        match letter["send"].as_str() {
-            Some("now") => {
-                send(calls, letter);
-            }
-            // A letter the box does not take holds back none behind it: it is offered again at the next
-            // tick, and no turn is paid for it.
-            Some("free") if !busy.contains(agent) && send(calls, letter) => {
-                busy.insert(agent);
-            }
-            _ => {}
+        // A letter the box does not take holds back none behind it: it is offered again at the next
+        // tick, and no turn is paid for it.
+        if letter["send"] == "free" && !busy.contains(agent) && send(calls, letter) {
+            busy.insert(agent);
         }
     }
 }

@@ -48,10 +48,6 @@ export type Auth = Login | ClaudePage;
 /** The server's 409 while the CLI's own screen waits for its owner (contract 2/3b): passed on as it is. */
 export const OWNER_ACTION_REQUIRED = "owner_action_required";
 
-
-/** The server's reason of a request its profile is not made for (409). */
-export const PROFILE_NOT_SUPPORTED = "profile_not_supported";
-
 /** The reason of a failed turn (502) the screen has words of its own for; any other error names none. */
 function turnFailure(error: ApiError) {
   if (error.status !== 502) return undefined;
@@ -63,7 +59,6 @@ export function problem(error: unknown, words: Wording = wording()) {
     if (error.code === "machine-offline") return words.machineOffline;
     if (error.code === "machine-update") return words.machineUpdate;
     if (error.code?.startsWith("client_update_")) return words.clientDownload;
-    if (error.status === 409 && error.reason === PROFILE_NOT_SUPPORTED) return words.notSupported;
     // A failed turn says why, at the same 502 as a provider gone.
     const why = turnFailure(error);
     if (why) return why === "limit" ? words.limit : words.revoked;
@@ -226,10 +221,6 @@ export async function chatTurnAt(
   // The server checks expectedProfile under the same lock it uses to mark a
   // turn. Do not select another profile or retry a possibly billable request.
   const data = await request<{ reply?: unknown; handIn?: unknown }>(base + "/chat", payload, signal).catch(async (error) => {
-    // Refused before anything was sent, in words of the screen. The chat is never sent again.
-    if (error instanceof ApiError && error.status === 409 && error.reason === PROFILE_NOT_SUPPORTED) {
-      throw new ApiError(error.status, wording().notSupported, error.code, error.files, error.reason);
-    }
     if (error instanceof ApiError && error.status === 400 && (prefs?.model || prefs?.effort)) {
       throw new ApiError(error.status, wording().model);
     }

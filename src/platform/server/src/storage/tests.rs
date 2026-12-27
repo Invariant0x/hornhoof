@@ -404,7 +404,7 @@ fn private_dir_actual_space_counts_against_quota_and_is_never_purged() {
     let data = tmp.path().join("data");
     let private = tmp.path().join("private");
     let secret_name = "ultra-secret-ed25519.key";
-    let private_temp = ".cli-active.tmp-1-1";
+    let private_temp = ".cli-active.tmp";
     let private_cache = "cache/cli-session.bin";
 
     write_aged(
@@ -760,28 +760,16 @@ fn concurrent_updates_checks_and_restart_preserve_accounting_and_last_good_data(
         j.join().unwrap();
     }
 
-    // Simulate process restart under tight quota with one stale temp leftover
-    // and one fresh staging leftover.
-    write_aged(
-        &root.join("state/.project.json.tmp-999-1"),
-        &[b'x'; 250],
-        Duration::from_secs(3600),
-    );
-    fs::write(root.join("state/.ship.json.tmp-999-2"), b"fresh-stage").unwrap();
-
+    // Simulate a restart after a kill in the middle of a write, under a tight quota.
+    fs::write(root.join("state/.project.json.tmp-999-1"), [b'x'; 250]).unwrap();
     let proj_len = fs::metadata(root.join("state/project.json")).unwrap().len();
     let ship_len = fs::metadata(root.join("state/ship.json")).unwrap().len();
-    let fresh_len = 11u64;
-    let tight_quota = proj_len + ship_len + fresh_len + 100;
-    let restarted = Store::new(root.clone(), tight_quota);
+    let restarted = Store::new(root.clone(), proj_len + ship_len + 100);
 
     restarted
         .write_json("state/project.json", &json!({"rev": 26, "ok": true}))
         .unwrap();
 
-    // The write took what a killed one had left of its name.
-    assert!(!root.join("state/.project.json.tmp-999-1").exists());
-    assert!(root.join("state/.ship.json.tmp-999-2").is_file());
     assert_eq!(
         restarted.read_json::<Value>("state/project.json").unwrap(),
         Some(json!({"rev": 26, "ok": true}))
@@ -792,10 +780,7 @@ fn concurrent_updates_checks_and_restart_preserve_accounting_and_last_good_data(
     );
 
     let new_proj_len = fs::metadata(root.join("state/project.json")).unwrap().len();
-    assert_eq!(
-        restarted.used_bytes().unwrap(),
-        new_proj_len + ship_len + fresh_len
-    );
+    assert_eq!(restarted.used_bytes().unwrap(), new_proj_len + ship_len);
 }
 
 #[test]
@@ -1087,35 +1072,27 @@ fn a_shortage_is_told_without_a_walk_and_is_gone_after_the_cleanup() {
 }
 
 #[test]
-fn a_write_or_removal_takes_the_temporary_files_a_killed_process_left_for_that_name() {
+fn the_walk_takes_what_a_killed_server_left_of_its_writes_and_nothing_else() {
     let tmp = TempDir::new("left-temp");
-    let root = tmp.path().to_path_buf();
-    let store = Store::new(root.clone(), 1 << 20);
-    let hour = Duration::from_secs(3600);
-    let left = root.join("secrets/.token.json.tmp-7-3");
-    let others = [
-        ("secrets/.token.json.tmp-7-4", Duration::ZERO),
-        ("secrets/.other.json.tmp-7-1", hour),
-        ("secrets/.token.json.tmp-7-x", hour),
-        ("secrets/token.json.tmp-7-1", hour),
+    let (data, private) = (tmp.path().join("data"), tmp.path().join("private"));
+    let store = Store::new(data.clone(), 1 << 20).with_private_dir(private.clone());
+    let ours = format!(".photo.bin.tmp-7-{}", next_tmp_counter());
+    let files = data.join("message-media/direct-mira");
+    let left = [
+        files.join(".photo.bin.tmp-7-3"),
+        private.join("machines/.machines.json.tmp-7-3"),
     ];
-    write_aged(&left, b"old secret", hour);
-    for (name, age) in others {
-        write_aged(&root.join(name), b"kept", age);
+    let kept = [
+        ours.as_str(),
+        ".photo.bin.tmp-7-x",
+        "photo.bin.tmp-7-3",
+        ".photo.bin.7.3.tmp",
+    ]
+    .map(|name| files.join(name));
+    for file in left.iter().chain(&kept) {
+        write_aged(file, b"1234", Duration::ZERO);
     }
-    store.write_json("secrets/token.json", &json!(1)).unwrap();
-    assert!(!left.exists(), "a write of the name takes it");
-
-    write_aged(&left, b"old secret", hour);
-    assert!(store.remove_file("secrets/token.json").unwrap());
-    assert!(!left.exists(), "a removal of the name takes it");
-
-    // Killed in the very first write: the file itself never was.
-    write_aged(&left, b"old secret", hour);
-    assert!(!store.remove_file("secrets/token.json").unwrap());
-    assert!(!left.exists(), "so does one that finds no file");
-
-    for (name, _) in others {
-        assert!(root.join(name).exists(), "{name}");
-    }
+    assert_eq!(store.used_bytes().unwrap(), 16);
+    assert!(left.iter().all(|file| !file.exists()));
+    assert!(kept.iter().all(|file| file.exists()));
 }

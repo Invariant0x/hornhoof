@@ -1,4 +1,4 @@
-import { api, ApiError } from "#api";
+import { api, ApiError, randomId } from "#api";
 import {
   MAX_LINES,
   MAX_PARTICIPANTS,
@@ -16,8 +16,6 @@ import {
   type StopReason,
 } from "./meeting";
 import { request } from "./request";
-import { copy } from "./copy";
-import { randomId } from "#api";
 
 export const MAX_LANES = 4;
 export type Fault = "storage" | "conflict" | "limit" | "invalid" | "denied" | "changed";
@@ -187,7 +185,7 @@ export class MeetingEngine {
     if (runtime.paused) {
       // Once per call: stop() publishes, and the render it causes observes again.
       if ([...this.jobs.values()].some((job) => !job.kept)) this.stop("paused");
-    } else if (!(runtime.ask || runtime.deliver)) this.stop("changed");
+    } else if (!runtime.deliver) this.stop("changed");
     else
       // A participant who was excluded or reassigned stops only their own replies.
       for (const job of this.jobs.values())
@@ -197,7 +195,6 @@ export class MeetingEngine {
   private drop(job: Job) {
     job.controller.abort();
     this.jobs.delete(job.line.id);
-    this.held.delete(job.line.id);
     this.pump();
     void this.commit({ type: "fail", id: job.line.id, cause: "unavailable" });
   }
@@ -229,7 +226,6 @@ export class MeetingEngine {
   dispose() {
     this.closed = true;
     if (this.jobs.size) this.stop("interrupted");
-    else this.cancelJobs();
     void this.release();
   }
   // The host's guests seed an EMPTY meeting. In a meeting that already has members they are added only when the
@@ -263,29 +259,11 @@ export class MeetingEngine {
     if (this.room.applied?.includes(key)) return true;
     const ids = [...new Set(action.agentIds)];
     const present = this.room.members.map((m) => m.id);
-    if (action.type === "invite") {
-      if (ids.some((id) => !this.current().roster.some((p) => p.id === id && p.route)))
-        return this.fail("invalid");
-      const next = [...new Set([...present, ...ids])];
-      if (next.length > MAX_PARTICIPANTS) return this.fail("capacity");
-      return this.participants(next, key);
-    }
-    if (action.type === "exclude") {
-      if (ids.some((id) => !present.includes(id))) return this.fail("invalid");
-      return this.participants(
-        present.filter((id) => !ids.includes(id)),
-        key,
-      );
-    }
-    if (action.type !== "summary" || ids.length !== 1 || !present.includes(ids[0]!) || this.jobs.size)
+    if (ids.some((id) => !this.current().roster.some((p) => p.id === id && p.route)))
       return this.fail("invalid");
-    return this.send({
-      type: "send",
-      mode: "summary",
-      text: copy[this.current().language].summaryRequest,
-      to: ids,
-      request: key,
-    });
+    const next = [...new Set([...present, ...ids])];
+    if (next.length > MAX_PARTICIPANTS) return this.fail("capacity");
+    return this.participants(next, key);
   }
   async participants(ids: readonly string[], request?: string) {
     if (!this.loaded || this.closed || this.fault || this.current().paused) return false;
@@ -324,21 +302,8 @@ export class MeetingEngine {
   }
   async send(event: Command) {
     const runtime = this.current();
-    if (this.closed || this.fault || !this.loaded || runtime.paused || !(runtime.ask || runtime.deliver))
-      return false;
+    if (this.closed || this.fault || !this.loaded || runtime.paused || !runtime.deliver) return false;
     this.issue = undefined;
-    // The paid answer is already here: write it instead of asking again.
-    if (event.type === "retry" && this.held.has(event.id)) {
-      await this.release();
-      return true;
-    }
-    if (
-      event.type === "send" &&
-      (!event.to.length ||
-        (event.mode === "summary" && event.to.length !== 1) ||
-        new Set(event.to).size !== event.to.length)
-    )
-      return this.fail("invalid");
     if (event.type === "send" && !event.request) {
       const body = JSON.stringify(event);
       if (this.unsure?.body !== body) this.unsure = { body, request: "line/" + randomId() };
@@ -437,9 +402,7 @@ export class MeetingEngine {
         scope: this.room.scope,
         participants, publicText, mode,
       };
-      const answer = runtime.deliver
-        ? await runtime.deliver(delivery)
-        : await runtime.ask!(person.id, entry, history, signal);
+      const answer = await runtime.deliver!(delivery);
       event = response(line.id, typeof answer === "string" ? answer : answer.text);
       const target = recipient(this.room, line, answer);
       if (
@@ -450,15 +413,11 @@ export class MeetingEngine {
         event.recipientId = target;
     } catch (error) {
       if (signal.aborted) return;
-      if (
+      const refused =
         (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) ||
-        (error instanceof ApiError && [401, 403, 409, 502, 503].includes(error.status))
-      ) {
-        // The pause already marked this reply; otherwise only this reply is lost, others go on.
-        if (this.current().paused) return;
-        await this.commit({ type: "fail", id: line.id, cause: "unavailable" });
-        return;
-      }
+        (error instanceof ApiError && [401, 403, 409, 502, 503].includes(error.status));
+      // The pause already marked this reply; otherwise only this reply is lost, others go on.
+      if (refused && this.current().paused) return;
       event = { type: "fail", id: line.id, cause: "unavailable" };
     }
     if (!stillHere()) {

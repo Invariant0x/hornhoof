@@ -151,3 +151,21 @@ test("an owner who types their own address reads that it is taken, not that only
   expect(html).toContain("This address is already in use.");
   expect(html).not.toContain("Only the owner");
 });
+
+test("a browser whose clock runs ahead of the server keeps the link just created on the screen", async () => {
+  const issued = { ...fresh, expiresAt: Date.now() / 1000 - 60 };
+  const lists = [[], [issued]];
+  vi.stubGlobal("fetch", async (_: string, init?: RequestInit) =>
+    init?.method === "POST" ? Response.json({ invitation: issued, token }, { status: 201 }) : Response.json(lists.shift()),
+  );
+  draw();
+  drawn.effects[0]!();
+  await settle();
+  draw();
+  drawn.submit({ preventDefault() {}, currentTarget: { reset() {} } });
+  await settle();
+  draw();
+  for (const effect of drawn.effects.slice(1)) effect();
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(draw()).toContain("#invite=" + token);
+});

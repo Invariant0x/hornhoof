@@ -4,8 +4,6 @@
 
 #[path = "chain.rs"]
 pub(super) mod chain;
-#[path = "pending.rs"]
-mod pending;
 #[path = "release.rs"]
 pub(super) mod release;
 
@@ -32,7 +30,7 @@ use chain::Entry;
 use release::Fault;
 
 const MAX_BODY: usize = 4096;
-/// Refusals one principal may leave in the history within the window; the rest is counted, not written.
+/// Refusals one principal may leave in the history within the window: a loop of requests does not fill the disk.
 const REFUSALS_PER_HOUR: usize = 20;
 const WINDOW: u64 = 3600;
 
@@ -126,154 +124,69 @@ struct Verified {
     user: Principal,
 }
 
-struct Denied {
-    canon: Option<super::Dir>,
-    who: Option<String>,
-    refusal: Refusal,
-}
-
 /// The proofs of an owner of the system: a signed-in session of the installation (the user exists only when the
 /// session table holds it), a request that is not delegated and not an outsider's, and the one principal
-/// bound in `owner.json`. The role of the captain of a project gives nothing: the binding alone does. The `X-Hornhoof` header proves nothing and is not read.
-fn gate(deps: &Deps, access: Option<Access>, delegated: bool) -> Result<Verified, Denied> {
-    let (system, canon) = match ((deps.system)(), (deps.canon)()) {
-        (Ok(Some(system)), Ok(canon)) => (system, canon),
-        _ => {
-            return Err(Denied {
-                canon: None,
-                who: None,
-                refusal: refusal(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "system_unavailable",
-                    "The system storage is not set up",
-                ),
-            });
+/// bound in `owner.json`. The role of the captain of a project gives nothing: the binding alone does. The `X-Hornhoof`
+/// header proves nothing and is not read.
+fn gate(
+    deps: &Deps,
+    access: Option<Extension<Access>>,
+    delegated: Option<Extension<Delegated>>,
+) -> Result<Verified, Refusal> {
+    let (Ok(Some(system)), Ok(canon)) = ((deps.system)(), (deps.canon)()) else {
+        return Err(refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "system_unavailable",
+            "The system storage is not set up",
+        ));
+    };
+    let access = access.map(|Extension(access)| access);
+    let outside = delegated.is_some() || access.as_ref().is_some_and(Access::outsider);
+    let user = access.and_then(|access| access.user);
+    let who = user.as_ref().map(|user| user.id.clone());
+    let refused = match user {
+        Some(user) if !outside => {
+            if matches!(system.owner(), Ok(Some(owner)) if owner.principal_id == user.id) {
+                return Ok(Verified { canon, user });
+            }
+            refusal(
+                StatusCode::FORBIDDEN,
+                "not_system_owner",
+                "Only the owner of the system can do this",
+            )
         }
-    };
-    let who = access
-        .as_ref()
-        .and_then(|a| a.user.as_ref())
-        .map(|u| u.id.clone());
-    let deny = |refusal| Denied {
-        canon: canon.try_clone().ok(),
-        who: who.clone(),
-        refusal,
-    };
-    let interactive = access
-        .as_ref()
-        .is_some_and(|a| a.user.is_some() && !a.outsider())
-        && !delegated;
-    let Some(user) = access.and_then(|a| a.user).filter(|_| interactive) else {
-        return Err(deny(refusal(
+        _ => refusal(
             StatusCode::FORBIDDEN,
             "not_interactive",
             "The owner of the system must sign in on the screen",
-        )));
+        ),
     };
-    match system.owner() {
-        Ok(Some(owner)) if owner.principal_id == user.id => Ok(Verified { canon, user }),
-        _ => Err(deny(refusal(
-            StatusCode::FORBIDDEN,
-            "not_system_owner",
-            "Only the owner of the system can do this",
-        ))),
-    }
+    note(deps, &canon, who.as_deref(), None, refused.code);
+    Err(refused)
 }
 
-/// Leaves a refusal in the history without the body of the request; over the hourly limit of one principal the
-/// refusals are counted and written as one `suppressed` link.
+/// Leaves a refusal in the history without the body of the request.
 fn note(deps: &Deps, canon: &super::Dir, who: Option<&str>, release: Option<&str>, code: &str) {
     let Ok(chain) = chain::read(canon) else {
         return;
     };
     let at = (deps.clock)();
-    let key = who.unwrap_or("-");
-    let recent: Vec<&chain::Line> = chain
+    let recent = chain
         .lines
         .iter()
-        .filter(|l| {
-            l.kind == "refuse"
-                && l.principal_id.as_deref().unwrap_or("-") == key
-                && l.at + WINDOW > at
-        })
-        .collect();
-    let plain = recent
-        .iter()
-        .filter(|l| l.code.as_deref() != Some("suppressed"))
-        .count();
-    let write = |entry: Entry| chain::append(canon, at, entry).is_ok();
-    let entry = |code: &str, count: Option<u64>, release: Option<&str>| Entry {
-        kind: "refuse",
-        release_id: release
-            .filter(|id| release::valid_id(id))
-            .map(str::to_owned),
-        principal_id: who.map(str::to_owned),
-        code: Some(code.to_owned()),
-        count,
-        ..Entry::default()
-    };
-    let mut counts = pending::load(canon);
-    if plain < REFUSALS_PER_HOUR {
-        if recent.is_empty()
-            && let Some(count) = counts.get(key).copied()
-            && write(entry("suppressed", Some(count), None))
-        {
-            counts.remove(key);
-            let _ = pending::store(canon, &counts);
-        }
-        write(entry(code, None, release));
-    } else {
-        if !recent
-            .iter()
-            .any(|l| l.code.as_deref() == Some("suppressed"))
-        {
-            write(entry("suppressed", Some(0), None));
-        }
-        *counts.entry(key.to_owned()).or_default() += 1;
-        let _ = pending::store(canon, &counts);
+        .filter(|l| l.kind == "refuse" && l.principal_id.as_deref() == who && l.at + WINDOW > at);
+    if recent.count() < REFUSALS_PER_HOUR {
+        let entry = Entry {
+            kind: "refuse",
+            release_id: release
+                .filter(|id| release::valid_id(id))
+                .map(str::to_owned),
+            principal_id: who.map(str::to_owned),
+            code: Some(code.to_owned()),
+            ..Entry::default()
+        };
+        let _ = chain::append(canon, at, entry);
     }
-}
-
-/// At the start of the server (`boot.rs`).
-pub(super) fn flush_pending_at_start() {
-    if let Ok(Some(_)) = System::configured()
-        && let Ok(canon) = super::resources().dir("canon")
-    {
-        flush_pending(&canon, now_secs());
-    }
-}
-
-/// Writes every count that waits in `pending.json` as a `suppressed` link of its principal (at the start of the server).
-fn flush_pending(canon: &super::Dir, at: u64) {
-    let mut counts = pending::load(canon);
-    while let Some((principal, count)) = counts.first_key_value() {
-        let who = (principal != "-").then(|| principal.clone());
-        if chain::append(
-            canon,
-            at,
-            Entry {
-                kind: "refuse",
-                principal_id: who,
-                code: Some("suppressed".to_owned()),
-                count: Some(*count),
-                ..Entry::default()
-            },
-        )
-        .is_err()
-        {
-            return;
-        }
-        // Written is written: it leaves the file at once, so a failure of the next one does not write it again.
-        counts.pop_first();
-        let _ = pending::store(canon, &counts);
-    }
-}
-
-fn denied(deps: &Deps, d: Denied) -> Response {
-    if let Some(canon) = &d.canon {
-        note(deps, canon, d.who.as_deref(), None, d.refusal.code);
-    }
-    d.refusal.reply()
 }
 
 fn lock(deps: &Deps) -> std::sync::MutexGuard<'_, ()> {
@@ -394,27 +307,19 @@ fn fault(f: Fault) -> Refusal {
     }
 }
 
-fn gate_for(
-    deps: &Deps,
-    access: Option<Extension<Access>>,
-    delegated: Option<Extension<Delegated>>,
-) -> Result<Verified, Denied> {
-    gate(deps, access.map(|Extension(a)| a), delegated.is_some())
-}
-
 async fn overview(
     State(deps): State<Deps>,
     access: Option<Extension<Access>>,
     delegated: Option<Extension<Delegated>>,
 ) -> Response {
     let _turn = lock(&deps);
-    let who = match gate_for(&deps, access, delegated) {
+    let who = match gate(&deps, access, delegated) {
         Ok(v) => v,
-        Err(d) => return denied(&deps, d),
+        Err(r) => return r.reply(),
     };
     let canon = &who.canon;
     let (integrity, broken) = match chain::verified(canon) {
-        Ok(chain) => (json!({ "ok": true, "lines": chain.lines.len() }), false),
+        Ok(_) => (json!({ "ok": true }), false),
         Err(b) => (
             json!({ "ok": false, "line": b.line, "reason": b.reason, "code": b.code }),
             true,
@@ -429,14 +334,15 @@ async fn overview(
     let candidates: Vec<Value> = release::list(canon)
         .into_iter()
         .map(|id| {
-            let approved = is_file(canon, &approval_of(&id));
-            match release::load(canon, &id) {
-                Ok((m, hash)) => json!({ "release_id": id, "version": m.version, "sha256": hash, "parent": m.parent, "verified": true, "approved": approved }),
-                Err(f) => json!({ "release_id": id, "verified": false, "approved": approved, "code": fault(f).code }),
-            }
+            json!({
+                "release_id": id,
+                "verified": release::load(canon, &id).is_ok(),
+                "approved": is_file(canon, &approval_of(&id)),
+            })
         })
         .collect();
-    Json(json!({ "active": active, "candidates": candidates, "integrity": integrity, "principal_id": who.user.id })).into_response()
+    Json(json!({ "active": active, "candidates": candidates, "integrity": integrity }))
+        .into_response()
 }
 
 async fn diff(
@@ -446,9 +352,9 @@ async fn diff(
     RawQuery(query): RawQuery,
 ) -> Response {
     let _turn = lock(&deps);
-    let who = match gate_for(&deps, access, delegated) {
+    let who = match gate(&deps, access, delegated) {
         Ok(v) => v,
-        Err(d) => return denied(&deps, d),
+        Err(r) => return r.reply(),
     };
     let canon = &who.canon;
     let wanted = query
@@ -529,9 +435,9 @@ async fn approve(
     body: Bytes,
 ) -> Response {
     let _turn = lock(&deps);
-    let who = match gate_for(&deps, access, delegated) {
+    let who = match gate(&deps, access, delegated) {
         Ok(v) => v,
-        Err(d) => return denied(&deps, d),
+        Err(r) => return r.reply(),
     };
     let Ok(body) = serde_json::from_slice::<ApproveBody>(&body) else {
         return refusal(StatusCode::BAD_REQUEST, "bad_request", "Invalid request.").reply();
@@ -646,9 +552,9 @@ async fn decline(
     body: Bytes,
 ) -> Response {
     let _turn = lock(&deps);
-    let who = match gate_for(&deps, access, delegated) {
+    let who = match gate(&deps, access, delegated) {
         Ok(v) => v,
-        Err(d) => return denied(&deps, d),
+        Err(r) => return r.reply(),
     };
     let Ok(body) = serde_json::from_slice::<DeclineBody>(&body) else {
         return refusal(StatusCode::BAD_REQUEST, "bad_request", "Invalid request.").reply();

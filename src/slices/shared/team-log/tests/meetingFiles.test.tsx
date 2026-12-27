@@ -20,7 +20,6 @@ function rig(media: Partial<MediaPorts> = {}, host: { media?: boolean } = {}) {
     upload: vi.fn(async () => ref(++n)),
     remove: vi.fn(async () => undefined),
     url: (thread, id) => "/m/" + encodeURIComponent(thread) + "/" + id,
-    maxBytes: 10,
     ...media,
   };
   const store = meetingStore({ media: () => (host.media === false ? undefined : ports), paused: () => paused });
@@ -132,7 +131,7 @@ const line = (id: string, who: Person, status: Line["status"], text: string): Li
 
 function transcript(lines: Line[], media?: MediaPorts) {
   const meeting: Meeting = { scope: "project", version: 1, members: [person("mira")], lines };
-  const runtime: Runtime = { directory: { members: [], machines: [], subscriptions: [] }, language: "en", roster: [], ...(media ? { media } : {}) };
+  const runtime: Runtime = { directory: { members: [], machines: [], subscriptions: [] }, roster: [], ...(media ? { media } : {}) };
   return renderToStaticMarkup(
     <LocaleProvider initial="en">
       <Transcript runtime={runtime} snapshot={{ meeting, active: new Set(), loaded: true, unsaved: false }} locked={false} send={() => {}} address={() => {}} />

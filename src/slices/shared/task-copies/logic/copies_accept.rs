@@ -532,7 +532,6 @@ impl Place {
         checking: Checking,
         base_head: &str,
     ) -> Result<(Passed, Option<String>), Refusal> {
-        let invalid = |why: &str| refuse("invalid_bundle", why.to_owned());
         let checked = self.checked_bundle(
             target,
             mirror_rel,
@@ -572,20 +571,6 @@ impl Place {
         )?;
         let from = quarantine_rel.join("objects/pack");
         let to = mirror_rel.join("objects/pack");
-        // A2: only packs, their reverse indexes and indexes move; anything else refuses the hand-in.
-        // A4 (left, F65): without a boundary a process of the server's own user could put a pack here
-        // between the repack and the move; it could write the mirror as well, and under the boundary the
-        // quarantine is out of its reach (only the clone and the outbox are lent).
-        let all = self
-            .root
-            .list(&from)
-            .map_err(|_| refuse("storage", "a pack folder cannot be read"))?;
-        if all
-            .iter()
-            .any(|entry| entry.kind != Kind::File || !entry.name.to_str().is_some_and(movable_pack))
-        {
-            return Err(invalid("the quarantine holds files that are not packs"));
-        }
         // The pack first, its index last: Git never finds an index without its pack.
         let mut names = self.packs(&from, ".pack")?;
         names.extend(self.packs(&from, ".rev")?);

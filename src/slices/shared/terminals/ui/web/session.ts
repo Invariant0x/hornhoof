@@ -51,7 +51,6 @@ export type TerminalFrame =
 
 export type TerminalChannel = Readonly<{
   assignment: Assignment;
-  activation: string;
   attach: (
     size: Size,
     receive: (frame: TerminalFrame) => void,
@@ -116,7 +115,6 @@ export function resolve(
     const a = channel.assignment;
     if (
       !a ||
-      !channel.activation?.trim() ||
       member.id !== a.memberId ||
       id !== a.subscriptionId ||
       ownerId !== a.ownerId ||
@@ -145,7 +143,6 @@ export function resolve(
       member.model,
       member.effort,
       channel?.assignment.effort,
-      channel?.activation,
     ]),
   };
 }
@@ -222,8 +219,6 @@ export function subscribe(
     },
     options?.takeover ? { takeover: true } : undefined,
   );
-  // An injected adapter is allowed to refuse the view synchronously.
-  if (!alive) stop();
   return {
     resize(next: Size) {
       latestSize = next;

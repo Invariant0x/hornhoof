@@ -104,8 +104,6 @@ pub struct Policy {
     pub who: Who,
     pub remote: Remote,
     pub pause: Pause,
-    /// A successful write here changes the pause state, so the platform re-reads it afterwards.
-    pub sets_pause: bool,
 }
 
 impl Policy {
@@ -114,7 +112,6 @@ impl Policy {
         who: Who::Member,
         remote: Remote::Open,
         pause: Pause::Allow,
-        sets_pause: false,
     };
 }
 
@@ -143,10 +140,6 @@ impl Route {
     }
     pub const fn pause(mut self, pause: Pause) -> Self {
         self.policy.pause = pause;
-        self
-    }
-    pub const fn sets_pause(mut self) -> Self {
-        self.policy.sets_pause = true;
         self
     }
 

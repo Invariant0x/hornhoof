@@ -46,7 +46,6 @@ test("entering from the chat or from the profile card is one session: same reque
   });
   entries.forEach((e) => e.view.dispose());
   expect(entries[0]!.key).toBe(entries[1]!.key);
-  expect(entries[0]!.channel.activation).toBe(entries[1]!.channel.activation);
   expect(entries[0]!.channel.assignment).toEqual(entries[1]!.channel.assignment);
   const attaches = bodies.filter((b) => b.action === "attach");
   expect(attaches).toHaveLength(2);

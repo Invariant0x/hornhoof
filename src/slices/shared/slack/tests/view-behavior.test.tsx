@@ -1,13 +1,11 @@
 import type { ReactElement, ReactNode } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
-import { client, type Admin, type Overview } from "../ui/web/client";
+import { slack, type Admin, type Overview } from "../ui/web/client";
 import { words } from "../ui/web/copy";
 import { OwnerPanel } from "../ui/web/owner";
 import { SlackLink } from "../ui/web/view";
 
-const endpoint = "/api/shared/slack";
-
-type RunFn = (send: (api: ReturnType<typeof client>) => Promise<unknown>) => Promise<unknown>;
+type RunFn = (action: () => Promise<unknown>) => Promise<unknown>;
 
 const hooks = vi.hoisted(() => ({
   states: [] as unknown[],
@@ -43,12 +41,12 @@ type Element = ReactElement<Record<string, unknown>>;
 
 function renderOwner(paused = false): Element | null {
   hooks.stateAt = 0;
-  return OwnerPanel({ endpoint, paused }) as Element | null;
+  return OwnerPanel({ paused }) as Element | null;
 }
 
 function renderLink(paused = false): Element | null {
   hooks.stateAt = 0;
-  return SlackLink({ endpoint, paused }) as Element | null;
+  return SlackLink({ paused }) as Element | null;
 }
 
 function reset() {
@@ -176,7 +174,6 @@ test("a read and an action of the panel end in time; the move takes as long as S
       headers: { "content-type": "application/json" },
     });
   });
-  const slack = client(endpoint);
   await slack.overview();
   await slack.disconnect();
   await slack.repeat("en");

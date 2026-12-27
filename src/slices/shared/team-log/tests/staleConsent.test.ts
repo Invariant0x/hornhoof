@@ -21,7 +21,7 @@ test("unavailable without a reason, and every plan that goes ahead, is not stale
   for (const plan of plans) expect(isStale(plan)).toBe(false);
 });
 
-const KEYS: (keyof typeof consentWords.en)[] = ["noRoute", "routeChanged", "senderGone", "recipientGone", "consentInvalid", "noIntent", "staleTitle", "closeStale"];
+const KEYS: (keyof typeof consentWords.en)[] = ["noRoute", "routeChanged", "senderGone", "recipientGone", "consentInvalid", "staleTitle", "closeStale"];
 
 test("the refusal words and the stale labels have no colon, in every language", () => {
   for (const words of [consentWords.en, consentWords.ru, consentWords["pt-BR"]]) {

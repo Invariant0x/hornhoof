@@ -3,7 +3,6 @@ import { cleanText, standing } from "#api";
 import type { Connection, Directory, Member } from "@contract";
 import { createInbox, type HistoryEntry, type InboxController } from "./delivery";
 import { joinPrompts } from "./prompts";
-export type { HistoryEntry };
 
 type Msg = { role: "user" | "assistant"; text: string };
 /** A meeting turn handed to an agent (the meeting slice's own `Delivery` has these fields). */
@@ -61,9 +60,9 @@ type ExecutionBridge = {
   ) => Promise<string>;
 };
 
-// plan: hint for ask; command: the full prompt for call.
+// instructions: a hint for ask; prompt: the full one for call.
 type PromptOverride =
-  | { kind: "plan" | "dialogue"; instructions: string }
+  | { kind: "dialogue"; instructions: string }
   | { kind: "command" | "dialogue" | "opening"; prompt: string };
 
 export type DirectDeliveryParams = {
@@ -86,7 +85,6 @@ export type OfficerMissionParams = {
   visible: string;
   history: readonly HistoryEntry[];
   senderId?: string;
-  dialogue?: boolean;
   opening?: boolean;
   signal?: AbortSignal;
   onTaken?: () => void;
@@ -290,24 +288,15 @@ export function useInboxDelivery({
   );
 
   const deliverDirect = useCallback(
-    (params: DirectDeliveryParams): Promise<string> => {
-      const sender = validSenderId(params.senderId);
-      const direct = sender && params.source === "captain" && params.scope === `direct:${sender}`;
-      return sendViaInbox(
-        params,
-        params.instructions
-          ? { kind: direct ? "dialogue" : "plan", instructions: params.instructions }
-          : undefined,
-      );
-    },
+    ({ instructions, ...params }: DirectDeliveryParams): Promise<string> =>
+      sendViaInbox(params, instructions ? { kind: "dialogue", instructions } : undefined),
     [sendViaInbox],
   );
 
   const deliverOfficerMission = useCallback(
     (params: OfficerMissionParams): Promise<string> => {
       const sender = validSenderId(params.senderId);
-      if (params.opening && !sender) return Promise.reject(Error(stateRef.current.t.failed));
-      const direct = (params.dialogue || params.opening) && sender;
+      if (!sender) return Promise.reject(Error(stateRef.current.t.failed));
       return sendViaInbox(
         {
           id: params.id,
@@ -315,15 +304,12 @@ export function useInboxDelivery({
           entry: params.visible,
           history: params.history,
           senderId: sender,
-          scope: direct ? `direct:${sender}` : "mission",
+          scope: `direct:${sender}`,
           source: "captain",
           signal: params.signal,
           onTaken: params.onTaken,
         },
-        {
-          kind: params.opening ? "opening" : direct ? "dialogue" : "command",
-          prompt: params.prompt,
-        },
+        { kind: params.opening ? "opening" : "dialogue", prompt: params.prompt },
       );
     },
     [sendViaInbox],

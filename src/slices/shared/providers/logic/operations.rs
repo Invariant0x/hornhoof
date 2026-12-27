@@ -88,11 +88,11 @@ pub(super) fn handle(_: &Principal, op: &str, input: Value) -> Result<Value, Ope
                 None => None,
                 Some(message) => Some(message.as_str().ok_or(OperationError::Invalid("message"))?),
             };
-            let request = request_of(&input)?;
+            let request = request_of(&input)?.map(|(id, _)| id);
             Ok(super::api::fleet_lane(&agent_of(&input)?, message, request))
         }
         "fleet_done" => {
-            let request = request_of(&input)?.ok_or(OperationError::Invalid("request"))?;
+            let (request, _) = request_of(&input)?.ok_or(OperationError::Invalid("request"))?;
             let reply = match input.get("reply") {
                 None => None,
                 Some(reply) => Some(reply.as_str().ok_or(OperationError::Invalid("reply"))?),

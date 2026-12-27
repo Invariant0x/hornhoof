@@ -70,8 +70,7 @@ impl Sessions {
                     row.token,
                     Session {
                         user: user.clone(),
-                        external: row.external,
-                        lease: Some(row.origin).filter(|_| row.external),
+                        lease: row.external.then_some(row.origin),
                         expiry: row.expires,
                         replaces: None,
                     },
@@ -93,13 +92,13 @@ impl Sessions {
         let rows: Vec<_> = table
             .iter()
             .filter_map(|(token, s)| {
-                if s.expiry <= now || (s.external && s.lease.is_none()) {
+                if s.expiry <= now {
                     return None;
                 }
                 Some(Saved {
                     token: *token,
                     account: account(&s.user),
-                    external: s.external,
+                    external: s.lease.is_some(),
                     origin: s.lease.clone().unwrap_or_default(),
                     expires: s.expiry,
                 })

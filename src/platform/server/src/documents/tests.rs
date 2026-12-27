@@ -1338,7 +1338,7 @@ async fn idempotency_isolates_auth_users_roles_ops_projects_and_respects_session
         )
         .await
         .unwrap();
-    // `(access.end)()` revokes the token in-handler, so `run_authenticated` sees `!is_live`
+    // `(access.end)()` revokes the token in-handler, so `dispatch_guarded` sees `!is_live`
     // and answers 401 on the way out (confirming revocation took effect immediately).
     assert_eq!(logout_res.status(), StatusCode::UNAUTHORIZED);
 

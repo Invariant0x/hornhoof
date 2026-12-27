@@ -175,7 +175,7 @@ fn scenarios() -> Vec<(String, Value, MachineOfMember)> {
     add(
         "a human",
         one(human, subscription("sub-t", None)),
-        MachineOfMember::NotAnAgent,
+        MachineOfMember::Unbound,
     );
     for field in ["name", "role"] {
         let mut nameless = member("agent-t", "sub-t", None);
@@ -261,9 +261,7 @@ fn work_binds_the_agents_the_contract_binds_to_the_machine_it_names() {
         assert_eq!(machine_of_member(&snapshot, "agent-t"), expected, "{what}");
         let bound = dispatch.bound_agent("agent-t").unwrap();
         match expected {
-            MachineOfMember::Unbound | MachineOfMember::NotAnAgent => {
-                assert_eq!(bound, None, "{what}")
-            }
+            MachineOfMember::Unbound => assert_eq!(bound, None, "{what}"),
             MachineOfMember::Local | MachineOfMember::Machine(_) => {
                 let agent = bound.expect(&what);
                 let named = match &expected {
@@ -389,7 +387,7 @@ fn person(id: &str, kind: Option<&str>) -> Value {
 }
 
 #[test]
-fn a_member_that_is_not_an_agent_is_told_apart_from_one_that_is_not_there_or_not_bound() {
+fn a_member_that_is_not_an_agent_is_unbound_like_one_that_is_not_there() {
     let crew = |members: Vec<Value>| {
         crew_of(&json!({"members":members,"subscriptions":[subscription("sub-t", None)]}))
     };
@@ -401,15 +399,17 @@ fn a_member_that_is_not_an_agent_is_told_apart_from_one_that_is_not_there_or_not
         member("agent-t", "sub-t", None),
         member("agent-off", "sub-none", None),
     ]);
-    for id in ["human-1", "robot-1", "kindless", "spaced"] {
-        assert_eq!(
-            machine_of_member(&with_people, id),
-            MachineOfMember::NotAnAgent,
-            "{id}"
-        );
-    }
-    // Nobody with this id, an agent that is not bound, an id that is not an id: not found, not «not an agent».
-    for id in ["nobody", "agent-off", "", "  "] {
+    // A person, nobody with this id, an agent that is not bound, an id that is not an id.
+    for id in [
+        "human-1",
+        "robot-1",
+        "kindless",
+        "spaced",
+        "nobody",
+        "agent-off",
+        "",
+        "  ",
+    ] {
         assert_eq!(
             machine_of_member(&with_people, id),
             MachineOfMember::Unbound,
@@ -437,20 +437,11 @@ fn nothing_runs_for_a_member_that_is_not_an_agent_and_nobody_is_asked() {
         MachineOfMember::Local,
         MachineOfMember::Machine(hex('a')),
         MachineOfMember::Unbound,
-        MachineOfMember::NotAnAgent,
     ] {
         let result = run_allowed(&crew, "human-1", &here, live_of(&calls, Liveness::Online));
-        assert_eq!(result, Err(Refusal::NotAnAgent), "{here:?}");
+        assert_eq!(result, Err(Refusal::Unbound), "{here:?}");
     }
     assert_eq!(calls.get(), 0);
-    // An id nobody has is still «not bound», not «not an agent».
-    let unknown = run_allowed(
-        &crew,
-        "nobody",
-        &MachineOfMember::Local,
-        live_of(&calls, Liveness::Online),
-    );
-    assert_eq!(unknown, Err(Refusal::Unbound));
 }
 
 #[test]

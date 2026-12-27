@@ -800,7 +800,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
               async (letter, prompt, history, visible) => {
                 const reply = await deliverOfficerMission({
                   id: markSent(letter.requestId),
-                  dialogue: true,
                   recipientId: mira.id,
                   prompt,
                   visible,
@@ -865,7 +864,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
             run: (onTaken) =>
               deliverOfficerMission({
                 id: reqId,
-                dialogue: true,
                 recipientId: mira.id,
                 prompt,
                 visible,
@@ -1319,8 +1317,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
           />
         )}
         radio={() => <Sound paused={paused} />}
-        // Never asked: `agentReply` answers for everyone on the bridge.
-        reply={() => ""}
       />
       )}
       {clock.dialog}
@@ -1552,7 +1548,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                 onGoal={owner ? discuss : undefined}
                 paused={paused}
                 onRun={canLink ? execution.run : undefined}
-                onReturn={canLink ? execution.run : undefined}
                 onMeeting={canLink ? (task) => openMeeting(task.ownerIds, { task }) : undefined}
                 owner={owner}
                 viewer={owner ? "captain" : server?.session.user?.id}

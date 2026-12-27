@@ -1,12 +1,4 @@
 {
-  "suspend_tasks": {
-    "callers": ["directions/ship/awakening"],
-    "caller": "the owner (system principal of the caller)",
-    "input": { "ids": "task ids to put on hold", "reason": "the text written to `reason` of each held task" },
-    "output": { "outcome": "written | unchanged | refused",
-      "refused": "why the parts not taken were not, empty when all were", "revision": "when written", "status": "when refused", "message": "when refused" },
-    "rule": "moves the listed tasks that are `active` or `pending` to `blocked` with the reason; other tasks and payloads are untouched"
-  },
   "restore_tasks": {
     "callers": ["directions/ship/awakening"],
     "caller": "the owner",
@@ -32,7 +24,7 @@
       "remark": "optional with taskId: the owner's remark on the result"
     },
     "output": {
-      "tell": "without taskId: [{ taskId, agent, person, id, text }] to each person not yet told about a task that is theirs to do now","left": "without taskId: [{ taskId, agent, id }] of the letters of agents taken off their task","letters": "[{ agent, id, text, send: free | now | never, turn?: work, taskId?, taken?, also? }] in board order; free is sent only to an agent with no waiting letter","held": "without taskId: [{ agent, id }] of the letters of tasks that are blocked, cancelled or closed before their turn, to be taken back"
+      "tell": "without taskId: [{ taskId, agent, person, id, text }] to each person not yet told about a task that is theirs to do now","left": "without taskId: [{ taskId, agent, id }] of the letters of agents taken off their task","letters": "[{ agent, id, text, send: free | never, turn?: work, taskId?, taken?, also? }] in board order; free is sent only to an agent with no waiting letter","held": "without taskId: [{ agent, id }] of the letters of tasks that are blocked, cancelled or closed, to be taken back"
     },
     "rule": "this slice decides what is due and to whom, the caller only carries it; the one thing it writes: the tasks of a computer put out are blocked first. A task waits while one it follows (after) is neither done nor cancelled. also: the other assignees of a work letter; a letter found in one of their boxes is theirs. What happens to the board (a stopped task, a task nobody can do, somebody gone, the time the keeper set, new sub-goals for a task manager) gives one letter each to its keeper: the task manager, else the first officer"
   },

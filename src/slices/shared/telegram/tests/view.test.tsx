@@ -3,7 +3,6 @@ import { afterEach, expect, test, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider } from "#locale";
 import { errorCode } from "#api";
-import { parseOverview } from "../ui/web/client";
 import { words } from "../ui/web/copy";
 import View, { TelegramNick } from "../ui/web/view";
 
@@ -38,16 +37,6 @@ const owner = {
   },
 };
 
-test("the overview is checked before anything is shown", () => {
-  const view = parseOverview(owner);
-  expect(view).toMatchObject({ me: "captain", nick: "mira", linked: false });
-  expect(view.admin?.people.eve).toBe("eve_a");
-  expect(view.admin?.groups[0]).toMatchObject({ topics: 2, blocked: "topic_gone" });
-  expect(view.admin?.stillInGroup).toEqual(["Eve"]);
-  expect(parseOverview({ status: "idle", bot: null }).admin).toBeUndefined();
-  expect(() => parseOverview({ bot: null })).toThrow();
-});
-
 test("machine codes become words in every language and unknown text is not shown", () => {
   for (const language of ["en", "ru", "pt-BR"] as const) {
     const t = words[language];
@@ -63,7 +52,7 @@ test("the panel and the field render before the answer comes", () => {
   vi.stubGlobal("fetch", () => new Promise(() => {}));
   const html = renderToStaticMarkup(
     <LocaleProvider initial="ru">
-      <View endpoint="/api/shared/telegram" />
+      <View />
     </LocaleProvider>,
   );
   expect(html).toContain("Telegram");
@@ -77,10 +66,10 @@ test("the panel and the field render before the answer comes", () => {
 });
 
 test("a revoked token offers the token form in place of disconnecting", () => {
-  loaded.data = parseOverview({ ...owner, status: "token_revoked" });
+  loaded.data = { ...owner, status: "token_revoked" };
   const html = renderToStaticMarkup(
     <LocaleProvider initial="ru">
-      <View endpoint="/api/shared/telegram" />
+      <View />
     </LocaleProvider>,
   );
   expect(html).toContain(words.ru.errors.token_revoked);
@@ -90,10 +79,10 @@ test("a revoked token offers the token form in place of disconnecting", () => {
 
 test("what stops a group is said only with a bot connected", () => {
   const panel = (data: unknown) => {
-    loaded.data = parseOverview(data);
+    loaded.data = data;
     return renderToStaticMarkup(
       <LocaleProvider initial="ru">
-        <View endpoint="/api/shared/telegram" />
+        <View />
       </LocaleProvider>,
     );
   };
@@ -102,10 +91,10 @@ test("what stops a group is said only with a bot connected", () => {
 });
 
 test("while there is no group the captain's page holds the nick and the way to press Start, nothing about adding the bot", () => {
-  loaded.data = parseOverview({ ...owner, linked: true, admin: { ...owner.admin, groups: [], lacking: "no_supergroup" } });
+  loaded.data = { ...owner, linked: true, admin: { ...owner.admin, groups: [], lacking: "no_supergroup" } };
   const html = renderToStaticMarkup(
     <LocaleProvider initial="en">
-      <View endpoint="/api/shared/telegram" />
+      <View />
     </LocaleProvider>,
   );
   expect(html).toContain('value="@mira"');

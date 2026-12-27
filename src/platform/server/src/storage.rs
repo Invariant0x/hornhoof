@@ -27,13 +27,13 @@ pub use pressure::{OverLimit, over_limit, start_pressure_monitor};
 mod tests;
 
 use std::cell::RefCell;
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
-use std::os::fd::AsFd;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -55,14 +55,26 @@ const MAX_DEPTH: usize = 16;
 const RESERVED_TOP_DIRS: &[&str] = &["state", "runtime", "cache", "diagnostics", "logs", "tmp"];
 const PLATFORM_STATE_STEMS: &[&str] = &["project", "installation", "owner-link"];
 
-/// Counts from the time of the start: a process ID repeats in a container, and the name must not.
+/// Temporary files are counted from the time of the start: a process ID repeats in a container, and the name must not.
+static FIRST_TMP: LazyLock<u64> = LazyLock::new(|| {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |since| since.as_nanos() as u64)
+});
+
 fn next_tmp_counter() -> u64 {
-    static COUNTER: OnceLock<AtomicU64> = OnceLock::new();
-    let counter = COUNTER.get_or_init(|| {
-        let seed = SystemTime::now().duration_since(UNIX_EPOCH);
-        AtomicU64::new(seed.map_or(0, |d| d.as_nanos() as u64 & 0x00FF_FFFF_FFFF_FFFF))
-    });
-    counter.fetch_add(1, Ordering::Relaxed)
+    static COUNTER: LazyLock<AtomicU64> = LazyLock::new(|| AtomicU64::new(*FIRST_TMP));
+    COUNTER.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Whether `file` is `.<name>.tmp-<pid>-<n>` of a server before this one, killed between the write and the rename.
+/// One server has the folder, so nobody writes it.
+fn left_by_killed(file: &OsStr) -> bool {
+    let file = file.to_str().unwrap_or_default();
+    let numbers = file
+        .rsplit_once(".tmp-")
+        .and_then(|(_, at)| at.split_once('-'));
+    let former = |n: &str| n.parse::<u64>().is_ok_and(|n| n < *FIRST_TMP);
+    file.starts_with('.') && numbers.is_some_and(|(pid, n)| pid.parse::<u32>().is_ok() && former(n))
 }
 
 /// Default logical quota (20 GiB) when `APP_DATA_QUOTA_BYTES` is unset.
@@ -478,7 +490,6 @@ impl Store {
         let name = &parts[parts.len() - 1];
         let target = parent.join(name);
         inspect_target(rel, &target)?;
-        remove_left_of(&parent, name);
 
         let (pid, counter) = (std::process::id(), next_tmp_counter());
         let tmp = parent.join(format!(".{name}.tmp-{pid}-{counter}"));
@@ -940,13 +951,6 @@ fn inspect_target(rel: &str, target: &Path) -> Result<(), StoreError> {
         Ok(_) => Ok(()),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
         Err(e) => Err(StoreError::Io(e)),
-    }
-}
-
-/// [`remove_left`](crate::resources::remove_left) for a folder whose way the store has checked.
-fn remove_left_of(folder: &Path, name: &str) {
-    if let Ok(folder) = File::open(folder) {
-        crate::resources::remove_left(folder.as_fd(), name.as_ref());
     }
 }
 

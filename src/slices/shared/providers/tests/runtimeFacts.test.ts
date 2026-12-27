@@ -10,7 +10,7 @@ const answer = (body: unknown) => {
 };
 
 test("F46: the facts of a work are asked from /session without attach or a connection", async () => {
-  const told = { model: "Gemini Neon", effort: "high", modelSource: "cli", effortSource: "cli", via: "status-line", confirmedAt: 1766300000000 };
+  const told = { model: "Gemini Neon", effort: "high", modelSource: "cli", effortSource: "cli" };
   const fetchMock = answer(told);
   expect(await runtimeFacts("p1a", "mira")).toEqual(told);
   const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
@@ -27,13 +27,13 @@ test("an agent on another computer is asked about by that computer's base", asyn
 });
 
 test("each value keeps its own source: a kept model and the assigned effort", async () => {
-  const told = { model: "claude-opus-5-5", effort: "high", modelSource: "cli-cached", effortSource: "setting", via: "journal", confirmedAt: 5 };
+  const told = { model: "claude-opus-5-5", effort: "high", modelSource: "cli-cached", effortSource: "setting" };
   answer(told);
   expect(await runtimeFacts("main", "mira")).toEqual(told);
 });
 
-test("the assignment comes as a setting with no via or time; nothing known is no facts", async () => {
-  answer({ model: "sonnet", effort: "high", modelSource: "setting", effortSource: "setting", via: "journal", confirmedAt: 9 });
+test("the assignment comes as a setting; nothing known is no facts", async () => {
+  answer({ model: "sonnet", effort: "high", modelSource: "setting", effortSource: "setting" });
   expect(await runtimeFacts("main", "mira")).toEqual({ model: "sonnet", effort: "high", modelSource: "setting", effortSource: "setting" });
   answer({});
   expect(await runtimeFacts("main", "mira")).toEqual({});
@@ -44,10 +44,8 @@ test("nothing odd is shown: wrong types, markup, unknown sources, a value withou
   expect(await runtimeFacts("main", "mira")).toEqual({});
   answer({ model: "a‮b", effort: "high", modelSource: "cli", effortSource: "guess" });
   expect(await runtimeFacts("main", "mira")).toEqual({});
-  answer({ model: "gpt-5", effort: "low", effortSource: "setting", via: "nowhere", confirmedAt: -1 });
+  answer({ model: "gpt-5", effort: "low", effortSource: "setting" });
   expect(await runtimeFacts("main", "mira")).toEqual({ effort: "low", effortSource: "setting" });
-  answer({ model: "gpt-5", modelSource: "cli", via: "protocol", confirmedAt: 1.5 });
-  expect(await runtimeFacts("main", "mira")).toEqual({ model: "gpt-5", modelSource: "cli", via: "protocol" });
   answer(["model", "gpt-5"]);
   expect(await runtimeFacts("main", "mira")).toEqual({});
 });

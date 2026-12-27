@@ -8,7 +8,6 @@ import {
   disableProjectTool,
   fetchVersionSource,
   proposeToolVersion,
-  type ProjectTool,
   type ProposeVersionPayload,
   type SandboxMetric,
   type ToolVersion,
@@ -56,13 +55,13 @@ function History({ tool, t }: Pick<ToolActions, "tool" | "t">) {
 }
 
 export function ToolCard(actions: ToolActions) {
-  const { tool, revision, owner, paused, busy, t, run, apply } = actions;
+  const { tool, revision, owner, paused, busy, t, run, changed } = actions;
   const [diff, setDiff] = useState<VersionDiff>();
   const latest = tool.versions[tool.versions.length - 1];
 
-  const applyAndClearDiff = (rev: number, updated: ProjectTool) => {
+  const changedAnew = () => {
     setDiff(undefined);
-    apply(rev, updated);
+    changed();
   };
 
   return (
@@ -87,7 +86,7 @@ export function ToolCard(actions: ToolActions) {
             <Button
               type="button"
               disabled={busy}
-              onClick={press(run, applyAndClearDiff, (signal) =>
+              onClick={press(run, changedAnew, (signal) =>
                 disableProjectTool(tool.id, revision, signal),
               )}
             >
@@ -98,7 +97,7 @@ export function ToolCard(actions: ToolActions) {
             <Button
               type="button"
               disabled={busy || paused}
-              onClick={press(run, applyAndClearDiff, async (signal) =>
+              onClick={press(run, changedAnew, async (signal) =>
                 proposeToolVersion(tool.id, revision, await nextVersion(tool.id, latest, signal), signal),
               )}
             >
@@ -109,12 +108,12 @@ export function ToolCard(actions: ToolActions) {
             <Button
               type="button"
               disabled={busy}
-              onClick={() =>
-                void run(async (signal) => {
-                  const prev = tool.versions[tool.versions.length - 2]!;
-                  setDiff(await compareToolVersions(tool.id, prev.version, latest!.version, signal));
-                })
-              }
+              onClick={() => {
+                const prev = tool.versions[tool.versions.length - 2]!;
+                void run((signal) => compareToolVersions(tool.id, prev.version, latest!.version, signal)).then(
+                  (found) => found && setDiff(found),
+                );
+              }}
             >
               {t.compareBtn}
             </Button>
@@ -148,7 +147,7 @@ export function ToolCard(actions: ToolActions) {
       )}
 
       {tool.versions.map((ver) => (
-        <VersionRow key={ver.version} {...actions} ver={ver} applyAndClearDiff={applyAndClearDiff} />
+        <VersionRow key={ver.version} {...actions} ver={ver} changedAnew={changedAnew} />
       ))}
 
       {tool.history.length > 0 && <History tool={tool} t={t} />}

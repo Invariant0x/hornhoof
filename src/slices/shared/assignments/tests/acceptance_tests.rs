@@ -48,7 +48,7 @@ fn accept_req(out_agent: &str, out_at: u64, contributions: Value) -> Value {
         "id": "forged-id",
         "acceptedBy": "forged-by",
         "acceptedAt": 123,
-        "resultHash": "",
+        "resultHash": "forged-hash",
         "outputAgentId": out_agent,
         "outputAt": out_at,
         "difficulty": 10,
@@ -147,9 +147,6 @@ fn acceptance_rejects_mismatched_output_and_invalid_shares() {
     };
     assert!(try_acc(accept_req("b", out_at, json!([]))).is_err());
     assert!(try_acc(accept_req("a", out_at + 1, json!([]))).is_err());
-    let mut bad_hash = accept_req("a", out_at, json!([]));
-    bad_hash["resultHash"] = json!("deadbeef");
-    assert!(try_acc(bad_hash).is_err());
     for shares in [
         json!([{"memberId": "a", "share": 90}]),
         json!([{"memberId": "a", "share": 100}, {"memberId": "b", "share": 0}]),
@@ -236,7 +233,7 @@ fn owner_can_delete_accepted_task_without_allowing_reacceptance_or_hash_reuse() 
     deleted["items"] = json!([]);
     assert_eq!(
         save(&actor("a", false), &accepted, deleted.clone()).err(),
-        Some("Only the owner changes an agent's work result")
+        Some("Only the project owner deletes a task")
     );
 
     // Owner deleting accepted task succeeds and records server-owned retiredAcceptances.
@@ -313,6 +310,43 @@ fn owner_can_delete_accepted_task_without_allowing_reacceptance_or_hash_reuse() 
     assert_eq!(
         accepted_fresh["items"][0]["acceptance"]["id"],
         "acc:4:ship:t-new"
+    );
+}
+
+// A task that closed long ago leaves a full board by itself, and its result stays accepted.
+#[test]
+fn a_result_is_not_accepted_again_after_its_task_left_a_full_board() {
+    let owner = actor("owner-1", true);
+    let stored = with_stored_output();
+    let accepted = accept_task(&stored, 0, "a", json!([]));
+    let mut full = save(&owner, &stored, accepted).unwrap().value;
+    full["items"][0]["since"] = json!(1);
+    let closed = |n: u64| json!({"id": format!("n{n}"), "title": "Closed", "detail": "", "ownerIds": ["b"], "status": "done", "since": 1000 + n});
+    let rows = full["items"].as_array_mut().unwrap();
+    rows.extend((0..300).map(closed));
+    let left = save(&owner, &full, full.clone()).unwrap().value;
+    assert!(
+        left["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["id"] != "t1")
+    );
+
+    let mut again = left.clone();
+    let index = left["items"].as_array().unwrap().len();
+    again["items"].as_array_mut().unwrap().push(json!({
+        "id": "t2",
+        "title": "Dup",
+        "detail": "",
+        "ownerIds": ["b"],
+        "status": "active",
+        "output": {"text": "drift ok", "agentId": "b", "at": 1}
+    }));
+    let again = save(&owner, &left, again).unwrap().value;
+    assert_eq!(
+        save(&owner, &again, accept_task(&again, index, "b", json!([]))).err(),
+        Some("This result is already accepted in another task")
     );
 }
 

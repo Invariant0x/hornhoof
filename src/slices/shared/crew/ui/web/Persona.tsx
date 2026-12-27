@@ -16,7 +16,6 @@ import s from "./profile.module.css";
 export function Persona({
   member,
   patch,
-  readOnly,
   locked = false,
   initiallyOpen = false,
   rulesOpen = false,
@@ -24,7 +23,6 @@ export function Persona({
 }: {
   member: Member;
   patch: (next: Partial<Member>) => void;
-  readOnly: boolean;
   locked?: boolean;
   initiallyOpen?: boolean;
   /** The specific rules' own row, folded by default. */
@@ -35,7 +33,7 @@ export function Persona({
   const [open, show] = useState(initiallyOpen);
   return (
     <ToolRow title={text.advanced} icon={<FileText aria-hidden />} open={open} onToggle={() => show(!open)}>
-      {readOnly || locked ? (
+      {locked ? (
         <div className={s.persona}>
           <p className={s.preview}>{member.prompt || text.noPrompt}</p>
           <HeldList member={member} officerId={officerId} />

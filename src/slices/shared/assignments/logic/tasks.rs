@@ -1,9 +1,7 @@
-//! Edits of the assignments record that other slices ask for through `operations.rs`: tasks are put on
-//! hold for a reason and later given back their earlier status. Pure functions of the old record; the
-//! write itself is `documents::commit_as` (rule: `document::save`).
+//! Tasks wait with a reason, and those an older game held get their earlier status back. Pure functions of
+//! the old record; the write itself is `documents::commit_as` (rule: `document::save`).
 
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 
 /// A task as it stood before it was put on hold.
 pub(super) struct Held<'a> {
@@ -57,32 +55,21 @@ pub(super) fn only_of<'a>(board: &'a Value, agents: &[&str]) -> Vec<&'a str> {
 /// Gives the listed tasks their earlier status and reason, but only those still blocked with `reason`:
 /// a task somebody edited meanwhile (done, cancelled, another reason) is left as it is.
 pub(super) fn release(old: &Value, held: &[Held], reason: &str) -> Option<Value> {
-    if !old.is_object() || held.is_empty() {
-        return None;
-    }
-    let lookup: BTreeMap<&str, &Held> = held.iter().map(|h| (h.id, h)).collect();
     let mut next = old.clone();
-    let items = next.get_mut("items")?.as_array_mut()?;
     let mut changed = false;
-    for item in items.iter_mut() {
-        let Some(id) = item["id"].as_str() else {
+    for item in next.get_mut("items")?.as_array_mut()? {
+        let Some(before) = held.iter().find(|h| item["id"] == h.id) else {
             continue;
         };
-        let Some(before) = lookup.get(id) else {
-            continue;
-        };
-        if item["status"].as_str() != Some("blocked") || item["reason"].as_str() != Some(reason) {
+        if item["status"] != "blocked" || item["reason"] != reason {
             continue;
         }
-        item["status"] = json!(before.status);
+        let fields = item.as_object_mut()?;
+        fields.insert("status".into(), json!(before.status));
         match before.reason {
-            Some(earlier) => item["reason"] = json!(earlier),
-            None => {
-                if let Some(obj) = item.as_object_mut() {
-                    obj.remove("reason");
-                }
-            }
-        }
+            Some(earlier) => fields.insert("reason".into(), json!(earlier)),
+            None => fields.remove("reason"),
+        };
         changed = true;
     }
     changed.then_some(next)

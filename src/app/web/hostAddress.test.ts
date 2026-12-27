@@ -409,6 +409,8 @@ describe("Communications: the groups of the centre and their addresses", () => {
     dispatch: vi.fn<(intent: { view: "talk"; id: string }) => void>(),
   });
 
+  const inGroups = (...ids: string[]) => ({ ...knownOf(directory, []), groupIds: new Set(ids) });
+
   it("while the groups are not known yet, a group's address opens and waits for them", () => {
     const loading = knownOf(directory, []);
     expect(loading.groupIds).toBeUndefined();
@@ -417,11 +419,10 @@ describe("Communications: the groups of the centre and their addresses", () => {
   });
 
   it("once they are known, only a group of this user opens; another is the centre", () => {
-    const loaded = knownOf(directory, [], [], ["ops"]);
-    expect([...(loaded.groupIds ?? [])]).toEqual(["ops"]);
+    const loaded = inGroups("ops");
     expect(hostOfPlace({ screen: "group", id: "ops" }, loaded)).toEqual({ panels: ["chat"], groupId: "ops" });
     expect(hostOfPlace({ screen: "group", id: "law" }, loaded)).toEqual({ panels: ["chat"], corrected: { screen: "tab", tab: "chat" } });
-    expect(hostOfPlace({ screen: "group", id: "ops" }, knownOf(directory, [], [], []))).toEqual({
+    expect(hostOfPlace({ screen: "group", id: "ops" }, inGroups())).toEqual({
       panels: ["chat"],
       corrected: { screen: "tab", tab: "chat" },
     });
@@ -430,9 +431,9 @@ describe("Communications: the groups of the centre and their addresses", () => {
   it("groups that arrive after the page correct an address of a group that is not among them, and nothing else", () => {
     const group: Place = { screen: "group", id: "law" };
     expect(lateCorrection(group, knownOf(directory, []))).toBeUndefined();
-    expect(lateCorrection(group, knownOf(directory, [], [], ["ops"]))).toEqual({ panels: ["chat"], corrected: { screen: "tab", tab: "chat" } });
-    expect(lateCorrection({ screen: "group", id: "ops" }, knownOf(directory, [], [], ["ops"]))).toBeUndefined();
-    expect(lateCorrection({ screen: "member", id: "ghost" }, knownOf(directory, [], [], ["ops"]))).toBeUndefined();
+    expect(lateCorrection(group, inGroups("ops"))).toEqual({ panels: ["chat"], corrected: { screen: "tab", tab: "chat" } });
+    expect(lateCorrection({ screen: "group", id: "ops" }, inGroups("ops"))).toBeUndefined();
+    expect(lateCorrection({ screen: "member", id: "ghost" }, inGroups("ops"))).toBeUndefined();
   });
 
   it("back or forward to a group opens it; to a conversation or the centre closes it", () => {
@@ -445,7 +446,7 @@ describe("Communications: the groups of the centre and their addresses", () => {
   });
 
   it("a member of a department who is not the local owner opens /chat/group/<id> of their group", () => {
-    const member = knownOf(directory, [], [], ["ops"]);
+    const member = inGroups("ops");
     expect(hostStart("/chat/group/ops", member)).toEqual({ panels: ["chat"], groupId: "ops" });
     expect(lateCorrection({ screen: "group", id: "ops" }, member)).toBeUndefined();
   });

@@ -1,6 +1,5 @@
-//! What the assignments slice offers to other slices (see `contract/operations.json`): tasks are put
-//! on hold and given back, and the letters of tasks are named. The record stays written only here, through its own rule (`document::save`,
-//! via `documents::commit_as`) as the principal the caller names.
+//! What the assignments slice offers to other slices (see `contract/operations.json`). The record stays written
+//! only here, through its own rule (`document::save`, via `documents::commit_as`).
 
 #[path = "officer_board.rs"]
 mod officer_board;
@@ -22,11 +21,6 @@ const KEY: &str = "shared/assignments";
 
 pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, OperationError> {
     match op {
-        "suspend_tasks" => {
-            let reason = text(&input["reason"], "reason")?;
-            let ids = ids(&input["ids"])?;
-            Ok(write(who, |old| tasks::hold(old, &ids, reason)))
-        }
         "restore_tasks" => {
             let reason = text(&input["expectedReason"], "expectedReason")?;
             let held = held(&input["tasks"])?;
@@ -117,7 +111,7 @@ fn due(input: &Value) -> Result<Value, OperationError> {
         return Ok(json!({ "letters": [] }));
     };
     let excluded = app_core::exclusion::excluded();
-    let officer = first_officer(crew).map(|(id, _)| id);
+    let officer = documents::officer_of(crew);
     // The letter names the main goal beside the task's subgoal.
     let mut board = board.clone();
     if let Some(title) = records.values.get("shared/goals").map(|g| &g["title"]) {
@@ -126,7 +120,7 @@ fn due(input: &Value) -> Result<Value, OperationError> {
     board["now"] = json!(app_core::clock::now_ms());
     let board = &board;
     if input["taskId"].is_null() {
-        let mut letters = turns::due(board, crew, &excluded, officer.as_deref());
+        let mut letters = turns::due(board, crew, &excluded, officer);
         // A build without departments asks none of them.
         let departments = app_platform::operations::call(
             "shared/departments",
@@ -136,14 +130,13 @@ fn due(input: &Value) -> Result<Value, OperationError> {
             super::resources(),
         )
         .unwrap_or_default();
-        let asked = officer.as_deref();
-        let idle = turns::department_letters(board, crew, &excluded, asked, &departments);
+        let idle = turns::department_letters(board, crew, &excluded, officer, &departments);
         letters.extend(idle);
         let held = turns::held(board, crew, &excluded);
         let left = turns::left(board, crew, &excluded);
         let members = crew["members"].as_array().into_iter().flatten();
         let gone = |id: &str| excluded.contains(id);
-        let tell = documents::keeper_of(members, gone, officer.as_deref())
+        let tell = documents::keeper_of(members, gone, officer)
             .map(|keeper| turns::tells(board, crew, &excluded, keeper))
             .unwrap_or_default();
         return Ok(json!({
@@ -318,14 +311,6 @@ fn pass_files(agent: &str, files: Vec<(String, Vec<String>)>) {
     }
 }
 
-/// The first officer as crew answers it in its record (`firstOfficer`): `(id, name)`, `None` when there
-/// is nobody: the tasks then stay in the queue until someone reassigns them (F76).
-pub(super) fn first_officer(crew: &Value) -> Option<(String, String)> {
-    let id = documents::officer_of(crew)?;
-    let name = documents::member_name(crew, id);
-    Some((id.to_owned(), name.unwrap_or(id).to_owned()))
-}
-
 /// The writer of what the server itself decides.
 fn tick() -> Principal {
     Principal {
@@ -345,11 +330,6 @@ fn write(who: &Principal, edit: impl Fn(&Value) -> Option<Value>) -> Value {
             json!({ "outcome": "refused", "status": status.as_u16(), "message": message })
         }
     }
-}
-
-fn ids(value: &Value) -> Result<Vec<&str>, OperationError> {
-    let list = value.as_array().ok_or(OperationError::Invalid("ids"))?;
-    list.iter().map(|id| text(id, "ids")).collect()
 }
 
 fn held(value: &Value) -> Result<Vec<Held<'_>>, OperationError> {
@@ -399,16 +379,8 @@ mod tests {
             Err(OperationError::UnknownOperation)
         );
         assert_eq!(
-            handle(&owner(), "suspend_tasks", json!({})),
-            Err(OperationError::Invalid("reason"))
-        );
-        assert_eq!(
-            handle(
-                &owner(),
-                "suspend_tasks",
-                json!({"reason": "r", "ids": "t-1"})
-            ),
-            Err(OperationError::Invalid("ids"))
+            handle(&owner(), "restore_tasks", json!({})),
+            Err(OperationError::Invalid("expectedReason"))
         );
         let bad = json!({"expectedReason": "r", "tasks": [{"id": "t", "status": ""}]});
         assert_eq!(

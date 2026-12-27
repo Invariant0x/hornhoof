@@ -254,36 +254,20 @@ impl Place {
             self.must(mirror, &["update-ref", base, theirs, ours])?;
             return Ok(());
         }
-        let merged = self.run(
-            mirror,
-            Reach::Local,
-            &[
-                "merge-tree",
-                "--write-tree",
-                "--allow-unrelated-histories",
-                "--no-messages",
-                ours,
-                theirs,
-            ],
-        )?;
-        let tree = merged.line();
-        let commit = match merged.code {
-            Some(0) => {
-                let commit = [
-                    "commit-tree",
-                    &tree,
-                    "-p",
-                    theirs,
-                    "-p",
-                    ours,
-                    "-m",
-                    "Join the ship's own repository",
-                ];
-                self.signing(&commit, |args| self.must(mirror, args))?
-            }
-            Some(1) => return Ok(()),
-            _ => return Err(refuse("git", first_line(&merged.err))),
+        let Some(tree) = self.merge(mirror, ours, theirs)? else {
+            return Ok(());
         };
+        let commit = [
+            "commit-tree",
+            &tree,
+            "-p",
+            theirs,
+            "-p",
+            ours,
+            "-m",
+            "Join the ship's own repository",
+        ];
+        let commit = self.signing(&commit, |args| self.must(mirror, args))?;
         self.must(mirror, &["update-ref", base, &commit, ours])?;
         Ok(())
     }

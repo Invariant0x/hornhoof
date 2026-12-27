@@ -205,7 +205,6 @@ struct Request {
     expected_profile: String,
     agent_id: String,
     action: String,
-    #[serde(alias = "connectionId")]
     connection: Option<String>,
     cursor: Option<i64>,
     cols: Option<u16>,
@@ -431,6 +430,19 @@ struct Shown<'a> {
     effort: Option<&'a str>,
 }
 
+/// No line to show; the state says why.
+fn gone(why: &str) -> Shown<'_> {
+    Shown {
+        state: why,
+        cols: lane::COLS,
+        rows: lane::ROWS,
+        history: 0,
+        busy: false,
+        model: None,
+        effort: None,
+    }
+}
+
 fn answer(t: &Target, agent: &str, s: Shown) -> Value {
     let mut v = json!({
         "state": s.state,
@@ -460,6 +472,16 @@ pub(super) async fn handle(state: &Shared, v: Value) -> Result<Value, StatusCode
 /// `delegated`: the request came from a paired machine through the private port. Such a member has no seat in
 /// this crew; its work is the line of this profile under the alias the machine derived from the pair's grant.
 pub(super) async fn handle_with(state: &Shared, v: Value, caller: Caller) -> Reply {
+    handle_of(state, v, caller, profiles::confirmed).await
+}
+
+/// `profile`: the confirmed profile of this id (a test gives its own).
+async fn handle_of(
+    state: &Shared,
+    v: Value,
+    caller: Caller,
+    profile: impl FnOnce(&str) -> Result<Target, String>,
+) -> Reply {
     // Keystrokes have their own entry (`input`) with their own answers.
     if matches!(v["action"].as_str(), Some("input" | "press")) {
         return Err(DENIED);
@@ -474,7 +496,7 @@ pub(super) async fn handle_with(state: &Shared, v: Value, caller: Caller) -> Rep
         }
         return revoked_view(state, &req).await.ok_or(DENIED);
     }
-    let Ok(t) = profiles::confirmed(&req.expected_profile) else {
+    let Ok(t) = profile(&req.expected_profile) else {
         // A profile that changed or was removed under an open view: told, not refused.
         return revoked_view(state, &req).await.ok_or(DENIED);
     };
@@ -676,14 +698,11 @@ async fn open_lane(
             .await
             .map_err(failed);
     }
-    if runtime::handles(&t.kind) {
-        return state
-            .runtime
-            .open_lane(t, agent, model)
-            .await
-            .map_err(failed);
-    }
-    Err("no-lane")
+    state
+        .runtime
+        .open_lane(t, agent, model)
+        .await
+        .map_err(failed)
 }
 
 impl Mirrors {
@@ -781,7 +800,6 @@ async fn type_in(
     req: &Request,
     caller: Caller,
 ) -> Result<Value, Refusal> {
-    state.lanes.revoke_excluded().await;
     // The road of a joined computer reaches only an alias of its own, never a member of this crew.
     match admit(state, t, req, caller == Caller::Delegated).await {
         Ok(()) => {}
@@ -911,23 +929,15 @@ async fn admit(state: &Shared, t: &Target, req: &Request, delegated: bool) -> Re
         }
         // No line yet: the view says so (nothing is started and nothing is asked of the model).
         // The line ended (the pair was revoked, the work moved): an open view is told, otherwise refused.
+        // One that is starting again has not ended.
         let look = matches!(req.action.as_str(), "screen" | "press");
         match lookup(state, t, &req.agent_id, look).await {
-            Found::Pane(_) => {}
+            Found::Pane(_) | Found::Gone("starting") => {}
             Found::Gone("no-lane") => {
                 if let Some(told) = revoked_view(state, req).await {
                     return Err(Ok(told));
                 }
-                let shown = Shown {
-                    state: "no-lane",
-                    cols: lane::COLS,
-                    rows: lane::ROWS,
-                    history: 0,
-                    busy: false,
-                    model: None,
-                    effort: None,
-                };
-                return Err(Ok(answer(t, &req.agent_id, shown)));
+                return Err(Ok(answer(t, &req.agent_id, gone("no-lane"))));
             }
             Found::Gone(_) => return Err(revoked_view(state, req).await.ok_or(DENIED)),
         }
@@ -1089,7 +1099,6 @@ impl View<'_> {
 
 async fn serve(state: &Shared, t: &Target, req: Request, caller: Caller) -> Reply {
     let delegated = caller == Caller::Delegated;
-    state.lanes.revoke_excluded().await;
     if let Err(reply) = admit(state, t, &req, delegated).await {
         // A card asking for facts is told there is no live line, not shown a view's state.
         return match reply {
@@ -1122,30 +1131,17 @@ async fn serve(state: &Shared, t: &Target, req: Request, caller: Caller) -> Repl
     let _turn = gate.lock().await;
     let slots = &state.mirrors.slots;
     let default = (lane::COLS, lane::ROWS);
-    let gone = |why: &'static str| Shown {
-        state: why,
-        cols: default.0,
-        rows: default.1,
-        history: 0,
-        busy: false,
-        model: None,
-        effort: None,
-    };
     // Only the captain or a paired machine, opening the terminal and asking for it, starts the line.
     let opening = req.action == "attach" && req.start && caller != Caller::Other;
     let started = {
-        let mut starts = starts(state);
+        let starts = starts(state);
         match starts.get(&key) {
             // Looking the line up now would wait for its start.
             Some(Start::Running) => Some(("starting", None)),
             Some(Start::Failed(reason, at)) if at.elapsed() < RETRY => {
                 opening.then_some(("unavailable", Some(*reason)))
             }
-            Some(Start::Failed(..)) => {
-                starts.remove(&key);
-                None
-            }
-            None => None,
+            _ => None,
         }
     };
     if let Some((why, reason)) = started {
@@ -1239,22 +1235,7 @@ async fn revoked_view(state: &Shared, req: &Request) -> Option<Value> {
 /// Test entry: the profile is given, not read from the profile store.
 #[cfg(test)]
 pub(super) async fn handle_for(state: &Shared, t: &Target, v: Value) -> Result<Value, StatusCode> {
-    handle_for_as(state, t, v, false).await
-}
-
-#[cfg(test)]
-pub(super) async fn handle_for_as(
-    state: &Shared,
-    t: &Target,
-    v: Value,
-    delegated: bool,
-) -> Result<Value, StatusCode> {
-    let caller = if delegated {
-        Caller::Delegated
-    } else {
-        Caller::Owner
-    };
-    handle_for_caller(state, t, v, caller).await
+    handle_for_caller(state, t, v, Caller::Owner).await
 }
 
 /// Test entry for any caller: the profile is given, not read from the profile store.
@@ -1265,21 +1246,7 @@ pub(super) async fn handle_for_caller(
     v: Value,
     caller: Caller,
 ) -> Result<Value, StatusCode> {
-    if v["action"] == "input" {
-        return Err(DENIED);
-    }
-    let req = parameters(&v)?;
-    state.reconcile_memory(&req.agent_id).await;
-    if app_core::exclusion::is_excluded(&req.agent_id) {
-        state.lanes.revoke_excluded().await;
-        if req.action == "facts" {
-            return Ok(json!({}));
-        }
-        return revoked_view(state, &req).await.ok_or(DENIED);
-    }
-    let facts = req.action == "facts";
-    let reply = serve(state, t, req, caller).await?;
-    Ok(if facts { reply } else { stamp(reply, caller) })
+    handle_of(state, v, caller, |_| Ok(t.clone())).await
 }
 
 /// Test entry for keystrokes: the profile is given, not read from the profile store.

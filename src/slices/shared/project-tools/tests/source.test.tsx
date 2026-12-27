@@ -62,7 +62,7 @@ test("a new version of a module takes its code even after showing the code faile
     .mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValue({ source: "return 1;" });
   vi.mocked(proposeToolVersion).mockResolvedValue({ revision: 2, tool });
-  const runs: Promise<void>[] = [];
+  const runs: Promise<unknown>[] = [];
   const card = () => {
     hooks.at = 0;
     return buttons(
@@ -74,8 +74,12 @@ test("a new version of a module takes its code even after showing the code faile
         busy: false,
         snapshot: { goalTitle: "", subgoals: [], tasks: [] },
         t: copy.en,
-        run: async (action) => void runs.push(action(new AbortController().signal)),
-        apply: () => {},
+        run: (action) => {
+          const answer = action(new AbortController().signal);
+          runs.push(answer);
+          return answer;
+        },
+        changed: () => {},
       }),
     );
   };

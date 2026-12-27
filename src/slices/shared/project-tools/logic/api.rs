@@ -31,12 +31,12 @@ use model::{
     CreateToolInput, ModelError, ProjectToolsStore, ProposeVersionInput, SandboxSnapshotInput,
     ToolVersion, TrialReport, activate_version, apply_active_run_error, apply_active_run_result,
     apply_trial_report, check_trialable, compare_versions, create_tool_plan, disable_tool,
-    evaluate_sandbox, find_by_request_id, find_tool, find_version_idx, propose_version_plan,
-    reject_version, rollback_tool,
+    evaluate_sandbox, find_tool, find_version_idx, propose_version_plan, reject_version,
+    rollback_tool,
 };
 use module::{
-    build_filtered_input, cleanup_orphan_modules, load_module_artifact, output_to_trial_report,
-    remove_module_artifact, save_module_artifact, validate_request_id,
+    build_filtered_input, load_module_artifact, output_to_trial_report, save_module_artifact,
+    sweep_modules, validate_request_id,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -67,8 +67,8 @@ struct Deps {
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     paused: Arc<dyn Fn() -> bool + Send + Sync>,
     runner: RunnerFn,
-    /// The slice's own folder (grant `modules`), where the store keeps the module files: removing a module that
-    /// was not recorded and sweeping orphans go through it, never through a path of the store.
+    /// The slice's own folder (grant `modules`), where the store keeps the module files: orphans are swept through it,
+    /// never through a path of the store.
     modules: Arc<dyn Fn() -> std::io::Result<super::Dir> + Send + Sync>,
 }
 
@@ -206,15 +206,12 @@ where
     let storage = (deps.store)().map_err(ApiErr::from)?;
     let mut data = load_store(&storage)?;
     if let Some(rid) = validate_request_id(request_id)? {
-        let existing = match dedup_tool_id {
-            Some(tid) => data.tools.iter().find(|t| {
-                t.id == tid
-                    && t.versions
-                        .iter()
-                        .any(|v| v.request_id.as_deref() == Some(rid.as_str()))
-            }),
-            None => find_by_request_id(&data, &rid),
-        };
+        let existing = data.tools.iter().find(|t| {
+            dedup_tool_id.is_none_or(|id| t.id == id)
+                && t.versions
+                    .iter()
+                    .any(|v| v.request_id.as_deref() == Some(rid.as_str()))
+        });
         if let Some(tool) = existing {
             return Ok((data.revision, tool.clone()));
         }
@@ -223,22 +220,12 @@ where
         return Err(revision_conflict(expected_revision, data.revision));
     }
     let planned = plan_fn(&mut data)?;
-    let saved_path = if let Some((tool_id, ver, src)) = planned.artifact {
-        Some(
-            save_module_artifact(&storage, &tool_id, ver, &src.source, &src.sha256)
-                .map_err(ApiErr::from)?,
-        )
-    } else {
-        None
-    };
-    if let Err(err) = storage.write_json(STORE_PATH, &data) {
-        if let (Some(rel), Ok(root)) = (saved_path, (deps.modules)()) {
-            remove_module_artifact(&root, &rel);
-        }
-        return Err(ApiErr::from(err));
+    if let Some((tool_id, ver, src)) = planned.artifact {
+        save_module_artifact(&storage, &tool_id, ver, &src.source, &src.sha256)?;
     }
+    storage.write_json(STORE_PATH, &data)?;
     if let Ok(root) = (deps.modules)() {
-        cleanup_orphan_modules(&root, &data);
+        sweep_modules(&root, &data);
     }
     Ok((data.revision, planned.tool))
 }
@@ -414,8 +401,7 @@ async fn execute_plan(
             input,
             used_sources,
         } => match (deps.runner)(source, input).await {
-            Ok(output) => output_to_trial_report(output, used_sources, now)
-                .map_err(|e| ExecOutcomeErr::ModuleFailed(e.to_string())),
+            Ok(output) => Ok(output_to_trial_report(output, used_sources, now)),
             Err(msg) => Err(ExecOutcomeErr::ModuleFailed(msg)),
         },
     }
@@ -567,30 +553,22 @@ async fn post_activate(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RejectBody {
+struct RevOnlyBody {
     expected_revision: u64,
-    #[serde(default)]
-    reason: Option<String>,
 }
 
 async fn post_reject(
     State(deps): State<Deps>,
     Path((id, version)): Path<(String, u32)>,
     access: Option<Extension<Access>>,
-    Json(body): Json<RejectBody>,
+    Json(body): Json<RevOnlyBody>,
 ) -> Result<impl IntoResponse, ApiErr> {
     let actor = require_owner(access)?;
     let now = (deps.clock)();
     let (revision, tool) = mutate(&deps, body.expected_revision, false, |data| {
-        reject_version(data, &id, version, body.reason, &actor, now)
+        reject_version(data, &id, version, &actor, now)
     })?;
     Ok(Json(json!({ "revision": revision, "tool": tool })))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RevOnlyBody {
-    expected_revision: u64,
 }
 
 async fn post_disable(

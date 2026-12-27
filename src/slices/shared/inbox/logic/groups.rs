@@ -26,20 +26,15 @@ mod roster;
 pub(super) mod turn;
 use axum::{
     Extension, Json, Router,
-    extract::{Path, Query, Request, State},
+    extract::{Path, Query, State},
     http::StatusCode,
-    middleware::{self, Next},
-    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use roster::{CREW_ID, agents, group};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-};
+use std::{collections::HashMap, sync::Arc};
 use tokio::sync::OwnedMutexGuard;
 
 /// Lines kept per group, as the F08 journal keeps per meeting.
@@ -139,26 +134,6 @@ pub(super) fn routes() -> Router<InboxState> {
         .route("/groups", get(roster::list).post(roster::create))
         .route("/groups/{id}/messages", get(history).post(post_message))
         .route("/groups/{id}/feed", post(feed))
-        .route_layer(middleware::from_fn(person_guard))
-}
-
-/// Visibility is decided by membership, whether the signed-in person uses the public or local address.
-async fn person_guard(req: Request, next: Next) -> Response {
-    match req.extensions().get::<Access>() {
-        None => failure(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "Sign in to the project",
-        )
-        .into_response(),
-        Some(access) if access.user.as_ref().is_none_or(|u| u.id.is_empty()) => failure(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "Sign in to the project",
-        )
-        .into_response(),
-        Some(_) => next.run(req).await,
-    }
 }
 
 fn failure(status: StatusCode, code: &str, message: &str) -> Failure {
@@ -274,14 +249,9 @@ async fn departments(state: &InboxState, user: &Principal) -> Result<Vec<Departm
     let (roster, user) = (state.groups.roster.clone(), user.clone());
     tokio::task::spawn_blocking(move || roster(&user))
         .await
-        .map_err(|_| {
-            failure(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "roster",
-                "The department rosters are unavailable",
-            )
-        })?
-        .map_err(|_| {
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(|| {
             failure(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "roster",
@@ -546,22 +516,9 @@ fn path(dept: &str) -> String {
     format!("inbox/groups/{:x}.json", Sha256::digest(dept.as_bytes()))
 }
 
-fn locks() -> &'static Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>> {
-    static LOCKS: std::sync::OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
-        std::sync::OnceLock::new();
-    LOCKS.get_or_init(Mutex::default)
-}
-
 /// One writer per group file. A mailbox lock is never taken while this one is held.
-async fn lock(dept: &str) -> OwnedMutexGuard<()> {
-    let mutex = {
-        let mut map = locks().lock().unwrap_or_else(|e| e.into_inner());
-        if map.len() > 256 {
-            map.retain(|_, v| Arc::strong_count(v) > 1);
-        }
-        map.entry(dept.to_owned()).or_default().clone()
-    };
-    mutex.lock_owned().await
+async fn lock(state: &InboxState, dept: &str) -> Result<OwnedMutexGuard<()>, Failure> {
+    state.locks.lock(&format!("{SCOPE_PREFIX}{dept}")).await
 }
 
 fn storage() -> Failure {
@@ -840,7 +797,9 @@ async fn dispatch(
     if refused.is_empty() {
         return;
     }
-    let _guard = lock(dept).await;
+    let Ok(_guard) = lock(state, dept).await else {
+        return;
+    };
     let Ok(mut file) = load(state, dept).await else {
         return;
     };
@@ -887,7 +846,7 @@ pub(super) fn settled(state: &InboxState, scope: &str) {
 /// Read a group: settle what can be settled, send what agents asked, then hand out the lines.
 async fn read(state: &InboxState, dept: &str) -> Result<GroupFile, Failure> {
     let file = {
-        let _guard = lock(dept).await;
+        let _guard = lock(state, dept).await?;
         let mut file = load(state, dept).await?;
         if settle(state, dept, &mut file).await {
             save(state, dept, file.clone()).await?;
@@ -898,35 +857,23 @@ async fn read(state: &InboxState, dept: &str) -> Result<GroupFile, Failure> {
     Ok(file)
 }
 
-/// The lines after `after` (oldest first), or the last `limit` lines before `before`. A cursor that is no longer
-/// in the history (pushed out by the limit) is `410 cursor_gone`: the reader starts again from the end.
-fn page<'a>(
-    file: &'a GroupFile,
-    after: Option<&str>,
-    before: Option<&str>,
-    limit: usize,
-) -> Result<(Vec<&'a Line>, bool), Failure> {
-    let position = |id: &str| {
-        file.lines.iter().position(|l| l.id == id).ok_or_else(|| {
-            failure(
-                StatusCode::GONE,
-                "cursor_gone",
-                "The cursor is no longer in the history",
-            )
-        })
-    };
+/// The lines after `after` (oldest first), or the last `limit` lines. A cursor that is no longer in the history
+/// (pushed out by the limit) is `410 cursor_gone`: the reader starts again from the end.
+fn page<'a>(file: &'a GroupFile, after: Option<&str>, limit: usize) -> Result<&'a [Line], Failure> {
     let limit = limit.clamp(1, MAX_LIMIT);
-    if let Some(after) = after {
-        let from = position(after)? + 1;
-        let to = (from + limit).min(file.lines.len());
-        return Ok((file.lines[from..to].iter().collect(), to < file.lines.len()));
-    }
-    let to = match before {
-        Some(before) => position(before)?,
-        None => file.lines.len(),
+    let Some(after) = after else {
+        return Ok(&file.lines[file.lines.len().saturating_sub(limit)..]);
     };
-    let from = to.saturating_sub(limit);
-    Ok((file.lines[from..to].iter().collect(), from > 0))
+    let at = file.lines.iter().position(|l| l.id == after);
+    let at = at.ok_or_else(|| {
+        failure(
+            StatusCode::GONE,
+            "cursor_gone",
+            "The cursor is no longer in the history",
+        )
+    })?;
+    let rest = &file.lines[at + 1..];
+    Ok(&rest[..limit.min(rest.len())])
 }
 
 // ---- handlers -----------------------------------------------------------------------------------------------
@@ -934,8 +881,6 @@ fn page<'a>(
 #[derive(Deserialize)]
 struct HistoryQuery {
     after: Option<String>,
-    before: Option<String>,
-    limit: Option<usize>,
 }
 
 async fn history(
@@ -947,12 +892,7 @@ async fn history(
     let user = person(&access)?;
     group(&state, &id, &user).await?;
     let file = read(&state, &id).await?;
-    let (lines, more) = page(
-        &file,
-        query.after.as_deref(),
-        query.before.as_deref(),
-        query.limit.unwrap_or(DEFAULT_LIMIT),
-    )?;
+    let lines = page(&file, query.after.as_deref(), DEFAULT_LIMIT)?;
     let waiting: Vec<Value> = file
         .waiting
         .iter()
@@ -960,8 +900,7 @@ async fn history(
         .collect();
     let writing = writing(&state, &id, &file).await;
     Ok(Json(json!({
-        "messages": lines.into_iter().map(|l| view(l, Some(&user.id))).collect::<Vec<_>>(),
-        "more": more,
+        "messages": lines.iter().map(|l| view(l, Some(&user.id))).collect::<Vec<_>>(),
         "waiting": waiting,
         "writing": writing,
     })))
@@ -996,10 +935,7 @@ async fn feed(
     group(&state, &id, &user).await?;
     let file = read(&state, &id).await?;
     let limit = body["limit"].as_u64().map_or(MAX_LIMIT, |n| n as usize);
-    let (lines, _) = match body["after"].as_str() {
-        Some(after) => page(&file, Some(after), None, limit)?,
-        None => page(&file, None, None, limit)?,
-    };
+    let lines = page(&file, body["after"].as_str(), limit)?;
     // What one answer carries; the rest comes after this cursor.
     let mut size = 0;
     let mut fit = lines
@@ -1014,8 +950,7 @@ async fn feed(
     let cursor = lines
         .last()
         .map(|l| l.id.clone())
-        .or_else(|| body["after"].as_str().map(str::to_owned))
-        .or_else(|| file.lines.last().map(|l| l.id.clone()));
+        .or_else(|| body["after"].as_str().map(str::to_owned));
     Ok(Json(json!({
         "messages": lines.iter().map(|l| view(l, None)).collect::<Vec<_>>(),
         "cursor": cursor,
@@ -1028,8 +963,6 @@ async fn feed(
 struct PostBody {
     text: String,
     client_id: String,
-    #[serde(default)]
-    to: Option<Vec<String>>,
     #[serde(default)]
     via: Option<String>,
     /// Set by the server only: the line comes of a turn that answered a colleague.
@@ -1045,7 +978,7 @@ pub(in super::super) async fn note(
     id: &str,
     text: &str,
 ) -> Result<(), Failure> {
-    let _guard = lock(CREW_ID).await;
+    let _guard = lock(state, CREW_ID).await?;
     let mut file = load(state, CREW_ID).await?;
     if file
         .clients
@@ -1194,29 +1127,20 @@ async fn post_as(
         return Err(failure(StatusCode::LOCKED, "paused", "Work is paused"));
     }
     let members = agents(&dept, &crew);
-    let to = match &body.to {
+    let to = match actor {
         // An agent's line wakes only the colleagues it names.
-        _ if actor.is_some() => roster::named(trailing(&text).0, &members, &crew, !body.answers)
+        Some(actor) => roster::named(trailing(&text).0, &members, &crew, !body.answers)
             .unwrap_or_default()
             .into_iter()
-            .filter(|a| actor != Some(a.as_str()))
+            .filter(|a| a != actor)
             .collect(),
         None => roster::addressed(attachments::caption(&text)?, &members, &crew),
-        Some(to) if to.iter().all(|a| members.contains(a)) => {
-            members.iter().filter(|a| to.contains(a)).cloned().collect()
-        }
-        Some(_) => {
-            return Err(failure(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "invalid",
-                "The addressee is not in the group",
-            ));
-        }
     };
-    // What was asked, not whom it reached: a repeat after the crew changed is the same message.
+    // What was asked, not whom it reached: a repeat after the crew changed is the same message. The `null` keeps
+    // it the same for a message kept by an earlier version.
     let digest = format!(
         "{:x}",
-        Sha256::digest(json!([text, body.to, via]).to_string().as_bytes())
+        Sha256::digest(json!([text, null, via]).to_string().as_bytes())
     );
     let name = sanitize_label(&user.name, 80, &user.id);
     let call = state.media;
@@ -1228,7 +1152,7 @@ async fn post_as(
     // Under the group lock: the person's line, what the group now waits for, the client id. No mailbox is
     // touched here, so the lock order is always group, then (later and separately) mailbox.
     let (line, pending, status, bounds) = {
-        let _guard = lock(&id).await;
+        let _guard = lock(&state, &id).await?;
         let mut file = load(&state, &id).await?;
         if let Some(seen) = file
             .clients

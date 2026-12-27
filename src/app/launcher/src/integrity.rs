@@ -6,8 +6,6 @@ use std::io::Read;
 use std::path::Path;
 
 pub const MANIFEST_FILE: &str = "manifest.json";
-pub const LAUNCHER_FILE_UNIX: &str = "bin/hornhoof-launcher";
-pub const LAUNCHER_FILE_WINDOWS: &str = "bin/hornhoof-launcher.exe";
 pub const IMAGE_FILE: &str = concat!(
     "image/hornhoof-trading-",
     env!("CARGO_PKG_VERSION"),
@@ -15,7 +13,6 @@ pub const IMAGE_FILE: &str = concat!(
 );
 
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
-const BUF_SIZE: usize = 64 * 1024;
 
 #[derive(Debug, Deserialize)]
 pub struct Manifest {
@@ -25,18 +22,6 @@ pub struct Manifest {
     pub image_config: Option<String>,
     pub image_sha256: String,
     pub launcher_sha256: String,
-    #[serde(default)]
-    pub launcher_file: Option<String>,
-}
-
-fn to_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        s.push(HEX[(b >> 4) as usize] as char);
-        s.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    s
 }
 
 pub fn is_hex64(s: &str) -> bool {
@@ -45,17 +30,8 @@ pub fn is_hex64(s: &str) -> bool {
 
 pub fn hash_reader<R: Read>(mut reader: R) -> std::io::Result<String> {
     let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; BUF_SIZE];
-    loop {
-        let n = match reader.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        };
-        hasher.update(&buf[..n]);
-    }
-    Ok(to_hex(&hasher.finalize()))
+    std::io::copy(&mut reader, &mut hasher)?;
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 /// Hash a regular file (rejecting symlinks) and return `(sha256_hex, byte_len)`.
@@ -114,19 +90,10 @@ fn read_manifest(root: &Path) -> crate::Result<Manifest> {
     Ok(manifest)
 }
 
-fn resolved_launcher_file(manifest: &Manifest) -> crate::Result<&str> {
-    match manifest.launcher_file.as_deref() {
-        None => Ok(host_os::launcher_rel_path_for(HostOs::current())),
-        Some(LAUNCHER_FILE_UNIX) => Ok(LAUNCHER_FILE_UNIX),
-        Some(LAUNCHER_FILE_WINDOWS) => Ok(LAUNCHER_FILE_WINDOWS),
-        Some(_) => Err("Invalid launcher_file in manifest.json.".to_string()),
-    }
-}
-
 /// Verify both checksums and return the names Docker may give the image, the manifest's first.
 pub fn verify(root: &Path) -> crate::Result<Vec<String>> {
     let manifest = read_manifest(root)?;
-    let launcher_rel = resolved_launcher_file(&manifest)?;
+    let launcher_rel = host_os::launcher_rel_path_for(HostOs::current());
 
     let launcher = hash_file(root, launcher_rel)?;
     if !launcher.eq_ignore_ascii_case(&manifest.launcher_sha256) {
@@ -192,7 +159,7 @@ mod tests {
         format!("sha256:{}", "ab".repeat(32))
     }
 
-    const LAUNCHER_FILE: &str = LAUNCHER_FILE_UNIX;
+    const LAUNCHER_FILE: &str = "bin/hornhoof-launcher";
 
     fn make_kit(root: &Path, launcher: &[u8], image: &[u8]) {
         fs::create_dir_all(root.join("bin")).unwrap();
@@ -217,13 +184,6 @@ mod tests {
             sha(b""),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
-    }
-
-    #[test]
-    fn streaming_large_input_matches_one_shot() {
-        let data = vec![7u8; BUF_SIZE * 3 + 17];
-        let expected = to_hex(&Sha256::digest(&data));
-        assert_eq!(sha(&data), expected);
     }
 
     #[test]
@@ -346,36 +306,6 @@ mod tests {
         let target = t.0.join("real.tar.gz");
         fs::rename(t.0.join(IMAGE_FILE), &target).unwrap();
         std::os::unix::fs::symlink(&target, t.0.join(IMAGE_FILE)).unwrap();
-        assert!(verify(&t.0).is_err());
-    }
-
-    #[test]
-    fn windows_launcher_manifest_is_verified_and_traversal_rejected() {
-        let t = TempDir::new();
-        fs::create_dir_all(t.0.join("bin")).unwrap();
-        fs::create_dir_all(t.0.join("image")).unwrap();
-        fs::write(t.0.join(LAUNCHER_FILE_WINDOWS), b"win-pe-bytes").unwrap();
-        fs::write(t.0.join(IMAGE_FILE), b"img-bytes").unwrap();
-        let manifest = serde_json::json!({
-            "image_id": image_id(),
-            "image_sha256": sha(b"img-bytes"),
-            "launcher_sha256": sha(b"win-pe-bytes"),
-            "launcher_file": LAUNCHER_FILE_WINDOWS,
-        });
-        fs::write(
-            t.0.join(MANIFEST_FILE),
-            serde_json::to_vec(&manifest).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(verify(&t.0).unwrap(), [image_id()]);
-
-        let bad = serde_json::json!({
-            "image_id": image_id(),
-            "image_sha256": sha(b"img-bytes"),
-            "launcher_sha256": sha(b"win-pe-bytes"),
-            "launcher_file": "../evil.exe",
-        });
-        fs::write(t.0.join(MANIFEST_FILE), serde_json::to_vec(&bad).unwrap()).unwrap();
         assert!(verify(&t.0).is_err());
     }
 }

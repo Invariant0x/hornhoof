@@ -1,5 +1,4 @@
 import type { Directory, Feature, Member, WorkItem } from "@contract";
-import type { Language } from "#locale";
 import type { MediaPorts } from "./attachments";
 
 export type Turn = { role: "user" | "assistant"; text: string };
@@ -18,7 +17,7 @@ export type Delivery = {
 export type DirectedReply = string | { text: string; recipientId?: string };
 export type MeetingAction = {
   id: string;
-  type: "invite" | "exclude" | "summary";
+  type: "invite";
   agentIds: readonly string[];
 };
 export type MeetingProps = Partial<Feature> & {
@@ -30,7 +29,6 @@ export type MeetingProps = Partial<Feature> & {
   media?: MediaPorts;
   /** The host's hidden meeting keeps no recorder: the microphone is released. */
   visible?: boolean;
-  ask?: (id: string, entry: string, history: readonly Turn[], signal?: AbortSignal) => Promise<string>;
   deliver?: (message: Delivery) => Promise<DirectedReply>;
   profiles?: Record<string, { image?: string; position?: string; status?: string }>;
   leaderIds?: readonly string[];
@@ -83,7 +81,7 @@ export type Participant = Pick<Person, "id" | "name" | "role" | "source"> & {
   member: Member;
   lead: boolean;
 };
-export type Runtime = MeetingProps & { roster: Participant[]; language: Language };
+export type Runtime = MeetingProps & { roster: Participant[] };
 export const MAX_PARTICIPANTS = 150;
 export const MAX_LINES = 240;
 export const scopeOf = (task?: WorkItem) => (task ? "task/" + task.id : "project");

@@ -4,9 +4,8 @@ import type { Directory, Member, ModelOption } from "@contract";
 import { LocaleProvider } from "#locale";
 import { effortFor, runsOn, saidBy } from "../ui/web/runsOn";
 import { profileCopy } from "../ui/web/profileCopy";
-import { bindMember, machineFor } from "../ui/web/directory";
+import { bindMember } from "../ui/web/directory";
 import { mergePeople } from "../ui/web/people";
-import { operational } from "../ui/web/connectionFlow";
 import Profile from "../ui/web/MemberProfile";
 import { editSkill } from "../ui/web/skills";
 import View from "../ui/web/view";
@@ -69,7 +68,6 @@ test("what the CLI said is the session's, now or before, never the setting", () 
   expect(saidBy({ model: "Gemini Neon", modelSource: "cli-cached" })).toEqual({ model: "Gemini Neon", when: "before" });
   expect(saidBy({ model: "x", modelSource: "setting", effort: "high", effortSource: "setting" })).toEqual({});
   expect(saidBy({ model: "x", effort: "high" })).toEqual({});
-  expect(saidBy({ model: "Opus", modelSource: "status-line" })).toEqual({ model: "Opus", when: "now" });
   expect(saidBy({})).toEqual({});
 });
 
@@ -119,17 +117,6 @@ test("a new agent keeps the selected Claude subscription even when Codex comes f
   expect(html).not.toContain("Подписка:");
   expect(html).toContain("Mac Lab");
   expect(html).not.toMatch(/Codex|Сервер|из CLI|не выбирается|Машина для этого агента/);
-  const node = { id: "a".repeat(64), name: "Linux Lab", online: true, platform: "Linux" };
-  const placed = mergePeople({ ...saved, machines: [node], members: [{ ...person, machineId: node.id }] }, session);
-  expect(machineFor(placed, placed.members[1]!)?.name).toBe(node.name);
-  expect(operational(placed, placed.members[1])).toBe(true);
-  const placedCard = renderToStaticMarkup(
-    <LocaleProvider initial="ru">
-      <Profile data={placed} member={placed.members[1]} locked={false} cancel={vi.fn()} save={vi.fn()} onExclude={vi.fn()} />
-    </LocaleProvider>,
-  );
-  expect(placedCard).toContain("Mac Lab");
-  expect(placedCard).not.toContain("Linux Lab");
 });
 
 test("the model stays on the card; the skills live only inside the work instructions row (defect A)", () => {

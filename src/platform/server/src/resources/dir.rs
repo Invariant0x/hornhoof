@@ -18,7 +18,6 @@ use std::{
 mod edit;
 mod lent;
 mod lock;
-pub(crate) use edit::remove_left;
 pub use lent::{FolderId, Lent};
 pub use lock::Lock;
 

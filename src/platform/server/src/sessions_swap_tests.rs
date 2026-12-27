@@ -331,10 +331,8 @@ async fn a_pause_set_after_the_replacement_still_holds_the_answer() {
     let sessions = Sessions::default();
     let u = underway(&sessions, HELD).await;
     app_core::pause::set(true);
-    crate::work::sync_pause_watch();
     let res = within("an answer", u.changing).await.unwrap();
     app_core::pause::set(false);
-    crate::work::sync_pause_watch();
     assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(set_cookie(&res), None);
     assert!(u.p.over.load(Ordering::SeqCst));
@@ -387,7 +385,7 @@ async fn the_replacement_session_survives_reconnection_to_the_same_site() {
     publication.set(Some("https://app.example.test".into()));
     let mut h = HeaderMap::new();
     h.insert(header::HOST, "app.example.test".parse().unwrap());
-    let (access, _) = sessions.context_with_token(&h, true, publication.origin());
+    let (access, _) = sessions.context_with_token(&h, publication.origin());
     let old = pair(&(access.begin)(before()).unwrap());
     let p = profile_at(&sessions, publication.clone(), true, PROFILE, renamed());
     p.answer.notify_one();

@@ -1948,9 +1948,11 @@ async fn view(app: &Shared, rig: &Rig, v: Value) -> Result<Value, StatusCode> {
 }
 
 async fn view_as(app: &Shared, rig: &Rig, v: Value, delegated: bool) -> Result<Value, StatusCode> {
-    let mut v = v;
-    v["expectedProfile"] = rig.target.id.clone().into();
-    mirror::handle_for_as(app, &rig.target, v, delegated).await
+    let caller = match delegated {
+        true => mirror::Caller::Delegated,
+        false => mirror::Caller::Owner,
+    };
+    view_by(app, rig, v, caller).await
 }
 
 /// What `machines/delegation.rs:local_id` gives (`peer_` and a SHA-256 hex digest); `n` makes it another pair.
@@ -2076,7 +2078,6 @@ async fn prove_mirror(kind: &str, script: &str, cli: Cli, answer: &str) {
             .unwrap()
             .contains("история строка 299")
     );
-    let cursor = lost["cursor"].as_i64().unwrap();
     assert!(
         text.contains("история строка 0") && text.contains("история строка 299"),
         "history missing"
@@ -2102,15 +2103,6 @@ async fn prove_mirror(kind: &str, script: &str, cli: Cli, answer: &str) {
         (Some(90), Some(28))
     );
     assert_eq!(tmux_size(&lane).await, "90x28");
-    // The legacy field name still works.
-    let old = view(
-        &app,
-        &rig,
-        json!({"agentId":"mira","action":"read","connectionId":conn,"cursor":cursor}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(old["state"], "live");
     // Not a member, other profile, input: refused.
     assert_eq!(
         view(&app, &rig, json!({"agentId":"stranger","action":"attach"}))
@@ -2916,7 +2908,7 @@ async fn a_joined_computers_member_opens_its_own_line_and_nothing_else() {
         &rig,
         ask(
             &mine,
-            json!({"action":"read","connectionId":conn,"cursor":a["cursor"]}),
+            json!({"action":"read","connection":conn,"cursor":a["cursor"]}),
         ),
         true,
     )
@@ -2929,7 +2921,7 @@ async fn a_joined_computers_member_opens_its_own_line_and_nothing_else() {
             &rig,
             ask(
                 &mine,
-                json!({"action":action,"connectionId":conn,"data":"rm -rf /"}),
+                json!({"action":action,"connection":conn,"data":"rm -rf /"}),
             ),
             true,
         )
@@ -2944,7 +2936,7 @@ async fn a_joined_computers_member_opens_its_own_line_and_nothing_else() {
     view_as(
         &app,
         &rig,
-        ask(&mine, json!({"action":"detach","connectionId":conn})),
+        ask(&mine, json!({"action":"detach","connection":conn})),
         true,
     )
     .await
@@ -3009,7 +3001,7 @@ async fn a_revoked_pair_gets_revoked_on_an_open_view_and_403_after() {
     app.lanes
         .revoke_agent(&rig.target.id, &mine, Cli::Claude)
         .await;
-    let read = json!({"agentId":mine,"action":"read","connectionId":conn,"cursor":a["cursor"]});
+    let read = json!({"agentId":mine,"action":"read","connection":conn,"cursor":a["cursor"]});
     let told = view_as(&app, &rig, read.clone(), true).await.unwrap();
     assert_eq!(told["state"], "revoked");
     assert_eq!(told["write"], false);
@@ -3324,7 +3316,7 @@ async fn the_ships_keystrokes_reach_the_line_of_its_agent_on_a_joined_computer()
         .await
         .unwrap();
     let attach = json!({"agentId":alias,"action":"attach","cols":100,"rows":30,"expectedProfile":rig.target.id});
-    let a = mirror::handle_for_as(&app, &rig.target, attach, true)
+    let a = mirror::handle_for_caller(&app, &rig.target, attach, mirror::Caller::Delegated)
         .await
         .unwrap();
     assert_eq!(a["write"], true, "{a}");

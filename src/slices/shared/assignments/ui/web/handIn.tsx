@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { RotateCw } from "lucide-react";
 import { Button, Notice } from "#controls";
 import { useCopy, type Copy } from "#locale";
@@ -6,26 +6,28 @@ import type { HandIn, WorkItem } from "@contract";
 import s from "./tracker.module.css";
 
 /** F91: the reasons the server gives for work it did not hand in; any other is said in general words. */
-type Reason =
-  | "git_unavailable"
-  | "bundle_too_large"
-  | "bundle_failed"
-  | "no_room"
-  | "repository_changed"
-  | "busy"
-  | "forbidden"
-  | "no_bundle"
-  | "wrong_commit"
-  | "invalid_bundle"
-  | "not_on_base"
-  | "base_moved"
-  | "branch_moved"
-  | "unsafe_path"
-  | "copies_unavailable"
-  | "storage"
-  | "no_task"
-  | "no_copy"
-  | "removed";
+const reasons = [
+  "git_unavailable",
+  "bundle_too_large",
+  "bundle_failed",
+  "no_room",
+  "repository_changed",
+  "busy",
+  "forbidden",
+  "no_bundle",
+  "wrong_commit",
+  "invalid_bundle",
+  "not_on_base",
+  "base_moved",
+  "branch_moved",
+  "unsafe_path",
+  "copies_unavailable",
+  "storage",
+  "no_task",
+  "no_copy",
+  "removed",
+] as const;
+type Reason = (typeof reasons)[number];
 
 type Words = Record<Reason, string> & {
   general: string;
@@ -118,28 +120,6 @@ const pt: Words = {
 
 export const handInWords: Copy<Words> = { en, ru, "pt-BR": pt };
 
-const reasons: readonly Reason[] = [
-  "git_unavailable",
-  "bundle_too_large",
-  "bundle_failed",
-  "no_room",
-  "repository_changed",
-  "busy",
-  "forbidden",
-  "no_bundle",
-  "wrong_commit",
-  "invalid_bundle",
-  "not_on_base",
-  "base_moved",
-  "branch_moved",
-  "unsafe_path",
-  "copies_unavailable",
-  "storage",
-  "no_task",
-  "no_copy",
-  "removed",
-];
-
 /** Refusals a retry of the hand-in cannot mend: the task is gone, or there is no work in a copy to hand in
  * (a new turn is needed). Their card offers no retry. */
 const needsTurn: readonly Reason[] = ["no_task", "no_copy", "removed"];
@@ -177,70 +157,34 @@ export function withHandIn(items: readonly WorkItem[], task: WorkItem, handIn: H
   return items.map((item) => (item.id === task.id ? { ...item, handIn } : item));
 }
 
-/** `unsaved`: the answer came, but saving it into the task was refused or failed. */
-export type RetryResult = "done" | "busy" | "cancelled" | "failed" | "unsaved";
-
-/** One retry of a hand-in at a time, its save included; after `cancel` (the card closed) an answer is never
- * applied. A failed retry or save leaves it free for the next press. */
-export function handInRetrier() {
-  let busy = false;
-  let epoch = 0;
-  return {
-    async retry(
-      ask: () => Promise<HandIn>,
-      apply: (handIn: HandIn) => boolean | Promise<boolean>,
-    ): Promise<RetryResult> {
-      if (busy) return "busy";
-      busy = true;
-      const mine = epoch;
-      try {
-        let handIn: HandIn;
-        try {
-          handIn = await ask();
-        } catch {
-          return mine === epoch ? "failed" : "cancelled";
-        }
-        if (mine !== epoch) return "cancelled";
-        const saved = await Promise.resolve(apply(handIn)).catch(() => false);
-        if (mine !== epoch) return "cancelled";
-        return saved ? "done" : "unsaved";
-      } finally {
-        busy = false;
-      }
-    },
-    cancel() {
-      epoch += 1;
-    },
-  };
-}
-
 /** What the card needs to retry a hand-in: ask the host (no turn of the agent), then save the answer into
  * the task (`false`: not saved). */
 export type HandInRetry = {
   ask: (task: WorkItem) => Promise<HandIn>;
-  apply: (task: WorkItem, handIn: HandIn) => boolean | Promise<boolean>;
+  apply: (task: WorkItem, handIn: HandIn) => Promise<boolean>;
 };
+
+/** Hands the work in again and saves the answer into its task, also once the card is closed; what failed, if
+ * anything did. */
+export async function handInAgain({ ask, apply }: HandInRetry, task: WorkItem) {
+  const handIn = await ask(task).catch(() => undefined);
+  if (!handIn) return "retry";
+  return (await apply(task, handIn).catch(() => false)) ? undefined : "save";
+}
 
 /** A refused hand-in in the task's card: what happened, in words, and the retry when the host offers it. */
 export function HandInStatus({ item, retry, locked }: { item: WorkItem; retry?: HandInRetry; locked: boolean }) {
   const t = useCopy(handInWords);
-  const [retrier] = useState(handInRetrier);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<"retry" | "save" | null>(null);
-  useEffect(() => () => retrier.cancel(), [retrier]);
+  const [failed, setFailed] = useState<"retry" | "save">();
   const handIn = item.handIn;
   if (!handIn || handIn.outcome !== "refused") return null;
   const press = async () => {
     if (!retry) return;
     setBusy(true);
-    setFailed(null);
-    const result = await retrier.retry(
-      () => retry.ask(item),
-      (next) => retry.apply(item, next),
-    );
-    if (result === "cancelled" || result === "busy") return;
+    setFailed(undefined);
+    setFailed(await handInAgain(retry, item));
     setBusy(false);
-    setFailed(result === "failed" ? "retry" : result === "unsaved" ? "save" : null);
   };
   return (
     <div className={s.runError} data-hand-in="refused">

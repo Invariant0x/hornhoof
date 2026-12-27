@@ -15,7 +15,7 @@ const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR a picture";
 
 pub(super) struct Rig {
     dir: std::path::PathBuf,
-    app: Router,
+    pub(super) app: Router,
     pub(super) store: SliceStore,
     /// The rig's clock (ms); uploads and looks at drafts are stamped with it.
     clock: Arc<AtomicU64>,
@@ -39,15 +39,10 @@ pub(super) fn rig_known(known: Known) -> Rig {
     let dir = std::env::temp_dir().join(format!("hornhoof-letters-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let clock = Arc::new(AtomicU64::new(1_000_000));
-    let state = MediaState::new(
-        Store::new(dir.join("data"), 64 * 1024 * 1024),
-        known,
-        Arc::new(|| false),
-        {
-            let clock = clock.clone();
-            Arc::new(move || clock.load(Ordering::SeqCst))
-        },
-    );
+    let state = MediaState::new(Store::new(dir.join("data"), 64 * 1024 * 1024), known, {
+        let clock = clock.clone();
+        Arc::new(move || clock.load(Ordering::SeqCst))
+    });
     let store = state.store.clone();
     Rig {
         dir,

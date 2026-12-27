@@ -101,7 +101,6 @@ test("real TUI frames reach the emulator byte for byte, with the server's size a
   const { mount } = await import("../ui/web/xterm");
   let receive!: (f: TerminalFrame) => void;
   const channel: TerminalChannel = {
-    activation: "1",
     assignment: { memberId: "a", ownerId: "h", subscriptionId: "s", machineId: "x", provider: "claude", profileId: "p" },
     attach: (_, listener) => {
       receive = listener;
@@ -136,7 +135,6 @@ test("F66: a CLI that asks for mouse tracking reaches the emulator without it, t
   const { mount } = await import("../ui/web/xterm");
   let receive!: (f: TerminalFrame) => void;
   const channel: TerminalChannel = {
-    activation: "2",
     assignment: { memberId: "a", ownerId: "h", subscriptionId: "s", machineId: "x", provider: "plan", profileId: "p" },
     attach: (_, listener) => {
       receive = listener;
@@ -157,7 +155,7 @@ test("F66: the emulator takes inserted text too", async () => {
   vi.stubGlobal("document", { fonts: undefined });
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const { mount } = await import("../ui/web/xterm");
-  const view = mount(host(), () => {}, { activation: "1", assignment: { memberId: "a", ownerId: "h", subscriptionId: "s", machineId: "x", provider: "plan", profileId: "p" }, attach: () => ({ send() {}, dispose() {} }) });
+  const view = mount(host(), () => {}, { assignment: { memberId: "a", ownerId: "h", subscriptionId: "s", machineId: "x", provider: "plan", profileId: "p" }, attach: () => ({ send() {}, dispose() {} }) });
   expect(lastTerm().options.screenReaderMode).toBeFalsy();
   view.dispose();
 });
@@ -171,7 +169,6 @@ test("F66: keys typed by the owner reach the channel as they are; the emulator's
   let receive!: (f: TerminalFrame) => void;
   const sent: unknown[] = [];
   const channel: TerminalChannel = {
-    activation: "3",
     assignment: { memberId: "a", ownerId: "h", subscriptionId: "s", machineId: "x", provider: "plan", profileId: "p" },
     attach: (_, listener) => {
       receive = listener;
@@ -228,7 +225,6 @@ test("F66: with typing on the CLI's mouse modes reach the emulator and its mouse
   let receive!: (f: TerminalFrame) => void;
   const sent: unknown[] = [];
   const channel: TerminalChannel = {
-    activation: "4",
     assignment: { memberId: "a", ownerId: "h", subscriptionId: "s", machineId: "x", provider: "plan", profileId: "p" },
     attach: (_, listener) => {
       receive = listener;
@@ -268,7 +264,6 @@ test("F66: a paste of several lines or with control characters is taken before t
   let receive!: (f: TerminalFrame) => void;
   const sent: unknown[] = [];
   const channel: TerminalChannel = {
-    activation: "5",
     assignment: { memberId: "a", ownerId: "h", subscriptionId: "s", machineId: "x", provider: "plan", profileId: "p" },
     attach: (_, listener) => {
       receive = listener;
@@ -317,7 +312,6 @@ test("the console takes the focus once, when keys may first go to it", async () 
   const { mount } = await import("../ui/web/xterm");
   let receive!: (f: TerminalFrame) => void;
   const channel: TerminalChannel = {
-    activation: "1",
     assignment: { memberId: "a", ownerId: "h", subscriptionId: "s", machineId: "x", provider: "claude", profileId: "p" },
     attach: (_, listener) => {
       receive = listener;
@@ -344,7 +338,6 @@ test("F66: a window changed and brought back before the server confirmed asks fo
   let receive!: (f: TerminalFrame) => void;
   const asked: unknown[] = [];
   const channel: TerminalChannel = {
-    activation: "3",
     assignment: { memberId: "a", ownerId: "h", subscriptionId: "s", machineId: "x", provider: "claude", profileId: "p" },
     attach: (_, listener) => {
       receive = listener;

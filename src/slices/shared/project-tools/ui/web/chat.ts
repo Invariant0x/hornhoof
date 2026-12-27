@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fillTemplate, useCopy, useLocale, type Language } from "#locale";
 import { balancedObjects, commandOf, say } from "#api";
-import { withTool } from "./actions";
 import {
   createProjectTool,
   fetchProjectTools,
@@ -70,7 +69,6 @@ export type PendingProjectToolProposal = {
   tool: ProjectTool;
   version: number;
   initiator: Initiator;
-  answer: string;
   /** Why the trial, the activation or the rejection did not happen. */
   error?: string;
 };
@@ -569,7 +567,8 @@ export function useProjectToolChat({
     (rev: number, updated: ProjectTool) => {
       revisionRef.current = rev;
       setTools((prev) => {
-        const next = withTool(prev, updated);
+        const known = prev.some((item) => item.id === updated.id);
+        const next = known ? prev.map((item) => (item.id === updated.id ? updated : item)) : [...prev, updated];
         toolsRef.current = next;
         return next;
       });
@@ -672,7 +671,7 @@ export function useProjectToolChat({
             ? formatProjectToolOutcome({ kind, name: tool.name, version, trial, trialError }, t, language)
             : fillTemplate(t.proposalChat, { name: tool.name });
         seenRequests.current.set(parsed.requestId, text);
-        setPending(activate ? null : { tool, version, initiator, answer: text, error: trialError });
+        setPending(activate ? null : { tool, version, initiator, error: trialError });
         return { handled: true, text };
       } catch (err) {
         seenRequests.current.delete(parsed.requestId);
@@ -744,8 +743,7 @@ export function useProjectToolChat({
   );
 
   const rejectPending = useCallback(
-    (reason?: string) =>
-      closePending((p, revision) => rejectToolVersion(p.tool.id, p.version, revision, reason)),
+    () => closePending((p, revision) => rejectToolVersion(p.tool.id, p.version, revision)),
     [closePending],
   );
 

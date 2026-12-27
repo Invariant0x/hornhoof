@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { say } from "./said";
 /** For what was stored and for a slice's own requests: `api` already says its refusals. */
 export { say };
@@ -36,12 +36,8 @@ export class ApiError extends Error {
  */
 export const standing = (text: string) => (text ? `\uE000${text}\uE001` : "");
 
-/** Keep only the server's public error code. Older transports wrap it in a body. */
-export function apiCode(error: unknown): string | undefined {
-  if (error instanceof ApiError && error.code) return error.code;
-  if (isRecord(error) && isRecord(error.body) && typeof error.body.code === "string") return error.body.code;
-  return undefined;
-}
+/** The server's public code of a refusal. */
+export const apiCode = (error: unknown) => (error instanceof ApiError ? error.code : undefined);
 
 /** The text of an error in the interface language: the dictionary's text for its code, else its own text, else `fallback`. */
 export function errorText(error: unknown, words: Readonly<Record<string, string>>, fallback: string): string {
@@ -179,83 +175,6 @@ export async function apiWrite<T>(path: string, init: RequestInit): Promise<T> {
   }
 }
 
-/** What a view does around one of its actions; the texts and what is shown stay with the view. */
-export type ActionHooks = {
-  /** The action begins: show it busy and clear the last failure. */
-  started(): void;
-  /** The action failed while the view still shows it. */
-  failed(error: unknown): void;
-  /** The latest action is over (not called for one a newer action replaced, nor after `close`). */
-  ended(): void;
-  /** Reads the state again after a failure, under the failed action's signal. */
-  reload(signal: AbortSignal): Promise<void>;
-};
-
-/**
- * The calls of one view: reading its state and its actions, one action at a time. A new action cancels the one
- * before it; a failed action shows its error and reads the state again; once the view is closed, nothing that was
- * under way reports back. No framework: a view opens it when it appears and closes it when it goes.
- */
-export class ViewCalls {
-  #live = false;
-  #action: AbortController | null = null;
-
-  /** Whether the view is shown (between `open` and its close). */
-  get live(): boolean {
-    return this.#live;
-  }
-
-  /** The view appears and reads its state; the function returned closes it (an effect's cleanup). */
-  open(read: (signal: AbortSignal) => Promise<void>): () => void {
-    this.#live = true;
-    const ctrl = new AbortController();
-    void read(ctrl.signal);
-    return () => {
-      this.#live = false;
-      ctrl.abort();
-      this.#action?.abort();
-      this.#action = null;
-    };
-  }
-
-  /** Reads into the view: a read that was cancelled, or that outlived the view, shows nothing. */
-  async read<T>(
-    signal: AbortSignal | undefined,
-    fetch: (signal?: AbortSignal) => Promise<T>,
-    show: (state: T) => void,
-    fail: (error: unknown) => void,
-  ): Promise<void> {
-    let state: T;
-    try {
-      state = await fetch(signal);
-    } catch (error) {
-      if (this.#live && !signal?.aborted) fail(error);
-      return;
-    }
-    if (this.#live && !signal?.aborted) show(state);
-  }
-
-  /** Runs an action under its own signal, cancelling the one before it. */
-  async run(action: (signal: AbortSignal) => Promise<void>, hooks: ActionHooks): Promise<void> {
-    this.#action?.abort();
-    const ctrl = new AbortController();
-    this.#action = ctrl;
-    hooks.started();
-    try {
-      await action(ctrl.signal);
-    } catch (error) {
-      if (!this.#live || ctrl.signal.aborted) return;
-      hooks.failed(error);
-      await hooks.reload(ctrl.signal);
-    } finally {
-      if (this.#live && this.#action === ctrl) {
-        this.#action = null;
-        hooks.ended();
-      }
-    }
-  }
-}
-
 /** An answer as the words and the command it ends with, as the inbox's `command_of` splits it: a JSON object with
     an `action`, bare or fenced, that begins a line and ends the answer. `undefined`: it ends with none. */
 export function commandOf(raw: string): { words: string; command: string } | undefined {
@@ -313,20 +232,6 @@ function closingOf(text: string, start: number): number | undefined {
   return undefined;
 }
 
-/** A JSON object: not `null`, not an array. */
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** The entries of a list in an answer that `item` can read; anything but a list is a bad answer. */
-export function listOf<T>(value: unknown, item: (entry: Record<string, unknown>) => T | null): T[] {
-  if (!Array.isArray(value)) throw new Error("bad_response");
-  return value.flatMap((entry) => {
-    const out = isRecord(entry) ? item(entry) : null;
-    return out === null ? [] : [out];
-  });
-}
-
 /** A text without control characters (a tab and a line's end stay) and without blank edges. */
 export const cleanText = (text: string) =>
   text
@@ -334,122 +239,59 @@ export const cleanText = (text: string) =>
     .replace(/(?![\t\n])\p{Cc}/gu, "")
     .trim();
 
-/** What a text field may be: empty only when the slice says so. */
-export type TextRule = { empty?: boolean };
-/** What a number field may be: always finite; not below `min` when the slice gives one. */
-export type NumberRule = { min?: number };
-
-const absent = (value: unknown) => value === undefined || value === null;
-
-/**
- * Readers of the fields of an answer a client got: each returns the value with its type or throws a technical
- * `Invalid field|number|enum: <name>`. The rule of each field (may it be empty, negative, which values) is the slice's.
- */
-export const fields = {
-  text(value: unknown, name: string, rule: TextRule = {}): string {
-    if (typeof value !== "string" || (!rule.empty && !value)) throw new Error(`Invalid field: ${name}`);
-    return value;
-  },
-  optionalText(value: unknown, name: string, rule: TextRule = {}): string | undefined {
-    return absent(value) ? undefined : fields.text(value, name, rule);
-  },
-  number(value: unknown, name: string, rule: NumberRule = {}): number {
-    if (typeof value !== "number" || !Number.isFinite(value) || (rule.min !== undefined && value < rule.min)) {
-      throw new Error(`Invalid number: ${name}`);
-    }
-    return value;
-  },
-  optionalNumber(value: unknown, name: string, rule: NumberRule = {}): number | undefined {
-    return absent(value) ? undefined : fields.number(value, name, rule);
-  },
-  oneOf<T extends string>(value: unknown, allowed: ReadonlySet<T>, name: string): T {
-    for (const option of allowed) if (option === value) return option;
-    throw new Error(`Invalid enum: ${name}`);
-  },
-  optionalOneOf<T extends string>(value: unknown, allowed: ReadonlySet<T>, name: string): T | undefined {
-    return absent(value) ? undefined : fields.oneOf(value, allowed, name);
-  },
-};
-
-/** The address of a read for one member: `?memberId=` when a member is named, the address itself otherwise. */
-export function buildUrl(endpoint: string, memberId?: string): string {
-  if (!memberId) return endpoint;
-  return `${endpoint}?memberId=${encodeURIComponent(memberId)}`;
-}
-
 /** The machine code of a failure for the words of the current language; a sentence is never taken for a code. */
 export function errorCode(error: unknown): string {
   const code = apiCode(error) ?? (error instanceof Error ? error.message : "");
   return /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : "failed";
 }
 
-export type ActionSinks = {
-  busy: (on: boolean) => void;
-  error: (code: string | null) => void;
-  reload: () => void;
-};
-
-/** One action of a panel: busy while it runs, its failure as a code, a reload after it succeeded. */
-export async function runAction<A, T>(api: A, action: (api: A) => Promise<T>, sinks: ActionSinks): Promise<T | null> {
-  sinks.busy(true);
-  try {
-    const out = await action(api);
-    sinks.error(null);
-    sinks.reload();
-    return out;
-  } catch (e) {
-    sinks.error(errorCode(e));
-    return null;
-  } finally {
-    sinks.busy(false);
-  }
-}
-
 /**
- * What a panel of a service needs: the loaded data, the code of the last failure, whether an action runs, and
- * `run` for the actions. `key` (an address, say) loads again when it changes.
+ * What a panel needs of its service: the data, the last failure, whether an action runs, and `run` for its actions.
+ * After an action, done or refused, the data is read again, and so it is when `key` changes; a read that fails leaves
+ * what is shown. Nothing under way reports back once the panel is gone.
  */
-export function useResource<O, A>(api: A, load: (api: A, signal?: AbortSignal) => Promise<O>, key = "") {
-  const [record, update] = useState<{ key: string; data: O | null; error: string | null }>();
+export function useResource<O>(load: (signal: AbortSignal) => Promise<O>, key?: unknown) {
+  const [data, setData] = useState<O | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const [calls] = useState(() => new ViewCalls());
-  const [revision, reload] = useState(0);
-  const latest = useRef({ api, load });
-  latest.current = { api, load };
-  const action = useRef<AbortController | null>(null);
+  /** Of the panel as it is shown now; set before anything in it can be pressed. */
+  const life = useRef<AbortSignal>(null!);
+
+  async function read(signal: AbortSignal) {
+    try {
+      const next = await load(signal);
+      if (!signal.aborted) setData(next);
+    } catch (failure) {
+      if (!signal.aborted) setError(failure);
+    }
+  }
 
   useEffect(() => {
+    const shown = new AbortController();
+    life.current = shown.signal;
     setBusy(false);
-    const close = calls.open((signal) => calls.read(
-      signal,
-      () => latest.current.load(latest.current.api, signal),
-      (data) => update({ key, data, error: null }),
-      (error) => update({ key, data: null, error: errorCode(error) }),
-    ));
-    return () => {
-      close();
-      action.current?.abort();
-      action.current = null;
-    };
-  }, [calls, key, revision]);
+    setError(null);
+    void read(shown.signal);
+    return () => shown.abort();
+  }, [key]);
 
-  const run = useCallback(async <T>(send: (api: A) => Promise<T>) => {
-    if (!calls.live || action.current) return null;
-    const pending = new AbortController();
-    action.current = pending;
-    const result = await runAction(latest.current.api, send, {
-      busy: (on) => { if (!pending.signal.aborted) setBusy(on); },
-      error: (code) => {
-        if (!pending.signal.aborted) update((prior) => ({ key, data: prior?.key === key ? prior.data : null, error: code }));
-      },
-      reload: () => { if (!pending.signal.aborted) reload((n) => n + 1); },
-    });
-    if (pending.signal.aborted) return null;
-    action.current = null;
-    return result;
-  }, [calls, key]);
-  const state = record?.key === key ? record : undefined;
-  return { data: state?.data ?? null, error: state?.error ?? null, busy, run };
+  /** Gives the answer of the action, or `null` when it was refused. */
+  async function run<T>(action: (signal: AbortSignal) => Promise<T>): Promise<T | null> {
+    const signal = life.current;
+    setBusy(true);
+    setError(null);
+    let answer: T | null = null;
+    try {
+      answer = await action(signal);
+    } catch (failure) {
+      if (!signal.aborted) setError(failure);
+    }
+    await read(signal);
+    if (!signal.aborted) setBusy(false);
+    return answer;
+  }
+
+  return { data, error, busy, run };
 }
 
 /** How long one polled read may take: a computer that slept or changed its network can leave one hanging forever. */

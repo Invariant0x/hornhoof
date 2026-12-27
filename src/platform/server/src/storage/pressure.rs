@@ -96,12 +96,6 @@ fn needed_for_ok(info: &StorageHeadroom) -> u64 {
 }
 
 impl Store {
-    /// What is used over the `ok` level, measured now: for one about to add something big, who cannot wait
-    /// for the monitor.
-    pub fn over_now(&self) -> io::Result<OverLimit> {
-        self.headroom().map(|info| over_of(&info))
-    }
-
     /// Measures; at warning or critical what can be fetched again goes until the level is `ok`, and it measures
     /// again. What is used and free then, and how much was freed.
     pub(super) fn check(&self) -> io::Result<(StorageHeadroom, u64)> {
@@ -121,8 +115,10 @@ impl Store {
 }
 
 impl super::SliceStore {
+    /// What is used over the `ok` level, measured now: for one about to add something big, who cannot wait
+    /// for the monitor.
     pub fn over_now(&self) -> io::Result<OverLimit> {
-        self.store.over_now()
+        self.store.headroom().map(|info| over_of(&info))
     }
 }
 

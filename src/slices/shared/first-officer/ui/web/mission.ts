@@ -33,35 +33,6 @@ export function goalContinuationRule(team: Directory): string {
   return goalDiscovery(team, "") ? GOAL_CONTINUATION_RULE : "";
 }
 
-function enabledCustomSkills(team: Directory) {
-  const member = officerOf(team);
-  const custom = member?.customSkills ?? [];
-  if (!member?.skills) return custom;
-  const on = new Set(member.skills.map(fold));
-  return custom.filter((skill) => on.has(fold(skill.id)));
-}
-
-// Keep the host-supplied profile intact and fold in the declarative prompt and
-// the enabled custom skill instructions from the first officer's member record,
-// each once, without ever serialising names, IDs, subscriptions or machines.
-// A custom skill switched off is never sent, in chat or in a proposal.
-function effectiveProfile(team: Directory, profile: string) {
-  const member = officerOf(team);
-  const base = profile.replace(/\r\n?/g, "\n");
-  const extras: string[] = [];
-  const known = (text: string) => base.includes(text) || extras.some((line) => line.includes(text));
-  const prompt = member?.prompt?.replace(/\r\n?/g, "\n").trim();
-  if (prompt && !known(prompt)) extras.push(prompt);
-  for (const skill of enabledCustomSkills(team)) {
-    const instruction = skill.instruction.replace(/\r\n?/g, "\n").trim();
-    if (!instruction || known(instruction)) continue;
-    const label = skill.label.replace(/\r\n?/g, "\n").trim();
-    extras.push(label ? `${label}: ${instruction}` : instruction);
-  }
-  if (!extras.length) return base;
-  return base.trim() ? base + "\n" + extras.join("\n") : extras.join("\n");
-}
-
 /**
  * One ordinary turn for each waiting letter, all asked before any is answered: `send` is called for every letter in
  * this same pass, so each has its sender before the inbox reaches it. A later letter's history holds the earlier ones.
@@ -135,8 +106,7 @@ export async function discuss(
   const t = mission[language];
   const input = raw.trim().replace(/\r\n?/g, "\n");
   if (!input && !files.length) return { message: "" };
-  const style = effectiveProfile(team, profile);
-  const prompt = dialoguePrompt(input, style, goalDiscovery(team, style));
+  const prompt = dialoguePrompt(input, profile, goalDiscovery(team, profile));
   if (size(prompt) > 1 << 20) return { message: t.longPrompt };
   let answer: string;
   try {
@@ -169,8 +139,7 @@ export async function openConversation(
 ): Promise<Reply> {
   const t = mission[language];
   if (thread.history?.length) return { message: "" };
-  const style = effectiveProfile(team, profile);
-  const prompt = openingPrompt(style, goalDiscovery(team, style));
+  const prompt = openingPrompt(profile, goalDiscovery(team, profile));
   if (size(prompt) > 1 << 20) return { message: t.longPrompt };
   let answer: string;
   try {
@@ -210,21 +179,17 @@ export function restoreThread(
 ): Discussion | undefined {
   if (
     !guard.mounted ||
-    !Number.isInteger(guard.serial) ||
-    guard.serial <= 0 ||
     guard.serial !== guard.currentSerial ||
     guard.boundIdentity !== guard.currentIdentity ||
     guard.active ||
     guard.touched ||
     !thread ||
-    thread.history?.length ||
-    !Array.isArray(lines)
+    thread.history?.length
   ) {
     return;
   }
   const clean: Line[] = [];
   for (const line of lines) {
-    if (!line || (line.role !== "user" && line.role !== "assistant") || typeof line.text !== "string") continue;
     const text = line.text.replace(/\r\n?/g, "\n").trim();
     if (!text) continue;
     clean.push({ role: line.role, text });
@@ -358,8 +323,6 @@ export function useMission(team: Directory) {
     active.current = true;
     try {
       const results = await Promise.all(handOverTurns(current, letters, send, profile, team, language));
-      // A single letter is settled as any reply; several are added as said lines.
-      if (results.length === 1) return void settle(results[0]!, token, currentSerial);
       const answered = results.flatMap((result, i) => (result.next ? [{ input: letters[i]!.text, answer: result.message }] : []));
       const joined = answered.reduce((thread, turn) => append(thread, turn.input, turn.answer), current);
       settle({ message: "", next: joined }, token, currentSerial);

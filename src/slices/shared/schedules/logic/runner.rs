@@ -3,10 +3,7 @@
 //! fell into a pause, a restart or a busy mailbox is skipped, never made up.
 
 use std::{
-    sync::{
-        Arc, Mutex, RwLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 
@@ -77,13 +74,12 @@ pub enum StoreAccessError<E> {
 
 pub struct Runtime {
     store_lock: Mutex<()>,
-    dispatcher: RwLock<Option<Arc<dyn WorkerDispatch>>>,
-    mailbox: RwLock<Option<Arc<dyn Mailbox>>>,
+    /// The staff and the mailbox, there from the start of the server on.
+    hands: OnceLock<(Arc<dyn WorkerDispatch>, Arc<dyn Mailbox>)>,
     store: StoreSource,
     clock: ClockSource,
     pause: Arc<dyn PauseGate>,
     excluded: ExcludedSource,
-    loop_started: AtomicBool,
 }
 
 impl Runtime {
@@ -108,39 +104,28 @@ impl Runtime {
     ) -> Self {
         Self {
             store_lock: Mutex::new(()),
-            dispatcher: RwLock::new(None),
-            mailbox: RwLock::new(None),
+            hands: OnceLock::new(),
             store,
             clock,
             pause,
             excluded,
-            loop_started: AtomicBool::new(false),
         }
     }
 
     pub fn attach(&self, dispatcher: Arc<dyn WorkerDispatch>, mailbox: Arc<dyn Mailbox>) {
-        if let Ok(mut slot) = self.dispatcher.write() {
-            *slot = Some(dispatcher);
-        }
-        if let Ok(mut slot) = self.mailbox.write() {
-            *slot = Some(mailbox);
-        }
+        let _ = self.hands.set((dispatcher, mailbox));
     }
 
     pub fn dispatcher(&self) -> Option<Arc<dyn WorkerDispatch>> {
-        self.dispatcher.read().ok().and_then(|slot| slot.clone())
+        self.hands.get().map(|(dispatcher, _)| dispatcher.clone())
     }
 
     fn mailbox(&self) -> Option<Arc<dyn Mailbox>> {
-        self.mailbox.read().ok().and_then(|slot| slot.clone())
+        self.hands.get().map(|(_, mailbox)| mailbox.clone())
     }
 
     pub fn now_ms(&self) -> i64 {
         (self.clock)()
-    }
-
-    pub fn is_paused(&self) -> bool {
-        self.pause.is_paused()
     }
 
     /// The plan as the page shows it: with where the letter of its last run stands.
@@ -242,16 +227,9 @@ impl Runtime {
         });
     }
 
-    /// Spawns the single background schedule loop ONCE during real server startup.
-    pub fn start_once(
-        self: &Arc<Self>,
-        dispatcher: Arc<dyn WorkerDispatch>,
-        mailbox: Arc<dyn Mailbox>,
-    ) {
+    /// Spawns the background schedule loop: called once, at the start of the server.
+    pub fn start(self: &Arc<Self>, dispatcher: Arc<dyn WorkerDispatch>, mailbox: Arc<dyn Mailbox>) {
         self.attach(dispatcher, mailbox);
-        if self.loop_started.swap(true, Ordering::AcqRel) {
-            return;
-        }
         let runtime = Arc::clone(self);
         tokio::spawn(async move {
             let mut ticker = tokio::time::interval(Duration::from_secs(TICK_INTERVAL_SECS));

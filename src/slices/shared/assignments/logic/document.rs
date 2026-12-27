@@ -3,7 +3,7 @@ use app_core::clock::now_ms;
 use app_platform::documents::Change;
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 #[path = "acceptance.rs"]
 mod acceptance;
@@ -43,15 +43,18 @@ struct Task {
     status: String,
     priority: Option<String>,
     due_on: Option<String>,
-    difficulty: Option<u8>,
-    acceptance_criteria: Option<String>,
+    #[serde(default, rename = "difficulty")]
+    _difficulty: Option<u8>,
+    #[serde(default, rename = "acceptanceCriteria")]
+    _acceptance_criteria: Option<String>,
     #[serde(default, deserialize_with = "object_only")]
     acceptance: Option<acceptance::Acceptance>,
     reason: Option<String>,
     /// The tasks this one follows. The graph draws them; no rule here stands on them.
     after: Option<Vec<String>>,
-    #[serde(default, deserialize_with = "object_only")]
-    handoff: Option<Mark>,
+    /// F76: an excluded assignee's task as earlier versions handed it on. Server's own, kept as it is.
+    #[serde(default, rename = "handoff")]
+    _handoff: Option<Value>,
     /// Written by earlier versions ("with code"): kept as it is; every task now works in a copy.
     #[serde(default, rename = "code")]
     _code: Option<bool>,
@@ -75,8 +78,8 @@ struct Task {
     hand_in: Option<HandIn>,
     /// F54: how many letters of this task the mailbox gave up, so the next one has a new number. Written
     /// only by the report of a turn ([`TICK_ACTOR`]).
-    #[serde(default)]
-    tries: Option<u64>,
+    #[serde(default, rename = "tries")]
+    _tries: Option<u64>,
     /// What the first officer gave the result back with, until the next one.
     #[serde(default, rename = "remark")]
     _remark: Option<String>,
@@ -124,7 +127,7 @@ fn retire(value: &mut Value) -> Vec<Value> {
 /// The principal a reported turn is written as.
 pub(super) const TICK_ACTOR: &str = "assignments";
 
-/// A nested part of a task (output, acceptance, handoff, hand-in) is an object or nothing: a
+/// A nested part of a task (output, acceptance, hand-in) is an object or nothing: a
 /// derived struct would also take a sequence (`["taken"]`, its fields by position), which
 /// `deny_unknown_fields` does not reach, so only an object is read as `T`; anything else is a shape the
 /// board refuses.
@@ -167,15 +170,6 @@ fn hand_in_ok(hand_in: &HandIn) -> bool {
                 && !c.chars().any(|ch| ch.is_whitespace() || ch.is_control())
         })
 }
-/// F76: an excluded assignee's task as earlier versions handed it on: kept as it is.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Mark {
-    from: String,
-    to: String,
-    at: u64,
-    letter: String,
-}
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Output {
@@ -192,13 +186,8 @@ fn valid_day(day: &str) -> bool {
             .is_ok_and(|date| date.to_string() == day)
 }
 
-fn states(value: &Value) -> BTreeMap<&str, &str> {
-    value["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| Some((item["id"].as_str()?, item["status"].as_str()?)))
-        .collect()
+fn rows(board: &Value) -> impl Iterator<Item = &Value> {
+    board["items"].as_array().into_iter().flatten()
 }
 
 // The captain cancels any saved task; others only pending/blocked work without a result. Reopen only to pending.
@@ -214,25 +203,11 @@ fn cancel_ok(captain: bool, was: Option<&str>, now: &str, has_result: bool) -> b
     }
 }
 
-// Keep results attached to the same task even when the team reorders the board.
-// A non-owner may change a task's state without replacing or deleting its result.
-fn outputs(value: &Value) -> BTreeMap<&str, &Value> {
-    value["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| Some((item["id"].as_str()?, item.get("output")?)))
-        .collect()
-}
-
-/// The part of a result that identifies it: the time is the server's, so it never decides whether a result changed.
-fn core(output: &Value) -> (Option<&str>, Option<&str>) {
-    (output["text"].as_str(), output["agentId"].as_str())
-}
-
-/// Who the task rules see: the crew member behind a crew principal, otherwise the account itself.
-fn acting_id(actor: &Principal) -> &str {
-    app_platform::documents::crew_actor(actor).unwrap_or(&actor.id)
+/// The part of a task's result that identifies it: the time is the server's, so it never decides whether a
+/// result changed.
+fn core(task: &Value) -> Option<(Option<&str>, Option<&str>)> {
+    let output = task.get("output")?;
+    Some((output["text"].as_str(), output["agentId"].as_str()))
 }
 
 #[derive(Deserialize)]
@@ -298,42 +273,43 @@ fn crew_now() -> Value {
 }
 
 fn row_of<'a>(board: &'a Value, id: &Value) -> &'a Value {
-    let rows = board["items"].as_array().map_or(&[][..], Vec::as_slice);
-    rows.iter()
+    rows(board)
         .find(|row| row["id"] == *id)
         .unwrap_or(&Value::Null)
 }
 
-/// What a person who is not the captain changes beyond a task's state: who answers, when they answer for it;
-/// the result, when they do the task themselves.
+/// What a person who is not the captain may not change: the goal and its parts, which tasks there are, who answers
+/// for a task of somebody else, and a result, unless they do the task themselves.
 fn members_rights(
-    actor: &Principal,
+    by: &str,
     old: &Value,
     value: &Value,
     crew: impl Fn() -> Value,
 ) -> Result<(), &'static str> {
-    let by = acting_id(actor);
-    let person = app_platform::documents::crew_actor(actor).is_none();
-    for row in value["items"].as_array().into_iter().flatten() {
+    if old.get("scope") != value.get("scope") {
+        return Err("Only the owner sets the goal");
+    }
+    // A legacy document and an explicit empty list both mean no subgoals.
+    let goals = |board: &Value| board["subgoals"].as_array().cloned().unwrap_or_default();
+    if goals(old) != goals(value) {
+        return Err("Only the owner changes subgoals");
+    }
+    // A task would take its work with it.
+    if rows(old).any(|row| row_of(value, &row["id"]).is_null()) {
+        return Err("Only the project owner deletes a task");
+    }
+    for row in rows(value) {
         let was = row_of(old, &row["id"]);
         if row["responsibleId"] != was["responsibleId"] && by != responsible(was, &crew()) {
             return Err("Only the captain or the one who answers for the task names another");
         }
-    }
-    let (before, after) = (outputs(old), outputs(value));
-    if before.keys().any(|id| !after.contains_key(id)) {
-        return Err("Only the owner changes an agent's work result");
-    }
-    for (id, output) in &after {
-        let same = before.get(id).is_some_and(|was| core(was) == core(output));
         // A person writes a result where they did the task already and nobody else's result stands.
-        let theirs = person
-            && output["agentId"] == by
-            && before.get(id).is_none_or(|was| was["agentId"] == by)
-            && row_of(old, &Value::from(*id))["ownerIds"]
-                .as_array()
-                .is_some_and(|ids| ids.iter().any(|doer| doer == by));
-        if !same && !theirs {
+        let mut doers = was["ownerIds"].as_array().into_iter().flatten();
+        let stands = &was["output"]["agentId"];
+        let theirs = row["output"]["agentId"] == by
+            && (stands.is_null() || stands == by)
+            && doers.any(|doer| doer == by);
+        if core(was) != core(row) && !theirs {
             return Err("Only the owner changes an agent's work result");
         }
     }
@@ -351,8 +327,8 @@ fn circles(old: &Value, value: &Value) -> bool {
         let after = &row_of(value, id)["after"];
         after.as_array().cloned().unwrap_or_default()
     };
-    let rows = value["items"].as_array().into_iter().flatten();
-    rows.filter(|row| row["after"] != row_of(old, &row["id"])["after"])
+    rows(value)
+        .filter(|row| row["after"] != row_of(old, &row["id"])["after"])
         .any(|row| {
             let (mut next, mut seen) = (follows(&row["id"]), Vec::new());
             while let Some(id) = next.pop() {
@@ -479,7 +455,8 @@ fn save_with(
         return Err("Check the format of tasks and subgoals");
     }
     // What the server counts and notes is its own: whatever another writer sends is not taken.
-    if actor.id != TICK_ACTOR {
+    let person = actor.id != TICK_ACTOR;
+    if person {
         if let Some(fields) = value.as_object_mut() {
             for key in ["look", "past"] {
                 match old.get(key) {
@@ -493,7 +470,9 @@ fn save_with(
             let Some(fields) = row.as_object_mut() else {
                 continue;
             };
-            for key in ["tries", "helped", "left", "late", "told", "edited"] {
+            for key in [
+                "tries", "helped", "left", "late", "told", "edited", "handoff",
+            ] {
                 match was.get(key) {
                     Some(kept) => drop(fields.insert(key.to_owned(), kept.clone())),
                     None => drop(fields.remove(key)),
@@ -501,54 +480,14 @@ fn save_with(
             }
         }
     }
-    let person = actor.id != TICK_ACTOR && app_platform::documents::crew_actor(actor).is_none();
     stamp_changes(old, &mut value, person);
     let record: Record = serde_json::from_value(value.clone())
         .map_err(|_| "Check the list of tasks and subgoals")?;
-    let previous = outputs(old);
-    let results = outputs(&value);
-    let statuses = states(old);
-    let old_reasons: BTreeMap<&str, &str> = old["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| Some((item["id"].as_str()?, item["reason"].as_str().unwrap_or(""))))
-        .collect();
     if !actor.owner {
-        members_rights(actor, old, &value, &crew)?;
-    }
-    if !actor.owner {
-        // Only the project owner removes a task: it would take its work with it.
-        let kept: BTreeSet<&str> = value["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|item| item["id"].as_str())
-            .collect();
-        if statuses.keys().any(|id| !kept.contains(id)) {
-            return Err("Only the project owner deletes a task");
-        }
+        members_rights(&actor.id, old, &value, &crew)?;
     }
     if record.scope.trim().is_empty() || record.scope.len() > 640 {
         return Err("The project is missing");
-    }
-    if !actor.owner {
-        if old.get("scope") != value.get("scope") {
-            return Err("Only the owner sets the goal");
-        }
-        // A legacy document and an explicit empty list both mean no subgoals.
-        let empty = Vec::new();
-        let before = old
-            .get("subgoals")
-            .and_then(Value::as_array)
-            .unwrap_or(&empty);
-        let after = value
-            .get("subgoals")
-            .and_then(Value::as_array)
-            .unwrap_or(&empty);
-        if before != after {
-            return Err("Only the owner changes subgoals");
-        }
     }
     // Older clients used the mutable objective title as a reward namespace.
     // Keep the board's original key for its lifetime, including legacy saves,
@@ -576,10 +515,13 @@ fn save_with(
         return Err("Tasks cannot wait for each other");
     }
     let stamp = now_ms().max(1);
-    let mut pass = acceptance::BoardPass::begin(old, &value);
+    let mut pass = acceptance::BoardPass::begin(old);
     let mut ids = BTreeSet::new();
     let mut grants = vec![];
+    let unsaid = |row: &Value| row["reason"].as_str().is_none_or(|r| r.trim().is_empty());
     for task in record.items {
+        let id = Value::from(task.id.as_str());
+        let (was, row) = (row_of(old, &id), row_of(&value, &id));
         if task
             .goal_id
             .as_deref()
@@ -605,125 +547,85 @@ fn save_with(
                 task.status.as_str(),
                 "active" | "pending" | "done" | "blocked" | "cancelled" | "handed-off"
             )
-            || task.handoff.as_ref().is_some_and(|m| {
-                [&m.from, &m.to, &m.letter]
-                    .iter()
-                    .any(|v| v.trim().is_empty() || v.chars().count() > 200)
-                    || m.at == 0
-            })
         {
             return Err("Check the name, status and assignees");
         }
-        let _ = (task.difficulty, task.tries);
         if task.hand_in.as_ref().is_some_and(|h| !hand_in_ok(h)) {
             return Err(HAND_IN_FORMAT);
         }
-        let was = statuses.get(task.id.as_str()).copied();
+        let status = was["status"].as_str();
         // Waiting needs an explanation. A task that already waited without one (older data) is left alone.
-        if task.status == "blocked"
-            && task.reason.as_deref().is_none_or(|r| r.trim().is_empty())
-            && !(was == Some("blocked")
-                && old_reasons
-                    .get(task.id.as_str())
-                    .is_none_or(|r| r.trim().is_empty()))
-        {
+        if task.status == "blocked" && unsaid(row) && !(status == Some("blocked") && unsaid(was)) {
             return Err("Give the reason for waiting");
         }
-        if (task.status == "cancelled" || was == Some("cancelled"))
+        if (task.status == "cancelled" || status == Some("cancelled"))
             && !cancel_ok(
                 // The server writes as the owner too, the keeper's acts with it: they drop a task only saying why.
-                actor.owner
-                    && (actor.id != TICK_ACTOR
-                        || task.reason.as_deref().is_some_and(|r| !r.trim().is_empty())),
-                was,
+                actor.owner && (person || !unsaid(row)),
+                status,
                 &task.status,
-                previous.contains_key(task.id.as_str()) || results.contains_key(task.id.as_str()),
+                core(was).is_some() || core(row).is_some(),
             )
         {
             return Err(
                 "Only a waiting task without a result can be cancelled. Return a cancelled task to the queue first.",
             );
         }
-        if let Some(raw) = results.get(task.id.as_str()) {
+        if core(row).is_some() {
             let output = task.output.ok_or("The work result is missing")?;
-            let changed = previous
-                .get(task.id.as_str())
-                .is_none_or(|p| core(p) != core(raw));
-            if !raw.is_object()
-                || output.text.trim().is_empty()
+            if output.text.trim().is_empty()
                 || output.text.len() > app_platform::TEXT_BYTES
                 || output.agent_id.trim().is_empty()
                 || output.agent_id.trim() != output.agent_id
                 || output.agent_id.chars().count() > 100
                 || output.agent_id.chars().any(char::is_control)
                 || !(1..=8_640_000_000_000_000).contains(&output.at)
-                || (changed && !task.owner_ids.contains(&output.agent_id))
+                || (core(was) != core(row) && !task.owner_ids.contains(&output.agent_id))
             {
                 return Err("Check the work result, author and time");
             }
         }
-        let may_accept = actor.owner
-            || task.acceptance.is_some()
-                && acting_id(actor)
-                    == responsible(row_of(old, &Value::from(task.id.as_str())), &crew());
+        let may_accept =
+            actor.owner || task.acceptance.is_some() && actor.id == responsible(was, &crew());
         pass.validate_and_stamp(acceptance::StampInput {
             may_accept,
-            acting_id: acting_id(actor),
+            acting_id: &actor.id,
             scope,
             stamp,
-            task_id: &task.id,
-            task_status: &task.status,
-            task_owner_ids: &task.owner_ids,
-            task_goal_id: task.goal_id.as_deref(),
-            task_criteria: task.acceptance_criteria.as_deref(),
-            prev_output: previous.get(task.id.as_str()).copied(),
-            new_output: results.get(task.id.as_str()).copied(),
-            req: task.acceptance.as_ref(),
+            was,
+            row,
+            asked: task.acceptance.as_ref(),
         })?;
         if task.status == "done" {
             // Moving or renaming a branch never changes a task's reward key.
             grants.push((format!("{}:{scope}:{}", scope.len(), task.id), 3));
         }
     }
-    // The time of a result is the server's: a new or replaced result is stamped now, an unchanged one keeps its time.
-    if let Some(rows) = value["items"].as_array_mut() {
-        for row in rows {
-            let Some(id) = row["id"].as_str().map(str::to_owned) else {
-                continue;
+    for row in value["items"].as_array_mut().into_iter().flatten() {
+        let was = row_of(old, &row["id"]);
+        // F91: a hand-in tells of the result of the last turn: a new result or a new turn drops it (the
+        // client writes the turn's hand-in over its stored result in a save of its own). A reported turn
+        // writes its result and hand-in in one save.
+        let new_result = core(was) != core(row);
+        let new_turn = row["status"] == "active" && was["status"] != "active";
+        let told = new_result && !person;
+        let Some(fields) = row.as_object_mut() else {
+            continue;
+        };
+        if (new_turn || new_result) && !told {
+            fields.remove("handIn");
+        }
+        // The time of a result is the server's: a new or replaced result is stamped now, an unchanged one keeps its time.
+        if let Some(output) = fields.get_mut("output") {
+            output["at"] = match new_result {
+                true => Value::from(stamp),
+                false => was["output"]["at"].clone(),
             };
-            // F91: a hand-in tells of the result of the last turn: a new result or a new turn drops it (the
-            // client writes the turn's hand-in over its stored result in a save of its own).
-            let new_turn =
-                row["status"] == "active" && statuses.get(id.as_str()) != Some(&"active");
-            let new_result = match (
-                previous.get(id.as_str()),
-                row.get("output").filter(|o| o.is_object()),
-            ) {
-                (Some(was), Some(now)) => core(was) != core(now),
-                (None, None) => false,
-                _ => true,
-            };
-            // A reported turn writes its result and hand-in in one save.
-            let told = new_result && actor.id == TICK_ACTOR;
-            if (new_turn || new_result)
-                && !told
-                && let Some(fields) = row.as_object_mut()
-            {
-                fields.remove("handIn");
-            }
-            let Some(output) = row.get_mut("output").filter(|o| o.is_object()) else {
-                continue;
-            };
-            let at = match previous.get(id.as_str()) {
-                Some(p) if core(p) == core(output) => p["at"].clone(),
-                _ => Value::from(stamp),
-            };
-            output["at"] = at;
         }
     }
-    pass.apply(&mut value);
     value["scope"] = Value::from(scope);
     let left = retire(&mut value);
+    pass.apply(old, &mut value);
     Ok(Change {
         aside: (!left.is_empty()).then_some(("tasks-done", left)),
         value,
@@ -1384,9 +1286,7 @@ mod tests {
         let mut done = board.clone();
         done["items"][1]["status"] = json!("done");
         assert!(save(&me, &board, done).is_ok());
-        // A crew member acts through the crew principal: the same id counts.
-        let crew = app_platform::documents::crew_principal("anna", "Anna");
-        assert!(save(&crew, &board, cancel_mine).is_ok());
+        assert!(save(&me, &board, cancel_mine).is_ok());
     }
 
     #[test]

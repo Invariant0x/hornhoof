@@ -14,7 +14,7 @@ const reply = (who: Person): Line => ({
 });
 
 function render(directory: Directory, meeting: Meeting) {
-  const runtime: Runtime = { directory, language: "en", roster: [] };
+  const runtime: Runtime = { directory, roster: [] };
   return renderToStaticMarkup(
     <LocaleProvider>
       <Transcript

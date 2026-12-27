@@ -30,29 +30,16 @@ mod remembered;
 const LIFETIME: Duration = Duration::from_secs(31 * 24 * 3600);
 type Token = [u8; 32];
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Sessions {
     live: Arc<Mutex<HashMap<Token, Session>>>,
     store: Option<crate::storage::Store>,
-    changed: Arc<watch::Sender<u64>>,
-}
-
-impl Default for Sessions {
-    fn default() -> Self {
-        Self {
-            live: Arc::default(),
-            store: None,
-            changed: Arc::new(watch::channel(0).0),
-        }
-    }
+    /// Told of every session that goes: the requests under way look again whether theirs is there.
+    changed: watch::Sender<()>,
 }
 
 fn lock_live(live: &Mutex<HashMap<Token, Session>>) -> MutexGuard<'_, HashMap<Token, Session>> {
     live.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-fn notify_change(changed: &watch::Sender<u64>) {
-    changed.send_modify(|seq| *seq = seq.wrapping_add(1));
 }
 
 /// The sessions of account `id` go, but those `kept` would be given back after a restart, who go on under the
@@ -79,50 +66,30 @@ fn evict(table: &mut HashMap<Token, Session>, id: &str, kept: Option<&Principal>
 
 struct Session {
     user: Principal,
-    external: bool,
-    /// A browser session follows the same project origin across tunnel restarts.
-    /// Invitations keep their own short-lived publication audience.
+    /// The verified address outside it was signed in at; none at this computer. A browser session follows the same
+    /// project origin across tunnel restarts. Invitations keep their own short-lived publication audience.
     lease: Option<String>,
     expiry: SystemTime,
     /// The live session of the same person that this one took the place of: a sign-out with that cookie closes this one too.
     replaces: Option<Token>,
 }
 
-impl Session {
-    /// The session belongs to this scope: local, or external under the current lease.
-    fn serves(&self, remote: bool, lease: Option<&str>) -> bool {
-        self.external == remote && (!remote || self.lease.as_deref() == lease)
-    }
-}
-
-/// A local request or a request to one verified external origin.
-#[derive(Clone)]
-struct Scope {
-    remote: bool,
-    lease: Option<String>,
-}
-
 /// What one request signs in and out with.
 struct Caller {
-    /// The name of its cookie, where it came from, and the session its cookie named, live or not.
+    /// The name of its cookie, the verified address outside it came to, and the session its cookie named, live or not.
     name: String,
-    scope: Scope,
+    lease: Option<String>,
     old: Option<Token>,
-    /// Set by `begin` when it replaces the live session of the same person.
-    next: Arc<OnceLock<Token>>,
+    /// Set by `begin` when it replaces the live session of the same person: from then on that one is the request's.
+    next: OnceLock<Token>,
 }
 
-/// The session a request came with, and the one it put in its place itself (`Access::begin`): once that one is there, the guard watches it.
-#[derive(Clone)]
-struct Own {
-    token: Token,
-    next: Arc<OnceLock<Token>>,
-}
-
-impl Own {
-    /// To be read under the lock of the sessions: under one hold of it the old session goes and the new one comes.
-    fn key(&self) -> Token {
-        self.next.get().copied().unwrap_or(self.token)
+impl Caller {
+    /// Its live session: signed in at the same address, with time left. The token is read under the lock of the
+    /// sessions: under one hold of it the old session goes and the new one comes.
+    fn session<'a>(&self, table: &'a HashMap<Token, Session>) -> Option<&'a Session> {
+        let session = table.get(self.next.get().or(self.old.as_ref())?)?;
+        (session.lease == self.lease && session.expiry > SystemTime::now()).then_some(session)
     }
 }
 
@@ -166,77 +133,44 @@ impl Sessions {
     #[cfg(test)]
     fn context(&self, headers: &HeaderMap, remote: bool) -> Access {
         let lease = remote.then(|| "https://app.example.test".to_string());
-        self.context_with_token(headers, remote, lease).0
+        self.context_with_token(headers, lease).0
     }
 
-    fn is_live(&self, own: &Own, scope: &Scope) -> bool {
-        let mut guard = lock_live(&self.live);
-        let key = own.key();
-        let Some(value) = guard.get(&key) else {
-            return false;
-        };
-        if value.expiry <= SystemTime::now() {
-            guard.remove(&key);
-            notify_change(&self.changed);
-            return false;
-        }
-        value.serves(scope.remote, scope.lease.as_deref())
+    fn is_live(&self, own: &Caller) -> bool {
+        own.session(&lock_live(&self.live)).is_some()
     }
 
-    async fn wait_revoked(&self, own: &Own, scope: &Scope) {
-        let mut rx = self.changed.subscribe();
-        loop {
-            if !self.is_live(own, scope) {
-                return;
-            }
-            if rx.changed().await.is_err() {
-                return;
-            }
-            let _ = *rx.borrow_and_update();
+    async fn wait_revoked(&self, own: &Caller) {
+        let mut changes = self.changed.subscribe();
+        while self.is_live(own) {
+            let _ = changes.changed().await;
         }
     }
 
-    /// External sessions are scoped to the verified origin. Local sessions use a separate cookie.
+    /// What a request may do, and the request itself when it came with a live session. External sessions are scoped
+    /// to the verified origin. Local sessions use a separate cookie.
     fn context_with_token(
         &self,
         headers: &HeaderMap,
-        remote: bool,
         lease: Option<String>,
-    ) -> (Access, Option<Own>) {
-        let name = cookie_name(headers, remote);
-        let old = identifier(headers, &name);
-        let (user, active_token) = match old {
-            Some(key) => {
-                let mut guard = lock_live(&self.live);
-                match guard.get(&key) {
-                    Some(value) if value.expiry <= SystemTime::now() => {
-                        guard.remove(&key);
-                        notify_change(&self.changed);
-                        (None, None)
-                    }
-                    Some(value) if value.serves(remote, lease.as_deref()) => {
-                        (Some(value.user.clone()), Some(key))
-                    }
-                    _ => (None, None),
-                }
-            }
-            None => (None, None),
-        };
+    ) -> (Access, Option<Arc<Caller>>) {
+        let external = lease.is_some();
+        let name = cookie_name(headers, external);
         let caller = Arc::new(Caller {
+            old: identifier(headers, &name),
             name,
-            scope: Scope { remote, lease },
-            old,
-            next: Arc::default(),
+            lease,
+            next: OnceLock::new(),
         });
-        let own = active_token.map(|token| Own {
-            token,
-            next: caller.next.clone(),
-        });
+        let user = caller
+            .session(&lock_live(&self.live))
+            .map(|s| s.user.clone());
+        let own = user.is_some().then(|| caller.clone());
         let (sign_in, signing_in) = (self.clone(), caller.clone());
         let sign_out = self.clone();
         let access = Access {
             user,
-            external: remote,
+            external,
             begin: Arc::new(move |user| sign_in.begin(&signing_in, user)),
             end: Arc::new(move || sign_out.end(&caller)),
         };
@@ -249,27 +183,24 @@ impl Sessions {
         OsRng.try_fill_bytes(&mut bytes).ok()?;
         let secret = URL_SAFE_NO_PAD.encode(bytes);
         let key = Sha256::digest(secret.as_bytes()).into();
-        let remote = caller.scope.remote;
+        let external = caller.lease.is_some();
         let mut guard = lock_live(&self.live);
-        let now = SystemTime::now();
         // Asked before anything goes: is this the same person signing in again over their own live session?
-        let replaces = caller.old.filter(|id| {
-            guard.get(id).is_some_and(|s| {
-                s.expiry > now
-                    && s.serves(remote, caller.scope.lease.as_deref())
-                    && s.user.id == user.id
-                    && s.user.owner == user.owner
-            })
-        });
+        let same = |s: &Session| s.user.id == user.id && s.user.owner == user.owner;
+        let replaces = caller
+            .old
+            .filter(|_| caller.session(&guard).is_some_and(same));
         let mut removed = evict(&mut guard, &user.id, Some(&user));
         if let Some(id) = caller.old
-            && guard.get(&id).is_some_and(|s| s.external == remote)
+            && guard
+                .get(&id)
+                .is_some_and(|s| s.lease.is_some() == external)
         {
             guard.remove(&id);
             removed = true;
         }
         if removed {
-            notify_change(&self.changed);
+            self.changed.send_replace(());
         }
         if guard.len() >= 1024 {
             return None;
@@ -278,39 +209,40 @@ impl Sessions {
             key,
             Session {
                 user,
-                external: remote,
-                lease: caller.scope.lease.clone().filter(|_| remote),
-                expiry: now + LIFETIME,
+                lease: caller.lease.clone(),
+                expiry: SystemTime::now() + LIFETIME,
                 replaces,
             },
         );
         // The owner at their own computer gets in even when nothing can be written: there they repair it.
-        if !self.save_sessions(&guard) && remote {
+        if !self.save_sessions(&guard) && external {
             guard.remove(&key);
             return None;
         }
         if replaces.is_some() {
             caller.next.get_or_init(|| key);
         }
-        Some(cookie(&caller.name, &secret, LIFETIME.as_secs(), remote))
+        Some(cookie(&caller.name, &secret, LIFETIME.as_secs(), external))
     }
 
     /// `Access::end`: closes the session of the cookie and the one that took its place, so that a sign-out wins over a replacement that
     /// is still on its way; gives the `Set-Cookie` that clears the browser.
     fn end(&self, caller: &Caller) -> String {
-        let remote = caller.scope.remote;
+        let external = caller.lease.is_some();
         if let Some(id) = caller.old {
             let mut table = lock_live(&self.live);
             let before = table.len();
-            table.retain(|key, s| s.external != remote || (*key != id && s.replaces != Some(id)));
+            table.retain(|key, s| {
+                s.lease.is_some() != external || (*key != id && s.replaces != Some(id))
+            });
             if table.len() != before {
                 if !self.save_sessions(&table) {
                     self.drop_saved();
                 }
-                notify_change(&self.changed);
+                self.changed.send_replace(());
             }
         }
-        cookie(&caller.name, "", 0, remote)
+        cookie(&caller.name, "", 0, external)
     }
 
     /// Every sign-in of the account `id` ends now, and requests under way with it are cut.
@@ -320,7 +252,7 @@ impl Sessions {
             if !self.save_sessions(&table) {
                 self.drop_saved();
             }
-            notify_change(&self.changed);
+            self.changed.send_replace(());
         }
     }
 }
@@ -348,14 +280,9 @@ fn unauthorized() -> Response {
 
 async fn run_while_unpaused(req: Request, next: Next) -> Response {
     let generation = app_core::pause::epoch();
-    if app_core::pause::paused_since(generation) {
-        return paused_rejection();
-    }
     let res = tokio::select! {
         biased;
-        _ = crate::work::wait_paused_since(generation) => {
-            return paused_rejection();
-        }
+        _ = crate::work::wait_paused_since(generation) => return paused_rejection(),
         res = next.run(req) => res,
     };
     if app_core::pause::paused_since(generation) {
@@ -367,73 +294,26 @@ async fn run_while_unpaused(req: Request, next: Next) -> Response {
 async fn dispatch_guarded(
     req: Request,
     next: Next,
-    sessions: Sessions,
-    own: Option<Own>,
-    scope: Scope,
+    sessions: &Sessions,
+    own: Option<&Caller>,
     suppress_on_pause: bool,
-    control_mutation: bool,
 ) -> Response {
-    match own {
-        Some(own) => {
-            run_authenticated(
-                req,
-                next,
-                sessions,
-                own,
-                &scope,
-                suppress_on_pause,
-                control_mutation,
-            )
-            .await
+    let run = async move {
+        if suppress_on_pause {
+            run_while_unpaused(req, next).await
+        } else {
+            next.run(req).await
         }
-        None if suppress_on_pause => run_while_unpaused(req, next).await,
-        None => {
-            let res = next.run(req).await;
-            if control_mutation {
-                crate::work::sync_pause_watch();
-            }
-            res
-        }
-    }
-}
-
-async fn run_authenticated(
-    req: Request,
-    next: Next,
-    sessions: Sessions,
-    own: Own,
-    scope: &Scope,
-    suppress_on_pause: bool,
-    control_mutation: bool,
-) -> Response {
-    if suppress_on_pause {
-        let generation = app_core::pause::epoch();
-        if app_core::pause::paused_since(generation) {
-            return paused_rejection();
-        }
-        let res = tokio::select! {
-            biased;
-            _ = sessions.wait_revoked(&own, scope) => return unauthorized(),
-            _ = crate::work::wait_paused_since(generation) => return paused_rejection(),
-            res = next.run(req) => res,
-        };
-        if !sessions.is_live(&own, scope) {
-            return unauthorized();
-        }
-        if app_core::pause::paused_since(generation) {
-            return paused_rejection();
-        }
-        return res;
-    }
+    };
+    let Some(own) = own else {
+        return run.await;
+    };
     let res = tokio::select! {
         biased;
-        _ = sessions.wait_revoked(&own, scope) => return unauthorized(),
-        res = next.run(req) => res,
+        _ = sessions.wait_revoked(own) => return unauthorized(),
+        res = run => res,
     };
-    if control_mutation {
-        crate::work::sync_pause_watch();
-    }
-    if !sessions.is_live(&own, scope) {
+    if !sessions.is_live(own) {
         return unauthorized();
     }
     res
@@ -517,11 +397,11 @@ pub async fn guard(State(gate): State<Gate>, mut req: Request, next: Next) -> Re
         gate
     };
     let public = gate.publication.origin();
-    // A reconnect to the same origin keeps browser sessions. A different domain cannot use them.
-    let lease = if remote { public.clone() } else { None };
     let Some(origin) = trusted_origin(req.headers(), remote, public.as_deref()) else {
         return fail();
     };
+    // A reconnect to the same origin keeps browser sessions. A different domain cannot use them.
+    let lease = remote.then(|| origin.clone());
     if !api {
         return next.run(req).await;
     }
@@ -540,7 +420,7 @@ pub async fn guard(State(gate): State<Gate>, mut req: Request, next: Next) -> Re
         {
             return fail();
         }
-        let (access, _) = gate.sessions.context_with_token(h, true, lease);
+        let (access, _) = gate.sessions.context_with_token(h, lease);
         req.extensions_mut().insert(access);
         req.extensions_mut().insert(gate.publication);
         let mut res = run_while_unpaused(req, next).await;
@@ -559,9 +439,7 @@ pub async fn guard(State(gate): State<Gate>, mut req: Request, next: Next) -> Re
     {
         return fail();
     }
-    let (access, own) = gate
-        .sessions
-        .context_with_token(req.headers(), remote, lease.clone());
+    let (access, own) = gate.sessions.context_with_token(req.headers(), lease);
     if access.outsider() && policy.remote == Remote::Closed {
         return fail();
     }
@@ -582,7 +460,6 @@ pub async fn guard(State(gate): State<Gate>, mut req: Request, next: Next) -> Re
         None
     };
     let suppress_on_pause = suppressed_when_paused(req.method(), path, policy.pause);
-    let control_mutation = policy.sets_pause;
     if !remote
         && req.method() == Method::POST
         && policy.remote == Remote::Closed
@@ -598,26 +475,15 @@ pub async fn guard(State(gate): State<Gate>, mut req: Request, next: Next) -> Re
     let sessions = gate.sessions.clone();
     req.extensions_mut()
         .insert(SignOut(Arc::new(move |id| sessions.end_account(id))));
-    let held = watched
-        .clone()
-        .map(|own| (gate.sessions.clone(), own, lease.clone()));
-    let mut response = dispatch_guarded(
-        req,
-        next,
-        gate.sessions,
-        watched,
-        Scope { remote, lease },
-        suppress_on_pause,
-        control_mutation,
-    )
-    .await;
+    let own = watched.as_deref();
+    let mut response = dispatch_guarded(req, next, &gate.sessions, own, suppress_on_pause).await;
     // A body with no length of its own (a phone's screen, a file) is written long after this: it ends with the session.
-    if let Some((sessions, own, lease)) = held
+    if let Some(own) = watched
         && response.body().size_hint().exact().is_none()
     {
-        let scope = Scope { remote, lease };
+        let sessions = gate.sessions;
         let body = std::mem::take(response.body_mut()).into_data_stream();
-        let body = body.take_until(async move { sessions.wait_revoked(&own, &scope).await });
+        let body = body.take_until(async move { sessions.wait_revoked(&own).await });
         *response.body_mut() = Body::from_stream(body);
     }
     response
@@ -934,7 +800,6 @@ mod tests {
         let app = guarded_app(sessions, false);
 
         app_core::pause::set(true);
-        crate::work::sync_pause_watch();
 
         let remote_chat = format!("/api/shared/machines/{}/providers/chat", "a".repeat(64));
         for path in [
@@ -971,84 +836,6 @@ mod tests {
                 "{path}"
             );
         }
-    }
-
-    #[tokio::test]
-    async fn pause_cancels_inflight_provider_chat_with_cleanup() {
-        let _guard = crate::work::pause_test_guard().await;
-        let sessions = Sessions::default();
-        let owner = issue_cookie(&sessions, false, true);
-
-        let cleaned = Arc::new(AtomicBool::new(false));
-        let cleaned_flag = cleaned.clone();
-
-        struct CleanupDrop(Arc<AtomicBool>);
-        impl Drop for CleanupDrop {
-            fn drop(&mut self) {
-                self.0.store(true, Ordering::SeqCst);
-            }
-        }
-
-        let publication = app_core::access::Publication::default();
-        let app = Router::new()
-            .route(
-                "/api/shared/providers/chat",
-                post(move || {
-                    let flag = cleaned_flag.clone();
-                    async move {
-                        let _cleanup = CleanupDrop(flag);
-                        tokio::time::sleep(Duration::from_secs(5)).await;
-                        StatusCode::OK
-                    }
-                }),
-            )
-            .route(
-                "/api/shared/control/pause",
-                post(|| async {
-                    app_core::pause::set(true);
-                    StatusCode::OK
-                }),
-            )
-            .layer(from_fn_with_state(
-                Gate {
-                    sessions,
-                    external: false,
-                    publication,
-                },
-                guard,
-            ));
-
-        let chat_app = app.clone();
-        let chat_cookie = owner.clone();
-        let inflight = tokio::spawn(async move {
-            chat_app
-                .oneshot(build_request(
-                    Method::POST,
-                    "/api/shared/providers/chat",
-                    false,
-                    Some(&chat_cookie),
-                ))
-                .await
-                .unwrap()
-                .status()
-        });
-
-        tokio::time::sleep(Duration::from_millis(30)).await;
-        assert_eq!(
-            app.oneshot(build_request(
-                Method::POST,
-                "/api/shared/control/pause",
-                false,
-                Some(&owner),
-            ))
-            .await
-            .unwrap()
-            .status(),
-            StatusCode::OK
-        );
-
-        assert_eq!(inflight.await.unwrap(), StatusCode::SERVICE_UNAVAILABLE);
-        assert!(cleaned.load(Ordering::SeqCst));
     }
 
     fn build_inbound_request() -> HttpRequest<Body> {
@@ -1136,7 +923,6 @@ mod tests {
 
         // Pre-paused blocks machine inbound before reaching handler.
         app_core::pause::set(true);
-        crate::work::sync_pause_watch();
         let res = remote_app
             .clone()
             .oneshot(build_inbound_request())
@@ -1148,7 +934,6 @@ mod tests {
 
         // Resume, launch concurrent local chat and remote machine inbound, then pause.
         app_core::pause::set(false);
-        crate::work::sync_pause_watch();
         let la = local_app.clone();
         let cookie = owner.clone();
         let local_task = tokio::spawn(async move {
@@ -1559,7 +1344,7 @@ mod tests {
             let mut h = HeaderMap::new();
             h.insert(header::HOST, host.parse().unwrap());
             let lease = remote.then(|| publication.origin()).flatten();
-            let (access, _) = sessions.context_with_token(&h, remote, lease);
+            let (access, _) = sessions.context_with_token(&h, lease);
             let raw = (access.begin)(Principal {
                 id: if remote { "crew-1" } else { "captain" }.into(),
                 name: "Someone".into(),

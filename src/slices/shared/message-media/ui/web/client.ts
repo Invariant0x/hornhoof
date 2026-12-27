@@ -7,7 +7,7 @@ export const ENDPOINT = "/api/shared/message-media";
 export type MediaRef = { id: string; name: string; type: string; size: number };
 
 /** Largest attachment, as the server enforces it (50 MiB). */
-export const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
+const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
 
 export class MediaError extends Error {
   constructor(

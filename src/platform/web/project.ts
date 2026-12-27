@@ -178,18 +178,11 @@ export class ProjectClient<R extends Record<string, unknown>> {
       for (const stop of stops) stop();
     };
   }
+  /** The writes under way have ended, or 15 s have passed: one that waits for room on the disk (507) must not block sign-out. */
   async idle() {
-    let timer: number | undefined;
-    const late = new Promise<false>((resolve) => {
-      timer = window.setTimeout(() => resolve(false), 15000);
-    });
-    const drained = await Promise.race([this.queue.then(() => true as const), late]);
-    clearTimeout(timer);
-    // A write stuck in the 507 retry loop must not block sign-out, and must
-    // never be replayed under another session afterwards.
-    if (!drained) this.stop();
-    await this.queue;
+    await Promise.race([this.queue, new Promise((late) => setTimeout(late, 15000))]);
   }
+  /** After sign-out: nothing left here may be sent under another session. */
   stop() {
     this.pending.abort();
     this.stopped = true;

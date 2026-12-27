@@ -63,7 +63,7 @@ export type LiveOptions = Readonly<{
   waitMs?: number;
 }>;
 
-export type LiveChannelFactory = (assignment: Assignment, activation?: string) => TerminalChannel;
+export type LiveChannelFactory = (assignment: Assignment) => TerminalChannel;
 
 const kinds: ReadonlySet<string> = new Set<TerminalLaneKind>([
   "plan",
@@ -100,11 +100,6 @@ function clampDimension(value: number, fallback: number, max: number) {
 
 function normalizeSize(size: Size): Size {
   return { cols: clampDimension(size.cols, 80, maxCols), rows: clampDimension(size.rows, 24, maxRows) };
-}
-
-function defaultActivation(assignment: Assignment) {
-  const { memberId, subscriptionId, ownerId, provider, machineId, profileId } = assignment;
-  return "live:" + JSON.stringify([memberId, subscriptionId, ownerId, provider, machineId, profileId ?? ""]);
 }
 
 const integer = (value: unknown, min: number, max: number): value is number =>
@@ -156,30 +151,18 @@ function parse(raw: unknown, profile: string, agentId: string, kind: string | un
  * Credentials, URLs and profile resolution stay in the host; this module handles
  * protocol lifecycle, identity checks, resize, reconnect with backoff and teardown. */
 export function createLiveChannel(request: LiveRequest, options?: LiveOptions): LiveChannelFactory {
-  const pollMs = Math.max(1, Math.floor(options?.pollMs ?? 60));
-  const idlePollMs = Math.max(pollMs, Math.floor(options?.idlePollMs ?? 200));
-  const maxPollMs = Math.max(idlePollMs, Math.floor(options?.maxPollMs ?? 1000));
-  const requestTimeoutMs = Math.max(1, Math.floor(options?.requestTimeoutMs ?? 30_000));
-  const backoffMs = Math.max(1, Math.floor(options?.backoffMs ?? 500));
-  const maxBackoffMs = Math.max(backoffMs, Math.floor(options?.maxBackoffMs ?? 15_000));
-  const waitMs = Math.max(1, Math.floor(options?.waitMs ?? 1000));
+  const { pollMs = 60, idlePollMs = 200, maxPollMs = 1000, requestTimeoutMs = 30_000, backoffMs = 500, maxBackoffMs = 15_000, waitMs = 1000 } = options ?? {};
 
   const releases = createReleases();
 
-  return (assignment: Assignment, activation?: string): TerminalChannel => {
+  return (assignment: Assignment): TerminalChannel => {
     const bound: Assignment = Object.freeze({ ...assignment });
-    const token = activation ?? defaultActivation(bound);
 
     return {
       assignment: bound,
-      activation: token,
       attach(initialSize: Size, receive: (frame: TerminalFrame) => void, attachOptions?: AttachOptions) {
         const profile = bound.profileId?.trim() ?? "";
-        const agentId = bound.memberId?.trim() ?? "";
-        if (!profile || !agentId) {
-          receive({ type: "refused" });
-          return { send() {}, dispose() {} };
-        }
+        const agentId = bound.memberId.trim();
 
         const consoleKey = JSON.stringify([bound.machineId, profile, agentId]);
         const controller = new AbortController();
@@ -435,14 +418,9 @@ export function createLiveChannel(request: LiveRequest, options?: LiveOptions): 
               return "final";
             }
             if (status === 409) {
-              // Someone else holds the lane, unless the server says this connection has no terminal at all.
-              const none = (error as { reason?: unknown }).reason === "profile_not_supported";
+              // Someone else holds the lane.
               const screen = { cols: sentSize.cols, rows: sentSize.rows, historyLines: 0, kind: kind as TerminalLaneKind | undefined, busy: false };
-              emit(
-                none
-                  ? { type: "mirror", state: "unavailable", screen: { ...screen, reason: "profile_not_supported" } }
-                  : { type: "mirror", state: "busy-elsewhere", screen },
-              );
+              emit({ type: "mirror", state: "busy-elsewhere", screen });
               return "final";
             }
             return "retry";

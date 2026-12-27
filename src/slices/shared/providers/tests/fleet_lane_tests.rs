@@ -167,7 +167,7 @@ async fn a_fleet_lane_tells_how_a_letters_files_are_taken() {
     }
 }
 
-// ---- a repeat of a letter (`request: {id, task?}`) is not paid for again ------------------------
+// ---- a repeat of a letter (`request: {id}`) is not paid for again -------------------------------
 
 /// The crew of the repeat tests: `mira` and `bo` on the sealed profile, `lev` on "Main", which has no lane.
 fn repeat_crew(sealed: &str) -> Value {
@@ -199,10 +199,10 @@ fn asked_lane(
     replays: &replay::Replays,
     crew: &Value,
     agent: &str,
-    (id, task): (&str, Option<&str>),
+    id: &str,
     message: Option<&str>,
 ) -> Value {
-    let asked = fleet::Asked { replays, id, task };
+    let asked = fleet::Asked { replays, id };
     fleet::lane(crew, agent, message, Some(asked), &app.runtime)
 }
 
@@ -210,10 +210,10 @@ fn done(
     replays: &replay::Replays,
     crew: &Value,
     agent: &str,
-    (id, task): (&str, Option<&str>),
+    id: &str,
     reply: Option<&str>,
 ) -> Value {
-    fleet::done(crew, agent, &fleet::Asked { replays, id, task }, reply)
+    fleet::done(crew, agent, &fleet::Asked { replays, id }, reply)
 }
 
 fn refused_code(answer: &Value) -> &str {
@@ -230,7 +230,7 @@ async fn a_repeat_of_a_fleet_letter_gets_the_kept_reply_and_is_not_paid_again() 
     let sealed = sealed_profile(&app).await;
     let crew = repeat_crew(&sealed);
     let kept = replay::Replays::default();
-    let one = ("r1", None);
+    let one = "r1";
     let ask =
         |agent: &str, request, message| asked_lane(&app, &kept, &crew, agent, request, message);
 
@@ -257,12 +257,9 @@ async fn a_repeat_of_a_fleet_letter_gets_the_kept_reply_and_is_not_paid_again() 
         attachments::tests::ASKED.load(std::sync::atomic::Ordering::SeqCst),
         0
     );
-    // Another agent's or another task's request is not that letter.
+    // Another agent's request is not that letter.
     assert!(ask("bo", one, None)["lane"].is_object());
-    assert!(ask("mira", ("r2", None), None)["lane"].is_object());
-    let other = ask("mira", ("r1", Some("t1")), None);
-    assert_eq!(refused_code(&other), "request_mismatch", "{other}");
-    assert_eq!(other["refused"]["error"], replay::MISMATCH.1);
+    assert!(ask("mira", "r2", None)["lane"].is_object());
     // A call with no reply takes no kept reply away, and a second reply does not replace the first.
     assert_eq!(
         done(&kept, &crew, "mira", one, None),
@@ -281,7 +278,7 @@ async fn a_fleet_turn_with_no_reply_stays_marked_until_it_is_freed() {
     let sealed = sealed_profile(&app).await;
     let crew = repeat_crew(&sealed);
     let kept = replay::Replays::default();
-    let one = ("r1", None);
+    let one = "r1";
     let ask = || asked_lane(&app, &kept, &crew, "mira", one, None);
 
     assert!(ask()["lane"].is_object());
@@ -315,8 +312,7 @@ async fn a_refusal_of_a_fleet_lane_leaves_no_mark() {
     let sealed = sealed_profile(&app).await;
     let crew = repeat_crew(&sealed);
     let kept = replay::Replays::default();
-    let ask =
-        |agent: &str, id: &str, message| asked_lane(&app, &kept, &crew, agent, (id, None), message);
+    let ask = |agent: &str, id: &str, message| asked_lane(&app, &kept, &crew, agent, id, message);
     // No lane at all.
     for _ in 0..2 {
         assert_eq!(ask("lev", "r1", None), json!({ "lane": null }));
@@ -350,7 +346,7 @@ async fn a_mark_that_cannot_be_written_gives_no_lane() {
     )
     .unwrap();
     let kept = replay::Replays::in_dir(folder.try_clone().unwrap());
-    let answer = asked_lane(&app, &kept, &crew, "mira", ("r1", None), None);
+    let answer = asked_lane(&app, &kept, &crew, "mira", "r1", None);
     assert_eq!(refused_code(&answer), "unavailable", "{answer}");
 }
 
@@ -364,21 +360,25 @@ async fn a_chat_of_the_server_and_a_fleet_machine_share_a_letters_outcome() {
     let sealed = sealed_profile(&app).await;
     let crew = repeat_crew(&sealed);
     let kept = replay::Replays::default();
-    // Answered by a chat of a task's work turn, as `begin_replay` keeps it.
-    let letter = replay::Letter::of(Some("t1"), Some("work"));
-    let replay::Begin::Fresh(mut guard) = app
-        .replays
-        .begin_letter(replay::key(&sealed, "mira", "r1"), letter)
-    else {
-        panic!("fresh")
-    };
-    guard.finish("the chat's reply");
+    // Answered by a chat, as `begin_replay` keeps it: one of a task's work turn is another letter.
+    for (id, task, turn) in [("r1", None, None), ("r3", Some("t1"), Some("work"))] {
+        let replay::Begin::Fresh(mut guard) = app.replays.begin_letter(
+            replay::key(&sealed, "mira", id),
+            replay::Letter::of(task, turn),
+        ) else {
+            panic!("fresh")
+        };
+        guard.finish("the chat's reply");
+    }
     assert_eq!(
-        asked_lane(&app, &kept, &crew, "mira", ("r1", Some("t1")), None),
+        asked_lane(&app, &kept, &crew, "mira", "r1", None),
         json!({"reply": "the chat's reply"})
     );
+    let other = asked_lane(&app, &kept, &crew, "mira", "r3", None);
+    assert_eq!(refused_code(&other), "request_mismatch", "{other}");
+    assert_eq!(other["refused"]["error"], replay::MISMATCH.1);
     // Given to a machine and not answered: a chat of this server says the same, and asks no model.
-    assert!(asked_lane(&app, &kept, &crew, "mira", ("r2", None), None)["lane"].is_object());
+    assert!(asked_lane(&app, &kept, &crew, "mira", "r2", None)["lane"].is_object());
     let request = json!({"expectedProfile": sealed, "agentId": "mira", "message": "hello", "requestId": "r2"});
     let response = chat_reply(State(app.clone()), Body::from(request.to_string())).await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
@@ -448,11 +448,11 @@ async fn a_call_with_no_reply_frees_its_own_letter_only() {
     let sealed = sealed_profile(&app).await;
     let crew = repeat_crew(&sealed);
     let kept = replay::Replays::default();
-    let one = ("r1", None);
+    let one = "r1";
     let ask = || asked_lane(&app, &kept, &crew, "mira", one, None);
     assert!(ask()["lane"].is_object());
-    // The same id with another task is not that letter.
-    done(&kept, &crew, "mira", ("r1", Some("t1")), None);
+    // Another number is not that letter.
+    done(&kept, &crew, "mira", "r2", None);
     assert_eq!(refused_code(&ask()), "outcome_unknown");
     assert_eq!(
         done(&kept, &crew, "mira", one, None),

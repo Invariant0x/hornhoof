@@ -27,7 +27,7 @@ type DialogProps = {
   marks?: ReadMarks;
   notes?: DeliveryNotes;
   paused: boolean;
-  groupPaused?: boolean;
+  groupPaused: boolean;
   closed?: boolean;
   actions?: ReactNode;
   unread?: Readonly<Record<string, number>>;
@@ -58,7 +58,7 @@ export function Dialog(p: DialogProps) {
     );
   }
   const key = keyOf(p.open);
-  const paused = group ? (p.groupPaused ?? p.paused) : p.paused;
+  const paused = group ? p.groupPaused : p.paused;
   const mention = (name: string) => {
     const prefix = `@${name} `;
     const draft = p.store.thread(key).draft;
@@ -67,9 +67,11 @@ export function Dialog(p: DialogProps) {
   };
   const whose = group ? { members: group.members } : { direct: p.open.id };
   // Dropped files only join the letter: it goes by Enter or the button, so the cursor is left in the field.
+  // Dragged words are the browser's to put in.
   const drop = (e: DragEvent) => {
-    e.preventDefault();
     drag(false);
+    if (!e.dataTransfer.files.length) return;
+    e.preventDefault();
     if (!p.store.canAttach(key)) return;
     for (const file of Array.from(e.dataTransfer.files)) void p.store.attach(key, file);
     input.current?.focus();

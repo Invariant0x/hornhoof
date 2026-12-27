@@ -11,9 +11,41 @@ import { deferred } from "./deferred";
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const ref: MediaFile = { id: "1".repeat(32), name: "cat.png", type: "image/png", size: 3 };
 
+const nothing = () => undefined;
+
+/** The dialog with Mira over this store, as the browser drops something into it. */
+function dropInto(store: ChatStore) {
+  let shown: ReactElement<{ onDrop: (e: DragEvent) => unknown }> | undefined;
+  const Shown = () => {
+    shown = Dialog({
+      open: { kind: "direct", id: "mira" },
+      contacts: { mira: { name: "Mira", role: "First officer", online: true, subscription: "Codex" } },
+      store,
+      paused: false,
+      groupPaused: false,
+      onBack: nothing,
+      onTerminal: nothing,
+      onProfile: nothing,
+    }) as typeof shown;
+    return null;
+  };
+  renderToStaticMarkup(<LocaleProvider initial="en"><Shown /></LocaleProvider>);
+  return (files: File[], preventDefault = nothing) =>
+    shown!.props.onDrop({ preventDefault, dataTransfer: { files } } as unknown as DragEvent);
+}
+
+test("words dragged into the field are left to the browser, a file is not", () => {
+  const drop = dropInto(new ChatStore({ load: async () => [], send: async () => [], paused: () => false }));
+  const taken = vi.fn();
+  drop([], taken);
+  expect(taken).not.toHaveBeenCalled();
+  drop([new File(["cat"], "cat.png")], taken);
+  expect(taken).toHaveBeenCalledTimes(1);
+});
+
 test("a file dropped into an empty field is not sent; text typed during the upload goes with it in one letter", async () => {
   const uploaded = deferred<MediaFile>();
-  const media: MediaPorts = { upload: vi.fn(() => uploaded.promise), remove: vi.fn(async () => undefined), url: () => "", maxBytes: 10 };
+  const media: MediaPorts = { upload: vi.fn(() => uploaded.promise), remove: vi.fn(async () => undefined), url: () => "" };
   const chat: ChatPorts = {
     load: async (): Promise<Line[]> => [],
     send: vi.fn(async (): Promise<Line[]> => []),
@@ -25,23 +57,8 @@ test("a file dropped into an empty field is not sent; text typed during the uplo
   store.open(id);
   await flush();
 
-  let shown: ReactElement<{ onDrop: (e: DragEvent) => unknown }> | undefined;
-  const nothing = () => undefined;
-  const Shown = () => {
-    shown = Dialog({
-      open: { kind: "direct", id: "mira" },
-      contacts: { mira: { name: "Mira", role: "First officer", online: true, subscription: "Codex" } },
-      store,
-      paused: false,
-      onBack: nothing,
-      onTerminal: nothing,
-      onProfile: nothing,
-    }) as typeof shown;
-    return null;
-  };
-  renderToStaticMarkup(<LocaleProvider initial="en"><Shown /></LocaleProvider>);
   const files = [new File(["cat"], "cat.png", { type: "image/png" })];
-  const dropped = shown?.props.onDrop({ preventDefault: nothing, dataTransfer: { files } } as unknown as DragEvent);
+  const dropped = dropInto(store)(files);
   store.draft(id, "look");
   expect(store.canSend(id), "Enter waits for the upload").toBe(false);
   store.draft(id, "");

@@ -165,15 +165,13 @@ fn row_id(stamp: u64, number: usize) -> String {
 
 /// The files the reply sets on its tasks: `(task id, ids or names)`.
 pub(super) fn files(reply: &str, stamp: u64) -> Vec<(String, Vec<String>)> {
-    let added = answered(reply).map(|a| a.add).unwrap_or_default();
-    let changed = answered(reply).map(|a| a.change).unwrap_or_default();
-    let changed = changed.into_iter().filter_map(|row| {
+    let answer = answered(reply).unwrap_or_default();
+    let changed = answer.change.into_iter().filter_map(|row| {
         let named: Vec<String> = serde_json::from_value(row["files"].clone()).ok()?;
         Some((row["id"].as_str()?.to_owned(), named))
     });
+    let added = answer.add.into_iter().enumerate();
     added
-        .into_iter()
-        .enumerate()
         .map(|(number, add)| (row_id(stamp, number), add.files))
         .chain(changed)
         .collect()

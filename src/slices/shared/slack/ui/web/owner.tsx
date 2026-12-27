@@ -1,9 +1,9 @@
 import { useState } from "react";
+import { useResource } from "#api";
 import { MessengerCard, Notice, SecretForm, messengerError, messengerStyles } from "#controls";
 import { useLocale } from "#locale";
-import type { Admin } from "./client";
+import { slack, type Admin } from "./client";
 import { useSlackText } from "./copy";
-import { useSlack } from "./state";
 
 // Slack opens the creation of the app with all of this filled in: the owner presses Create and installs it.
 const MANIFEST = {
@@ -32,10 +32,10 @@ export function Unknown({ list }: { list: Admin["unknown"] }) {
 }
 
 /** The owner's setup: the app and its token, the move to Slack, linked people and the queue. */
-export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean }) {
+export function OwnerPanel({ paused }: { paused: boolean }) {
   const t = useSlackText();
   const { language } = useLocale();
-  const { data, error, busy, run } = useSlack(endpoint);
+  const { data, error, busy, run } = useResource(slack.overview);
   const [moving, setMoving] = useState(false);
   const admin = data?.admin;
   if (!data) return error ? <Notice error>{messengerError(t.errors, error)}</Notice> : null;
@@ -44,7 +44,7 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
   const connected = !!data.app && data.status !== "token_revoked";
   const move = () => {
     setMoving(true);
-    void run((a) => a.repeat(language)).then(() => setMoving(false));
+    void run(() => slack.repeat(language)).then(() => setMoving(false));
   };
   const moved = connected && data.sending && !moving;
   return (
@@ -54,7 +54,7 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
       off={off}
       connected={
         connected
-          ? { line: t.connected(data.app!.team, data.app!.botName), disconnect: t.disconnect, onDisconnect: () => void run((a) => a.disconnect()) }
+          ? { line: t.connected(data.app!.team, data.app!.botName), disconnect: t.disconnect, onDisconnect: () => void run(slack.disconnect) }
           : null
       }
       connect={
@@ -68,7 +68,7 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
             hint={t.tokenHint}
             submit={t.connect}
             disabled={off || !admin.privateStorage}
-            onSubmit={(value) => void run((a) => a.connect(value))}
+            onSubmit={(value) => void run(() => slack.connect(value))}
           />
           {!admin.privateStorage && <p className={messengerStyles.warn}>{messengerError(t.errors, "slack_private_storage_missing")}</p>}
         </>
@@ -81,7 +81,7 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
         hint: t.inSettings,
         revoke: t.revoke,
         list: admin.links.map((l) => ({ id: l.memberId, line: l.name })),
-        onRevoke: (id) => void run((a) => a.revoke(id)),
+        onRevoke: (id) => void run(() => slack.revoke(id)),
       }}
     >
       {data.status !== "running" && data.status !== "idle" && <p className={messengerStyles.warn}>{messengerError(t.errors, data.status)}</p>}

@@ -80,7 +80,7 @@ test("R3: a recording that is thrown away sends no file, and the text goes witho
     load: async () => [],
     send,
     paused: () => false,
-    media: () => ({ upload, remove: vi.fn(), url: () => "", maxBytes: 1 << 20 }),
+    media: () => ({ upload, remove: vi.fn(), url: () => "" }),
   });
   store.open("direct:mira");
   await new Promise((resolve) => setTimeout(resolve, 0));

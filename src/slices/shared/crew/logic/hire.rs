@@ -2,7 +2,6 @@
 //! (`hiring`), the officer chooses the model in a letter of their own, and the answer makes the member.
 
 use super::super::document::officer::{first_officer, officers_role, officers_skill};
-use super::super::document::{LEGACY_PROVIDERS, PROVIDERS};
 use app_core::EFFORTS;
 use app_core::access::Principal;
 use app_core::fold::fold;
@@ -623,24 +622,12 @@ fn tag(name: &Value) -> String {
     name.as_str().unwrap_or_default().trim().to_lowercase()
 }
 
-/// The connection of this id a hire may go to (`availableConnections` of the page).
+/// The subscription of this id while it is on: its provider, person, computer and profile are the rule of the
+/// record's (`document::save`). Whether its computer answers is asked of the computer itself, since what the crew
+/// keeps of another one is what some tab saved last.
 fn available<'a>(crew: &'a Value, id: &Value) -> Option<&'a Value> {
-    list(crew, "subscriptions").iter().find(|c| {
-        c["id"] == *id
-            && c["enabled"] == true
-            && c["profileId"]
-                .as_str()
-                .is_some_and(|p| !p.trim().is_empty())
-            && c["provider"]
-                .as_str()
-                .is_some_and(|p| PROVIDERS.contains(&p) || LEGACY_PROVIDERS.contains(&p))
-            && list(crew, "members")
-                .iter()
-                .any(|m| m["id"] == c["ownerId"] && m["kind"] == "human")
-            && list(crew, "machines")
-                .iter()
-                .any(|m| m["id"] == c["machineId"])
-    })
+    let mut all = list(crew, "subscriptions").iter();
+    all.find(|c| c["id"] == *id && c["enabled"] == true)
 }
 
 /// The connection a hire goes to. A member's word takes only their own: the one named, else theirs, and with
@@ -831,7 +818,7 @@ fn step_on(
     if list(&crew, "members")
         .iter()
         .find(|m| m["id"].as_str() == officer)
-        .is_none_or(|m| account(&crew, m).is_none())
+        .is_none_or(|m| available(&crew, &m["subscriptionId"]).is_none())
     {
         // Their answer is kept until they work again.
         if input["do"] == "apply" && input["agent"].as_str() == officer {
@@ -973,19 +960,6 @@ fn choosing_words(locale: &str) -> String {
     word("Choosing a model", locale, &[])
 }
 
-/// The subscription a member can work on (`activeAccount` of the page), without the page's `online`: what the
-/// crew keeps of another computer is what some tab saved last, so the computer itself is asked.
-fn account<'a>(crew: &'a Value, member: &Value) -> Option<&'a Value> {
-    list(crew, "subscriptions").iter().find(|c| {
-        c["id"] == member["subscriptionId"]
-            && c["enabled"] == true
-            && c["profileId"].as_str().is_some_and(|p| !p.is_empty())
-            && list(crew, "machines")
-                .iter()
-                .any(|m| m["id"] == c["machineId"])
-    })
-}
-
 /// The hires of the queue that can be configured, in their order: not answered unfit, and on the subscription
 /// they were ordered on.
 fn waiting(crew: &Value) -> Vec<(&Value, &Value)> {
@@ -993,7 +967,7 @@ fn waiting(crew: &Value) -> Vec<(&Value, &Value)> {
         .iter()
         .filter(|pending| pending["unfit"] != true)
         .filter_map(|pending| {
-            let account = account(crew, &pending["person"])?;
+            let account = available(crew, &pending["person"]["subscriptionId"])?;
             (account["profileId"] == pending["profileId"]
                 && account["machineId"] == pending["person"]["machineId"])
                 .then_some((pending, account))
@@ -1135,7 +1109,7 @@ fn choose(crew: &Value, pending: &Value, models: &[Value], answer: &str) -> Opti
     }
 }
 
-/// The crew with the hire at `pending` made a member and out of the queue (`approveHire` of the page).
+/// The crew with the hire at `pending` made a member and out of the queue.
 fn approve(crew: &Value, pending: &Value, person: &Value) -> Option<Value> {
     let queue = list(crew, "hiring");
     queue.iter().find(|q| {
@@ -1144,22 +1118,7 @@ fn approve(crew: &Value, pending: &Value, person: &Value) -> Option<Value> {
             && q["person"]["id"] == person["id"]
     })?;
     let mut members = list(crew, "members").to_vec();
-    match members.iter_mut().find(|m| m["id"] == person["id"]) {
-        Some(old) => {
-            if !old["excluded"].is_null()
-                || !old["model"].is_null()
-                || old["subscriptionId"] != person["subscriptionId"]
-            {
-                return None;
-            }
-            for key in ["model", "effort", "prompt"] {
-                if !person[key].is_null() {
-                    old[key] = person[key].clone();
-                }
-            }
-        }
-        None => members.push(person.clone()),
-    }
+    members.push(person.clone());
     let rest: Vec<Value> = queue
         .iter()
         .filter(|q| q["id"] != pending["id"])

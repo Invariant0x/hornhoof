@@ -678,12 +678,7 @@ pub(super) fn archive_reply(data: &[u8], id: &str) -> std::result::Result<String
 
 /// Checks address and model with an ephemeral session ("Reply OK."). Returns the
 /// upstream status: 200 on success, 502 for local failures, 504 on timeout.
-pub(super) async fn probe(
-    bin: &Path,
-    e: &Endpoint,
-    upstream: impl Into<Upstream>,
-    work: &Dir,
-) -> u16 {
+pub(super) async fn probe(bin: &Path, e: &Endpoint, upstream: Upstream, work: &Dir) -> u16 {
     let key = hex(8);
     let Ok(gw) = Gateway::start(upstream, e.clone(), &key).await else {
         return 502;

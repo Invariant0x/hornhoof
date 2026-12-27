@@ -1,6 +1,7 @@
 //! Room at the limit of space: what can be fetched or built again and no process stands in goes, the longest
 //! untouched first, until enough is free. Never a folder of work.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -40,7 +41,7 @@ pub(super) fn make(roots: &[&Path], need: u64) -> u64 {
     }
     found.sort_by_key(|one| one.touched);
     let held = crate::processes::held();
-    let mut freed = 0;
+    let (mut freed, mut seen) = (0, HashSet::new());
     for one in found {
         if freed >= need {
             break;
@@ -48,7 +49,7 @@ pub(super) fn make(roots: &[&Path], need: u64) -> u64 {
         if held.iter().any(|at| at.starts_with(&one.kept_while_in)) {
             continue;
         }
-        let bytes = size(&one.path);
+        let bytes = super::usage::measure(&one.path, &mut seen, None).unwrap_or(0);
         if fs::remove_dir_all(&one.path).is_ok() {
             freed += bytes;
         }
@@ -121,17 +122,6 @@ fn kept_while_in(parent: &Path, path: &Path, name: &str) -> Option<PathBuf> {
         && fs::File::open(tag).is_ok_and(|mut file| file.read_exact(&mut head).is_ok())
         && &head == CACHE_TAG;
     tagged.then(project)
-}
-
-fn size(at: &Path) -> u64 {
-    let entries = fs::read_dir(at).into_iter().flatten().flatten();
-    entries
-        .map(|entry| match entry.metadata() {
-            Ok(m) if m.is_dir() => size(&entry.path()),
-            Ok(m) => m.len(),
-            Err(_) => 0,
-        })
-        .sum()
 }
 
 #[cfg(test)]

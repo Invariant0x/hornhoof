@@ -6,7 +6,7 @@ use super::{
         TIMEOUT_MESSAGE,
     },
 };
-use crate::work::{pause_test_guard, sync_pause_watch};
+use crate::work::pause_test_guard;
 use app_core::pause;
 use serde_json::{Value, json};
 use std::{fs, time::Duration};
@@ -278,18 +278,15 @@ async fn subprocess_refuses_when_paused_and_cancels_inflight_worker() {
     let _guard = pause_test_guard().await;
 
     pause::set(true);
-    sync_pause_watch();
     let refused = execute("return 1;", &json!({})).await.unwrap_err();
     assert_eq!(refused, PAUSED_MESSAGE);
 
     pause::set(false);
-    sync_pause_watch();
     let handle = tokio::spawn(async move {
         execute_with_timeout("while (true) {}", &json!({}), Duration::from_secs(10)).await
     });
     tokio::time::sleep(Duration::from_millis(80)).await;
     pause::set(true);
-    sync_pause_watch();
 
     let cancelled = handle.await.unwrap().unwrap_err();
     assert_eq!(cancelled, PAUSED_MESSAGE);

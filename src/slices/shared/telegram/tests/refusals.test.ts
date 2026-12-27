@@ -1,7 +1,7 @@
 import { messengerError } from "#controls";
 import { afterEach, expect, test, vi } from "vitest";
 import { errorCode } from "#api";
-import { client } from "../ui/web/client";
+import { telegram } from "../ui/web/client";
 import { words } from "../ui/web/copy";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -39,7 +39,7 @@ function refuse(body: unknown) {
 
 async function failure(): Promise<unknown> {
   try {
-    await client("/api/shared/telegram").overview();
+    await telegram.overview();
   } catch (error) {
     return error;
   }

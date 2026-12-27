@@ -352,6 +352,7 @@ impl Company for Inbox {
             if let Some(hook) = lock(&self.hook).as_ref() {
                 hook(&sub);
             }
+            let after = body.as_ref().map(|b| b["after"].clone());
             lock(&self.calls).push((
                 person.id.clone(),
                 owner.to_owned(),
@@ -363,7 +364,12 @@ impl Company for Inbox {
             if let Some(answer) = lock(&self.answers).pop_front() {
                 return answer;
             }
-            Ok(lock(&self.otherwise).clone().unwrap_or((200, json!({}))))
+            let mut answer = lock(&self.otherwise).clone().unwrap_or((200, json!({})));
+            // Whoever has read the feed up to its cursor gets none of its lines again.
+            if after.is_some_and(|a| a.is_string() && a == answer.1["cursor"]) {
+                answer.1["messages"] = json!([]);
+            }
+            Ok(answer)
         })
     }
 }

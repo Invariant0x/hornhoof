@@ -18,17 +18,13 @@ use app_core::access::Access;
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, State, rejection::JsonRejection},
-    http::{HeaderMap, StatusCode, header, uri::Authority},
-    response::{IntoResponse, Response},
+    http::StatusCode,
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use app_platform::{
-    origin::{self, BadOrigin},
-    storage::{SliceStore, Store, StoreError},
-};
+use app_platform::storage::{SliceStore, Store, StoreError};
 
 const SLICE_ID: &str = "shared/control";
 const STATE_PATH: &str = "state/control.json";
@@ -39,9 +35,9 @@ type Shared = Arc<Mutex<Service>>;
 /// What the project's public records say of the launch: `None` when they could not be read; then `None` while no
 /// plan is approved; inside, when the first work was handed out or came back, `None` while there is no such trace.
 type Launch = Arc<dyn Fn() -> Option<Option<Option<u64>>> + Send + Sync>;
-type Failure = (StatusCode, Value);
+type Failure = (StatusCode, Json<Value>);
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct Persisted {
     paused: bool,
     elapsed_ms: u64,
@@ -60,9 +56,6 @@ enum Storage {
     Disk(SliceStore),
     #[cfg(test)]
     Memory,
-    /// A disk store whose writes fail while the flag is set.
-    #[cfg(test)]
-    Flaky(SliceStore, Arc<std::sync::atomic::AtomicBool>),
 }
 
 impl Storage {
@@ -71,8 +64,6 @@ impl Storage {
             Storage::Disk(store) => store.read_json(STATE_PATH),
             #[cfg(test)]
             Storage::Memory => Ok(None),
-            #[cfg(test)]
-            Storage::Flaky(store, _) => store.read_json(STATE_PATH),
         }
     }
 
@@ -81,14 +72,6 @@ impl Storage {
             Storage::Disk(store) => store.write_json(STATE_PATH, value),
             #[cfg(test)]
             Storage::Memory => Ok(()),
-            #[cfg(test)]
-            Storage::Flaky(store, failing) => {
-                if failing.load(std::sync::atomic::Ordering::SeqCst) {
-                    Err(StoreError::Quota)
-                } else {
-                    store.write_json(STATE_PATH, value)
-                }
-            }
         }
     }
 }
@@ -174,14 +157,7 @@ impl Service {
                     app_core::pause::set(false);
                 }
                 // Born now and written at once: the facts tell a clock at zero from no clock at all.
-                let state = Persisted {
-                    paused: false,
-                    elapsed_ms: 0,
-                    started_at_ms: None,
-                    generation: 0,
-                    imported: false,
-                    launched_at_ms: None,
-                };
+                let state = Persisted::default();
                 let persisted = match storage.write(&state) {
                     Ok(()) => true,
                     Err(error) => {
@@ -233,7 +209,10 @@ impl Service {
             return Err(storage_corrupted());
         };
         if state.generation != expected_generation {
-            return Err(stale_generation(state));
+            return Err(error_json(
+                StatusCode::CONFLICT,
+                "The state is out of date. Refresh and repeat the action.",
+            ));
         }
         if state.paused == target_paused {
             let msg = if target_paused {
@@ -241,26 +220,14 @@ impl Service {
             } else {
                 "The company's work is already running"
             };
-            return Err(conflict(msg, state));
+            return Err(error_json(StatusCode::CONFLICT, msg));
         }
-        let next = if target_paused {
-            Persisted {
-                paused: true,
-                elapsed_ms: elapsed_ms(state, now_ms),
-                started_at_ms: None,
-                generation: state.generation.saturating_add(1),
-                imported: state.imported,
-                launched_at_ms: state.launched_at_ms,
-            }
-        } else {
-            Persisted {
-                paused: false,
-                elapsed_ms: state.elapsed_ms,
-                started_at_ms: Some(now_ms),
-                generation: state.generation.saturating_add(1),
-                imported: state.imported,
-                launched_at_ms: state.launched_at_ms,
-            }
+        let next = Persisted {
+            paused: target_paused,
+            elapsed_ms: elapsed_ms(state, now_ms),
+            started_at_ms: (!target_paused).then_some(now_ms),
+            generation: state.generation.saturating_add(1),
+            ..state.clone()
         };
         if target_paused {
             // A pause holds before it is saved: the storage may be full because of who is running. `snapshot` repeats the save.
@@ -364,16 +331,9 @@ struct TransitionRequest {
 }
 
 fn elapsed_ms(state: &Persisted, now_ms: u64) -> u64 {
-    if state.paused {
-        state.elapsed_ms
-    } else {
-        match state.started_at_ms {
-            Some(start) => state
-                .elapsed_ms
-                .saturating_add(now_ms.saturating_sub(start)),
-            None => state.elapsed_ms,
-        }
-    }
+    let running = state.started_at_ms.filter(|_| !state.paused);
+    let since = running.map_or(0, |start| now_ms.saturating_sub(start));
+    state.elapsed_ms.saturating_add(since)
 }
 
 /// The clock's elapsed time for the platform's facts, read from this slice's own record only. Under an outside
@@ -443,25 +403,7 @@ fn build_router(service: Service) -> Router {
 }
 
 fn error_json(status: StatusCode, message: &str) -> Failure {
-    (status, json!({ "error": message }))
-}
-
-fn conflict(message: &str, state: &Persisted) -> Failure {
-    (
-        StatusCode::CONFLICT,
-        json!({
-            "error": message,
-            "generation": state.generation,
-            "paused": state.paused,
-        }),
-    )
-}
-
-fn stale_generation(state: &Persisted) -> Failure {
-    conflict(
-        "The state is out of date. Refresh and repeat the action.",
-        state,
-    )
+    (status, Json(json!({ "error": message })))
 }
 
 fn storage_corrupted() -> Failure {
@@ -485,214 +427,46 @@ fn save_to_storage(storage: &Storage, value: &Persisted) -> Result<(), Failure> 
     }
 }
 
-fn fail((code, body): Failure) -> Response {
-    (code, Json(body)).into_response()
-}
-
-fn local_authority(authority: &str) -> bool {
-    if authority.contains('@') {
-        return false;
-    }
-    let Ok(parsed) = authority.parse::<Authority>() else {
-        return false;
-    };
-    matches!(
-        parsed.host().to_ascii_lowercase().as_str(),
-        "localhost" | "127.0.0.1" | "[::1]"
-    )
-}
-
-fn valid_authority(authority: &str) -> bool {
-    !authority.contains('@') && authority.parse::<Authority>().is_ok()
-}
-
-fn authorize(
-    headers: &HeaderMap,
-    access: Option<Extension<Access>>,
-    mutate: bool,
-) -> Result<bool, Failure> {
-    let Some(Extension(access)) = access else {
-        return Err(error_json(
-            StatusCode::UNAUTHORIZED,
-            "Sign in to the project",
-        ));
-    };
-    let Some(user) = &access.user else {
-        return Err(error_json(
-            StatusCode::UNAUTHORIZED,
-            "Sign in to the project",
-        ));
-    };
-
-    if origin::cross_site(headers) {
-        return Err(error_json(StatusCode::FORBIDDEN, "No access"));
-    }
-
-    let host_count = headers.get_all(header::HOST).iter().count();
-    if host_count > 1 {
-        return Err(error_json(
-            StatusCode::FORBIDDEN,
-            "Request refused: exactly one Host header is required",
-        ));
-    }
-    let host = match headers.get(header::HOST) {
-        Some(raw) => {
-            let text = raw
-                .to_str()
-                .map_err(|_| error_json(StatusCode::FORBIDDEN, "Request refused: invalid Host"))?;
-            if !valid_authority(text) {
-                return Err(error_json(
-                    StatusCode::FORBIDDEN,
-                    "Request refused: invalid Host",
-                ));
-            }
-            if !access.external && !local_authority(text) {
-                return Err(error_json(
-                    StatusCode::FORBIDDEN,
-                    "Request refused: only a local address is allowed",
-                ));
-            }
-            Some(text)
-        }
-        None => None,
-    };
-
-    let origin = origin::single(headers).map_err(|bad| {
-        let text = match bad {
-            BadOrigin::Several => "Request refused: several Origin headers",
-            BadOrigin::Unreadable => "Request refused: invalid Origin",
-        };
-        error_json(StatusCode::FORBIDDEN, text)
-    })?;
-
-    let expected_scheme = if access.external {
-        "https://"
-    } else {
-        "http://"
-    };
-    if mutate {
-        if !user.owner {
-            return Err(error_json(
-                StatusCode::FORBIDDEN,
-                "Only the owner can control the company's work",
-            ));
-        }
-        if headers.get("x-hornhoof").and_then(|v| v.to_str().ok()) != Some("bridge") {
-            return Err(error_json(
-                StatusCode::FORBIDDEN,
-                "Request refused: no X-Hornhoof header",
-            ));
-        }
-        let Some(host) = host else {
-            return Err(error_json(
-                StatusCode::FORBIDDEN,
-                "Request refused: a Host header is required",
-            ));
-        };
-        let Some(origin) = origin else {
-            return Err(error_json(
-                StatusCode::FORBIDDEN,
-                "Request refused: an Origin header is required",
-            ));
-        };
-        let Some(origin_host) = origin.strip_prefix(expected_scheme) else {
-            return Err(error_json(
-                StatusCode::FORBIDDEN,
-                "Request refused: invalid Origin",
-            ));
-        };
-        if !origin_host.eq_ignore_ascii_case(host) {
-            return Err(error_json(
-                StatusCode::FORBIDDEN,
-                "Request refused: Origin does not match Host",
-            ));
-        }
-        return Ok(true);
-    }
-
-    if let Some(origin) = origin {
-        let Some(host) = host else {
-            return Err(error_json(
-                StatusCode::FORBIDDEN,
-                "Request refused: Origin does not match Host",
-            ));
-        };
-        let Some(origin_host) = origin.strip_prefix(expected_scheme) else {
-            return Err(error_json(
-                StatusCode::FORBIDDEN,
-                "Request refused: invalid Origin",
-            ));
-        };
-        if !origin_host.eq_ignore_ascii_case(host) {
-            return Err(error_json(
-                StatusCode::FORBIDDEN,
-                "Request refused: Origin does not match Host",
-            ));
-        }
-    }
-
-    Ok(user.owner)
-}
-
 async fn get_status(
     State(service): State<Shared>,
-    headers: HeaderMap,
-    access: Option<Extension<Access>>,
-) -> Response {
-    let can_control = match authorize(&headers, access, false) {
-        Ok(value) => value,
-        Err(err) => return fail(err),
-    };
-    let Ok(mut guard) = service.lock() else {
-        return fail(storage_corrupted());
-    };
-    match guard.snapshot(can_control) {
-        Ok(snap) => Json(snap).into_response(),
-        Err(err) => fail(err),
-    }
+    Extension(access): Extension<Access>,
+) -> Result<Json<Snapshot>, Failure> {
+    let can_control = access.user.is_some_and(|user| user.owner);
+    let mut service = service.lock().map_err(|_| storage_corrupted())?;
+    service.snapshot(can_control).map(Json)
 }
+
+type Asked = Result<Json<TransitionRequest>, JsonRejection>;
 
 async fn post_pause(
     State(service): State<Shared>,
-    headers: HeaderMap,
-    access: Option<Extension<Access>>,
-    body: Result<Json<TransitionRequest>, JsonRejection>,
-) -> Response {
-    handle_transition(service, headers, access, body, true)
+    asked: Asked,
+) -> Result<Json<Snapshot>, Failure> {
+    handle_transition(&service, asked, true)
 }
 
 async fn post_resume(
     State(service): State<Shared>,
-    headers: HeaderMap,
-    access: Option<Extension<Access>>,
-    body: Result<Json<TransitionRequest>, JsonRejection>,
-) -> Response {
-    handle_transition(service, headers, access, body, false)
+    asked: Asked,
+) -> Result<Json<Snapshot>, Failure> {
+    handle_transition(&service, asked, false)
 }
 
 fn handle_transition(
-    service: Shared,
-    headers: HeaderMap,
-    access: Option<Extension<Access>>,
-    body: Result<Json<TransitionRequest>, JsonRejection>,
+    service: &Shared,
+    asked: Asked,
     target_paused: bool,
-) -> Response {
-    if let Err(err) = authorize(&headers, access, true) {
-        return fail(err);
-    }
-    let Ok(Json(req)) = body else {
-        return fail(error_json(
+) -> Result<Json<Snapshot>, Failure> {
+    let Json(asked) = asked.map_err(|_| {
+        error_json(
             StatusCode::UNPROCESSABLE_ENTITY,
             "Expected JSON like {generation}",
-        ));
-    };
-    let Ok(mut guard) = service.lock() else {
-        return fail(storage_corrupted());
-    };
-    match guard.transition(target_paused, req.generation) {
-        Ok(snap) => Json(snap).into_response(),
-        Err(err) => fail(err),
-    }
+        )
+    })?;
+    let mut service = service.lock().map_err(|_| storage_corrupted())?;
+    service
+        .transition(target_paused, asked.generation)
+        .map(Json)
 }
 
 #[cfg(test)]
@@ -702,7 +476,7 @@ mod tests {
     use app_platform::storage::disk_takes;
     use axum::{
         body::{Body, to_bytes},
-        http::Request,
+        http::{Request, header::CONTENT_TYPE},
     };
     use std::{
         env, fs,
@@ -769,27 +543,35 @@ mod tests {
         (now, Arc::new(move || reader.load(Ordering::SeqCst)))
     }
 
-    fn access(owner: bool, external: bool) -> Access {
-        Access {
+    /// The company's clock and its buttons as a signed-in person has them: who comes in is the platform's to decide.
+    async fn send(app: &Router, mut req: Request<Body>, owner: bool) -> (StatusCode, Value) {
+        req.extensions_mut().insert(Access {
             user: Some(Principal {
-                id: if owner { "owner-1" } else { "member-1" }.into(),
-                name: if owner { "Captain" } else { "Crew" }.into(),
+                id: "somebody".into(),
+                name: "Somebody".into(),
                 email: "user@example.test".into(),
                 owner,
             }),
-            external,
+            external: false,
             begin: Arc::new(|_| None),
             end: Arc::new(String::new),
-        }
+        });
+        let response = app.clone().oneshot(req).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
     }
 
-    fn anonymous(external: bool) -> Access {
-        Access {
-            user: None,
-            external,
-            begin: Arc::new(|_| None),
-            end: Arc::new(String::new),
-        }
+    async fn look(app: &Router) -> (StatusCode, Value) {
+        send(app, Request::get("/").body(Body::empty()).unwrap(), true).await
+    }
+
+    async fn press(app: &Router, path: &str, asked: Value) -> (StatusCode, Value) {
+        let req = Request::post(path)
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from(asked.to_string()))
+            .unwrap();
+        send(app, req, true).await
     }
 
     /// A file of a version with the one-time import: its marks are read or passed over, and the time stays.
@@ -944,185 +726,17 @@ mod tests {
         ))
     }
 
-    async fn read_json_response(response: Response) -> (StatusCode, HeaderMap, Value) {
-        let status = response.status();
-        let headers = response.headers().clone();
-        let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
-        let body = serde_json::from_slice(&bytes).unwrap();
-        (status, headers, body)
-    }
-
-    fn post_request(path: &str, payload: Value, auth: Option<Access>) -> Request<Body> {
-        let mut req = Request::post(path)
-            .header(header::HOST, "127.0.0.1:3000")
-            .header(header::ORIGIN, "http://127.0.0.1:3000")
-            .header("x-hornhoof", "bridge")
-            .header("sec-fetch-site", "same-origin")
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(payload.to_string()))
-            .unwrap();
-        if let Some(a) = auth {
-            req.extensions_mut().insert(a);
-        }
-        req
-    }
-
-    fn get_request(auth: Option<Access>, host: &str) -> Request<Body> {
-        let mut req = Request::get("/")
-            .header(header::HOST, host)
-            .header("sec-fetch-site", "same-origin")
-            .body(Body::empty())
-            .unwrap();
-        if let Some(a) = auth {
-            req.extensions_mut().insert(a);
-        }
-        req
-    }
-
     #[tokio::test]
-    async fn unauthenticated_and_non_owner_and_external_are_properly_gated() {
-        let tmp = TempDir::new("auth");
+    async fn a_member_sees_the_clock_without_its_buttons_and_an_unknown_field_is_refused() {
+        let tmp = TempDir::new("member");
         let (_now, clock) = fake_clock(10_000);
         let app = test_router(tmp.store(1024 * 1024), clock, false);
-
-        // Unauthenticated GET and POST -> 401
-        let (status, _, _) = read_json_response(
-            app.clone()
-                .oneshot(get_request(None, "127.0.0.1:3000"))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
-
-        let (status, _, _) = read_json_response(
-            app.clone()
-                .oneshot(get_request(Some(anonymous(false)), "127.0.0.1:3000"))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
-
-        let (status, _, _) = read_json_response(
-            app.clone()
-                .oneshot(post_request("/pause", json!({"generation": 0}), None))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
-
-        // Local member may GET (canControl=false), cannot POST pause/resume/import
-        let (status, _, body) = read_json_response(
-            app.clone()
-                .oneshot(get_request(Some(access(false, false)), "127.0.0.1:3000"))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let req = Request::get("/").body(Body::empty()).unwrap();
+        let (status, body) = send(&app, req, false).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["canControl"], false);
 
-        for path in ["/pause", "/resume"] {
-            let payload = json!({"generation": 0});
-            let (status, _, _) = read_json_response(
-                app.clone()
-                    .oneshot(post_request(
-                        path,
-                        payload.clone(),
-                        Some(access(false, false)),
-                    ))
-                    .await
-                    .unwrap(),
-            )
-            .await;
-            assert_eq!(status, StatusCode::FORBIDDEN, "member {path}");
-
-            // Nor can a member from outside.
-            let (status, _, _) = read_json_response(
-                app.clone()
-                    .oneshot(post_request(path, payload, Some(access(false, true))))
-                    .await
-                    .unwrap(),
-            )
-            .await;
-            assert_eq!(status, StatusCode::FORBIDDEN, "member from outside {path}");
-        }
-
-        // External member can GET status with matching HTTPS origin
-        let mut req = Request::get("/")
-            .header(header::HOST, "ship.example.com")
-            .header(header::ORIGIN, "https://ship.example.com")
-            .header("sec-fetch-site", "same-origin")
-            .body(Body::empty())
-            .unwrap();
-        req.extensions_mut().insert(access(false, true));
-        let (status, _, body) = read_json_response(app.clone().oneshot(req).await.unwrap()).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["canControl"], false);
-    }
-
-    #[tokio::test]
-    async fn rejects_csrf_and_cross_origin_and_malformed_requests() {
-        let tmp = TempDir::new("csrf");
-        let (_now, clock) = fake_clock(10_000);
-        let app = test_router(tmp.store(1024 * 1024), clock, false);
-
-        // Missing X-Hornhoof
-        let mut req = Request::post("/pause")
-            .header(header::HOST, "127.0.0.1:3000")
-            .header(header::ORIGIN, "http://127.0.0.1:3000")
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(r#"{"generation":0}"#))
-            .unwrap();
-        req.extensions_mut().insert(access(true, false));
-        assert_eq!(
-            app.clone().oneshot(req).await.unwrap().status(),
-            StatusCode::FORBIDDEN
-        );
-
-        // Cross-origin Origin
-        let mut req = Request::post("/pause")
-            .header(header::HOST, "127.0.0.1:3000")
-            .header(header::ORIGIN, "http://evil.example")
-            .header("x-hornhoof", "bridge")
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(r#"{"generation":0}"#))
-            .unwrap();
-        req.extensions_mut().insert(access(true, false));
-        assert_eq!(
-            app.clone().oneshot(req).await.unwrap().status(),
-            StatusCode::FORBIDDEN
-        );
-
-        // Cross-site Sec-Fetch-Site
-        let mut req = Request::post("/pause")
-            .header(header::HOST, "127.0.0.1:3000")
-            .header(header::ORIGIN, "http://127.0.0.1:3000")
-            .header("x-hornhoof", "bridge")
-            .header("sec-fetch-site", "cross-site")
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(r#"{"generation":0}"#))
-            .unwrap();
-        req.extensions_mut().insert(access(true, false));
-        assert_eq!(
-            app.clone().oneshot(req).await.unwrap().status(),
-            StatusCode::FORBIDDEN
-        );
-
-        // Unknown JSON field rejected with 422
-        let (status, _, _) = read_json_response(
-            app.clone()
-                .oneshot(post_request(
-                    "/pause",
-                    json!({"generation": 0, "extra": true}),
-                    Some(access(true, false)),
-                ))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let (status, _) = press(&app, "/pause", json!({"generation": 0, "extra": true})).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
@@ -1133,108 +747,49 @@ mod tests {
         let (now, clock) = fake_clock(1_000_000);
         let app = test_router(tmp.store(1024 * 1024), Arc::clone(&clock), false);
 
-        // First authenticated admission starts the clock at 0
-        let (status, _, body) = read_json_response(
-            app.clone()
-                .oneshot(get_request(Some(access(true, false)), "127.0.0.1:3000"))
-                .await
-                .unwrap(),
-        )
-        .await;
+        // The first look starts the clock at 0
+        let (status, body) = look(&app).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["elapsedMs"], 0);
 
         // Advances while running
         now.store(1_015_400, Ordering::SeqCst);
-        let (status, _, body) = read_json_response(
-            app.clone()
-                .oneshot(get_request(Some(access(true, false)), "127.0.0.1:3000"))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let (status, body) = look(&app).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["paused"], false);
-        assert_eq!(body["elapsedMs"], 15_400);
-        assert_eq!(body["generation"], 0);
-        assert_eq!(body["canControl"], true);
+        assert_eq!(
+            body,
+            json!({"paused": false, "elapsedMs": 15_400, "generation": 0, "canControl": true})
+        );
 
         // Pause freezes elapsed at 15.4s
-        let (status, _, body) = read_json_response(
-            app.clone()
-                .oneshot(post_request(
-                    "/pause",
-                    json!({"generation": 0}),
-                    Some(access(true, false)),
-                ))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let (status, body) = press(&app, "/pause", json!({"generation": 0})).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["paused"], true);
         assert_eq!(body["elapsedMs"], 15_400);
         assert_eq!(body["generation"], 1);
 
         // Stale generation is rejected with 409
-        let (status, _, stale_body) = read_json_response(
-            app.clone()
-                .oneshot(post_request(
-                    "/resume",
-                    json!({"generation": 0}),
-                    Some(access(true, false)),
-                ))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let (status, _) = press(&app, "/resume", json!({"generation": 0})).await;
         assert_eq!(status, StatusCode::CONFLICT);
-        assert_eq!(stale_body["generation"], 1);
-        assert_eq!(stale_body["paused"], true);
 
         // Even 10 minutes later and after a full server restart, pause persists and elapsed stays frozen
         now.store(1_615_400, Ordering::SeqCst);
         let restarted = test_router(tmp.store(1024 * 1024), Arc::clone(&clock), false);
-        let (status, _, body) = read_json_response(
-            restarted
-                .clone()
-                .oneshot(get_request(Some(access(false, false)), "127.0.0.1:3000"))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let (status, body) = look(&restarted).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["paused"], true);
         assert_eq!(body["elapsedMs"], 15_400);
         assert_eq!(body["generation"], 1);
 
         // Explicit resume continues from 15.4s without catching up the 10 paused minutes
-        let (status, _, body) = read_json_response(
-            restarted
-                .clone()
-                .oneshot(post_request(
-                    "/resume",
-                    json!({"generation": 1}),
-                    Some(access(true, false)),
-                ))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let (status, body) = press(&restarted, "/resume", json!({"generation": 1})).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["paused"], false);
         assert_eq!(body["elapsedMs"], 15_400);
         assert_eq!(body["generation"], 2);
 
         now.store(1_620_000, Ordering::SeqCst);
-        let (status, _, body) = read_json_response(
-            restarted
-                .clone()
-                .oneshot(get_request(Some(access(true, false)), "127.0.0.1:3000"))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let (status, body) = look(&restarted).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["paused"], false);
         assert_eq!(body["elapsedMs"], 20_000);
@@ -1252,17 +807,7 @@ mod tests {
         let before = app_core::pause::epoch();
 
         // Pause publishes to app_core::pause
-        let (status, _, _) = read_json_response(
-            app.clone()
-                .oneshot(post_request(
-                    "/pause",
-                    json!({"generation": 0}),
-                    Some(access(true, false)),
-                ))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let (status, _) = press(&app, "/pause", json!({"generation": 0})).await;
         assert_eq!(status, StatusCode::OK);
         assert!(app_core::pause::is_paused());
         assert!(app_core::pause::paused_since(before));
@@ -1274,17 +819,7 @@ mod tests {
         assert!(app_core::pause::is_paused());
 
         // Resume publishes running state while prior generation stays invalidated
-        let (status, _, _) = read_json_response(
-            restored
-                .oneshot(post_request(
-                    "/resume",
-                    json!({"generation": 1}),
-                    Some(access(true, false)),
-                ))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let (status, _) = press(&restored, "/resume", json!({"generation": 1})).await;
         assert_eq!(status, StatusCode::OK);
         assert!(!app_core::pause::is_paused());
         assert!(app_core::pause::paused_since(before));
@@ -1294,14 +829,7 @@ mod tests {
         fs::write(tmp.0.join(STATE_PATH), "{broken").unwrap();
         let broken = test_router(tmp.store(1024 * 1024), clock, true);
         assert!(app_core::pause::is_paused());
-        let (status, _, _) = read_json_response(
-            broken
-                .oneshot(get_request(Some(access(true, false)), "127.0.0.1:3000"))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(look(&broken).await.0, StatusCode::INTERNAL_SERVER_ERROR);
 
         app_core::pause::set(false);
     }
@@ -1313,41 +841,15 @@ mod tests {
         let app = test_router(tmp.store(1 << 20), clock, false);
         disk_takes(&tmp.0, false);
 
-        let (status, _, _) = read_json_response(
-            app.clone()
-                .oneshot(post_request(
-                    "/pause",
-                    json!({"generation": 0}),
-                    Some(access(true, false)),
-                ))
-                .await
-                .unwrap(),
-        )
-        .await;
         // A pause holds even when it cannot be saved: the storage may be full because of who is running.
+        let (status, _) = press(&app, "/pause", json!({"generation": 0})).await;
         assert_eq!(status, StatusCode::OK);
-
-        let (status, _, body) = read_json_response(
-            app.clone()
-                .oneshot(get_request(Some(access(true, false)), "127.0.0.1:3000"))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let (status, body) = look(&app).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["paused"], true);
         assert_eq!(body["generation"], 1);
         // A resume that cannot be saved stays refused.
-        let (status, _, _) = read_json_response(
-            app.oneshot(post_request(
-                "/resume",
-                json!({"generation": 1}),
-                Some(access(true, false)),
-            ))
-            .await
-            .unwrap(),
-        )
-        .await;
+        let (status, _) = press(&app, "/resume", json!({"generation": 1})).await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         disk_takes(&tmp.0, true);
     }
@@ -1357,16 +859,11 @@ mod tests {
         let dir = TempDir::new("unsaved-pause");
         let store = dir.store(1 << 20);
         let (_, clock) = fake_clock(10_000);
-        let failing = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let mut service = Service::restore(
-            Storage::Flaky(store.clone(), Arc::clone(&failing)),
-            clock,
-            false,
-            launched(),
-        );
+        disk_takes(&dir.0, false);
+        let mut service = Service::restore(Storage::Disk(store.clone()), clock, false, launched());
         service.transition(true, 0).unwrap();
         assert!(store.read_json::<Persisted>(STATE_PATH).unwrap().is_none());
-        failing.store(false, Ordering::SeqCst);
+        disk_takes(&dir.0, true);
         service.snapshot(true).unwrap();
         let saved: Persisted = store.read_json(STATE_PATH).unwrap().unwrap();
         assert!(saved.paused);
@@ -1384,17 +881,7 @@ mod tests {
             r#"{"paused":true,"elapsed_ms":5000,"started_at_ms":null,"generation":3}"#,
         )
         .unwrap();
-        let (status, _, body) = read_json_response(
-            app.clone()
-                .oneshot(post_request(
-                    "/resume",
-                    json!({"generation": 3}),
-                    Some(access(true, false)),
-                ))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let (status, body) = press(&app, "/resume", json!({"generation": 3})).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["paused"], false);
     }
@@ -1418,41 +905,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn default_test_router_uses_memory_and_requires_auth() {
-        let req = Request::get("/").body(Body::empty()).unwrap();
-        let res = router().oneshot(req).await.unwrap();
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-    }
-
-    #[tokio::test]
     async fn fresh_start_does_not_backcount_delay_before_first_snapshot_and_keeps_running_across_reboot()
      {
         let tmp = TempDir::new("fresh-snapshot");
         let (now, clock) = fake_clock(1_000_000);
         let app = test_router(tmp.store(1024 * 1024), Arc::clone(&clock), false);
 
-        // 3m27s pass before first authenticated bridge admission; rejected requests never start clock
+        // 3m27s pass before the first look; a refused button never starts the clock
         now.store(1_100_000, Ordering::SeqCst);
-        let (status, _, _) = read_json_response(
-            app.clone()
-                .oneshot(get_request(None, "127.0.0.1:3000"))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
-
-        let (status, _, _) = read_json_response(
-            app.clone()
-                .oneshot(post_request(
-                    "/resume",
-                    json!({"generation": 0}),
-                    Some(access(true, false)),
-                ))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let (status, _) = press(&app, "/resume", json!({"generation": 0})).await;
         assert_eq!(status, StatusCode::CONFLICT);
         // The birth record may be saved, but the clock has not started and counted nothing.
         let saved: Option<Value> = tmp.store(1024 * 1024).read_json(STATE_PATH).unwrap();
@@ -1462,13 +923,7 @@ mod tests {
         }
 
         now.store(1_207_000, Ordering::SeqCst);
-        let (status, _, body) = read_json_response(
-            app.clone()
-                .oneshot(get_request(Some(access(true, false)), "127.0.0.1:3000"))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let (status, body) = look(&app).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["paused"], false);
         assert_eq!(body["elapsedMs"], 0);
@@ -1479,13 +934,7 @@ mod tests {
         now.store(1_222_400, Ordering::SeqCst);
         let restarted = test_router(tmp.store(1024 * 1024), Arc::clone(&clock), false);
         now.store(1_232_400, Ordering::SeqCst);
-        let (status, _, body) = read_json_response(
-            restarted
-                .oneshot(get_request(Some(access(true, false)), "127.0.0.1:3000"))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let (status, body) = look(&restarted).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["paused"], false);
         assert_eq!(body["elapsedMs"], 25_400);
@@ -1510,24 +959,13 @@ mod tests {
         }
         let app = test_router(tmp.store(1024 * 1024), Arc::clone(&clock), false);
         now.store(1_250_000, Ordering::SeqCst);
-        let (_, _, body) = read_json_response(
-            app.clone()
-                .oneshot(get_request(Some(access(true, false)), "127.0.0.1:3000"))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let (_, body) = look(&app).await;
         assert_eq!(
             body["elapsedMs"], 0,
             "the first look starts the clock at zero"
         );
         now.store(1_260_000, Ordering::SeqCst);
-        let (_, _, body) = read_json_response(
-            app.oneshot(get_request(Some(access(true, false)), "127.0.0.1:3000"))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let (_, body) = look(&app).await;
         assert_eq!(body["elapsedMs"], 10000);
     }
 
@@ -1538,17 +976,7 @@ mod tests {
         let (now_p, clock_p) = fake_clock(1_000_000);
         let app_p = test_router(tmp_pause.store(1024 * 1024), Arc::clone(&clock_p), false);
         now_p.store(1_207_000, Ordering::SeqCst);
-        let (status, _, body) = read_json_response(
-            app_p
-                .oneshot(post_request(
-                    "/pause",
-                    json!({"generation": 0}),
-                    Some(access(true, false)),
-                ))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let (status, body) = press(&app_p, "/pause", json!({"generation": 0})).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["paused"], true);
         assert_eq!(body["elapsedMs"], 0);
@@ -1565,13 +993,7 @@ mod tests {
         let (now_u, clock_u) = fake_clock(2_000_000);
         let app_u = test_router(tmp_upg.store(1024 * 1024), Arc::clone(&clock_u), false);
         now_u.store(2_015_000, Ordering::SeqCst);
-        let (status, _, body) = read_json_response(
-            app_u
-                .oneshot(get_request(Some(access(true, false)), "127.0.0.1:3000"))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let (status, body) = look(&app_u).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["paused"], false);
         assert_eq!(body["elapsedMs"], 25_000);

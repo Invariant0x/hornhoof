@@ -9,10 +9,7 @@ use std::{collections::BTreeMap, io};
 use super::super::{Dir, Kind};
 
 pub fn sha256_hex(data: &[u8]) -> String {
-    Sha256::digest(data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    format!("{:x}", Sha256::digest(data))
 }
 
 /// `<version>-<12 hex>`, nothing that could leave the releases folder.

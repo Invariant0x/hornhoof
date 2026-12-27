@@ -8,8 +8,8 @@ import previewSrc from "./preview.tsx?raw";
 import type { Directory } from "@contract";
 import { emptyBoard } from "../../slices/shared/goals/ui/web";
 import { createChatActions } from "./actions";
-import { stableRequestId } from "../../slices/shared/inbox/ui/web";
-import { sanitizePublicHistory, useHostInbox } from "./delivery";
+import { sanitizePublicHistory, stableRequestId } from "../../slices/shared/inbox/ui/web";
+import { useHostInbox } from "./delivery";
 import { useExecution } from "./execution";
 import { cleanReloadParam, isChunkLoadError } from "./ShellBoundary";
 import { words } from "./words";
@@ -176,12 +176,12 @@ describe("host structured actions and consent", () => {
       ok: true, reply: { recipientId: "mira", text: "Proceed?" },
     });
     const removed = createChatActions(["mira"]);
-    expect(removed.parseChatAction(raw, dir, "watcher", "status?", "q2")).toEqual({ kind: "refused", reason: "no_route" });
+    expect(removed.parseChatAction(raw, dir, "watcher", "status?", "q2")).toEqual({ kind: "refused" });
     sender.managerId = "captain";
     expect(ask()).toMatchObject({ kind: "to_person", recipientId: "captain", text: "Proceed?" });
     sender.managerId = "offline-agent";
     dir.members.find((member) => member.id === "mira")!.excluded = { at: 1, by: "captain" };
-    expect(ask()).toEqual({ kind: "refused", reason: "no_route" });
+    expect(ask()).toEqual({ kind: "refused" });
   });
 
   it("requires a fresh confirmation after a supervisor changes and explains it in each locale", () => {
@@ -381,6 +381,7 @@ describe("host structured actions and consent", () => {
       const p1 = host.deliverOfficerMission({
         id: "req_alpha",
         recipientId: "mira",
+        senderId: "captain",
         prompt: "OPAQUE_PROMPT_ALPHA_71c9",
         visible: "Proceed",
         history: [],
@@ -388,6 +389,7 @@ describe("host structured actions and consent", () => {
       const p2 = host.deliverOfficerMission({
         id: "req_beta",
         recipientId: "mira",
+        senderId: "captain",
         prompt: "OPAQUE_PROMPT_BETA_28e4",
         visible: "Proceed",
         history: [],
@@ -398,7 +400,7 @@ describe("host structured actions and consent", () => {
       for (const sent of sentBodies) {
         expect(sent.text).toBe("Proceed");
         expect(sent.hasOverride).toBe(true);
-        expect(sent.deliveryKind).toBe("command");
+        expect(sent.deliveryKind).toBe("dialogue");
         expect(JSON.stringify(sent)).not.toContain("OPAQUE_PROMPT_");
       }
       expect(calls).toEqual([
@@ -415,7 +417,7 @@ describe("host structured actions and consent", () => {
   });
 
   it("keeps private prompts out of the inbox", async () => {
-    const sentBodies = stubInbox(5);
+    const sentBodies = stubInbox(4);
     const execution = {
       ask: vi.fn(async (..._args: unknown[]) => "asked"),
       call: vi.fn(async (..._args: unknown[]) => "called"),
@@ -429,8 +431,7 @@ describe("host structured actions and consent", () => {
     const officer = { recipientId: "mira", history: [], senderId: "captain" };
     try {
       await Promise.all([
-        host.deliverOfficerMission({ ...officer, id: "plan", prompt: "HIDDEN_PLAN", visible: "Prepare" }),
-        host.deliverOfficerMission({ ...officer, id: "talk", prompt: "HIDDEN_TALK", visible: "Next?", dialogue: true }),
+        host.deliverOfficerMission({ ...officer, id: "talk", prompt: "HIDDEN_TALK", visible: "Next?" }),
         host.deliverOfficerMission({ ...officer, id: "hello", prompt: "HIDDEN_HELLO", visible: "Hi", opening: true }),
         host.deliverMeeting({
           ...officer,
@@ -444,11 +445,11 @@ describe("host structured actions and consent", () => {
         host.deliverDirect({ ...officer, id: "chat", entry: "Any news?", source: "captain", scope: "direct:captain" }),
       ]);
       const called = execution.call.mock.calls.map((args) => String(args[2]).split("\n").pop());
-      expect(called.sort()).toEqual(["HIDDEN_HELLO", "HIDDEN_MEETING", "HIDDEN_PLAN", "HIDDEN_TALK"]);
+      expect(called.sort()).toEqual(["HIDDEN_HELLO", "HIDDEN_MEETING", "HIDDEN_TALK"]);
       // Arbitrary chat takes the ordinary ask path.
       expect(execution.ask.mock.calls.map((args) => args[1])).toEqual(["Any news?"]);
       // The shared inbox keeps public text and routing only.
-      expect(sentBodies).toHaveLength(5);
+      expect(sentBodies).toHaveLength(4);
       for (const sent of sentBodies) {
         for (const key of Object.keys(sent))
           expect(["binding", "deliveryKind", "hasOverride", "id", "scope", "sender", "source", "text"]).toContain(key);
@@ -476,7 +477,7 @@ describe("host structured actions and consent", () => {
     // The model's server takes a file from the last lines only; anything written after them hides it.
     const prompt = `PROMPT\n\n[[hh-file:${"a".repeat(32)}:806:application%2Fpdf:brief.pdf]]`;
     try {
-      await host.deliverOfficerMission({ recipientId: "mira", history: [], senderId: "captain", id: "plan", prompt, visible: "Бриф", dialogue: true, onTaken });
+      await host.deliverOfficerMission({ recipientId: "mira", history: [], senderId: "captain", id: "plan", prompt, visible: "Бриф", onTaken });
       expect(onTaken).toHaveBeenCalledTimes(1);
       expect(execution.call.mock.calls[0]![2]).toBe(`CREW_CONTEXT\n\n${prompt}`);
     } finally {

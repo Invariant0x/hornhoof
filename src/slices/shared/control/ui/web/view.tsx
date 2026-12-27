@@ -26,7 +26,6 @@ export type CompanyClock = {
   useSeconds: () => number;
   request: (pause: boolean) => void;
   dialog: ReactNode;
-  ready: boolean;
   /** The server's decision: only the captain may pause or resume. */
   canControl: boolean;
 };
@@ -184,7 +183,6 @@ function failureText(t: ControlCopy, error: ClockError, pauseState: string | nul
 }
 
 export type PauseDialogProps = {
-  open: boolean;
   busy: boolean;
   error: ClockError;
   outcomeUnknown?: boolean;
@@ -194,9 +192,8 @@ export type PauseDialogProps = {
 };
 
 export function PauseDialog(props: PauseDialogProps) {
-  const { open, busy, error, outcomeUnknown, canControl = true, onCancel, onConfirm } = props;
+  const { busy, error, outcomeUnknown, canControl = true, onCancel, onConfirm } = props;
   const t = useCopy(copy);
-  if (!open) return null;
   return (
     <ClockModal
       title={t.title}
@@ -227,7 +224,6 @@ export function ClockDialog({ state, onCancel, onConfirm, onRetry }: ClockDialog
   if (confirmOpen) {
     return (
       <PauseDialog
-        open
         busy={busy}
         error={error}
         outcomeUnknown={outcomeUnknown}
@@ -253,7 +249,7 @@ export function ClockDialog({ state, onCancel, onConfirm, onRetry }: ClockDialog
   );
 }
 
-function useClockInternal({ hosted, owner, initialElapsed, started }: CompanyClockOptions) {
+export function useCompanyClock({ hosted, owner, initialElapsed, started }: CompanyClockOptions): CompanyClock {
   const isStarted = started !== false;
   const [controller] = useState<CompanyClockController>(() =>
     createCompanyClockController(
@@ -268,7 +264,6 @@ function useClockInternal({ hosted, owner, initialElapsed, started }: CompanyClo
     return useSyncExternalStore(controller.subscribe, read, read);
   };
   const paused = useField("paused");
-  const ready = useField("ready");
   const canControl = useField("canControl");
   const confirmOpen = useField("confirmOpen");
   const busy = useField("busy");
@@ -320,16 +315,12 @@ function useClockInternal({ hosted, owner, initialElapsed, started }: CompanyClo
     [confirmOpen, busy, error, outcomeUnknown, canControl, onCancel, onConfirm, onRetry],
   );
 
-  return { paused, ready, canControl, useSeconds, request, dialog };
-}
-
-export function useCompanyClock(options: CompanyClockOptions): CompanyClock {
-  return useClockInternal(options);
+  return { paused, canControl, useSeconds, request, dialog };
 }
 
 export default function View(_props: Feature) {
   const t = useCopy(copy);
-  const { paused, ready, canControl, useSeconds, request, dialog } = useClockInternal({
+  const { paused, canControl, useSeconds, request, dialog } = useCompanyClock({
     hosted: true,
     owner: true,
     initialElapsed: 0,
@@ -340,7 +331,7 @@ export default function View(_props: Feature) {
       <CutFrame as="section" className={styles.panel} aria-label={t.clockLabel}>
         <Badge>{paused ? t.statusPaused : t.statusRunning}</Badge>
         <span className={styles.clock}>{formatClock(seconds)}</span>
-        {ready && canControl && (
+        {canControl && (
           <Button
             variant={paused ? "primary" : "danger"}
             onClick={() => request(!paused)}

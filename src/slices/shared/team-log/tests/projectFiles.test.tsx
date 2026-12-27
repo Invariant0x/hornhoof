@@ -27,7 +27,6 @@ function setup(over: Partial<MediaPorts> = {}) {
     files: vi.fn(async () => []),
     take: vi.fn(async () => taken),
     link: (text) => (text === ADDRESS ? source : undefined),
-    maxBytes: 50 * 1024 * 1024,
     ...over,
   };
   const store = new ChatStore({ load: async () => [], send: async () => [], paused: () => false, media: () => media });

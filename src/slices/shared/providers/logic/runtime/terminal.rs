@@ -1,6 +1,6 @@
 //! Read-only viewer of a private tmux session. The only input to tmux is a
 //! fixed command form generated here; user text and raw shell never reach it.
-use super::filters::{CAPTURE_MAX, FRAME, Redactor};
+use super::filters::{FRAME, Redactor};
 use super::{fired, hex};
 use axum::http::StatusCode;
 use rand_core::{OsRng, RngCore};
@@ -19,7 +19,7 @@ use tokio::{
     process::{Child, ChildStdin, Command},
     sync::{Mutex, mpsc, watch},
     task::JoinHandle,
-    time::{Instant, sleep, sleep_until, timeout},
+    time::{Instant, sleep, timeout, timeout_at},
 };
 
 pub(in super::super) type Result<T> = std::result::Result<T, StatusCode>;
@@ -38,8 +38,6 @@ pub(super) fn shell() -> &'static str {
 }
 const FRESH_FIRST_FRAME_WAIT: Duration = Duration::from_millis(1600);
 const RESUME_FIRST_FRAME_WAIT: Duration = Duration::from_millis(350);
-const FIRST_FRAME_POLL: Duration = Duration::from_millis(80);
-const MAX_CAPTURE_ATTEMPTS: u8 = 20;
 
 /// Transport-independent specification for a private read-only tmux pane.
 pub(in super::super) trait PaneTarget: Send + Sync {
@@ -61,11 +59,6 @@ pub(in super::super) trait PaneTarget: Send + Sync {
     /// A viewer starts the pane when its tmux session is missing: the TUI of a server that still runs was left
     /// in the console. A native lane is the TUI itself: a missing session means the lane has ended.
     fn viewer_starts(&self) -> bool {
-        true
-    }
-    /// The pane takes keystrokes. A pane that is view only (a Codex task line's while its server does not
-    /// itself hold the mode, K1) refuses every one in [`keys`], whoever sends it.
-    fn typing(&self) -> bool {
         true
     }
 }
@@ -111,17 +104,14 @@ struct State {
     staged: String,
     more: VecDeque<String>,
     rx: mpsc::Receiver<String>,
-    seen_visible: bool,
-    capture_attempts: u8,
 }
 
 pub(in super::super) struct Viewer {
     id: String,
     dims: (u16, u16),
     target: Arc<dyn PaneTarget>,
-    redactor: Redactor,
     state: Mutex<State>,
-    stdin: Mutex<Option<ChildStdin>>,
+    stdin: Mutex<ChildStdin>,
     child: Std<Option<Child>>,
     ended: Arc<AtomicBool>,
     last_active: Std<StdInstant>,
@@ -132,20 +122,7 @@ pub(in super::super) struct Viewer {
 
 impl Drop for Viewer {
     fn drop(&mut self) {
-        self.ended.store(true, Ordering::SeqCst);
-        self.closed.send_replace(true);
         self.task.abort();
-        if let Some(mut c) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = c.start_kill();
-            let deadline = StdInstant::now() + Duration::from_millis(500);
-            loop {
-                match c.try_wait() {
-                    Ok(Some(_)) | Err(_) => break,
-                    Ok(None) if StdInstant::now() >= deadline => break,
-                    Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-                }
-            }
-        }
     }
 }
 
@@ -487,22 +464,6 @@ pub(in super::super) async fn start(t: &dyn PaneTarget, cols: u16, rows: u16) ->
     Ok(())
 }
 
-/// The screen alone, for a console that has shown nothing yet.
-async fn capture_pane(t: &dyn PaneTarget, r: &Redactor) -> Option<String> {
-    let mut c = tmux(t).ok()?;
-    c.args(["capture-pane", "-p", "-e", "-t", NAME])
-        .stdout(Stdio::piped());
-    let o = timeout(Duration::from_secs(5), c.output())
-        .await
-        .ok()?
-        .ok()?;
-    if !o.status.success() || o.stdout.len() > CAPTURE_MAX {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&o.stdout).replace('\n', "\r\n");
-    Some(r.scrub_screen(&text))
-}
-
 /// The redraw asked for, when it comes: what the stream held before it is already in it.
 async fn redrawn(rx: &mut mpsc::Receiver<String>) -> Option<String> {
     timeout(Duration::from_secs(5), async {
@@ -611,77 +572,35 @@ impl Viewer {
         let (tx, mut rx) = mpsc::channel(64);
         let ended = Arc::new(AtomicBool::new(false));
         let (closed_tx, closed_rx) = watch::channel(false);
-        let task = tokio::spawn(pump(
-            stdout,
-            tx,
-            r.clone(),
-            life.clone(),
-            closed_rx,
-            ended.clone(),
-        ));
-
-        let mut initial = VecDeque::new();
-        let mut seen_visible = false;
-        let mut capture_ok = false;
+        let task = tokio::spawn(pump(stdout, tx, r, life.clone(), closed_rx, ended.clone()));
 
         // The whole console, history first, as the stream itself tells it.
         let asked = stdin.write_all(redraw_command().as_bytes()).await.is_ok()
             && stdin.flush().await.is_ok();
-        if asked && let Some(screen) = redrawn(&mut rx).await {
-            capture_ok = true;
-            // A blank one is left out: it would wipe the screen a later look finds.
-            if has_visible_text(&screen) {
-                initial.push_back(screen);
-                seen_visible = true;
-            }
-        }
-
-        if !seen_visible {
-            let wait = if fresh_tmux {
-                FRESH_FIRST_FRAME_WAIT
-            } else {
-                RESUME_FIRST_FRAME_WAIT
+        let drawn = if asked { redrawn(&mut rx).await } else { None };
+        // A console that has just started is blank yet: its first output is waited for.
+        let mut visible = drawn.as_deref().is_some_and(has_visible_text);
+        let mut initial = VecDeque::from_iter(drawn);
+        let wait = if fresh_tmux {
+            FRESH_FIRST_FRAME_WAIT
+        } else {
+            RESUME_FIRST_FRAME_WAIT
+        };
+        let deadline = Instant::now() + wait;
+        while !visible {
+            let next = tokio::select! {
+                _ = fired(&mut life) => return Err(StatusCode::NOT_FOUND),
+                next = timeout_at(deadline, rx.recv()) => next,
             };
-            let deadline = Instant::now() + wait;
-            let mut next_poll = Instant::now() + FIRST_FRAME_POLL;
-            while Instant::now() < deadline {
-                tokio::select! {
-                    _ = fired(&mut life) => return Err(StatusCode::NOT_FOUND),
-                    msg = rx.recv() => match msg {
-                        Some(chunk) => {
-                            let visible = has_visible_text(&chunk);
-                            initial.push_back(chunk);
-                            if visible {
-                                seen_visible = true;
-                                break;
-                            }
-                        }
-                        None => break,
-                    },
-                    _ = sleep_until(next_poll.min(deadline)) => {
-                        if let Some(text) = capture_pane(t.as_ref(), &r).await {
-                            capture_ok = true;
-                            if has_visible_text(&text) {
-                                let mut full = VecDeque::from(frames(&format!("\x1b[H\x1b[2J{text}")));
-                                full.append(&mut initial);
-                                initial = full;
-                                seen_visible = true;
-                                break;
-                            }
-                        }
-                        if ended.load(Ordering::SeqCst) {
-                            break;
-                        }
-                        next_poll = Instant::now() + FIRST_FRAME_POLL;
-                    }
-                }
-            }
+            let Ok(Some(chunk)) = next else { break };
+            visible = has_visible_text(&chunk);
+            initial.push_back(chunk);
         }
 
         if *life.borrow() {
             return Err(StatusCode::NOT_FOUND);
         }
-        if !capture_ok && !seen_visible && initial.is_empty() {
+        if initial.is_empty() {
             return Err(StatusCode::BAD_GATEWAY);
         }
 
@@ -690,17 +609,14 @@ impl Viewer {
             id: hex(16),
             dims: (cols, rows),
             target: t,
-            redactor: r,
             state: Mutex::new(State {
                 cursor: 0,
                 previous: String::new(),
                 staged: String::new(),
                 more: initial,
                 rx,
-                seen_visible,
-                capture_attempts: 0,
             }),
-            stdin: Mutex::new(Some(stdin)),
+            stdin: Mutex::new(stdin),
             child: Std::new(Some(child)),
             ended,
             last_active: Std::new(StdInstant::now()),
@@ -736,12 +652,7 @@ impl Viewer {
         paste: bool,
     ) -> std::result::Result<(), String> {
         if self.exited() {
-            return Err(format!(
-                "view ended (ended={} closed={} life={})",
-                self.ended.load(Ordering::SeqCst),
-                *self.closed.borrow(),
-                *self.life.borrow()
-            ));
+            return Err("view ended".into());
         }
         put_in(self.target.as_ref(), bytes, paste).await
     }
@@ -842,38 +753,11 @@ impl Viewer {
                 },
             }
         }
-        if st.staged.is_empty()
-            && !st.seen_visible
-            && st.capture_attempts < MAX_CAPTURE_ATTEMPTS
-            && !self.exited()
-        {
-            st.capture_attempts += 1;
-            let captured = tokio::select! {
-                _ = fired(&mut life) => return Ok(self.packet(st.cursor, String::new(), true)),
-                _ = fired(&mut closed_rx) => return Ok(self.packet(st.cursor, String::new(), true)),
-                res = capture_pane(self.target.as_ref(), &self.redactor) => res,
-            };
-            if let Some(text) = captured
-                && has_visible_text(&text)
-            {
-                st.seen_visible = true;
-                let mut chunks = frames(&format!("\x1b[H\x1b[2J{text}")).into_iter();
-                if let Some(first) = chunks.next() {
-                    st.staged.push_str(&first);
-                }
-                for rest in chunks {
-                    st.more.push_back(rest);
-                }
-            }
-        }
         self.touch();
         if st.staged.is_empty() {
             return Ok(self.packet(st.cursor, String::new(), false));
         }
         let data = std::mem::take(&mut st.staged);
-        if !st.seen_visible && has_visible_text(&data) {
-            st.seen_visible = true;
-        }
         st.cursor += 1;
         st.previous = data.clone();
         Ok(self.packet(st.cursor, data, false))
@@ -885,10 +769,7 @@ impl Viewer {
         if self.exited() || *self.life.borrow() {
             return Err(StatusCode::CONFLICT);
         }
-        let mut g = self.stdin.lock().await;
-        let Some(w) = g.as_mut() else {
-            return Err(StatusCode::CONFLICT);
-        };
+        let mut w = self.stdin.lock().await;
         let cmd = format!("refresh-client -C {c}x{r}\n");
         w.write_all(cmd.as_bytes())
             .await
@@ -914,17 +795,13 @@ impl Viewer {
         }
         st.staged.clear();
         st.more.clear();
-        let mut g = self.stdin.lock().await;
-        let Some(w) = g.as_mut() else {
-            return Ok(self.packet(st.cursor, String::new(), true));
-        };
+        let mut w = self.stdin.lock().await;
         if w.write_all(redraw_command().as_bytes()).await.is_err() || w.flush().await.is_err() {
             return Err(StatusCode::BAD_GATEWAY);
         }
         let Some(first) = redrawn(&mut st.rx).await else {
             return Err(StatusCode::BAD_GATEWAY);
         };
-        st.seen_visible = true;
         st.cursor += 1;
         st.previous = first.clone();
         Ok(self.packet(st.cursor, first, false))
@@ -932,10 +809,8 @@ impl Viewer {
 
     /// Ends only this viewer; the tmux server and the pane keep running.
     pub(in super::super) async fn close(&self) {
-        self.ended.store(true, Ordering::SeqCst);
         self.closed.send_replace(true);
         self.task.abort();
-        self.stdin.lock().await.take();
         let child = self.child.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(mut c) = child {
             let _ = c.kill().await;
@@ -943,21 +818,13 @@ impl Viewer {
     }
 }
 
-/// The commands of tmux that put input into a pane or its buffers.
-const TYPING: [&str; 4] = ["paste-buffer", "send-keys", "load-buffer", "set-buffer"];
-
 /// Runs one fixed tmux command form on the lane's socket and returns what it printed.
-/// `input` goes to its stdin (used for `load-buffer -`). `None` when tmux failed or timed out, or when the
-/// command would type into a view-only pane.
+/// `input` goes to its stdin (used for `load-buffer -`). `None` when tmux failed or timed out.
 pub(in super::super) async fn run(
     t: &dyn PaneTarget,
     args: &[&str],
     input: Option<&[u8]>,
 ) -> Option<Vec<u8>> {
-    // F65 CR1: a view-only pane takes no input by any command of tmux, not only through `keys`.
-    if !t.typing() && args.iter().any(|a| TYPING.contains(a)) {
-        return None;
-    }
     let mut c = tmux(t).ok()?;
     c.args(args).stdout(Stdio::piped());
     if input.is_some() {
@@ -1003,9 +870,6 @@ pub(in super::super) async fn put_in(
 ) -> std::result::Result<(), String> {
     if bytes.is_empty() {
         return Err("nothing to send".into());
-    }
-    if !t.typing() {
-        return Err("the pane is view only".into());
     }
     let buffer = format!("hh-in-{:016x}", OsRng.next_u64());
     let mut c = tmux(t).map_err(|e| format!("no tmux for the lane ({e})"))?;

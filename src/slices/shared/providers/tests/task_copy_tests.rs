@@ -331,31 +331,3 @@ async fn a_hand_in_again_is_the_executors_or_the_owners() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "no task named");
 }
-
-/// The hook-up: a task's turn takes its copy on a profile whose CLI has a task's lane (`Cli::for_task`:
-/// Claude, Kimi, Antigravity, and OpenCode for an OpenCode runtime) and on a `codex_api` profile (its task's
-/// own Codex line, `codex::takes_copy`), a subscription's `plan` among them; any other is `copy_unsupported`
-/// before anything starts.
-#[test]
-fn a_task_takes_its_copy_only_where_a_task_lane_exists() {
-    for kind in [
-        "claude",
-        "kimi",
-        "antigravity",
-        "api",
-        "glm",
-        "custom_api",
-        "local_model",
-        "codex_api",
-        "plan",
-    ] {
-        assert!(!super::super::copy_unsupported(kind), "{kind}");
-    }
-    for kind in ["", "other"] {
-        assert!(super::super::copy_unsupported(kind), "{kind}");
-    }
-    assert!(super::super::codex::takes_copy("codex_api"));
-    assert!(super::super::codex::takes_copy("plan"));
-    // A `codex_api` task is Codex's, never an OpenCode lane's.
-    assert_eq!(super::super::lane::Cli::for_task("codex_api"), None);
-}

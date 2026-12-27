@@ -111,7 +111,7 @@ describe("F72 drain, headMismatch, instructions, and return to the mailbox", () 
 });
 
 describe("F72 hostInbox and localization parity", () => {
-  test("deduplicates plain calls and keeps full prompts out of durable plan and dialogue instructions", async () => {
+  test("deduplicates plain calls and keeps full prompts out of durable instructions", async () => {
     const server = stubServer(() => "server-reply");
     const ask = vi.fn(async () => "host-reply");
     const ports: HostInboxPorts = {
@@ -133,14 +133,10 @@ describe("F72 hostInbox and localization parity", () => {
     ])).toEqual(["server-reply", "server-reply"]);
     expect(server.sentBodies.filter((b) => b.id === "dup-plain")).toHaveLength(1);
     expect(ask).not.toHaveBeenCalled();
-    await api.deliverDirect({ id: "plan-id", recipientId: "first-officer", entry: "Plan", history: [], source: "system", instructions: "Do plan" });
     await api.deliverDirect({ id: "dlg-id", recipientId: "first-officer", entry: "Talk", history: [], source: "captain", senderId: "captain", scope: "direct:captain", instructions: "Direct" });
-    await api.deliverOfficerMission({ id: "cmd-id", recipientId: "first-officer", prompt: "Secret", visible: "Run", history: [] });
-    expect(server.sentBodies.find((b) => b.id === "plan-id")?.instruction).toEqual({ kind: "plan", instructions: "Do plan" });
     expect(server.sentBodies.find((b) => b.id === "dlg-id")?.instruction).toEqual({ kind: "dialogue", instructions: "Direct" });
-    await api.deliverOfficerMission({ id: "mission-dlg", recipientId: "first-officer", senderId: "captain", prompt: "Private", visible: "Ask", history: [], dialogue: true });
+    await api.deliverOfficerMission({ id: "mission-dlg", recipientId: "first-officer", senderId: "captain", prompt: "Private", visible: "Ask", history: [] });
     expect(server.sentBodies.find((b) => b.id === "mission-dlg")).not.toHaveProperty("instruction");
-    expect(server.sentBodies.find((b) => b.id === "cmd-id")).not.toHaveProperty("instruction");
     api.inbox?.dispose();
   });
 

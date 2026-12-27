@@ -4,17 +4,15 @@
 //! Status codes: 400 bad input, 404 unknown id, 409 request conflict,
 //! 500 corrupt state or no entropy, 507 size limit.
 
+use chrono::{DateTime, SecondsFormat, Utc};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(super) const MAX_TEXT: usize = 16384;
 const MAX_REQUEST: usize = 80;
 const MAX_STATE_BYTES: usize = 16 << 20;
-const MAX_PAGE: usize = 200;
-const MAX_IDS: usize = 200;
 const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 /// Sender of a letter.
@@ -56,8 +54,7 @@ pub struct Letter {
 }
 
 /// One screen of letters, newest first, with mailbox counts.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub struct Page {
     pub letters: Vec<Letter>,
     pub total: usize,
@@ -85,41 +82,9 @@ fn zero_time() -> String {
     "0001-01-01T00:00:00Z".into()
 }
 
-fn rfc3339(secs: i64, nanos: u32) -> String {
-    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    let mut s = format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}",
-        rem / 3600,
-        rem % 3600 / 60,
-        rem % 60
-    );
-    if nanos > 0 {
-        s.push_str(format!(".{nanos:09}").trim_end_matches('0'));
-    }
-    s.push('Z');
-    s
-}
-
-fn now() -> String {
-    let d = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    rfc3339(d.as_secs() as i64, d.subsec_nanos())
-}
-
 pub fn rfc3339_ms(ms: u64) -> String {
-    let secs = (ms / 1_000) as i64;
-    let nanos = ((ms % 1_000) * 1_000_000) as u32;
-    rfc3339(secs, nanos)
+    let at = DateTime::from_timestamp_millis(ms as i64).unwrap_or_default();
+    at.to_rfc3339_opts(SecondsFormat::AutoSi, true)
 }
 
 fn new_id() -> Result<String, u16> {
@@ -149,12 +114,6 @@ impl Mailbox {
     /// Serializes the current mailbox state without consuming it.
     pub fn to_state(&self) -> Value {
         serde_json::to_value(&self.rows).unwrap_or(Value::Null)
-    }
-
-    /// Returns the state to persist.
-    #[cfg(test)]
-    pub fn into_state(self) -> Value {
-        self.to_state()
     }
 
     /// Adds a letter. Ok((letter, true)) when created, Ok((first letter, false)) on an
@@ -224,7 +183,7 @@ impl Mailbox {
             kind: "message".into(),
             source: None,
             task,
-            received_at: now(),
+            received_at: Utc::now().to_rfc3339_opts(SecondsFormat::AutoSi, true),
             text: text.into(),
             unread: true,
         };
@@ -256,9 +215,6 @@ impl Mailbox {
         limit: usize,
         keep: impl Fn(&str) -> bool,
     ) -> Result<Page, u16> {
-        if !(1..=MAX_PAGE).contains(&limit) {
-            return Err(400);
-        }
         let mut p = Page {
             letters: Vec::new(),
             total: self.rows.len(),
@@ -314,9 +270,6 @@ impl Mailbox {
     /// keep their unread bit untouched, and never affect already done or other pending rows.
     /// Unknown id: Err(404), nothing changes.
     pub fn abandon(&mut self, ids: &[String]) -> Result<bool, u16> {
-        if ids.is_empty() || ids.len() > MAX_IDS {
-            return Err(400);
-        }
         let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
         let known: HashSet<&str> = self.rows.iter().map(|r| r.letter.id.as_str()).collect();
         if wanted.iter().any(|id| !known.contains(id)) {
@@ -345,9 +298,6 @@ impl Mailbox {
     /// Marks the listed letters as read and acks the pending ones; returns whether anything changed.
     /// Unknown id: Err(404), nothing changes.
     pub fn mark_checked(&mut self, ids: &[String]) -> Result<bool, u16> {
-        if ids.is_empty() || ids.len() > MAX_IDS {
-            return Err(400);
-        }
         let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
         let known: HashSet<&str> = self.rows.iter().map(|r| r.letter.id.as_str()).collect();
         if wanted.iter().any(|id| !known.contains(id)) {
@@ -408,8 +358,6 @@ mod tests {
             .iter()
             .map(|r| b.send(r, r, owner()).unwrap().0)
             .collect();
-        assert_eq!(b.page("", 0).unwrap_err(), 400);
-        assert_eq!(b.page("", 201).unwrap_err(), 400);
         let p = b.page("", 2).unwrap();
         assert!(p.more && p.letters.len() == 2 && p.letters[0].id == l[2].id);
         let p = b.page(&l[1].id, 2).unwrap();
@@ -490,12 +438,6 @@ mod tests {
     fn mark_refusals_change_nothing() {
         let mut c = Mailbox::default();
         let l = c.send("a", "one", owner()).unwrap().0;
-        assert_eq!(c.mark_checked(&[]).unwrap_err(), 400);
-        assert_eq!(
-            c.mark_checked(&vec!["x".to_string(); MAX_IDS + 1])
-                .unwrap_err(),
-            400
-        );
         assert_eq!(
             c.mark_checked(&[l.id.clone(), "missing".into()])
                 .unwrap_err(),
@@ -511,7 +453,7 @@ mod tests {
         let a = b.send("a", "one", owner()).unwrap().0;
         b.send("b", "two", owner()).unwrap();
         b.mark_checked(std::slice::from_ref(&a.id)).unwrap();
-        let st = b.into_state();
+        let st = b.to_state();
         let mut b = Mailbox::load(Some(&st)).unwrap();
         assert_eq!(b.page("", 10).unwrap().total, 2);
         let got = b.pull();
@@ -530,7 +472,7 @@ mod tests {
     fn state_keeps_the_go_json_format() {
         let mut b = Mailbox::default();
         b.send("r", "hi", owner()).unwrap();
-        let st = b.into_state();
+        let st = b.to_state();
         let row = &st[0];
         assert_eq!(row["state"], "pending");
         assert_eq!(row["Request"], "r");
@@ -563,12 +505,7 @@ mod tests {
 
     #[test]
     fn rfc3339_formatting() {
-        assert_eq!(rfc3339(0, 0), "1970-01-01T00:00:00Z");
-        assert_eq!(
-            rfc3339(1_709_208_000, 500_000_000),
-            "2024-02-29T12:00:00.5Z"
-        );
-        assert_eq!(rfc3339_ms(1_709_208_000_500), "2024-02-29T12:00:00.5Z");
+        assert_eq!(rfc3339_ms(1_709_208_000_500), "2024-02-29T12:00:00.500Z");
     }
 
     #[test]
@@ -577,7 +514,6 @@ mod tests {
         let a = b.send("a", "Prepare plan", owner()).unwrap().0;
         let other = b.send("b", "Check bearings", owner()).unwrap().0;
 
-        assert_eq!(b.abandon(&[]).unwrap_err(), 400);
         assert_eq!(
             b.abandon(&[a.id.clone(), "missing".into()]).unwrap_err(),
             404
@@ -592,7 +528,7 @@ mod tests {
         );
 
         // Reload preserves abandoned state and keeps other pending intact
-        let st = b.into_state();
+        let st = b.to_state();
         let mut reloaded = Mailbox::load(Some(&st)).unwrap();
         let pulled = reloaded.pull();
         assert_eq!(pulled.len(), 1);

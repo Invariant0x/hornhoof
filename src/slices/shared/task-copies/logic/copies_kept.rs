@@ -73,14 +73,9 @@ pub(super) fn seam(name: &str) {
 
 #[cfg(test)]
 impl Place {
-    /// The tests' seam: `seam` runs on this thread once, after a reader outside a step found the mirror's
-    /// config not as kept and before it tries step.lock (a step through meanwhile).
-    pub(in super::super) fn before_trying_step(&self, seam: impl FnOnce() + 'static) {
-        self.at_seam("before_try_step", seam);
-    }
-
     /// The tests' seam `name` (`before_try_step`, `after_init`, `before_fetch`, `before_branch_move`):
-    /// `seam` runs on this thread once, where the code reaches it.
+    /// `seam` runs on this thread once, where the code reaches it. `before_try_step` is reached after a reader outside
+    /// a step found the mirror's config not as kept and before it tries step.lock (a step through meanwhile).
     pub(in super::super) fn at_seam(&self, name: &'static str, seam: impl FnOnce() + 'static) {
         SEAMS.with(|seams| seams.borrow_mut().push((name, Box::new(seam))));
     }
@@ -92,7 +87,7 @@ pub(super) fn in_step() -> bool {
     IN_STEP.with(|inside| inside.get())
 }
 
-/// A session: 32 lowercase hex, safe as one path segment.
+/// A session or a turn's token: 32 lowercase hex, safe as one path segment.
 pub(in super::super) fn hex_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -400,15 +395,6 @@ impl Place {
         self.root
             .rename(copy, &kept)
             .map_err(|_| refuse("storage", "the bundle cannot be kept"))?;
-        // What moved is what was checked: a plain file of that length, else it goes.
-        if !self
-            .root
-            .stat(&kept)
-            .is_ok_and(|s| s.is_file() && s.len == len)
-        {
-            let _ = self.root.remove_dir_all(&kept_rel);
-            return Err(refuse("unsafe_path", "the kept bundle changed"));
-        }
         Ok(len)
     }
 

@@ -4,11 +4,11 @@ import type { ChatPorts, Line, Messages, ThreadKey } from "./workChatState";
 
 type Host = {
   paused: boolean;
-  groupPaused?: boolean;
+  groupPaused: boolean;
   loadConversation: (id: string) => Promise<Messages>;
   onSend: (id: string, text: string, history: Messages, told?: (r: Receipt) => void) => Promise<string>;
-  loadGroup?: (id: string, after?: string) => Promise<GroupMessages>;
-  onSendGroup?: (id: string, text: string, history: GroupMessages, clientId: string) => Promise<GroupMessages>;
+  loadGroup: (id: string, after?: string) => Promise<GroupMessages>;
+  onSendGroup: (id: string, text: string, history: GroupMessages, clientId: string) => Promise<GroupMessages>;
   media?: MediaPorts;
   filesIn?: (key: ThreadKey) => boolean;
 };
@@ -19,14 +19,12 @@ export function parseKey(key: string): ThreadKey {
   return { kind: key.slice(0, at) === "group" ? "group" : "direct", id: key.slice(at + 1) };
 }
 
-const noGroups = () => Promise.reject(new Error("groups are not connected"));
-
 /** The store's ports over the host's callbacks: a direct thread uses the first delivery's API, a group the second. */
 export function hostPorts(host: () => Host): ChatPorts {
   return {
     paused: (key) => {
       const h = host();
-      return parseKey(key).kind === "group" ? (h.groupPaused ?? h.paused) : h.paused;
+      return parseKey(key).kind === "group" ? h.groupPaused : h.paused;
     },
     media: (key) => {
       const h = host();
@@ -34,8 +32,7 @@ export function hostPorts(host: () => Host): ChatPorts {
     },
     load: async (key, after): Promise<Line[]> => {
       const { kind, id } = parseKey(key);
-      if (kind === "direct") return host().loadConversation(id);
-      return (host().loadGroup ?? noGroups)(id, after);
+      return kind === "direct" ? host().loadConversation(id) : host().loadGroup(id, after);
     },
     send: async (key, text, history, clientId, told): Promise<Line[]> => {
       const { kind, id } = parseKey(key);
@@ -44,7 +41,6 @@ export function hostPorts(host: () => Host): ChatPorts {
         const reply = await h.onSend(id, text, history as Messages, told);
         return reply ? [{ who: "mira", body: reply, at: Date.now() }] : [];
       }
-      if (!h.onSendGroup) return noGroups();
       return h.onSendGroup(id, text, history as GroupMessages, clientId);
     },
   };

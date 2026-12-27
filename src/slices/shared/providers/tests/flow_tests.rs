@@ -932,11 +932,11 @@ async fn a_codex_api_tasks_gateway_is_its_profiles_and_ends_with_its_access() {
         "include": ["reasoning.encrypted_content"],
         "prompt_cache_key": "codex-thread-1",
     });
-    let mark = line.begin_turn();
+    line.begin_turn();
     for _ in 0..2 {
         assert_eq!(to_gateway(&base, &key, &asked).await, (200, None));
     }
-    assert_eq!(line.ran_model(mark).as_deref(), Some("gpt-5-2026-01-01"));
+    assert_eq!(line.ran_model().as_deref(), Some("gpt-5-2026-01-01"));
     line.end_turn();
     let cache_key = {
         let seen = seen.lock().unwrap();

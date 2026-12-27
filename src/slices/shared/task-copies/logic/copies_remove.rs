@@ -53,8 +53,6 @@ impl Place {
     ) -> Result<Removed, Refusal> {
         let kind = self.copy_kind(target)?;
         if kind == CopyKind::Worktree {
-            // Its `.git` is still the line the server wrote, or it is not looked at at all (F65 G1).
-            self.copy_git(target)?;
             return Err(refuse(
                 "copy_outdated",
                 "the copy was made by an earlier version (a worktree of the mirror); the server does not \

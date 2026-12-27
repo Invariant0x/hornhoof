@@ -48,7 +48,7 @@
       "Forbidden": "the caller is neither the local owner nor a crew member the task is assigned to",
       "Internal": "the copies or the board cannot be read"
     },
-    "rule": "every opening is checked anew, with the same checks as path_of (who may work, the ready copy, the task's own branch with a head); no folder goes over before those checks pass, and no other folder is ever handed over in the copy's place; an opening marks the turn as running in the copy, one mark per turnToken ({startedAt, by, boot, token}: boot is this start of the server, so a mark of an earlier start is stale by itself; the same turn opening again keeps one mark; past 16 marks of this start the opening is Invalid(\"busy\") and no mark is dropped); while it runs the owner cannot remove the copy (turn_running); only end_turn takes a mark away, that turn's own (the lane stopping or closed, a turn that left no lane, or the owner): a hand-in leaves it, since the CLI may still stand in the clone (B1)"
+    "rule": "every opening is checked anew, with the same checks as path_of (who may work, the ready copy, the task's own branch with a head); no folder goes over before those checks pass, and no other folder is ever handed over in the copy's place; an opening marks the turn as running in the copy, one mark per turnToken ({startedAt, by, boot, token}: boot is this start of the server, so a mark of an earlier start is stale by itself; the same turn opening again keeps one mark; past 16 marks of this start the opening is Invalid(\"busy\") and no mark is dropped); while it runs the owner cannot remove the copy (turn_running); only end_turn takes a mark away, that turn's own (the lane stopping or closed, or a turn that left no lane): a hand-in leaves it, since the CLI may still stand in the clone (B1)"
   },
   "open_outbox": {
     "callers": ["shared/providers"],
@@ -87,21 +87,21 @@
       "Invalid(<gate>)": "every refusal of open_copy (no_copy, removed, unsafe_path)",
       "Internal": "the record or the board cannot be read or written"
     },
-    "rule": "one step with the record: the work turn of whom may work; only task-<taskId> at exactly the commit named, through the quarantine (index-pack --strict, whole history, on the base, the bundle at most 256 MiB, one value of the branch, only packs moved); a commit the branch holds already is unchanged; in the ship's own repository the bundle's refs/heads/<base> is taken too when it continues the mirror's base (fast-forward only, whole history; any other is left alone), also when the branch is unchanged; a branch of a done or cancelled task that the base holds is then removed with its copy, never the turn's own; the bundle is removed and the turn's mark taken away"
+    "rule": "one step with the record: the work turn of whom may work; only task-<taskId> at exactly the commit named, through the quarantine (index-pack --strict, whole history, on the base, the bundle at most 256 MiB, one value of the branch, only packs moved); a commit the branch holds already is unchanged; in the ship's own repository the bundle's refs/heads/<base> is taken too when it continues the mirror's base (fast-forward only, whole history; any other is left alone), also when the branch is unchanged; a branch of a done or cancelled task that the base holds is then removed with its copy, never the turn's own; the bundle is removed, the turn's mark stays until end_turn"
   },
   "end_turn": {
     "callers": ["shared/providers"],
     "caller": "providers, when the task's lane stops or the task is closed",
     "input": {
       "taskId": "the task",
-      "turnToken": "the token the turn opened the copy with; required for a member; the owner without it ends every mark"
+      "turnToken": "required: the token the turn opened the copy with"
     },
     "output": {
       "outcome": "ended | none (no mark of that token)"
     },
     "refusals": {
-      "Invalid(\"invalid_input\")": "taskId missing or malformed, turnToken not 32 lowercase hex, or a member names no token",
-      "Forbidden": "the turn is marked by another member (the owner may end any)",
+      "Invalid(\"invalid_input\")": "taskId or turnToken missing or malformed (turnToken: 32 lowercase hex)",
+      "Forbidden": "the turn is marked by another member",
       "Internal": "the record cannot be read or written"
     },
     "rule": "takes that turn's mark away, never another turn's (H2); nothing else changes"

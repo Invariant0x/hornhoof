@@ -1,6 +1,5 @@
 import { expect, test, vi } from "vitest";
 import type { Subgoal, WorkItem } from "@contract";
-import { whenSaved } from "../ui/web/save";
 import { directoryIndex, responsible } from "../ui/web/model";
 import { awardTasks, readTasks, saveTasks } from "../ui/web/tasks";
 import { first } from "./support";
@@ -28,7 +27,8 @@ test("an edited task list goes to the project when there is one, else into the b
   const remember = vi.fn();
   const collect = vi.fn();
   const done = [task({ status: "done" })];
-  saveTasks({ server: { put, assignments: (next) => ({ items: next.tasks }) }, purpose, tasks: done, update, remember, collect });
+  const work = () => undefined;
+  saveTasks({ server: { put, assignments: (next) => ({ items: next.tasks }), work }, purpose, tasks: done, update, remember, collect });
   expect(update).toHaveBeenCalledWith({ title: "T", tasks: done });
   expect(put).toHaveBeenCalledWith("shared/assignments", { items: done });
   expect(remember).not.toHaveBeenCalled();
@@ -43,7 +43,7 @@ test("saving answers whether the project took the list: false when it refused it
   const tasks = [task()];
   const quiet = { update: vi.fn(), remember: vi.fn(), collect: vi.fn() };
   const refused = vi.fn(async () => false);
-  const server = { put: refused, assignments: (next: typeof purpose) => ({ items: next.tasks }) };
+  const server = { put: refused, assignments: (next: typeof purpose) => ({ items: next.tasks }), work: () => undefined };
   expect(await saveTasks({ server, purpose, tasks, ...quiet })).toBe(false);
   expect(await saveTasks({ server: { ...server, put: vi.fn(async () => true) }, purpose, tasks, ...quiet })).toBe(true);
   expect(await saveTasks({ server: undefined, purpose, tasks, ...quiet })).toBe(true);
@@ -55,17 +55,12 @@ test("a refused save puts the board back as it was: no unsaved task stays on it"
   const tasks = [...purpose.tasks, task({ id: "t-new" })];
   const update = vi.fn();
   const quiet = { remember: vi.fn(), collect: vi.fn() };
-  const assignments = (next: typeof purpose) => ({ items: next.tasks });
-  expect(await saveTasks({ server: { put: vi.fn(async () => false), assignments }, purpose, tasks, update, ...quiet })).toBe(false);
-  expect(update).toHaveBeenLastCalledWith(purpose);
-  // A save that cannot reach the project at all is undone the same way, and still fails.
-  update.mockClear();
-  const offline = vi.fn(async () => Promise.reject(new Error("offline")));
-  await expect(saveTasks({ server: { put: offline, assignments }, purpose, tasks, update, ...quiet })).rejects.toThrow("offline");
+  const server = { assignments: (next: typeof purpose) => ({ items: next.tasks }), work: () => undefined };
+  expect(await saveTasks({ server: { ...server, put: vi.fn(async () => false) }, purpose, tasks, update, ...quiet })).toBe(false);
   expect(update).toHaveBeenLastCalledWith(purpose);
   // A save that went through leaves the new list on the board.
   update.mockClear();
-  expect(await saveTasks({ server: { put: vi.fn(async () => true), assignments }, purpose, tasks, update, ...quiet })).toBe(true);
+  expect(await saveTasks({ server: { ...server, put: vi.fn(async () => true) }, purpose, tasks, update, ...quiet })).toBe(true);
   expect(update).toHaveBeenCalledTimes(1);
   expect(update).toHaveBeenLastCalledWith({ ...purpose, tasks });
 });
@@ -125,7 +120,7 @@ test("F91: reading and saving a task list keep what an earlier version wrote for
   const put = vi.fn(async () => true);
   const none: WorkItem[] = [];
   saveTasks({
-    server: { put, assignments: (next) => ({ items: next.tasks }) },
+    server: { put, assignments: (next) => ({ items: next.tasks }), work: () => undefined },
     purpose: { tasks: none },
     tasks: [read],
     update: vi.fn(),
@@ -149,12 +144,12 @@ function screen(start: Board) {
 
 /** A project whose saves are answered by the test; `held` is the last record of the tasks it knows. */
 function project(start: WorkItem[]) {
-  const answers: { resolve: (took: boolean) => void; reject: (error: Error) => void }[] = [];
+  const answers: ((took: boolean) => void)[] = [];
   const state = { held: { items: start, subgoals: [] as Subgoal[] } };
   const server = {
     put: vi.fn(
       (_key: "shared/assignments", _value: unknown) =>
-        new Promise<boolean>((resolve, reject) => answers.push({ resolve, reject })),
+        new Promise<boolean>((resolve) => answers.push(resolve)),
     ),
     assignments: (next: Board) => ({ items: next.tasks }),
     work: () => state.held,
@@ -179,20 +174,15 @@ function edit(shown: ReturnType<typeof screen>, server: ReturnType<typeof projec
   return saveTasks({ server, purpose, tasks, update: shown.update, ...quiet });
 }
 
-test.each(["refused", "failed"])("a %s save shows what the project holds now, and the next edit keeps it", async (how) => {
+test("a refused save shows what the project holds now, and the next edit keeps it", async () => {
   const { server, state, answer } = project(start());
   const shown = screen({ title: "T", tasks: start(), subgoals: [] });
   const saved = edit(shown, server, "t1", "Ours");
   state.held = meanwhile();
   // The goal was renamed while the save waited: that is not undone.
   shown.update({ ...shown.now(), title: "Renamed" });
-  if (how === "refused") {
-    answer().resolve(false);
-    expect(await saved).toBe(false);
-  } else {
-    answer().reject(new Error("offline"));
-    await expect(saved).rejects.toThrow("offline");
-  }
+  answer()(false);
+  expect(await saved).toBe(false);
   expect(shown.now()).toEqual({ title: "Renamed", tasks: meanwhile().items, subgoals: meanwhile().subgoals });
   // Nothing of ours is sent again by itself.
   expect(server.put).toHaveBeenCalledTimes(1);
@@ -201,7 +191,7 @@ test.each(["refused", "failed"])("a %s save shows what the project holds now, an
   expect(server.put).toHaveBeenLastCalledWith("shared/assignments", {
     items: [meanwhile().items[0], { ...meanwhile().items[1], detail: "A later edit" }],
   });
-  answer().resolve(true);
+  answer()(true);
   expect(await next).toBe(true);
 });
 
@@ -209,33 +199,16 @@ test("a save that went through changes the screen once; with no record of the ta
   const { server, answer } = project(start());
   const shown = screen({ title: "T", tasks: start(), subgoals: [] });
   const saved = edit(shown, server, "t1", "Ours");
-  answer().resolve(true);
+  answer()(true);
   expect(await saved).toBe(true);
   expect(shown.update).toHaveBeenCalledTimes(1);
 
   const before = shown.now();
   const bare = { ...server, work: () => undefined };
   const refused = saveTasks({ server: bare, purpose: before, tasks: [], update: shown.update, ...quiet });
-  answer().resolve(false);
+  answer()(false);
   expect(await refused).toBe(false);
   expect(shown.now()).toBe(before);
-});
-
-test("the form of a task whose save was refused or failed stays as it was and says so", async () => {
-  const { server, answer } = project(start());
-  const shown = screen({ title: "T", tasks: start(), subgoals: [] });
-  const form = task({ detail: "Typed by the captain" });
-  const closed = vi.fn();
-  const save = (draft: WorkItem) => whenSaved(edit(shown, server, draft.id, draft.detail), closed);
-
-  const refused = save(form);
-  answer().resolve(false);
-  expect(await refused).toBe(false);
-  const failed = save(form);
-  answer().reject(new Error("offline"));
-  await expect(failed).rejects.toThrow("offline");
-  expect(closed).not.toHaveBeenCalled();
-  expect(form.detail).toBe("Typed by the captain");
 });
 
 test("finds who answers for a task: named, the doer, the doer's owner, the captain", () => {

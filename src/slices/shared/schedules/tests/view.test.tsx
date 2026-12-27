@@ -5,7 +5,6 @@ import View, { requestForForm } from "../ui/web/view";
 import {
   deleteSchedule,
   getSchedules,
-  parseSnapshot,
   proposeScheduleIntent,
   scheduleTask,
   updateSchedule,
@@ -30,7 +29,6 @@ const SAMPLE_PLAN = {
 };
 
 const SAMPLE_SNAPSHOT: SchedulesSnapshot = {
-  paused: false,
   workerConnected: true,
   plans: [
     SAMPLE_PLAN,
@@ -106,7 +104,7 @@ describe("schedules client", () => {
     });
   });
 
-  it("supports getSchedules, proposeScheduleIntent, updateSchedule, deleteSchedule and rejects bad payloads", async () => {
+  it("supports getSchedules, proposeScheduleIntent, updateSchedule and deleteSchedule", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(
@@ -153,9 +151,6 @@ describe("schedules client", () => {
 
     await deleteSchedule("sched-1");
     expect((fetchMock.mock.calls[3] as unknown as [string, RequestInit])[1].method).toBe("DELETE");
-
-    expect(() => parseSnapshot(null)).toThrow();
-    expect(() => parseSnapshot({ plans: "bad" })).toThrow();
   });
 });
 
@@ -248,7 +243,7 @@ describe("F74: the status of the last run is the state of its letter", () => {
   } as const;
 
   it.each(Object.entries(words))("names %s in every language", (lastLetter, expected) => {
-    const snapshot = parseSnapshot({ ...SAMPLE_SNAPSHOT, plans: [{ ...SAMPLE_PLAN, lastLetter }] });
+    const snapshot = { ...SAMPLE_SNAPSHOT, plans: [{ ...SAMPLE_PLAN, lastLetter }] } as SchedulesSnapshot;
     for (const [n, language] of (["en", "ru", "pt-BR"] as const).entries()) {
       const html = renderToStaticMarkup(
         <LocaleProvider initial={language}>
@@ -261,18 +256,11 @@ describe("F74: the status of the last run is the state of its letter", () => {
 });
 
 describe("F74: a server newer than this page", () => {
-  const future = {
-    ...SAMPLE_SNAPSHOT,
-    plans: [
-      { ...SAMPLE_PLAN, lastLetter: "future_state", holdReason: "future_hold" },
-      { ...SAMPLE_PLAN, id: "sched-ok" },
-    ],
-  };
-
-  it("does not drop the whole list for a letter state or a hold it does not know", () => {
-    const snapshot = parseSnapshot(future);
-    expect(snapshot.plans).toHaveLength(2);
-    expect(snapshot.plans[0]?.holdReason).toBe("unrecognized");
+  it("shows a letter state or a hold it does not know in words of its own", () => {
+    const snapshot = {
+      ...SAMPLE_SNAPSHOT,
+      plans: [{ ...SAMPLE_PLAN, lastLetter: "future_state", holdReason: "future_hold" }],
+    } as unknown as SchedulesSnapshot;
     const html = renderToStaticMarkup(
       <LocaleProvider initial="en">
         <View memberId="dev-1" initialData={snapshot} />
@@ -280,9 +268,5 @@ describe("F74: a server newer than this page", () => {
     );
     expect(html).toContain("does not recognise");
     expect(html).not.toContain("future_state");
-  });
-
-  it("stays strict about the mandatory fields", () => {
-    expect(() => parseSnapshot({ ...future, plans: [{ ...SAMPLE_PLAN, nextDueAtMs: "soon" }] })).toThrow();
   });
 });

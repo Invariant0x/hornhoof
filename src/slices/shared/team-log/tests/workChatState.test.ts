@@ -482,7 +482,6 @@ test("a refused recording kept as a chip goes again as the same letter", async (
       upload: async () => ({ id: "a".repeat(32), name: "v.webm", type: "audio/webm", size: 1 }),
       remove: async () => undefined,
       url: () => "",
-      maxBytes: 10,
     }),
   });
   const key = "group:crew";

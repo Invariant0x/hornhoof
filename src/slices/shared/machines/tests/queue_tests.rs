@@ -27,7 +27,7 @@ fn queued(work: &Work, letter: usize) -> Result<String> {
     let request = json!({"message": "x".repeat(letter)});
     work.server.update(|book| {
         book.fleet
-            .queue_call(&crew, &work.id, "a1", None, lane(), request)
+            .queue_call(&crew, &work.id, "a1", lane(), request)
     })
 }
 

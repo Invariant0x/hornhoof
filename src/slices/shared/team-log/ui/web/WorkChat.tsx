@@ -6,13 +6,12 @@ import {
   afterService,
   ChatStore,
   keyOf,
-  nextPane,
   routedPane,
   shownPane,
   type Contact,
   type Group,
   type Messages,
-  type PaneEvent,
+  type Pane,
   type PaneState,
   type ThreadKey,
 } from "./workChatState";
@@ -31,12 +30,11 @@ export type WorkChatProps = {
   /** Everyone who may have written, those who left the crew included: the lines are signed by it. */
   profiles?: Readonly<Record<string, Contact>>;
   selectedId?: string;
-  onSelect: (id: string) => void;
-  /** Writing is closed: in direct dialogs, and in groups too unless `groupPaused` says otherwise. */
+  /** Writing in direct dialogs is closed. */
   paused: boolean;
-  /** Writing in department groups is closed. Not given, it is `paused` (an older host). Who may write in a
-      group the server decides (403 not_member); the chat does not guess it. */
-  groupPaused?: boolean;
+  /** Writing in department groups is closed. Who may write in a group the server decides (403 not_member); the
+      chat does not guess it. */
+  groupPaused: boolean;
   /** This person does not write to agents directly (a member): the direct dialog has no message field. */
   closed?: boolean;
   onTerminal?: (id: string) => void;
@@ -58,10 +56,9 @@ export type WorkChatProps = {
       `selectedId`, and a narrow window shows its conversation. `selectedId` is the general pick, the host's
       own first agent for the wide list included: it never switches a narrow window to a conversation. */
   selected?: ThreadKey;
-  /** Delivery 2: called on any pick instead of `onSelect`. */
-  onSelectThread?: (key: ThreadKey) => void;
-  loadGroup?: (id: string, after?: string) => Promise<GroupMessages>;
-  onSendGroup?: (id: string, text: string, history: GroupMessages, clientId: string) => Promise<GroupMessages>;
+  onSelectThread: (key: ThreadKey) => void;
+  loadGroup: (id: string, after?: string) => Promise<GroupMessages>;
+  onSendGroup: (id: string, text: string, history: GroupMessages, clientId: string) => Promise<GroupMessages>;
   /** A messaging service's own panel (setting it up, its state), shown inside the chat in the
       conversation's place, with a way back on top. The open conversation and its draft stay. */
   servicePanel?: ReactNode;
@@ -192,18 +189,17 @@ export function WorkChat(p: WorkChatProps) {
     swapped.current = false;
     focusShown(root.current, pane);
   }, [pane, service]);
-  const move = (event: PaneEvent) => {
+  const move = (pane: Pane) => {
     swapped.current = true;
-    setState((v) => ({ ...v, pane: nextPane(v.pane, event) }));
+    setState((v) => ({ ...v, pane }));
   };
   const pick = (key: ThreadKey) => {
-    if (p.onSelectThread) p.onSelectThread(key);
-    else if (key.kind === "direct") p.onSelect(key.id);
-    move("select");
+    p.onSelectThread(key);
+    move("dialog");
     p.onDialog?.(key);
   };
   const back = () => {
-    move("back");
+    move("list");
     p.onDialog?.(undefined);
   };
   const serviceBack = () => {
@@ -215,7 +211,7 @@ export function WorkChat(p: WorkChatProps) {
       <section ref={root} className={s.chat} data-pane={pane} aria-label={t.chat}>
         <ContactList
           contacts={p.contacts}
-          groups={p.onSelectThread ? p.groups : undefined}
+          groups={p.groups}
           open={open}
           onCreateGroup={p.onCreateGroup}
           onPick={pick}

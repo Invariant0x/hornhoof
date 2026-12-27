@@ -331,8 +331,26 @@ fn queue_a1(fleet: &mut Fleet, crew: &CrewSnapshot, machine: &str) -> String {
         model: None,
     };
     fleet
-        .queue_call(crew, machine, "a1", None, lane, json!({}))
+        .queue_call(crew, machine, "a1", lane, json!({}))
         .unwrap()
+}
+#[test]
+fn a_key_taken_in_a_turn_on_a_task_names_the_task_for_the_log() {
+    let mut fleet = Fleet::default();
+    let machine = add(&mut fleet, "alice", 'a');
+    let crew = crew(&[("a1", Some(&machine)), ("a2", Some(&machine))]);
+    let body = json!({"agentId": "a1", "taskId": "t-1"});
+    fleet
+        .queue_provider(&machine, "chat", body, Some("t-1".into()))
+        .unwrap();
+    fleet.poll(&machine, None).unwrap();
+    let task_of = |agent: &str| {
+        let (found, task) = fleet.vault_ask(&crew, "ship", &machine, agent).unwrap();
+        assert_eq!(found, agent);
+        task
+    };
+    assert_eq!(task_of("a1").as_deref(), Some("t-1"));
+    assert_eq!(task_of("a2"), None);
 }
 #[test]
 fn the_key_of_the_project_is_made_once_and_a_join_is_the_only_one_that_tells_it() {

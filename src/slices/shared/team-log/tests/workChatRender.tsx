@@ -11,12 +11,15 @@ export function workChatProps(over: Partial<WorkChatProps> = {}): WorkChatProps 
   return {
     contacts: { mira: { name: "Mira", role: "First officer", online: true, subscription: "Codex" } },
     selectedId: "mira",
-    onSelect: nothing,
+    onSelectThread: nothing,
     paused: false,
+    groupPaused: false,
     onTerminal: nothing,
     onProfile: nothing,
     onConnect: nothing,
     loadConversation: async (): Promise<Messages> => [],
+    loadGroup: async () => [],
+    onSendGroup: async () => [],
     onSend: async () => "",
     ...over,
   };

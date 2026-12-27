@@ -453,7 +453,6 @@ test("ProposalDialog and ToolCard honor captain consentless JS activation vs off
             tool: captainJsTool,
             version: 1,
             initiator: "captain",
-            answer: "Ready",
           }}
           paused={false}
           busy={false}
@@ -481,7 +480,6 @@ test("ProposalDialog and ToolCard honor captain consentless JS activation vs off
             tool: officerTool,
             version: 1,
             initiator: "officer",
-            answer: "Proposed",
           }}
           paused={false}
           busy={false}
@@ -505,8 +503,8 @@ test("ProposalDialog and ToolCard honor captain consentless JS activation vs off
           busy={false}
           snapshot={{ goalTitle: "", subgoals: [], tasks: [] }}
           t={copy[lang]}
-          run={async () => {}}
-          apply={() => {}}
+          run={async () => null}
+          changed={() => {}}
         />
       </LocaleProvider>,
     );
@@ -538,7 +536,7 @@ test("ProposalDialog and ToolCard honor captain consentless JS activation vs off
     const brokenDialog = renderToStaticMarkup(
       <LocaleProvider initial={lang}>
         <ProjectToolProposalDialog
-          proposal={{ tool: brokenTool, version: 1, initiator: "captain", answer: "Oops" }}
+          proposal={{ tool: brokenTool, version: 1, initiator: "captain" }}
           paused={false}
           busy={false}
           onRetryTrial={() => {}}

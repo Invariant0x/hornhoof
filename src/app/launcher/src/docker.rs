@@ -239,13 +239,27 @@ fn cmd_name(args: &[&str]) -> String {
         .join(" ")
 }
 
-fn call(d: &dyn Docker, args: &[&str], env: &[(String, String)]) -> crate::Result<Output> {
-    d.run_with_env(args, env)
-        .map_err(|e| format!("Cannot run Docker: {e}"))
+fn ran(out: std::io::Result<Output>) -> crate::Result<Output> {
+    out.map_err(|e| format!("Cannot run Docker: {e}"))
+}
+
+/// What a command printed, or what Docker said when it failed.
+fn checked(args: &[&str], out: std::io::Result<Output>) -> crate::Result<String> {
+    let out = ran(out)?;
+    if !out.status.success() {
+        return Err(format!(
+            "Docker command '{}' failed: {}",
+            cmd_name(args),
+            short_stderr(&out)
+        ));
+    }
+    String::from_utf8(out.stdout)
+        .map(|s| s.trim().to_string())
+        .map_err(|_| "Docker returned invalid UTF-8.".to_string())
 }
 
 pub fn exec(d: &dyn Docker, args: &[&str]) -> crate::Result<String> {
-    exec_with_env(d, args, &[])
+    checked(args, d.run(args))
 }
 
 pub fn exec_with_env(
@@ -253,31 +267,11 @@ pub fn exec_with_env(
     args: &[&str],
     env: &[(String, String)],
 ) -> crate::Result<String> {
-    let out = call(d, args, env)?;
-    if !out.status.success() {
-        return Err(format!(
-            "Docker command '{}' failed: {}",
-            cmd_name(args),
-            short_stderr(&out)
-        ));
-    }
-    String::from_utf8(out.stdout)
-        .map(|s| s.trim().to_string())
-        .map_err(|_| "Docker returned invalid UTF-8.".to_string())
+    checked(args, d.run_with_env(args, env))
 }
 
 pub fn exec_to_file(d: &dyn Docker, args: &[&str], out_file: std::fs::File) -> crate::Result<()> {
-    let out = d
-        .run_to_file(args, out_file)
-        .map_err(|e| format!("Cannot run Docker: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "Docker command '{}' failed: {}",
-            cmd_name(args),
-            short_stderr(&out)
-        ));
-    }
-    Ok(())
+    checked(args, d.run_to_file(args, out_file)).map(drop)
 }
 
 pub fn exec_from_file(
@@ -285,19 +279,7 @@ pub fn exec_from_file(
     args: &[&str],
     in_file: std::fs::File,
 ) -> crate::Result<String> {
-    let out = d
-        .run_from_file(args, in_file)
-        .map_err(|e| format!("Cannot run Docker: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "Docker command '{}' failed: {}",
-            cmd_name(args),
-            short_stderr(&out)
-        ));
-    }
-    String::from_utf8(out.stdout)
-        .map(|s| s.trim().to_string())
-        .map_err(|_| "Docker returned invalid UTF-8.".to_string())
+    checked(args, d.run_from_file(args, in_file))
 }
 
 pub fn parse_host_for_arch(s: &str, expected: ContainerArch) -> crate::Result<HostInfo> {
@@ -403,7 +385,7 @@ pub fn owned(d: &dyn Docker, kind: &str, name: &str) -> crate::Result<bool> {
         _ => return Err("Unknown Docker resource type.".into()),
     };
     check_name(name)?;
-    let out = call(d, &[kind, "inspect", "--format", format, name], &[])?;
+    let out = ran(d.run(&[kind, "inspect", "--format", format, name]))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).to_lowercase();
         if err.contains("no such") || (kind == "network" && err.contains("not found")) {

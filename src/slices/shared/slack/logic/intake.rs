@@ -35,15 +35,6 @@ fn postpone(s: &mut State, item: &Incoming, now: u64) {
     }
 }
 
-/// The line of the group history that was written from Slack is remembered, so it is not carried back.
-fn remember_line(s: &mut State, channel: &str, line: Option<String>) {
-    if let (Some(line), Some(c)) = (line, s.channels.get_mut(channel)) {
-        c.own_lines.push(line);
-        let extra = c.own_lines.len().saturating_sub(200);
-        c.own_lines.drain(..extra);
-    }
-}
-
 enum Step {
     /// `link <code>` in a direct channel.
     Link(String),
@@ -63,7 +54,6 @@ enum Step {
     Group {
         principal: Principal,
         department: String,
-        channel: String,
     },
 }
 
@@ -210,7 +200,6 @@ impl Engine {
             Step::Group {
                 principal,
                 department,
-                channel,
             } => {
                 let body = json!({
                     "text": text,
@@ -221,13 +210,7 @@ impl Engine {
                 let answer = company
                     .ask(principal, INBOX, Method::POST, sub, Some(body))
                     .await;
-                let line = answer
-                    .as_ref()
-                    .ok()
-                    .and_then(|(_, v)| v["message"]["id"].as_str().map(str::to_owned));
-                self.after_delivery(&item, &started, answer, |s| {
-                    remember_line(s, &channel, line)
-                });
+                self.after_delivery(&item, &started, answer, |_| {});
             }
         }
         true
@@ -264,7 +247,7 @@ impl Engine {
         kept: impl FnOnce(&mut State),
     ) {
         let now = self.now();
-        let _ = self.change_on(started, |s| match relay::taken(&answer, false) {
+        let _ = self.change_on(started, |s| match relay::taken(&answer) {
             relay::Taken::Kept => {
                 forget(s, item);
                 kept(s);
@@ -389,7 +372,6 @@ impl Engine {
         Step::Group {
             principal: principal(&member, &link.name, person.owner),
             department: conversation.trim_start_matches("group:").to_owned(),
-            channel: item.channel.clone(),
         }
     }
 }

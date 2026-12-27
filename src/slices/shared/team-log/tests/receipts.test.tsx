@@ -15,7 +15,7 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 const key = "direct:mira";
 const saved = () => Object.assign(new Error("the reply was lost"), { saved: true });
 const done = { id: "a".repeat(32), name: "voice.webm", type: "audio/webm", size: 3 };
-const media: MediaPorts = { upload: async () => done, remove: async () => undefined, url: () => "/f", maxBytes: 10 };
+const media: MediaPorts = { upload: async () => done, remove: async () => undefined, url: () => "/f" };
 
 async function rig(send: ChatPorts["send"]) {
   const store = new ChatStore({ load: async () => [], send, paused: () => false, media: () => media });
@@ -89,6 +89,7 @@ const html = (store: ChatStore, language: Language) =>
         contacts={{ mira: { name: "Mira", role: "Officer", online: true, subscription: "Codex" } }}
         store={store}
         paused={false}
+        groupPaused={false}
         onBack={vi.fn()}
         onTerminal={vi.fn()}
         onProfile={vi.fn()}
@@ -137,7 +138,7 @@ const line = (id: string, who: string, status: Meeting["lines"][number]["status"
 });
 function meetingHtml(lines: Meeting["lines"]) {
   const meeting: Meeting = { scope: "project", version: 1, members: [person("mira")], lines };
-  const runtime: Runtime = { directory: { members: [], machines: [], subscriptions: [] }, language: "en", roster: [] };
+  const runtime: Runtime = { directory: { members: [], machines: [], subscriptions: [] }, roster: [] };
   return renderToStaticMarkup(
     <LocaleProvider initial="en">
       <Transcript runtime={runtime} snapshot={{ meeting, active: new Set(), loaded: true, unsaved: false }} locked={false} send={() => {}} address={() => {}} />

@@ -51,7 +51,6 @@ export type ToolVersion = {
   consentedAt?: number;
   consentedBy?: string;
   activatedAt?: number;
-  rejectReason?: string;
   lastTrial?: TrialReport;
 };
 
@@ -179,9 +178,8 @@ export const rejectToolVersion = (
   toolId: string,
   version: number,
   expectedRevision: number,
-  reason?: string,
   signal?: AbortSignal,
-) => post(toolPath(toolId, `/versions/${version}/reject`), { expectedRevision, reason }, signal);
+) => post(toolPath(toolId, `/versions/${version}/reject`), { expectedRevision }, signal);
 
 export const disableProjectTool = (toolId: string, expectedRevision: number, signal?: AbortSignal) =>
   post(toolPath(toolId, "/disable"), { expectedRevision }, signal);

@@ -6,8 +6,8 @@ use super::stand::*;
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
 
-/// Channel C1 carries `ops`, the feed has begun, and the company's feed gives the same line each time.
-fn a_feed_that_repeats_one_line(stand: &Stand) {
+/// Channel C1 carries `ops`, the feed has begun, and the company's feed has one line.
+fn a_feed_of_one_line(stand: &Stand) {
     stand.anna_with_mira();
     stand.in_thread(&[]);
     stand.consent(true);
@@ -48,7 +48,7 @@ fn lines_posted(stand: &Stand) -> usize {
 #[tokio::test]
 async fn a_line_of_an_agent_waits_while_the_crew_cannot_be_read() {
     let stand = Stand::new();
-    a_feed_that_repeats_one_line(&stand);
+    a_feed_of_one_line(&stand);
     stand.people.unread.store(true, Ordering::Relaxed);
     round(&stand).await;
     let texts = stand.posted();
@@ -59,9 +59,9 @@ async fn a_line_of_an_agent_waits_while_the_crew_cannot_be_read() {
 }
 
 #[tokio::test]
-async fn the_same_portion_of_the_feed_twice_makes_one_post() {
+async fn a_line_of_the_feed_makes_one_post() {
     let stand = Stand::new();
-    a_feed_that_repeats_one_line(&stand);
+    a_feed_of_one_line(&stand);
     for _ in 0..3 {
         round(&stand).await;
     }
@@ -71,7 +71,7 @@ async fn the_same_portion_of_the_feed_twice_makes_one_post() {
 #[tokio::test]
 async fn a_restart_between_the_portions_makes_no_second_post() {
     let stand = Stand::new();
-    a_feed_that_repeats_one_line(&stand);
+    a_feed_of_one_line(&stand);
     round(&stand).await;
     let again = stand.restarted();
     again.work_once().await;
@@ -82,7 +82,7 @@ async fn a_restart_between_the_portions_makes_no_second_post() {
 #[tokio::test]
 async fn an_error_of_slack_and_then_success_makes_one_post_and_a_repeat_of_the_portion_none() {
     let stand = Stand::new();
-    a_feed_that_repeats_one_line(&stand);
+    a_feed_of_one_line(&stand);
     stand
         .fake
         .then("chat.postMessage", Err(WebError::unreachable()));

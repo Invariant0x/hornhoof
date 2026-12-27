@@ -46,13 +46,9 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
                 .as_str()
                 .filter(|id| !id.is_empty() && id.len() <= 100)
                 .ok_or(OperationError::Invalid("invalid_input"))?;
-            // H2: the turn's own token; only the owner may name none (and so end every mark).
-            let token = match input.get("turnToken") {
-                None => None,
-                Some(t) => Some(
-                    super::api::turn_token(t).ok_or(OperationError::Invalid("invalid_input"))?,
-                ),
-            };
+            // H2: the turn's own token: its end takes that mark away, no other.
+            let token = super::api::turn_token(&input["turnToken"])
+                .ok_or(OperationError::Invalid("invalid_input"))?;
             super::api::end_turn(who, task, token)
         }
         _ => Err(OperationError::UnknownOperation),

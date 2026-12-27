@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::thread::LocalKey;
 
-pub(super) const PROVIDERS: [&str; 7] = [
+const PROVIDERS: [&str; 7] = [
     "Claude",
     "Codex",
     "Kimi",
@@ -14,7 +14,7 @@ pub(super) const PROVIDERS: [&str; 7] = [
     "API",
     "Local model",
 ];
-pub(super) const LEGACY_PROVIDERS: [&str; 2] = ["ChatGPT", "OpenAI API"];
+const LEGACY_PROVIDERS: [&str; 2] = ["ChatGPT", "OpenAI API"];
 
 fn identifier(value: &Value) -> Option<&str> {
     value.as_str().filter(|s| {

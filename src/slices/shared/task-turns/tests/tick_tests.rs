@@ -188,17 +188,6 @@ fn an_answer_a_lost_reply_and_a_given_up_letter_are_told_to_the_board() {
 }
 
 #[test]
-fn the_officers_letter_goes_once_even_when_the_officer_is_busy() {
-    let stop = json!({ "agent": "mira", "id": "x-stop", "text": "Waits", "send": "now" });
-    let ship = Ship::of(vec![letter("a", "mira", "free"), stop]);
-    ship.stands("a", json!({ "state": "waiting" }));
-    tick(&ship, false);
-    tick(&ship, false);
-    assert_eq!(ship.sent_ids(), ["x-stop"]);
-    assert!(ship.sent.borrow()[0].get("task").is_none());
-}
-
-#[test]
 fn a_letter_the_box_does_not_take_holds_back_none_behind_it() {
     let ship = Ship::of(vec![
         letter("refused", "mira", "free"),

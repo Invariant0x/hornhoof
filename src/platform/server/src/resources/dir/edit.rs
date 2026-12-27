@@ -25,29 +25,24 @@ fn stem(name: &str) -> String {
     name.chars().take(24).collect()
 }
 
-/// Whether `file` is a temporary file of a write of `name`: `.<name>.tmp-<pid>-<n>` of a `Store`,
-/// `.<start of name>.<pid>.<n>.<nanos>.tmp` of a [`Dir`], `.<name>.<pid>.<n>.tmp` of the system store of earlier
-/// versions.
+/// Whether `file` is a temporary file of a write of `name`: `.<start of name>.<pid>.<n>.<nanos>.tmp` of a [`Dir`],
+/// `.<name>.<pid>.<n>.tmp` of the system store of earlier versions.
 fn is_left_of(file: &str, name: &str) -> bool {
-    let after = |stem: &str| {
-        let rest = file.strip_prefix('.')?.strip_prefix(stem)?;
-        rest.strip_prefix('.')
-    };
-    let numbers = |text: Option<&str>, between: char, count: usize| {
-        text.is_some_and(|text| {
-            let mut parts = text.split(between);
+    let numbers = |stem: &str, count: usize| {
+        let rest = file.strip_prefix('.').and_then(|f| f.strip_prefix(stem));
+        let rest = rest.and_then(|rest| rest.strip_prefix('.')?.strip_suffix(".tmp"));
+        rest.is_some_and(|text| {
+            let mut parts = text.split('.');
             parts.clone().count() == count
                 && parts.all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
         })
     };
-    let dotted = |stem: &str| after(stem).and_then(|rest| rest.strip_suffix(".tmp"));
-    let store = after(name).and_then(|rest| rest.strip_prefix("tmp-"));
-    numbers(store, '-', 2) || numbers(dotted(name), '.', 2) || numbers(dotted(&stem(name)), '.', 3)
+    numbers(name, 2) || numbers(&stem(name), 3)
 }
 
 /// Removes what killed processes left of writes of `name` in this folder, and nothing else. Every write and
 /// removal of a name calls it. Best effort: the caller's own work goes on whatever happens here.
-pub(crate) fn remove_left(folder: BorrowedFd<'_>, name: &OsStr) {
+fn remove_left(folder: BorrowedFd<'_>, name: &OsStr) {
     let (Some(name), Ok(entries)) = (name.to_str(), sys::Dir::read_from(folder)) else {
         return;
     };

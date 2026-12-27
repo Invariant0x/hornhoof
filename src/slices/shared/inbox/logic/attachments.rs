@@ -5,7 +5,7 @@
 //! the server's own records, so a name or a type in the request is never trusted.
 use app_core::access::Principal;
 use app_platform::operations::OperationError;
-use app_platform::ports::incoming::{LINE, MAX_FILES, file_of, line};
+use app_platform::ports::incoming::{self, LINE, MAX_FILES, file_of, line};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -36,53 +36,24 @@ pub(super) struct Bound {
     taken: Vec<String>,
 }
 
-/// One `[[hh-file:…]]` line: the id and the size it names. The type and the name are not used.
-fn parse(line: &str) -> Option<(String, u64)> {
-    let inner = line.strip_prefix(LINE)?.strip_suffix("]]")?;
-    let mut parts = inner.splitn(4, ':');
-    let id = parts.next()?;
-    let size = parts.next()?;
-    let (_mime, _name) = (parts.next()?, parts.next()?);
-    let hex = id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    let digits = !size.is_empty() && size.len() <= 20 && size.bytes().all(|b| b.is_ascii_digit());
-    if !(hex && digits) {
-        return None;
-    }
-    Some((id.to_owned(), size.parse().ok()?))
-}
-
 /// The file lines at the end of a letter: the id and the size each one names.
 type FileLines = Vec<(String, u64)>;
 
-/// The text without its trailing file lines, and those lines. `Err`: a line that starts like one
-/// but is not, or more than four.
+/// The text without its trailing file lines, and those lines. `Err`: more than four, or a line that starts like one
+/// but is not.
 fn trailing(text: &str) -> Result<(&str, FileLines), Failure> {
-    let mut files = Vec::new();
-    let mut rest = text.trim_end();
-    loop {
-        let (before, last) = rest.rsplit_once('\n').unwrap_or(("", rest));
-        let line = last.trim();
-        if !line.starts_with(LINE) {
-            break;
-        }
-        let Some(file) = parse(line) else {
-            return Err(refusal(StatusCode::BAD_REQUEST, "invalid_attachment", None));
-        };
-        files.push(file);
-        if files.len() > MAX_FILES {
-            return Err(refusal(
-                StatusCode::BAD_REQUEST,
-                "too_many_attachments",
-                None,
-            ));
-        }
-        rest = before.trim_end();
-        if before.is_empty() {
-            break;
-        }
+    let (body, lines) = incoming::trailing(text);
+    let refused = |code| Err(refusal(StatusCode::BAD_REQUEST, code, None));
+    if lines.len() > MAX_FILES {
+        return refused("too_many_attachments");
     }
-    files.reverse();
-    Ok((rest, files))
+    let last = body.trim_end().lines().next_back().unwrap_or_default();
+    if last.trim().starts_with(LINE) {
+        return refused("invalid_attachment");
+    }
+    let files = lines.into_iter().filter_map(file_of);
+    let files = files.map(|(id, size, ..)| (id.to_owned(), size)).collect();
+    Ok((body, files))
 }
 
 /// Only text can address an agent. A file name containing an @ is not a mention.
@@ -140,16 +111,6 @@ pub(super) fn placed(call: Call, who: &Principal, agent: &str, thread: &str, tex
     lines.collect::<Vec<_>>().join("\n")
 }
 
-/// The conversation the files belong to: a department's group, or the owner's direct
-/// conversation with the agent who receives the letter.
-fn thread_of(recipient: &str, scope: &str) -> String {
-    if scope.starts_with("group:") {
-        scope.to_owned()
-    } else {
-        format!("direct:{recipient}")
-    }
-}
-
 /// Where the files of one letter live: the conversation, the agent the letter goes to and, in a group, the line.
 pub(super) struct Place {
     thread: String,
@@ -158,14 +119,6 @@ pub(super) struct Place {
 }
 
 impl Place {
-    fn of(recipient: &str, scope: &str) -> Self {
-        Self {
-            thread: thread_of(recipient, scope),
-            recipient: recipient.to_owned(),
-            line: None,
-        }
-    }
-
     /// A letter of `send`. A meeting's letter (source `meeting`, scope `project` or `task/<id>` with an id) goes
     /// to that meeting's conversation; any other meeting letter goes to the direct one. A group is never reached
     /// through `send`: a letter that names a group scope has no conversation for files (the empty thread), and
@@ -188,8 +141,9 @@ impl Place {
 
     fn group(recipient: &str, scope: &str, line: &str) -> Self {
         Self {
+            thread: scope.to_owned(),
+            recipient: recipient.to_owned(),
             line: Some(line.to_owned()),
-            ..Self::of(recipient, scope)
         }
     }
 
@@ -221,31 +175,18 @@ pub(super) fn unheard(
         return false;
     }
     // A group's letter is not written by `send`: its files lie in the group.
-    let place = if scope.starts_with("group:") {
-        Place::of(recipient, scope)
+    let thread = if scope.starts_with("group:") {
+        scope.to_owned()
     } else {
-        Place::sent(recipient, source, scope)
+        Place::sent(recipient, source, scope).thread
     };
     let ids: Vec<&str> = files.iter().map(|(id, _)| id.as_str()).collect();
-    let input = json!({ "thread": place.thread, "ids": ids });
+    let input = json!({ "thread": thread, "ids": ids });
     call(me, "hearing", input).is_ok_and(|out| out["hearing"] == true)
 }
 
 /// Checks and binds the files a letter names. Returns the text to write (its file lines written
 /// again from the server's records) and what was bound, or the text untouched if it names none.
-#[cfg(test)]
-pub(super) fn bind(
-    call: Call,
-    owner: &Principal,
-    recipient: &str,
-    scope: &str,
-    letter: &str,
-    text: String,
-) -> Result<(String, Option<Bound>), Failure> {
-    bind_at(call, owner, &Place::of(recipient, scope), letter, text)
-}
-
-/// [`bind`] for a letter whose place is already worked out.
 pub(super) fn bind_at(
     call: Call,
     owner: &Principal,
@@ -445,6 +386,12 @@ mod tests {
         }))
     }
 
+    /// The files of the owner's own letter to `recipient`.
+    fn bind(call: Call, recipient: &str, text: String) -> Result<(String, Option<Bound>), Failure> {
+        let place = Place::sent(recipient, "captain", "direct:captain");
+        bind_at(call, &owner(), &place, "l1", text)
+    }
+
     fn code(r: Result<(String, Option<Bound>), Failure>) -> (StatusCode, String) {
         let (status, body) = r.err().expect("refused");
         (
@@ -456,8 +403,7 @@ mod tests {
     #[test]
     fn a_letter_without_files_is_left_alone_and_nothing_is_called() {
         for text in ["привет", "see [[hh-file:x]] inline\nand more", ""] {
-            let (out, bound) =
-                bind(media, &owner(), "mira", "direct:captain", "l1", text.into()).unwrap();
+            let (out, bound) = bind(media, "mira", text.into()).unwrap();
             assert_eq!(out, text);
             assert!(bound.is_none());
         }
@@ -467,7 +413,7 @@ mod tests {
     #[test]
     fn the_lines_are_written_again_from_the_record_never_from_the_request() {
         let text = format!("смотри\n\n[[hh-file:{A}:5:text/html:evil.html]]\n");
-        let (out, bound) = bind(media, &owner(), "mira", "direct:captain", "l1", text).unwrap();
+        let (out, bound) = bind(media, "mira", text).unwrap();
         assert_eq!(
             out,
             format!("смотри\n\n[[hh-file:{A}:5:image/png:фото.png]]")
@@ -487,7 +433,7 @@ mod tests {
             }))
         }
         let text = format!("[[hh-file:{A}:5:image/png:a.png]]");
-        let (out, _) = bind(odd, &owner(), "mira", "direct:captain", "l1", text).unwrap();
+        let (out, _) = bind(odd, "mira", text).unwrap();
         assert_eq!(out, format!("[[hh-file:{A}:5:image/png:50%25 [1%5D.png]]"));
     }
 
@@ -514,7 +460,7 @@ mod tests {
     #[test]
     fn another_conversation_another_size_a_broken_line_or_five_files_are_refused() {
         let line = |id: &str, size: u64| format!("[[hh-file:{id}:{size}:image/png:a.png]]");
-        let ask = |to: &str, text: String| bind(media, &owner(), to, "direct:captain", "l1", text);
+        let ask = |to: &str, text: String| bind(media, to, text);
         assert_eq!(
             code(ask("lev", line(A, 5))),
             (StatusCode::BAD_REQUEST, "media_not_found".into())
@@ -568,7 +514,8 @@ mod tests {
     #[test]
     fn a_group_letter_names_the_group_and_refusals_of_the_owner_slice_map_to_codes() {
         let text = format!("[[hh-file:{A}:5:image/png:a.png]]");
-        let _ = bind(media, &owner(), "mira", "group:ops", "l1", text.clone());
+        let place = Place::group("mira", "group:ops", "line-1");
+        let _ = bind_at(media, &owner(), &place, "l1", text.clone());
         assert!(
             calls()
                 .iter()
@@ -580,38 +527,19 @@ mod tests {
         fn missing(_: &Principal, _: &str, _: Value) -> Result<Value, OperationError> {
             Err(OperationError::UnknownOwner)
         }
-        let r = bind(
-            forbidden,
-            &owner(),
-            "mira",
-            "direct:captain",
-            "l1",
-            text.clone(),
-        );
+        let r = bind(forbidden, "mira", text.clone());
         assert_eq!(
             code(r),
             (StatusCode::FORBIDDEN, "attachments_not_allowed".into())
         );
-        let r = bind(missing, &owner(), "mira", "direct:captain", "l1", text);
+        let r = bind(missing, "mira", text);
         assert_eq!(code(r).1, "attachments_unsupported");
     }
 
     #[test]
     fn a_written_letter_confirms_all_its_files_and_a_refused_one_lets_go_of_what_it_took() {
         let text = format!("[[hh-file:{A}:5:image/png:a.png]]");
-        let bound = || {
-            bind(
-                media,
-                &owner(),
-                "mira",
-                "direct:captain",
-                "l1",
-                text.clone(),
-            )
-            .unwrap()
-            .1
-            .unwrap()
-        };
+        let bound = || bind(media, "mira", text.clone()).unwrap().1.unwrap();
         CALLS.with(|c| c.borrow_mut().clear());
         settle(media, &owner(), bound(), true);
         settle(media, &owner(), bound(), false);

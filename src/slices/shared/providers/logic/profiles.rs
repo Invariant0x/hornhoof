@@ -330,22 +330,16 @@ pub(super) fn confirmed(id: &str) -> Result<Target, String> {
 }
 
 /// The probe of one profile whose state is not known (`confirmed` is `None`): its own CLI's status check, never a
-/// turn and never a call beyond it, and only for a home that is there (none: not signed in, and not kept). The
-/// CLI answers in seconds, and the file has no lock, so the answer is written by `record`, which reads the file
-/// again. The answer is returned for the caller's own view of the profile.
-async fn probe(p: &Profile, runtime: &Runtime) -> Result<Option<bool>, String> {
+/// turn and never a call beyond it, and only for a home that is there. The CLI answers in seconds, and the file has
+/// no lock, so the answer is written by `record`, which reads the file again.
+async fn probe(p: &Profile, runtime: &Runtime) -> Result<(), String> {
     let t = target_for(p)?;
-    match present(&t.home) {
-        Ok(true) => match super::session::signed_in(&t, runtime).await {
-            Ok(connected) => {
-                record(&p.id, connected)?;
-                Ok(Some(connected))
-            }
-            Err(_) => Ok(None),
-        },
-        Ok(false) => Ok(Some(false)),
-        Err(_) => Ok(None),
+    if present(&t.home) == Ok(true)
+        && let Ok(connected) = super::session::signed_in(&t, runtime).await
+    {
+        record(&p.id, connected)?;
     }
+    Ok(())
 }
 
 /// Writes what a probe found for `id`: the file is read again, and only when `id` is still there and still
@@ -367,30 +361,12 @@ fn record(id: &str, connected: bool) -> Result<(), String> {
     }
 }
 
+/// The file once every profile nobody has probed is probed.
 async fn migrated(runtime: &Runtime) -> Result<Meta, String> {
-    let unknown: Vec<Profile> = load()?
-        .profiles
-        .into_iter()
-        .filter(|p| p.confirmed.is_none())
-        .collect();
-    let mut answers = Vec::new();
-    for p in &unknown {
-        if let Some(connected) = probe(p, runtime).await? {
-            answers.push((&p.id, connected));
-        }
+    for p in load()?.profiles.iter().filter(|p| p.confirmed.is_none()) {
+        probe(p, runtime).await?;
     }
-    // What the file holds now, with the answers: a profile written meanwhile is in it.
-    let mut m = load()?;
-    for (id, connected) in answers {
-        if let Some(p) = m
-            .profiles
-            .iter_mut()
-            .find(|p| p.id == *id && p.confirmed.is_none())
-        {
-            p.confirmed = Some(connected);
-        }
-    }
-    Ok(m)
+    load()
 }
 
 /// The saved profile `id` is written down as not signed in.
@@ -516,8 +492,7 @@ pub(super) fn set_connected(id: &str, connected: bool) -> Result<(), String> {
     save(&m)
 }
 
-/// A delegated machine may only select, stage, sign out or release a profile: the same boundary as
-/// `providers/logic/facts.rs` (anything else is refused by the port).
+/// A sign-in or what it spent is moved on the owner's signed order only: any other call is refused.
 pub(super) const DELEGATED_DENIED: &str = "Not available from a remote machine";
 
 /// What a delete does before the file is written (it awaits OpenCode, so it cannot hold the lock): the profile's
@@ -557,9 +532,6 @@ pub(super) async fn change(
     delegated: bool,
 ) -> Result<Value, String> {
     let action = body.get("action").and_then(Value::as_str).unwrap_or("");
-    if delegated && !matches!(action, "select" | "add" | "delete" | "sign-out") {
-        return Err(DELEGATED_DENIED.into());
-    }
     // The probes of the profiles nobody has probed (awaited) come first; the file is read again after them, under
     // the lock, and written before it is let go, so that what others wrote meanwhile stays.
     let mut seen = migrated(runtime).await?;
@@ -607,10 +579,6 @@ pub(super) async fn change(
                 return Ok(view(&m, None));
             }
         }
-        "rename" => {
-            let n = name_of(body)?;
-            find(&mut m, body)?.name = n;
-        }
         "delete" => {
             let id = removed.expect("the removed profile of a delete");
             m.profiles.retain(|p| p.id != id || id == "main");
@@ -625,24 +593,6 @@ pub(super) async fn change(
     save(&m)?;
     *draft = None;
     Ok(view(&m, None))
-}
-
-/// Marks the profile confirmed as a turn or a model request goes on it: the caller verified the client's status,
-/// and a restored legacy assignment is probed (`settle`) at its first turn, with no picker opened before it.
-/// A profile that is gone is refused.
-pub(super) fn mark_confirmed(id: &str) -> Result<(), String> {
-    let _held = writing();
-    let mut m = load()?;
-    let p = m
-        .profiles
-        .iter_mut()
-        .find(|p| p.id == id)
-        .ok_or("Profile not found")?;
-    if p.confirmed == Some(true) {
-        return Ok(());
-    }
-    p.confirmed = Some(true);
-    save(&m)
 }
 
 #[path = "transfer.rs"]

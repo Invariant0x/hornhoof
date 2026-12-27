@@ -24,23 +24,21 @@ const LINE_KEY: &str = "line-key-of-the-stand-in";
 /// The model the stand-in gateway says the upstream ran; the stand-in Codex says another one at its start.
 const RAN: &str = "gpt-5.5-codex-ran";
 
-/// What the gateway would give a `codex_api` task's line: its address and key, and the model of a turn, told
-/// only for the turn last begun (V2): the gateway names the model of the turn it is asked about, never a turn
-/// before.
+/// What the gateway would give a `codex_api` task's line: its address and key, and the model once a turn began.
 #[derive(Default)]
 struct StandIn {
-    turns: AtomicU64,
+    began: AtomicBool,
 }
 
 impl TaskAccess for StandIn {
     fn gateway(&self) -> (String, String) {
         (GATEWAY.into(), LINE_KEY.into())
     }
-    fn begin_turn(&self) -> u64 {
-        self.turns.fetch_add(1, Ordering::SeqCst) + 1
+    fn begin_turn(&self) {
+        self.began.store(true, Ordering::SeqCst);
     }
-    fn ran_model(&self, turn: u64) -> Option<String> {
-        (turn != 0 && turn == self.turns.load(Ordering::SeqCst)).then(|| RAN.into())
+    fn ran_model(&self) -> Option<String> {
+        self.began.load(Ordering::SeqCst).then(|| RAN.into())
     }
     fn end_turn(&self) {
         ENDED_TURNS.fetch_add(1, Ordering::SeqCst);
@@ -1162,26 +1160,6 @@ async fn chat_and_task_of_one_subscription_are_two_lines_over_one_sign_in() {
         fs::read_to_string(stage.target.home.join("auth.json")).unwrap(),
         AUTH
     );
-}
-
-/// The owner types into the terminal of such a task line as into any other.
-#[tokio::test]
-async fn the_terminal_of_a_task_line_in_a_container_takes_keystrokes() {
-    let Some(stage) = stage().await else { return };
-    let scene = copies();
-    let mgr = contained();
-    turn_of(
-        &mgr,
-        &stage.target,
-        "mira",
-        Some(work(&scene, "copy", "t1")),
-    )
-    .await
-    .unwrap();
-    let server = mgr
-        .server_for_test("main", "mira", Some("t1"))
-        .expect("a live line");
-    assert!(server.typing());
 }
 
 /// The scene of a test that hands work in: the task's copy, a clone with a commit on its branch, and outbox.

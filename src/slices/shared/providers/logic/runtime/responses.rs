@@ -14,12 +14,10 @@ use reqwest::Client;
 use ring::hmac;
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
     io,
-    net::{IpAddr, Ipv4Addr},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
+        atomic::{AtomicBool, Ordering::SeqCst},
     },
     time::Duration,
 };
@@ -45,8 +43,6 @@ const IO: Duration = Duration::from_secs(20);
 const ROUTE: &str = "/v1/responses";
 /// What Codex reads instead of any error message of the provider.
 const PROVIDER_ERROR: &str = "The provider reported an error.";
-/// Turns whose model is kept for the line's card.
-const KEPT_RUNS: usize = 16;
 /// The salt's file: the slice's canonical state file.
 const SALT_FILE: &str = "state/providers.codex-cache-salt.json";
 
@@ -229,11 +225,6 @@ impl Sse {
     }
 }
 
-/// The constant error event that ends a stream the gateway cut.
-fn cut_event() -> Vec<u8> {
-    failed_event(false)
-}
-
 /// What Codex reads for any failure of the provider: the gateway's own code and message, nothing of the
 /// provider's (its message, code, type, param, ids); `response.failed` keeps its kind so Codex ends the
 /// turn the same way.
@@ -321,17 +312,12 @@ pub(in super::super) enum Upstream {
     Mock(MockHandler),
 }
 
-/// A turn of the line, from `begin_turn` to `end_turn` (V2, E3), or one the terminal opened by itself: its mark (0 then), whether its first request was
-/// taken, and the signal that ends whatever of it is still streaming.
+/// A turn of the line, from `begin_turn` to `end_turn` (V2, E3), or one the terminal opened by itself: the signal
+/// that ends whatever of it is still streaming, and the models the provider named for its requests.
+#[derive(Default)]
 struct Turn {
-    mark: u64,
     cancel: watch::Sender<bool>,
-}
-
-/// The models the provider named for the requests of one turn.
-struct Run {
-    mark: u64,
-    models: Vec<String>,
+    ran: Mutex<Vec<String>>,
 }
 
 struct Inner {
@@ -345,10 +331,10 @@ struct Inner {
     salt: hmac::Key,
     line: Line,
     slot: Mutex<Option<Arc<Turn>>>,
-    marks: AtomicU64,
+    /// The turn begun last: its model is asked for after it ends too.
+    last: Mutex<Option<Arc<Turn>>>,
     /// The profile folder the tokens of its answers are counted to.
     spent: std::sync::OnceLock<std::path::PathBuf>,
-    runs: Mutex<VecDeque<Run>>,
 }
 
 impl Inner {
@@ -356,13 +342,6 @@ impl Inner {
         let turn = self.slot.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(turn) = turn {
             turn.cancel.send_replace(true);
-        }
-    }
-
-    fn ran(&self, mark: u64, model: &str) {
-        let mut runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(run) = runs.iter_mut().find(|r| r.mark == mark) {
-            run.models.push(model.to_owned());
         }
     }
 }
@@ -402,9 +381,8 @@ impl Responses {
             salt: hmac::Key::new(hmac::HMAC_SHA256, salt),
             line,
             slot: Mutex::new(None),
-            marks: AtomicU64::new(0),
+            last: Mutex::new(None),
             spent: Default::default(),
-            runs: Mutex::new(VecDeque::new()),
         });
         let (down, mut down_rx) = watch::channel(false);
         let served = inner.clone();
@@ -414,13 +392,9 @@ impl Responses {
                     a = listener.accept() => a,
                     _ = fired(&mut down_rx) => return,
                 };
-                let Ok((stream, peer)) = accepted else {
+                let Ok((stream, _)) = accepted else {
                     continue;
                 };
-                // E7: on Linux the go-between and Codex share a uid; the line's token is what proves.
-                if peer.ip() != IpAddr::V4(Ipv4Addr::LOCALHOST) {
-                    continue;
-                }
                 let _ = stream.set_nodelay(true);
                 tokio::spawn(serve(served.clone(), stream));
             }
@@ -437,21 +411,10 @@ impl Responses {
         self.inner.token.as_str()
     }
 
-    /// A turn begins: a new mark, the slot open; a turn still open ends first.
-    pub(in super::super) fn begin_turn(&self) -> u64 {
-        let mark = self.inner.marks.fetch_add(1, SeqCst) + 1;
-        {
-            let mut runs = self.inner.runs.lock().unwrap_or_else(|e| e.into_inner());
-            runs.push_back(Run {
-                mark,
-                models: Vec::new(),
-            });
-            while runs.len() > KEPT_RUNS {
-                runs.pop_front();
-            }
-        }
-        let (cancel, _) = watch::channel(false);
-        let turn = Arc::new(Turn { mark, cancel });
+    /// A turn begins: the slot open; a turn still open ends first.
+    pub(in super::super) fn begin_turn(&self) {
+        let turn = Arc::new(Turn::default());
+        *self.inner.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(turn.clone());
         let old = self
             .inner
             .slot
@@ -461,7 +424,6 @@ impl Responses {
         if let Some(old) = old {
             old.cancel.send_replace(true);
         }
-        mark
     }
 
     /// The turn ends (V2): the slot is closed before this returns, and what of it still streams is cut.
@@ -469,13 +431,13 @@ impl Responses {
         self.inner.end_turn();
     }
 
-    /// The model the provider named for the turn `mark`: one name for every completed request of it;
-    /// none completed, two names, or a turn not kept: `None`.
-    pub(in super::super) fn ran_model(&self, mark: u64) -> Option<String> {
-        let runs = self.inner.runs.lock().unwrap_or_else(|e| e.into_inner());
-        let run = runs.iter().find(|r| r.mark == mark)?;
-        let first = run.models.first()?;
-        run.models.iter().all(|m| m == first).then(|| first.clone())
+    /// The model the provider named for the turn begun last: one name for every completed request of it;
+    /// none completed, or two names: `None`.
+    pub(in super::super) fn ran_model(&self) -> Option<String> {
+        let last = self.inner.last.lock().unwrap_or_else(|e| e.into_inner());
+        let ran = last.as_ref()?.ran.lock().unwrap_or_else(|e| e.into_inner());
+        let first = ran.first()?;
+        ran.iter().all(|m| m == first).then(|| first.clone())
     }
 
     /// The line's access ends: its token is refused from now on, its turn and streams end.
@@ -483,16 +445,12 @@ impl Responses {
         self.inner.revoked.store(true, SeqCst);
         self.inner.end_turn();
     }
-
-    pub(in super::super) fn stop(&self) {
-        self.revoke();
-        self.down.send_replace(true);
-    }
 }
 
 impl Drop for Responses {
     fn drop(&mut self) {
-        self.stop();
+        self.revoke();
+        self.down.send_replace(true);
     }
 }
 
@@ -582,7 +540,6 @@ fn reason(status: u16) -> &'static str {
         404 => "Not Found",
         413 => "Payload Too Large",
         415 => "Unsupported Media Type",
-        429 => "Too Many Requests",
         _ => "Error",
     }
 }
@@ -655,13 +612,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(g: Arc<Inner>, mut s: S) {
     // What a person types in the terminal goes out with no turn of ours begun.
     let turn = {
         let mut slot = g.slot.lock().unwrap_or_else(|e| e.into_inner());
-        slot.get_or_insert_with(|| {
-            Arc::new(Turn {
-                mark: 0,
-                cancel: watch::channel(false).0,
-            })
-        })
-        .clone()
+        slot.get_or_insert_default().clone()
     };
     // In a pause nothing goes, whoever asks.
     let Some(turn) = Some(turn).filter(|t| !pause::is_paused() && !*t.cancel.borrow()) else {
@@ -716,19 +667,16 @@ fn is_sse(content_type: Option<&str>) -> bool {
 
 /// Events of one upstream chunk to Codex; `false` when the stream is cut (too large an event, or Codex
 /// gone).
-async fn pass<S: AsyncWrite + Unpin>(
-    g: &Inner,
-    turn: &Turn,
-    s: &mut S,
-    sse: &mut Sse,
-    bytes: &[u8],
-) -> bool {
+async fn pass<S: AsyncWrite + Unpin>(turn: &Turn, s: &mut S, sse: &mut Sse, bytes: &[u8]) -> bool {
     let Ok(events) = sse.feed(bytes) else {
-        let _ = chunk(s, &cut_event()).await;
+        let _ = chunk(s, &failed_event(false)).await;
         return false;
     };
     for ev in events {
-        let out = pass_event(&ev, &mut |m: &str| g.ran(turn.mark, m));
+        let out = pass_event(&ev, &mut |m: &str| {
+            let mut ran = turn.ran.lock().unwrap_or_else(|e| e.into_inner());
+            ran.push(m.to_owned());
+        });
         if !chunk(s, &out).await {
             return false;
         }
@@ -761,7 +709,7 @@ async fn relay<S: AsyncWrite + Unpin>(g: &Inner, turn: &Turn, s: &mut S, body: V
         match next {
             Ok(Some(bytes)) => {
                 meter.push(&bytes);
-                if !pass(g, turn, s, &mut sse, &bytes).await {
+                if !pass(turn, s, &mut sse, &bytes).await {
                     return;
                 }
             }

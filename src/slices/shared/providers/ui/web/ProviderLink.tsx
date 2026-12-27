@@ -202,7 +202,7 @@ export function LinkForm({
       await callback.current(id, window ? extra.window.replace("{n}", String(window)) : undefined);
     } catch {
       delivered.current = false;
-      throw Error(t.linkFailed);
+      report(t.linkFailed);
     }
   }
 
@@ -299,7 +299,6 @@ export function LinkForm({
             ? { ...catalog, active: choice }
             : await request<Catalog>(profiles, { action: "select", id: choice }, signal);
       } else {
-        if (!canCreateProfile(endpoint, catalog)) throw Error(t.denied);
         const field = form.elements.namedItem("profile") as HTMLInputElement | null;
         const label = field ? field.value.trim() : (name.trim() || shown).slice(0, 40);
         if (!label) throw Error(t.invalid);

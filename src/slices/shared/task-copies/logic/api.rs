@@ -110,7 +110,7 @@ struct Entry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     removed_why: Option<Why>,
     /// The turns of the executor's lane running in the copy (Liza B), one per turn's token (H2): set when
-    /// a turn opens the copy, gone when that turn ends (end_turn with its token) or the owner ends all.
+    /// a turn opens the copy, gone when that turn ends (end_turn with its token).
     /// A hand-in leaves them (B1).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     turns: Vec<TurnMark>,
@@ -132,11 +132,7 @@ const MAX_TURNS: usize = 16;
 
 /// A turn's token as its caller names it (H2): 32 lowercase hex digits.
 pub(super) fn turn_token(value: &Value) -> Option<&str> {
-    value.as_str().filter(|t| {
-        t.len() == 32
-            && t.bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    })
+    value.as_str().filter(|t| copies::hex_id(t))
 }
 
 /// This start of the server: random, chosen once.
@@ -544,11 +540,7 @@ pub(super) fn accept_work(who: &Principal, input: &Value) -> Result<Value, Opera
 }
 
 /// Operation `end_turn` (Liza B) against the configured data.
-pub(super) fn end_turn(
-    who: &Principal,
-    task: &str,
-    token: Option<&str>,
-) -> Result<Value, OperationError> {
+pub(super) fn end_turn(who: &Principal, task: &str, token: &str) -> Result<Value, OperationError> {
     let store = Store::configured()
         .for_slice(SLICE_ID)
         .map_err(|_| OperationError::Internal)?;
@@ -749,8 +741,7 @@ fn room_for_bundle(size: u64, available: u64) -> bool {
 /// anyone else is `Forbidden`. The task's repository and base must be the ones
 /// its copy was made from (`repository_changed`). A commit the branch holds already is `unchanged`:
 /// nothing is taken apart, nothing moves. Either way the bundle goes; the turn's mark stays (B1, F65): the
-/// CLI may still stand in the clone, and only the lane's `end_turn` (stop, close) or the owner's lets the
-/// copy go.
+/// CLI may still stand in the clone, and only the lane's `end_turn` (stop, close) lets the copy go.
 ///
 /// N3 (F65): the whole step holds the step's lock (`record_step`) while Git takes the bundle apart and moves
 /// the packs (at most [`MAX_BUNDLE`](copies::MAX_BUNDLE)), so another step waits that long, another hand-in of
@@ -1229,34 +1220,24 @@ pub(super) fn accept_kept(who: &Principal, input: &Value) -> Result<Value, Opera
 }
 
 /// The lane ends its turn (stop, close, a turn that left no lane): the mark of that turn (`token`) goes,
-/// never another's (H2). Only the member the turn is marked by, or the owner; the owner without a token
-/// ends every mark (an explicit act of the owner's), a member always names the turn.
+/// never another's (H2). Only the member the turn is marked by.
 fn end_turn_in(
     store: &SliceStore,
     place: &Place,
     who: &Principal,
     task: &str,
-    token: Option<&str>,
+    token: &str,
 ) -> Result<Value, OperationError> {
-    if token.is_none() && !who.owner {
-        return Err(OperationError::Invalid("invalid_input"));
-    }
     record_step(store, place, |data| {
         let Some(entry) = data.copies.get_mut(task) else {
             return Ok((json!({ "outcome": "none" }), false));
         };
-        let ends = |mark: &TurnMark| token.is_none_or(|t| mark.token == t);
+        let ends = |mark: &TurnMark| mark.token == token;
         if !entry.turns.iter().any(ends) {
             return Ok((json!({ "outcome": "none" }), false));
         }
         let member = member_of(who);
-        if !who.owner
-            && entry
-                .turns
-                .iter()
-                .filter(|m| ends(m))
-                .any(|m| m.by != member)
-        {
+        if entry.turns.iter().any(|m| ends(m) && m.by != member) {
             return Err(OperationError::Forbidden);
         }
         entry.turns.retain(|mark| !ends(mark));

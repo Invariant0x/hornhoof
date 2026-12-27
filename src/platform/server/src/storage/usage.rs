@@ -1,4 +1,5 @@
-//! How many bytes the files of a folder take. No link is followed, no file is opened and no path is told.
+//! How many bytes the files of a folder take. No link is followed, no file is opened and no path is told. What a
+//! killed server left of its writes goes on the way.
 
 use std::collections::HashSet;
 use std::fs::{self, Metadata};
@@ -56,6 +57,8 @@ pub(super) fn measure(
             let id = inode_id(&meta);
             if meta.is_dir() && depth < MAX_WALK_DEPTH && skip != Some(id) {
                 folders.push((entry.path(), depth + 1, id));
+            } else if meta.is_file() && super::left_by_killed(&entry.file_name()) {
+                let _ = fs::remove_file(entry.path());
             } else if meta.is_file() && (meta.nlink() <= 1 || seen.insert(id)) {
                 total = total.saturating_add(meta.len());
             }

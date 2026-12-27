@@ -74,7 +74,7 @@
     "input": {
       "agent": "the crew member (an agent) whose line is asked for",
       "message": "optional: the text of the letter of the turn asked for, without history; a value that is no string is invalid input",
-      "request": "optional: {id, task?} of that letter: its request id (1..80 characters, none a control character) and the task whose work turn it is (1..100); anything else is invalid input"
+      "request": "optional: {id} of that letter: its request id (1..80 characters, none a control character); anything else is invalid input"
     },
     "output": {
       "lane": "null when the agent's profile cannot work on a fleet machine (it signs in, so its files stay on this server; the agent has no subscription or is excluded; the profile is not connected); otherwise { kind, protocol, model }: the profile's kind (api, glm, custom_api, local_model), the protocol of its sealed point (openai | anthropic) and the model it runs with",
@@ -91,7 +91,7 @@
     "caller": "the machines slice of this server, when a turn it was given a lane for with a request ended and its outcome is known",
     "input": {
       "agent": "the crew member (an agent) whose turn it was",
-      "request": "{id, task?}, as given to fleet_lane",
+      "request": "{id}, as given to fleet_lane",
       "reply": "optional: the reply of the turn; without it the turn gave none"
     },
     "output": {
