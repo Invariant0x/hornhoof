@@ -101,6 +101,25 @@ fn overwrite_replaces_content() {
 }
 
 #[test]
+fn a_files_stamp_stands_while_nothing_is_written() {
+    let tmp = TempDir::new("stamp");
+    let store = Store::new(tmp.path().to_path_buf(), 1024 * 1024);
+    let slice = store.for_slice("shared/inbox").unwrap();
+    let stamp = || slice.stamp("inbox/a.json").unwrap();
+    assert_eq!(stamp(), None);
+    slice
+        .write_json("inbox/a.json", &json!({ "n": 1 }))
+        .unwrap();
+    let first = stamp();
+    assert!(first.is_some());
+    assert_eq!(stamp(), first);
+    slice
+        .write_json("inbox/a.json", &json!({ "n": 2 }))
+        .unwrap();
+    assert_ne!(stamp(), first);
+}
+
+#[test]
 fn missing_returns_none() {
     let tmp = TempDir::new("missing");
     let store = Store::new(tmp.path().join("nope"), 1024);
