@@ -191,9 +191,9 @@ export class ProjectClient<R extends Record<string, unknown>> {
   put<K extends Key<R>>(key: K, value: R[K], quiet?: boolean) {
     return this.write({ [key]: value } as unknown as Partial<R>, false, undefined, quiet);
   }
-  async initialize(records: Partial<R>) {
+  async initialize(records: Partial<R>, quiet?: boolean) {
     let cause: unknown; // of this write alone: writes are queued, another one's refusal is not ours
-    const saved = await this.write(records, true, (error) => (cause = error));
+    const saved = await this.write(records, true, (error) => (cause = error), quiet);
     if (!saved) throw Error(said[currentLanguage()].plan, { cause });
   }
   private write(values: Partial<R>, batch: boolean, failed?: (error: unknown) => void, quiet?: boolean) {

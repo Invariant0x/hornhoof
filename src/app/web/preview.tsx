@@ -1221,11 +1221,13 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
             if (server.goal()) return;
             const nextName = shipNameOf(shipName, settings.name);
             const crew = keepHidden(server.crew(), namedCrew(directory, server.session, language));
-            await server.start({
-              crew,
-              goal: goalRecord(purpose, nextName, false),
-              work: server.assignments(purpose),
-            });
+            try {
+              await server.start({ crew, goal: goalRecord(purpose, nextName, false), work: server.assignments(purpose) }, true);
+            } catch (error) {
+              // Another window made the project first: it is read back by now, and that is what was wanted.
+              if (server.goal()) return;
+              throw error;
+            }
             team(stored(crew));
             if (nextName !== settings.name) {
               configure((old) => ({ ...old, name: nextName }));

@@ -358,7 +358,6 @@ export function HullPinGate({
       if (
         code === "hull_not_found" ||
         code === "hull_version_mismatch" ||
-        code === "revision_conflict" ||
         code === "hull_already_pinned"
       ) {
         load();

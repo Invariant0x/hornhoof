@@ -26,6 +26,26 @@ it("a participant may write only the records the wiring allows, an owner writes 
   expect(String(sent.mock.calls[0]![0])).toBe("/api/s/b");
 });
 
+it("a quiet initialize that lost the race tells nobody, reads what is there and still fails for its caller", async () => {
+  const owner = new ProjectClient<R>(session(true), () => undefined, wiring);
+  const told: (string | undefined)[] = [];
+  vi.stubGlobal("setInterval", () => 0);
+  vi.stubGlobal("document", { hidden: true, addEventListener: () => {}, removeEventListener: () => {} });
+  const unlisten = owner.listen((_keys, message) => told.push(message));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_input: unknown, init?: RequestInit) =>
+      init?.method === "POST"
+        ? Response.json({ error: "other", code: "revision_conflict" }, { status: 409 })
+        : Response.json({ revision: 2, credits: 0, records: { a: { revision: 1, value: 7 } } }),
+    ),
+  );
+  const refused = await owner.initialize({ a: 1 }, true).catch(() => "refused");
+  unlisten();
+  vi.unstubAllGlobals();
+  expect([refused, owner.read("a"), told.filter(Boolean)]).toEqual(["refused", 7, []]);
+});
+
 it("a refused initialize keeps the server's answer as its cause, and another write's refusal does not get into it", async () => {
   const owner = new ProjectClient<R>(session(true), () => undefined, wiring);
   vi.stubGlobal(
