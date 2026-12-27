@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import type { Subgoal, WorkItem } from "@contract";
-import { directoryIndex, responsible } from "../ui/web/model";
+import { directoryIndex, openAnsweredBy, responsible } from "../ui/web/model";
 import { awardTasks, readTasks, saveTasks } from "../ui/web/tasks";
 import { first } from "./support";
 
@@ -221,4 +221,15 @@ test("finds who answers for a task: named, the doer, the doer's owner, the capta
   expect(responsible({ ownerIds: ["anna"] }, index)).toBe("boris");
   expect(responsible({ ownerIds: ["anna"], responsibleId: "captain" }, index)).toBe("captain");
   expect(responsible({ ownerIds: [], responsibleId: "gone" }, index)).toBe("captain");
+});
+
+test("the open tasks a person answers for are counted, whether named or their own", () => {
+  const directory = { members: [{ id: "eve", kind: "human" }], subscriptions: [], machines: [] } as never;
+  const items = [
+    task({ id: "named", ownerIds: [], responsibleId: "eve" }),
+    task({ id: "own", ownerIds: ["eve"] }),
+    task({ id: "closed", ownerIds: ["eve"], status: "done" }),
+    task({ id: "other", ownerIds: [] }),
+  ];
+  expect(openAnsweredBy(directory, items, "eve")).toBe(2);
 });

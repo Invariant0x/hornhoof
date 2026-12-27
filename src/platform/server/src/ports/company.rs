@@ -138,11 +138,15 @@ pub trait Directory: Send + Sync {
     ) -> Result<Agent, Option<&'static str>> {
         let wanted = match chosen {
             Some(id) => id,
-            None => self
-                .reachable(member)
-                .ok_or(None)?
-                .orchestrator
-                .ok_or(Some("no_agent"))?,
+            None => {
+                let reach = self.reachable(member).ok_or(None)?;
+                let none = if reach.agents.is_empty() {
+                    "no_own_agent"
+                } else {
+                    "pick_agent"
+                };
+                reach.orchestrator.ok_or(Some(none))?
+            }
         };
         let agents = self.agents().ok_or(None)?;
         let agent = agents.into_iter().find(|a| a.id == wanted);

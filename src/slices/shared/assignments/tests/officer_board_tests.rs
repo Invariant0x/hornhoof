@@ -23,6 +23,22 @@ fn crew() -> Value {
 }
 
 #[test]
+fn who_answers_for_a_task_is_changed_on_the_task_itself() {
+    super::super::super::ensure_catalog();
+    let mut crew = crew();
+    let captain = json!({"id": "captain", "name": "Captain", "kind": "human"});
+    crew["members"].as_array_mut().unwrap().push(captain);
+    let mut board = board();
+    board["items"][0]["responsibleId"] = json!("u1");
+    let reply = r#"{"action":"tasks","change":[{"id":"a","responsible":"Captain"}]}"#;
+    let next = apply(reply, &board, &crew, &BTreeSet::new(), true, 7)
+        .0
+        .unwrap();
+    assert_eq!(next["items"].as_array().unwrap().len(), 1);
+    assert_eq!(next["items"][0]["responsibleId"], "captain");
+}
+
+#[test]
 fn a_task_goes_to_a_person_named_and_somebody_is_named_to_answer() {
     super::super::super::ensure_catalog();
     let reply = r#"{"action":"tasks","add":[{"goalId":"data","title":"Sign","ownerIds":["Boris"],"responsible":"boris"}]}"#;

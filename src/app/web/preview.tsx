@@ -22,7 +22,7 @@ import { portraitUrl } from "../../platform/web/portrait";
 import { keepSame, left, pollVisible } from "#api";
 import { type Project } from "./project";
 import { currentPurpose } from "./expedition";
-import { earnedMaterials, localLedger, phoneText, saveTasks, taskWords } from "../../slices/shared/assignments/ui/web";
+import { earnedMaterials, localLedger, openAnsweredBy, phoneText, saveTasks, taskWords } from "../../slices/shared/assignments/ui/web";
 import Membership, { AccountEmail, updateProfile, removePerson } from "../../slices/shared/membership/ui/web";
 import Machines, { allOffline, fleet, listingInterval, listMachines, revokeMachine } from "../../slices/shared/machines/ui/web";
 import ComputerAccess from "../../slices/shared/computer-access/ui/web";
@@ -395,7 +395,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       if (panel === "terminal" && terminalId === id) back();
     },
     person: canLink
-      ? { working: workingIds, signOut: leaveProfile, disconnect: revokeMachine, save: rewriteCrew, remove: removePerson }
+      ? { working: workingIds, answersFor: (id) => openAnsweredBy(directory, items, id), signOut: leaveProfile, disconnect: revokeMachine, save: rewriteCrew, remove: removePerson }
       : undefined,
   });
   const project: Goal = goalOf(purpose, confirmed, directory.members);

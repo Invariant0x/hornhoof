@@ -418,6 +418,11 @@ export function formOf(item: WorkItem, edits: FormEdits, owners: OwnerMarks = {}
   const added = Object.keys(owners).filter((id) => owners[id] && !kept.includes(id));
   return { ...item, ...edits, ownerIds: [...kept, ...added] };
 }
+/** A form as it is saved: whoever left the crew is off an open task. A closed one is history. */
+export function savedForm(item: WorkItem, form: WorkItem, index: Pick<Index, "people" | "coming">): WorkItem {
+  if (item.status === "done" || item.status === "cancelled") return form;
+  return { ...form, ownerIds: form.ownerIds.filter((id) => index.people.has(id) || index.coming.has(id)) };
+}
 /** What a field with nothing in it shows: an empty box, or the normal priority. */
 const shown = (key: keyof FormEdits, value: unknown) => value ?? (key === "priority" ? "normal" : "");
 /** The edits after a change: a value put back to what the board shows now is no edit. */
@@ -530,7 +535,7 @@ export function Panel({
     setSaving(true);
     try {
       // A refusal leaves the form as it is: the draft stays to be corrected.
-      if ((await save(form, statusSeen)) === false) return fail("notSaved");
+      if ((await save(savedForm(item, form, index), statusSeen)) === false) return fail("notSaved");
       edit(false);
     } catch (e) {
       // The choice is dropped, so the form shows the status the task has now; everything else typed stays.
@@ -701,7 +706,7 @@ export function Panel({
               {(people.length > 0 || !draft) && (
                 <fieldset disabled={!canWrite} className={s.selection}>
                   <legend>
-                    {t.assignees} · {form.ownerIds.length}
+                    {t.assignees} · {form.ownerIds.filter((id) => index.people.has(id)).length}
                   </legend>
                   {/* Someone put out of the crew is listed only to be taken off. */}
                   {people.filter((m) => !m.excluded || form.ownerIds.includes(m.id)).map((m) => (

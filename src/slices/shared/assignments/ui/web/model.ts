@@ -192,7 +192,9 @@ export function directoryIndex(directory: Directory, items: readonly WorkItem[],
     const agent = t.ownerIds.find((id) => people.get(id)?.kind === "agent" && !people.get(id)?.excluded);
     return agent === undefined ? undefined : waiting?.(agent);
   };
-  return { people, links, devices, connection, subscription, current, waits };
+  /** Hires on their way: on a task already, on no list of people yet. */
+  const coming = new Set((directory.hiring ?? []).map((hire) => hire.person.id));
+  return { people, coming, links, devices, connection, subscription, current, waits };
 }
 export type Index = ReturnType<typeof directoryIndex>;
 export type Row = { item: WorkItem; no: string; owners: Member[] };
@@ -232,6 +234,12 @@ export function responsible(item: Pick<WorkItem, "ownerIds" | "responsibleId">, 
     doers.map((doer) => person(index.connection(doer)?.ownerId)).find(Boolean) ??
     "captain"
   );
+}
+
+/** How many tasks still open the person answers for. */
+export function openAnsweredBy(directory: Directory, items: readonly WorkItem[], person: string) {
+  const index = directoryIndex(directory, items);
+  return items.filter((t) => t.status !== "done" && t.status !== "cancelled" && responsible(t, index) === person).length;
 }
 
 export function visibleRows(

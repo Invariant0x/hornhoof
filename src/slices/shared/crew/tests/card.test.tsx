@@ -218,3 +218,10 @@ test("the confirmations set their words in one column: none is indented like a q
   expect(html).toContain("потеряет доступ");
   expect(html).not.toContain(dialogStyles.consentText);
 });
+
+test("taking a person out says how many open tasks they answer for", async () => {
+  const {ExcludeDialog}=await import("../ui/web/ExcludeDialog");
+  const render = (tasks: number) => renderToStaticMarkup(<LocaleProvider initial="ru"><ExcludeDialog name="Ева" person={{computers:0,subscriptions:0,working:0,tasks}} busy={false} error="" onCancel={()=>{}} onConfirm={()=>{}}/></LocaleProvider>);
+  expect(render(2)).toContain("отвечает этот человек: 2.");
+  expect(render(0)).not.toContain("отвечает этот человек");
+});

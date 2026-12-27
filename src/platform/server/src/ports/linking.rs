@@ -26,7 +26,7 @@ pub fn notice_text(key: &str, lang: &str, messenger: &str) -> String {
         "code_invalid" if messenger == "Slack" => {
             "The code is wrong or expired. Get a new one in the app and send it here as: link <code>."
         }
-        "no_agent" if messenger == "Slack" => {
+        "no_agent" | "pick_agent" if messenger == "Slack" => {
             "No agent takes this message. Write in the thread of an agent."
         }
         "not_allowed" if messenger == "Slack" => "You may not write to this agent.",
@@ -47,6 +47,10 @@ pub fn notice_text(key: &str, lang: &str, messenger: &str) -> String {
         }
         "not_linked" => "I do not know you: your {m} is not linked to the ship.",
         "no_agent" => "Nobody to pass the message to: the team has no such agent.",
+        "no_own_agent" => {
+            "You have no agent of your own yet, so nobody takes this message. Add one in the Hornhoof app or ask the captain."
+        }
+        "pick_agent" => "No agent takes a message here. Write in the topic of your agent.",
         "too_many_messages" => "Too many messages in a row. Wait for an answer and write again.",
         "not_delivered" => "The message was not delivered. Open the app.",
         "limit" => "The subscription limit is reached. The message stays in the queue.",
