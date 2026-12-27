@@ -242,6 +242,15 @@ fn transfer(crew: &Value, member: &mut Map<String, Value>, to: Value, home: Opti
     };
 }
 
+/// Puts `member` on `to` as the owner's choice does: nothing set aside comes back, and there is no home to
+/// return to.
+pub(in super::super) fn chosen(crew: &Value, member: &mut Map<String, Value>, to: Value) {
+    for (_, mark) in SET_ASIDE {
+        member.remove(mark);
+    }
+    transfer(crew, member, to, None);
+}
+
 /// The record with every due move on `machine` made, or `None` when nobody moves.
 pub(in super::super) fn moved(crew: &Value, machine: &str, usage: &Usages) -> Option<Value> {
     let mut next = crew.clone();

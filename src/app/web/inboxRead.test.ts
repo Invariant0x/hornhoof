@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { WorldlessNav } from "./shell";
 import type { Directory } from "@contract";
 import { publicLine } from "../../slices/shared/inbox/ui/web";
+import { consentWords, storedAnswer } from "../../slices/shared/team-log/ui/web";
+import { createChatActions } from "./actions";
 import { loadChatOf, type ChatNow } from "./officerChat";
 
 // READ (F08/F54): one summary of unread lines for every screen; the host keeps the line IDs it shows and marks a
@@ -30,7 +32,7 @@ function host(conversation: { letterId: string; role: "user" | "assistant"; text
     officerId: "mira",
     server: { session: { user: { id: "u" } } },
     mission: { thread: { kind: "main" }, serial: 1, restore: vi.fn() },
-    sanitizeProjectToolReply: stripTool,
+    readLine: (_, text) => stripTool(text),
     ...over,
   };
   return now;
@@ -81,7 +83,18 @@ describe("READ host: one summary for every screen", () => {
     ]);
     const line = (await loadChatOf("mira", () => now)).find((b) => b.id === "L1" && b.who === "mira");
     if (!line) throw Error("the officer's line L1 is not in the loaded chat");
-    expect(publicLine(long + tool, true, stripTool)).toBe(line.body);
+    expect(publicLine(long + tool, "mira", (_, text) => stripTool(text))).toBe(line.body);
     expect(line.body.endsWith("…")).toBe(false);
 });
+});
+
+it("a stored answer that ends with a command shows its words and what speaks to a person, never the block", () => {
+  const { parseChatAction } = createChatActions([]);
+  const line = (raw: string) => storedAnswer(raw, consentWords.en, "No words.", (answer) => parseChatAction(answer, directory, "mira", "", ""));
+  const block = (command: object) => "```json\n" + JSON.stringify(command) + "\n```";
+  const reminder = { action: "schedule", order: "Check the crew.", minutes: 10 };
+  expect(line("I will check.\n\n" + block(reminder))).toBe("I will check.");
+  expect(line(block(reminder))).toBe("No words.");
+  expect(line(block({ action: "decision", text: "Mars or Venus?" }))).toBe(consentWords.en.noRoute);
+  expect(line('A plain answer with {"action": 1} inside.')).toBe('A plain answer with {"action": 1} inside.');
 });

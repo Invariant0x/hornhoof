@@ -72,8 +72,8 @@ export function useCommsHost(p: {
   officerReply?: (text: string, told?: (receipt: Receipt) => void) => Promise<string>;
   officerRevision?: string;
   actions?: ReactNode;
-  /** The words of an officer's reply, without the blocks meant for the app. */
-  officerText: (text: string) => string;
+  /** An agent's stored answer as the talk shows it, without what was meant for the app. */
+  readLine: (agentId: string, text: string) => string;
   /** Tells of every letter taken or answered: the summary, with who is writing, is asked again then. */
   inbox?: { subscribe: (listener: () => void) => () => void } | null;
 }) {
@@ -92,7 +92,7 @@ export function useCommsHost(p: {
   // Never the auto-picked contact: a narrow screen opens a conversation only when the address names it.
   const selected: Thread | undefined = open ? { kind: "group", id: open } : p.workId ? { kind: "direct", id: p.workId } : undefined;
   const { summary, refresh, read } = useInboxSummary(!!p.server?.session.user, userId, (agentId, body) =>
-    publicLine(body, agentId === officerId, p.officerText),
+    publicLine(body, agentId, p.readLine),
   );
   useEffect(() => p.inbox?.subscribe(refresh), [p.inbox, refresh]);
   // Such a group has no row to carry its number until the list is read again.

@@ -23,7 +23,7 @@ export type ChatNow = {
   officerId?: string;
   server?: { session: { user: { id: string } | null } };
   mission: { thread: Parameters<typeof mayShowConversation>[1]; serial: number; restore(lines: HistoryEntry[], serial: number): void };
-  sanitizeProjectToolReply(text: string): string;
+  readLine(agentId: string, text: string): string;
   /** Asks the server for the modules these replies speak of, so that a lost one is not called prepared. */
   checkModules?: (replies: readonly string[]) => Promise<void>;
   /**
@@ -39,9 +39,9 @@ export type ChatNow = {
   officerGone?: boolean;
 };
 
-function visibleLines(history: readonly ChatRow[], user: string, scope: string, officer: boolean, now: ChatNow) {
-  const said = publicLines(conversationOf(history, user, scope), officer, now.sanitizeProjectToolReply);
-  return officer ? withoutOpeningLabel(said) : said;
+function visibleLines(history: readonly ChatRow[], user: string, scope: string, id: string, now: ChatNow) {
+  const said = publicLines(conversationOf(history, user, scope), id, now.readLine);
+  return id === now.officerId ? withoutOpeningLabel(said) : said;
 }
 
 const mayShow = (now: ChatNow, id: string) => mayShowConversation(id === now.officerId, now.mission.thread, now.confirmed);
@@ -79,7 +79,7 @@ export async function loadChatOf(id: string, current: () => ChatNow): Promise<Ch
   if (officer && now.canLink) now.queue?.(queue);
   const byId = new Map<string, StoredLetter>();
   for (const letter of [...(page.letters ?? []), ...(listed?.letters ?? [])]) byId.set(letter.id, letter);
-  const lines = visibleLines(page.conversation, user.id, scope, officer, now);
+  const lines = visibleLines(page.conversation, user.id, scope, id, now);
   const extras = savedDirectLines(byId, lines, user.id, scope);
   const merged = mergeLines(lines, conversationBubbles(lines, byId), extras);
   // The officer's own turns are the captain's: a member only reads.

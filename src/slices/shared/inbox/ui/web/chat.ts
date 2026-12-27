@@ -30,10 +30,10 @@ const timed = (value: string | undefined): { at?: number } => {
 };
 
 /** The public lines of a direct chat with their letter IDs and timestamps; agents' replies cleaned as on a card (`publicLine`). */
-export function publicLines(rows: readonly ChatRow[], officer: boolean, sanitizeProjectToolReply: (text: string) => string): PublicLine[] {
+export function publicLines(rows: readonly ChatRow[], agentId: string, readLine: (agentId: string, text: string) => string): PublicLine[] {
   return rows.flatMap(({ role, text, letterId: id, at }) => {
     if ((role !== "user" && role !== "assistant") || !cleanText(text)) return [];
-    return [{ role, text: role === "assistant" ? publicLine(text, officer, sanitizeProjectToolReply) : cleanText(text), id, at }];
+    return [{ role, text: role === "assistant" ? publicLine(text, agentId, readLine) : cleanText(text), id, at }];
   });
 }
 

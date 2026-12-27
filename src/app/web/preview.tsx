@@ -19,7 +19,7 @@ import ProjectTools, {
   type SandboxSnapshot,
 } from "../../slices/shared/project-tools/ui/web";
 import { portraitUrl } from "../../platform/web/portrait";
-import { keepSame, left, pollVisible } from "#api";
+import { keepSame, left, pollVisible, say } from "#api";
 import { type Project } from "./project";
 import { currentPurpose } from "./expedition";
 import { earnedMaterials, localLedger, phoneText, saveTasks, taskWords } from "../../slices/shared/assignments/ui/web";
@@ -32,7 +32,7 @@ import { PlanCard, useMission, goalContinuationRule, mayOpenOfficer, officerRead
 import { useCompanyClock } from "../../slices/shared/control/ui/web";
 import { proposeScheduleIntent, scheduleToolPrompt } from "../../slices/shared/schedules/ui/web";
 import { directScope, historyFromLog, joinPrompts, ownBox, writeToOwnAgent, resolveBinding, createTurnKeyGenerator, stableRequestId, deliverLetter, savedError, wasSavedError } from "../../slices/shared/inbox/ui/web";
-import TeamLog, { WorkChat, keepParticipants, consentWords, type MeetingSession, meetingSession, refusalText, meetingToolPrompt, chatAnswer } from "../../slices/shared/team-log/ui/web";
+import TeamLog, { WorkChat, keepParticipants, consentWords, type MeetingSession, meetingSession, refusalText, meetingToolPrompt, chatAnswer, storedAnswer } from "../../slices/shared/team-log/ui/web";
 import type {
   Connection,
   Member,
@@ -423,8 +423,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     enabled: Boolean(server && canLink && confirmed),
     onChanged: () => setToolsRefreshKey((k) => k + 1),
   });
-  /** The history keeps the officer's replies as they came: the blocks for the app are taken out where they are shown. */
-  const readReply = (raw: string) => projectToolChat.sanitizeAssistantMessage(boardReply(raw, t.invalidBoard).text);
+  /** The history keeps agents' replies as they came: what was meant for the app is read out where they are shown. */
+  const readLine = (agentId: string, raw: string) => storedAnswer(
+    agentId === mira?.id ? projectToolChat.sanitizeAssistantMessage(boardReply(raw, t.invalidBoard).text) : raw,
+    t, say("No words.", language), (answer) => parseChatAction(answer, directory, agentId, "", ""));
   const showOverview = overviewShown(activeBoard, hasActivity(project));
   const board = useBoardProposal(
     project,
@@ -445,6 +447,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     setPreviewBoard(undefined);
   }
   const shown = useRef(language);
+  const recorded = !!server?.crew();
   useEffect(() => {
     const picked = shown.current !== language;
     shown.current = language;
@@ -453,7 +456,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     const data = keepHidden(server?.crew(), told);
     team((crew) => ({ ...crew, locale: language }));
     void saveTeam(server, data);
-  }, [server, owner, language]);
+    // Also when the record appears: the first one is written by the start, after the language was chosen.
+  }, [server, owner, language, recorded]);
   const reload = useRef({ receive, language });
   reload.current = { receive, language };
   useEffect(() => {
@@ -1023,7 +1027,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     server,
     officerId: mira?.id,
     officerGone: seat === "gone",
-    sanitizeProjectToolReply: readReply,
+    readLine,
     checkModules: projectToolChat.checkSaved,
     open: openOfficerTurn,
     queue: applyQueue,
@@ -1178,7 +1182,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   };
   const officerRevision = `${mission.serial}:${chatVersion}`;
   const comms = useCommsHost({ canLink, server, mira, workId, bridgeContacts, groups, selectWorkId, closeMeeting, sendChat: sendDirectChat, officerReply: missionReply, actions,
-    officerText: readReply, paused, connect: address.connect, officerRevision, inbox });
+    readLine, paused, connect: address.connect, officerRevision, inbox });
   // A plan opens by itself once; after that, over reloads too, by the button.
   useEffect(() => {
     const plan = comms.plan;

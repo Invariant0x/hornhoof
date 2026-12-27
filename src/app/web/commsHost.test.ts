@@ -72,7 +72,7 @@ function setup(workId?: string, user = true, groupId?: string) {
     sendChat,
     officerReply,
     actions,
-    officerText: (text: string) => text,
+    readLine: (_: string, text: string) => text,
   };
   return { deps, sendChat, officerReply, selectWorkId, closeMeeting, openGroup, openService, actions };
 }

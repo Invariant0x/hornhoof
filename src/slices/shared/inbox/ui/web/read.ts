@@ -41,11 +41,11 @@ export const directConversation = (agentId: string) => `direct:${agentId}`;
 
 /**
  * The public text of one chat line: the same cleaning `loadChatOf` gives every line of a loaded chat, so a card
- * and the chat show the same words for an ID, whole: only what a model is given of the talk is cut. The officer's replies also lose the project tool blocks.
+ * and the chat show the same words for an ID, whole: only what a model is given of the talk is cut. An agent's answer
+ * is kept as it came; `readLine` (the host's) takes out what was meant for the app.
  */
-export function publicLine(text: string, officer: boolean, sanitizeProjectToolReply: (text: string) => string): string {
-  const clean = cleanText(text);
-  return officer ? sanitizeProjectToolReply(clean) : clean;
+export function publicLine(text: string, agentId: string, readLine: (agentId: string, text: string) => string): string {
+  return readLine(agentId, cleanText(text));
 }
 
 function shown(raw: InboxSummary, clean: (agentId: string, body: string) => string): InboxSummary {
