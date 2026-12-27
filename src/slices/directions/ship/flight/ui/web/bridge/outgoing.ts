@@ -9,12 +9,20 @@ export const upgraded = (before: Receipt | undefined, told: Receipt): Receipt =>
 /** The letter is in the box although the call failed: keep its line and send nothing again. */
 export const wasSaved = (error: unknown) => (error as { saved?: unknown } | null | undefined)?.saved === true;
 
-export type Log = { transcript: () => Transcript; add: (next: Transcript) => void; alive: () => boolean };
+export type Log = {
+  transcript: () => Transcript;
+  add: (next: Transcript) => void;
+  alive: () => boolean;
+  /** Which reading of the saved history the log stands on, and how to read it once more. */
+  reading?: () => unknown;
+  reread?: () => void;
+};
 
 /** The receipt may be told before the line is in the log, or after the reply: either way it lands on this line. */
 export function outgoing(log: Log) {
   let receipt: Receipt | undefined;
   let line: Transcript[number] | undefined;
+  const began = log.reading?.();
   const told = (next: Receipt) => {
     receipt = upgraded(receipt, next);
     if (!line || line.receipt === receipt || !log.alive()) return;
@@ -31,5 +39,8 @@ export function outgoing(log: Log) {
   };
   /** Takes your line off again: the letter was not saved. */
   const drop = () => log.add(log.transcript().filter((l) => l !== line));
-  return { told, put, drop };
+  /** Writes what came of the call. A log read anew meanwhile may hold it already: then it is read again instead,
+      and the saved history has each line once. */
+  const came = (write: () => void) => (log.reading?.() === began ? write() : log.reread?.());
+  return { told, put, drop, came };
 }

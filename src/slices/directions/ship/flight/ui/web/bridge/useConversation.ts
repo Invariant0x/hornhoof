@@ -21,6 +21,8 @@ export function useConversation({ channel, activeId, leadId, serial, revision, v
   const [logs, update] = useState<Record<string, Transcript>>({});
   const current = useRef(logs);
   current.current = logs;
+  const applied = useRef<Transcript>(undefined);
+  const [again, setAgain] = useState(0);
   const loader = useRef(load);
   loader.current = load;
   const enabled = !!load;
@@ -48,7 +50,11 @@ export function useConversation({ channel, activeId, leadId, serial, revision, v
         if (stale || !Array.isArray(rows)) return;
         const history = visibleHistory(rows);
         // Keep local replies produced while an older request was in flight.
-        update((old) => old[activeId] === before ? { ...old, [activeId]: history } : old);
+        update((old) => {
+          if (old[activeId] !== before) return old;
+          applied.current = history;
+          return { ...old, [activeId]: history };
+        });
       })
       .catch(() => {
         /* An unavailable history never blocks the composer. */
@@ -56,12 +62,14 @@ export function useConversation({ channel, activeId, leadId, serial, revision, v
     return () => {
       stale = true;
     };
-  }, [activeId, channel, refresh, enabled, visible, incoming?.id]);
+  }, [activeId, channel, refresh, enabled, visible, incoming?.id, again]);
 
   const messages = (activeId && logs[activeId]) || empty;
   const pending = incoming && !messages.some((line) => line.who === "mira" && line.id === incoming.id);
   const add = (next: Transcript) => {
     if (activeId) update((old) => ({ ...old, [activeId]: next }));
   };
-  return { messages, add, preview: pending ? incoming.body : undefined };
+  const reading = () => applied.current;
+  const reread = () => setAgain((n) => n + 1);
+  return { messages, add, reading, reread, preview: pending ? incoming.body : undefined };
 }

@@ -39,14 +39,14 @@ export async function sendVoiceReply(voice: Pick<DialogVoice, "send">, file: Fil
   const line = outgoing(sink);
   try {
     const { body, answer } = await voice.send(file, line.told);
-    if (sink.alive()) line.put(body, { who: "mira", body: answer, at: Date.now() });
+    if (sink.alive()) line.came(() => line.put(body, { who: "mira", body: answer, at: Date.now() }));
   } catch (error) {
     if (!wasSaved(error)) {
       if (sink.alive()) sink.show(refusalWords(mediaCode(error)), false);
       throw error;
     }
     const { body } = error as { body?: unknown };
-    if (typeof body === "string" && sink.alive()) line.put(body);
+    if (typeof body === "string" && sink.alive()) line.came(() => line.put(body));
   }
   if (sink.alive()) sink.show("", false);
 }
@@ -61,7 +61,7 @@ export async function sendText(
   line.put(body);
   try {
     const answer = await reply(body, line.told);
-    if (sink.alive()) sink.add([...sink.transcript(), { who: "mira", body: answer, at: Date.now() }]);
+    if (sink.alive()) line.came(() => sink.add([...sink.transcript(), { who: "mira", body: answer, at: Date.now() }]));
   } catch (error) {
     if (wasSaved(error) || !sink.alive()) return;
     line.drop();
@@ -110,6 +110,8 @@ export function Dialog({
   voice,
   onRead,
   add,
+  reading,
+  reread,
 }: {
   notice: string;
   /** Why a letter still on its way gets no answer. */
@@ -137,6 +139,8 @@ export function Dialog({
   voice?: DialogVoice;
   onRead?: (id: string) => void;
   add: (next: Transcript) => void;
+  reading?: Log["reading"];
+  reread?: Log["reread"];
   mode: Mode;
   change: (mode: Mode) => void;
 }) {
@@ -184,7 +188,7 @@ export function Dialog({
     if (!expanded) return;
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [expanded, history, typing, failure]);
-  const mine = () => ({ transcript: () => latest.current, add, alive: () => alive.current });
+  const mine = () => ({ transcript: () => latest.current, add, alive: () => alive.current, reading, reread });
   async function submit(e?: FormEvent) {
     e?.preventDefault();
     const body = draft.trim();
