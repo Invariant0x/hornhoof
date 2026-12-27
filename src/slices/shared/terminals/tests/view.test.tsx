@@ -44,7 +44,6 @@ function fakeChannel() {
     dispose = vi.fn();
   let receive!: (f: TerminalFrame) => void;
   const channel: TerminalChannel = {
-    activation: "1",
     assignment: { memberId: "a", ownerId: "h", subscriptionId: "s", machineId: "x", provider: "codex", profileId: "confirmed" },
     attach: (_, listener) => {
       receive = listener;
@@ -234,17 +233,10 @@ test("F45: an agent assigned to another machine is told so in three languages, w
   }
 });
 
-test("F66: a connection with no terminal is told so, with the way to subscriptions and no takeover or retry", () => {
+test("a start that a repeat cannot help offers the subscriptions, no takeover and no retry", () => {
   const missing = (view: Parameters<typeof Missing>[0]["view"]) =>
     renderToStaticMarkup(<Missing view={view} onTakeover={vi.fn()} onRetry={vi.fn()} onConnect={vi.fn()} />);
-  const none = { phase: "unavailable", screen: { ...screen, reason: "profile_not_supported" } } as const;
-  for (const locale of languages) {
-    expect(failure(none, copy[locale])).toEqual({ text: copy[locale].profileNotSupportedText, retry: false });
-    expect(copy[locale].profileNotSupportedText).toBeTruthy();
-    expect(copy[locale].profileNotSupportedText).not.toBe(copy[locale].busyElsewhereText);
-  }
-  const html = missing(none);
-  expect(html).toContain(copy.en.profileNotSupportedText);
+  const html = missing({ phase: "unavailable", screen: { ...screen, reason: "other_machine" } });
   expect(html).toContain(copy.en.subscriptions);
   expect(html).not.toContain(copy.en.takeover);
   expect(html).not.toContain(copy.en.retry);

@@ -54,7 +54,7 @@ async fn others_write_during(root: &Path, probing: impl Future<Output = ()> + Se
         "the probe never reached the client"
     );
     assert!(!probe.is_finished());
-    profiles::mark_confirmed(MARKED).unwrap();
+    profiles::set_connected(MARKED, true).unwrap();
     let mut meta = file(root);
     meta["profiles"]
         .as_array_mut()

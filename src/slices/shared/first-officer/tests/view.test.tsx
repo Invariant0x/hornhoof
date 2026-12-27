@@ -250,8 +250,7 @@ test("public addresses stay text, and goal discovery guides the model", async ()
       m.id === "mira"
         ? {
             ...m,
-            skills: ["goal-discovery", "brief-style"],
-            customSkills: [{ id: "brief-style", label: "Brief style", instruction: "Keep replies concise." }],
+            skills: ["goal-discovery"],
           }
         : m,
     ),
@@ -269,7 +268,6 @@ test("public addresses stay text, and goal discovery guides the model", async ()
   expect(chat.message).toContain("https://example.com/guide");
   const prompt = send.mock.calls[0]![0];
   expect(prompt).toContain("Infinite voyage rule");
-  expect(prompt).toContain("Keep replies concise.");
   expect(prompt).not.toMatch(/\bjson\b/i);
   expect(prompt).not.toContain("Captain and Mira");
 });
@@ -351,9 +349,7 @@ test("useMission exposes restore and restoreThread only seeds a fresh main threa
   const blockedCases: Array<[Discussion | undefined, typeof okGuard]> = [
     [undefined, okGuard],
     [seeded, okGuard],
-    [thread, { ...okGuard, serial: 0, currentSerial: 0 }],
     [thread, { ...okGuard, serial: 1 }],
-    [thread, { ...okGuard, serial: 1.5, currentSerial: 1.5 }],
     [thread, { ...okGuard, currentIdentity: switched }],
     [thread, { ...okGuard, mounted: false }],
     [thread, { ...okGuard, active: true }],

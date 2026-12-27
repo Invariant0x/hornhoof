@@ -11,16 +11,6 @@ export type FlightProps = Partial<Feature> & {
   onTalk?: () => void;
   onFallback?: () => void;
 };
-export type OfficerProps = Feature & {
-  shipName?: string;
-  onScreen?: (full: boolean) => void;
-  onClose?: () => void;
-};
-export type BridgeProps = Feature & {
-  Flight?: import("react").ComponentType<FlightProps>;
-  Officer?: import("react").ComponentType<OfficerProps>;
-  connection?: Feature;
-};
 
 /** Voice replies in the small bridge chat. The host hands over ready components and the chat only places them, so
     the bridge never imports the slice that records or plays. */
@@ -129,16 +119,12 @@ export type ModelOption = {
   efforts: readonly Exclude<NonNullable<Member["effort"]>, "auto">[];
   default?: boolean;
 };
-/** "gateway" identifies only the model confirmed by the completed responses of the current turn.
- * It cannot confirm reasoning effort. The last three values are from older servers. */
-export type FactSource = "cli" | "cli-cached" | "gateway" | "setting" | "protocol" | "journal" | "status-line";
+export type FactSource = "cli" | "cli-cached" | "setting";
 export type RuntimeFacts = {
   model?: string;
   effort?: string;
   modelSource?: FactSource;
   effortSource?: FactSource;
-  via?: "protocol" | "journal" | "status-line";
-  confirmedAt?: number;
 };
 // F45: `windowMinutes` and `weekMinutes` are the lengths of the windows the provider actually sent (optional and
 // backward compatible: without them the windows are the 5 hours and the 7 days).
@@ -243,12 +229,6 @@ export type TokenPeriods =
   | { available: false; unread?: true }
   | { available: true; today: TokenSum; week: TokenSum; month: TokenSum; all: TokenSum };
 export type CrewPanelProps = Partial<Feature> & {
-  /** @deprecated Ignored by the roster. */
-  onMeeting?: (ids?: readonly string[]) => void;
-  /** @deprecated Ignored by the roster. */
-  onTalk?: (id: string) => void;
-  /** @deprecated Ignored. There are no per-subscription permission controls. */
-  subscriptionTools?: (account: Connection, agents: readonly Member[]) => import("react").ReactNode;
   loadModels?: (account: Connection, signal: AbortSignal) => Promise<readonly ModelOption[]>;
   /** Provider-specific label for a usage window. The roster has its own fallback. */
   periodLabel?: (minutes: number, language: "en" | "ru" | "pt-BR") => string;
@@ -260,8 +240,6 @@ export type CrewPanelProps = Partial<Feature> & {
   machinePanel?: import("react").ReactNode;
   machineDetail?: (id: string) => import("react").ReactNode;
   phonePanel?: import("react").ReactNode;
-  /** @deprecated Retained for older hosts. The work panel never mounts a ship view. */
-  lifePanel?: import("react").ReactNode;
   /** F55: extra department names supplied by the host for member assignment lists. */
   extraDepartments?: readonly string[];
   /** F95: a repository is connected to the project, so it is one of software development. */
@@ -386,9 +364,8 @@ export type AssignmentsProps = Partial<Feature> & {
   /** How many done tasks of each sub-goal ("" without one) are no longer among `items`: closed long ago. */
   past?: Readonly<Record<string, number>>;
   onGoal?: () => void;
-  onRun?: (taskId: string, agentId: string) => Promise<void>;
-  /** Gives a task's result back to the agent with the owner's remark. */
-  onReturn?: (taskId: string, agentId: string, remark: string) => Promise<void>;
+  /** Asks the agent for the task; with a `remark` it gives the result back to be done again. */
+  onRun?: (taskId: string, agentId: string, remark?: string) => Promise<void>;
   onMeeting?: (task: WorkItem) => void;
   onSendToPhone?: (task: WorkItem) => void;
   onTalk?: (id: string) => void;
@@ -402,8 +379,7 @@ export type AssignmentsProps = Partial<Feature> & {
   viewer?: string;
   /** The server takes this viewer's files: the same condition as the chat's paperclip. */
   canAttach?: boolean;
-  onChange?: (items: WorkItem[]) => void;
-  /** A project may acknowledge saves. On refusal the task form retains its draft. */
+  /** Whether the project took the list. On refusal the task form keeps its draft. */
   onSave?: (items: WorkItem[]) => Promise<boolean>;
 };
 
@@ -467,41 +443,17 @@ export type TerminalLaneState =
   /** The CLI is not installed or not signed in on that machine. */
   | "unavailable";
 export type TerminalLaneKind = "plan" | "claude" | "kimi" | "antigravity" | "api" | "glm" | "custom_api" | "local_model";
-export type TerminalMirror = {
-  state: TerminalLaneState;
-  profileId: string;
-  agentId: string;
-  kind: TerminalLaneKind;
-  machineId?: string;
-  /** Model and effort the lane actually runs with (never changed by viewing). */
-  model?: string;
-  effort?: string;
-  /** Exact size of the tmux window being shown. */
-  cols: number;
-  rows: number;
-  /** Lines of the same console's history included in the first frame. */
-  historyLines?: number;
-  /** A turn is running in the lane right now. */
-  busy: boolean;
-  /** True only for the captain with authority: the console takes keys (`input`). Everyone else views. */
-  write: boolean;
-  /** Viewer connection id and frame cursor for long-polling. */
-  connection?: string;
-  cursor?: number;
-  /** Raw terminal bytes (ANSI, UTF-8) since `cursor`; the first frame starts with a full redraw. */
-  data?: string;
-};
 
-/**
- * A line of a department group as inbox gives it and the chat draws it (groups contract §2). Who wrote it comes
- * from the server; `via` marks a line that came from a linked messenger; `id` is the server's line id.
- */
 /** What is known to have become of your own letter: it reached the agent's box, or the agent read it. Only the host
     says it, from a fact it has; a chat never infers it, and a line without one is shown without a mark.
     A send callback may be given `told` as its last argument to say it for the line it was called for; "read" never
     goes back to "delivered". A refusal with `saved: true` means the letter is in the box although the call failed:
     the chat keeps the line and gives nothing back to the composer, so nothing is sent twice. */
 export type Receipt = "delivered" | "read" | "deferred";
+/**
+ * A line of a department group as inbox gives it and the chat draws it (groups contract §2). Who wrote it comes
+ * from the server; `via` marks a line that came from a linked messenger; `id` is the server's line id.
+ */
 export type GroupMessage = ({ who: "me" } | { who: "agent"; agentId: string } | { who: "person"; personId: string; name: string }) & {
   body: string;
   via?: "telegram" | "slack";

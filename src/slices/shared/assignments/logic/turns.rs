@@ -307,7 +307,7 @@ fn work_letter(board: &Value, task: &Value, agent: &str, remark: Option<&str>) -
         "agent": agent,
         "id": work_id(task),
         "text": letter_text(board, task, remark),
-        // A task with a result is run again only when it is given back, or by the owner's button.
+        // A task with a result is run again only when it is given back, or by the owner's button (`wanted`).
         "send": if (back || task["output"].is_null()) && !waits(board, task) { "free" } else { "never" },
         "turn": "work",
         "taken": task["status"] == "active",
@@ -516,11 +516,7 @@ fn keeper_letters(
     keeper: &str,
     managed: bool,
 ) -> Vec<Value> {
-    let events = events(board, crew, excluded, managed);
-    if events.is_empty() {
-        return Vec::new();
-    }
-    events
+    events(board, crew, excluded, managed)
         .into_iter()
         .map(|(id, what)| {
             json!({
@@ -566,10 +562,7 @@ pub(super) fn result_letters(
                 part("title"),
                 shortened(part("detail"), BRIEF),
                 shortened(part("acceptanceCriteria"), BRIEF),
-                rows(crew, "members")
-                    .find(|m| m["id"] == task["output"]["agentId"])
-                    .and_then(|m| m["name"].as_str())
-                    .unwrap_or_default(),
+                name(crew, task["output"]["agentId"].as_str().unwrap_or_default()),
             );
             let turn = format!("result\n{reader}");
             Some(json!({
@@ -601,8 +594,8 @@ pub(super) fn due(
             letters.push(with_others(letter, task, crew, excluded));
         }
     }
-    let members = crew["members"].as_array().into_iter().flatten();
-    let keeper = app_platform::documents::keeper_of(members, |id| excluded.contains(id), officer);
+    let gone = |id: &str| excluded.contains(id);
+    let keeper = app_platform::documents::keeper_of(rows(crew, "members"), gone, officer);
     if let Some(keeper) = keeper {
         letters.extend(result_letters(board, crew, excluded, keeper, officer));
         let managed = officer != Some(keeper);
@@ -616,8 +609,8 @@ pub(super) fn due(
     letters
 }
 
-/// The letters of the tasks held by hand, cancelled or closed before their turn: what of them still waits in a box is
-/// taken off, a closed task is not worked on.
+/// The letters of the tasks held by hand, cancelled or closed: what of them still waits in a box is taken off, a
+/// closed task is not worked on.
 pub(super) fn held(board: &Value, crew: &Value, excluded: &BTreeSet<String>) -> Vec<Value> {
     rows(board, "items")
         .filter(|task| {
@@ -650,7 +643,8 @@ pub(super) fn wanted(
         .find(|row| row["id"] == task)
         .filter(|row| open(row) && !waits(board, row))?;
     worker_is(row, agent, crew, excluded).then(|| {
-        let letter = work_letter(board, row, agent, remark);
+        let mut letter = work_letter(board, row, agent, remark);
+        letter["send"] = json!("free");
         let letter = with_facts(letter, board, row, crew);
         with_others(letter, row, crew, excluded)
     })
@@ -825,9 +819,9 @@ pub(super) fn turn(
     now: u64,
 ) -> Option<Value> {
     let mut next = board.clone();
+    let mut all = next["items"].as_array_mut()?.iter_mut();
+    let row = all.find(|row| row["id"] == task)?;
     if let End::Late(said) = end {
-        let rows = next["items"].as_array_mut()?;
-        let row = rows.iter_mut().find(|row| row["id"] == task)?;
         let left = row["left"].as_array_mut()?;
         let at = left.iter().position(|gone| gone["who"] == agent)?;
         left.remove(at);
@@ -840,8 +834,6 @@ pub(super) fn turn(
         return Some(next);
     }
     if let End::Told = end {
-        let rows = next["items"].as_array_mut()?;
-        let row = rows.iter_mut().find(|row| row["id"] == task)?;
         let mut told = row["told"].as_array().cloned().unwrap_or_default();
         if told.iter().any(|who| who == agent) {
             return None;
@@ -850,13 +842,8 @@ pub(super) fn turn(
         row["told"] = json!(told);
         return Some(next);
     }
-    let row = next["items"]
-        .as_array_mut()?
-        .iter_mut()
-        .find(|row| row["id"] == task)
-        .filter(|row| open(row))?;
     let theirs = rows(row, "ownerIds").any(|owner| owner == agent);
-    if !theirs || work_letter(board, row, agent, None)["id"] != id {
+    if !open(row) || !theirs || work_id(row) != id {
         return None;
     }
     // An answer came: the copy was had.

@@ -65,11 +65,10 @@ export function mergePeople(team: Directory, session?: Session): Directory {
     ),
   ].map((member) => {
     const linked = subscriptions.find((s) => s.id === member.subscriptionId);
-    const assigned = linked?.machineId === "local" && member.machineId && machines.some((m) => m.id === member.machineId);
     return {
       ...member,
       subscriptionId: linked?.id,
-      machineId: assigned ? member.machineId : linked?.machineId ?? (member.id === "captain" ? local.id : undefined),
+      machineId: linked?.machineId ?? (member.id === "captain" ? local.id : undefined),
     };
   });
   return { members, machines, subscriptions, ...(team.characterDecisions === true ? {characterDecisions:true} : {}), ...(team.hiring?.length ? { hiring:team.hiring } : {}), ...(team.declinedDuties ? { declinedDuties: team.declinedDuties } : {}), ...(team.firstOfficer !== undefined ? { firstOfficer: team.firstOfficer } : {}), ...(team.locale ? { locale: team.locale } : {}) };

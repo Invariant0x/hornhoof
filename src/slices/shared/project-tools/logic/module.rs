@@ -7,17 +7,12 @@ use app_platform::storage::{SliceStore, StoreError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::BTreeSet,
-    io::{self, ErrorKind},
-    path::Path,
-};
+use std::{collections::BTreeSet, io, path::Path};
 
 use super::super::{Dir, Kind};
 
 pub(super) const MAX_SOURCE_BYTES: usize = 64 * 1024;
 pub(super) const MAX_INPUT_BYTES: usize = 512 * 1024;
-pub(super) const MAX_OUTPUT_BYTES: usize = 128 * 1024;
 const MAX_OUTPUT_ROWS: usize = 50;
 const MAX_SUMMARY_CHARS: usize = 400;
 const MAX_LABEL_CHARS: usize = 120;
@@ -82,16 +77,14 @@ pub(super) fn save_module_artifact(
     version: u32,
     source: &str,
     sha256: &str,
-) -> Result<String, StoreError> {
-    let rel = module_rel_path(tool_id, version);
+) -> Result<(), StoreError> {
     let artifact = ModuleArtifact {
         tool_id: tool_id.to_owned(),
         version,
         source: source.to_owned(),
         sha256: sha256.to_owned(),
     };
-    storage.write_json(&rel, &artifact)?;
-    Ok(rel)
+    storage.write_json(&module_rel_path(tool_id, version), &artifact)
 }
 
 pub(super) fn load_module_artifact(
@@ -101,64 +94,27 @@ pub(super) fn load_module_artifact(
     storage.read_json(rel_path)
 }
 
-/// `root` is the slice's own folder (grant `modules`): the store writes a module as
-/// `project-tools/<tool>/v<n>.json` of the data folder, which is `<tool>/v<n>.json` here.
-pub(super) fn remove_module_artifact(root: &Dir, rel_path: &str) {
-    let Some(suffix) = rel_path.strip_prefix(&format!("{MODULE_DIR_NAME}/")) else {
-        return;
-    };
-    if root.stat(suffix).is_ok_and(|s| s.is_file()) {
-        let _ = root.remove_file(suffix);
-    }
-    if let Some(parent) = Path::new(suffix)
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-    {
-        let _ = root.remove_dir(parent);
-    }
-}
-
-fn collect_referenced_paths(store: &ProjectToolsStore) -> BTreeSet<String> {
-    store
+/// Takes away the modules no version names: what a write cut short has left. `root` is the slice's own folder (grant
+/// `modules`): what the store names `project-tools/<tool>/v<n>.json` is `<tool>/v<n>.json` here.
+pub(super) fn sweep_modules(root: &Dir, store: &ProjectToolsStore) {
+    let named: BTreeSet<&Path> = store
         .tools
         .iter()
-        .flat_map(|t| t.versions.iter())
-        .filter_map(|v| v.source_file.clone())
-        .collect()
-}
-
-fn sweep_dir(root: &Dir, dir: &Path, keep: &BTreeSet<String>, removed: &mut usize) {
-    let Ok(entries) = root.list(dir) else {
-        return;
-    };
-    for entry in entries {
-        let path = dir.join(&entry.name);
-        match entry.kind {
-            Kind::Dir => {
-                sweep_dir(root, &path, keep, removed);
-                let _ = root.remove_dir(&path);
+        .flat_map(|t| &t.versions)
+        .filter_map(|v| v.source_file.as_deref().map(Path::new))
+        .collect();
+    let list = |dir: &Path| root.list(dir).unwrap_or_default();
+    for tool in list(Path::new("")).iter().filter(|e| e.kind == Kind::Dir) {
+        let dir = Path::new(&tool.name);
+        for file in list(dir) {
+            let path = dir.join(file.name);
+            if !named.contains(Path::new(MODULE_DIR_NAME).join(&path).as_path()) {
+                let _ = root.remove_file(&path);
             }
-            Kind::File if path.extension().is_some_and(|e| e == "json") => {
-                let rel = format!(
-                    "{MODULE_DIR_NAME}/{}",
-                    path.to_string_lossy().replace('\\', "/")
-                );
-                if !keep.contains(&rel) && root.remove_file(&path).is_ok() {
-                    *removed += 1;
-                }
-            }
-            _ => {}
         }
+        // One that still holds a module stays: only an empty folder is removed.
+        let _ = root.remove_dir(dir);
     }
-}
-
-/// Remove unreferenced `.json` module files and empty subdirectories under `project-tools/` (`root`, the
-/// slice's own folder: grant `modules`).
-pub(super) fn cleanup_orphan_modules(root: &Dir, store: &ProjectToolsStore) -> usize {
-    let keep = collect_referenced_paths(store);
-    let mut removed = 0usize;
-    sweep_dir(root, Path::new(""), &keep, &mut removed);
-    removed
 }
 
 pub(super) fn build_filtered_input(
@@ -258,16 +214,7 @@ pub(super) fn output_to_trial_report(
     output: Value,
     used_sources: Vec<String>,
     now: u64,
-) -> Result<TrialReport, io::Error> {
-    let serialized = serde_json::to_vec(&output)
-        .map_err(|e| io::Error::new(ErrorKind::InvalidData, format!("bad json output: {e}")))?;
-    if serialized.len() > MAX_OUTPUT_BYTES {
-        return Err(io::Error::new(
-            ErrorKind::InvalidData,
-            "Module output limit exceeded (128 KiB)",
-        ));
-    }
-
+) -> TrialReport {
     let mut summary = String::new();
     let mut rows = Vec::new();
     let mut truncated = false;
@@ -310,7 +257,7 @@ pub(super) fn output_to_trial_report(
     }
     // The output itself is shown only where it gave no rows.
     let raw_output = rows.is_empty().then_some(output);
-    Ok(TrialReport {
+    TrialReport {
         passed: true,
         checked_at: now,
         summary,
@@ -318,5 +265,5 @@ pub(super) fn output_to_trial_report(
         used_sources,
         truncated,
         raw_output,
-    })
+    }
 }

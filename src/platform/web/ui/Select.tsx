@@ -38,13 +38,6 @@ function setPopover(el: HTMLDivElement | null, show: boolean) {
   }
 }
 
-function guardDialogCancel(dialog: HTMLDialogElement | null) {
-  if (!dialog) return;
-  const block = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
-  dialog.addEventListener("cancel", block, { once: true });
-  window.setTimeout(() => dialog.removeEventListener("cancel", block), 0);
-}
-
 export function SelectControl(props: SelectControlProps) {
   const { value, onChange, options, "aria-label": ariaLabel, disabled = false, className, id } = props;
   const { variant = "field", leading, triggerAriaLabel, optionLang, wrapperClassName, name } = props;
@@ -75,7 +68,6 @@ export function SelectControl(props: SelectControlProps) {
     return query;
   };
   const openMenu = (initial = initialActive(options, value)) => {
-    if (disabled) return;
     resetTypeahead();
     setActiveIndex(initial);
     setOpen(true);
@@ -171,7 +163,6 @@ export function SelectControl(props: SelectControlProps) {
     if (event.key === "Tab") return closeMenu(true);
     if (event.key === "Escape" || (event.key === "ArrowUp" && event.altKey)) {
       stop();
-      if (event.key === "Escape") guardDialogCancel(triggerRef.current?.closest("dialog") ?? null);
       return closeMenu(true);
     }
     const next =

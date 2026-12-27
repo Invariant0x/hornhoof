@@ -71,8 +71,8 @@ export function saveTasks<P extends { tasks: WorkItem[]; subgoals?: Subgoal[] }>
     | {
         put(key: "shared/assignments", value: unknown): Promise<boolean>;
         assignments(next: P): unknown;
-        /** The record of the tasks as the project last held it, when the host can say. */
-        work?(): { items: WorkItem[]; subgoals?: Subgoal[] } | undefined;
+        /** The record of the tasks as the project last held it. */
+        work(): { items: WorkItem[]; subgoals?: Subgoal[] } | undefined;
       }
     | undefined;
   purpose: P;
@@ -84,27 +84,16 @@ export function saveTasks<P extends { tasks: WorkItem[]; subgoals?: Subgoal[] }>
 }): Promise<boolean> {
   const next = { ...purpose, tasks };
   update(next);
-  // Whether the project took it: `false` when it refused (e.g. 422, a repository its department does not allow).
-  if (server) {
-    // A refused or failed save: no unsaved task stays on the board. It shows the tasks the project holds now,
-    // never those from before the edit: others may have saved since, and the next save would wipe that. The
-    // rest of the board stays as shown. Without a record of the tasks the board goes back as it was.
-    const restore = () => {
-      const held = server.work?.();
-      if (!held) return update(purpose);
-      update((now) => ({ ...now, tasks: readTasks(held.items), subgoals: held.subgoals ?? [] }));
-    };
-    return server.put("shared/assignments", server.assignments(next)).then(
-      (took) => {
-        if (!took) restore();
-        return took;
-      },
-      (error: unknown) => {
-        restore();
-        throw error;
-      },
-    );
-  }
+  if (server)
+    return server.put("shared/assignments", server.assignments(next)).then((took) => {
+      // A save that did not go through: no unsaved task stays on the board. It shows the tasks the project holds
+      // now, never those from before the edit: others may have saved since, and the next save would wipe that. The
+      // rest of the board stays as shown. Without a record of the tasks the board goes back as it was.
+      const held = took ? undefined : server.work();
+      if (held) update((now) => ({ ...now, tasks: readTasks(held.items), subgoals: held.subgoals ?? [] }));
+      else if (!took) update(purpose);
+      return took;
+    });
   remember(next);
   collect((previous) => awardTasks(previous, tasks));
   return Promise.resolve(true);

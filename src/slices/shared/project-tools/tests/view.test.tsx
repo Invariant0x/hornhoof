@@ -48,8 +48,8 @@ const renderCard = (shown: ProjectTool, paused = false) =>
         busy={false}
         snapshot={{ goalTitle: "", subgoals: [], tasks: [] }}
         t={copy.en}
-        run={async () => {}}
-        apply={() => {}}
+        run={async () => null}
+        changed={() => {}}
       />
     </LocaleProvider>,
   );
@@ -118,11 +118,11 @@ test("ToolCard hides rollback and requires explicit consent when a version holds
   expect(html).toContain(copy.en.consentLabel);
 });
 
-test("ToolCard hides trial button for immutable versions and hides rollback for unconsented officer or rejected versions", () => {
+test("ToolCard hides trial button for immutable versions and hides rollback for rejected ones", () => {
   const html = renderCard(
     tool([
       version(1, "active", { activatedAt: 10 }),
-      version(2, "disabled", { activatedAt: 20, initiator: "officer" }),
+      version(2, "disabled", { activatedAt: 20 }),
       version(3, "rolled_back", { activatedAt: 30, initiator: "officer", consentedAt: 30 }),
       version(4, "rejected", { activatedAt: 40 }),
       version(5, "draft", { lastTrial: undefined }),
@@ -134,9 +134,8 @@ test("ToolCard hides trial button for immutable versions and hides rollback for 
   const trialMatches = html.match(new RegExp(`>${copy.en.trialBtn}</button>`, "g")) ?? [];
   expect(trialMatches).toHaveLength(2);
 
-  // v2 (officer without consentedAt) and v4 (rejected) must NOT show rollback.
-  expect(html).not.toContain(`${copy.en.rollbackBtn} → v2`);
+  // v4 (rejected) must NOT show rollback.
   expect(html).not.toContain(`${copy.en.rollbackBtn} → v4`);
-  // v3 (officer WITH consentedAt, previously activated, trial passed, perms granted) SHOULD show rollback.
+  // v3 (previously activated, trial passed, perms granted) SHOULD show rollback.
   expect(html).toContain(`${copy.en.rollbackBtn} → v3`);
 });

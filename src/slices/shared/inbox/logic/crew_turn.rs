@@ -481,19 +481,19 @@ fn with_files(
     text + &lines
 }
 
+fn letter(doc: &MailboxFile, id: &str) -> Option<super::super::Letter> {
+    let letters = doc.load_mailbox().ok()?.chronological_letters();
+    letters.into_iter().find(|l| l.id == id)
+}
+
 /// A letter of the board about no one task: it is the officer's.
 fn of_the_officer(doc: &MailboxFile, id: &str) -> bool {
-    doc.load_mailbox().ok().is_some_and(|mailbox| {
-        let letters = mailbox.chronological_letters();
-        letters.iter().any(|l| l.id == id && l.task.is_none())
-    })
+    letter(doc, id).is_some_and(|l| l.task.is_none())
 }
 
 /// Who answers for the task of this letter, when it is not the captain.
 fn responsible_of(doc: &MailboxFile, id: &str) -> Option<String> {
-    let letters = doc.load_mailbox().ok()?.chronological_letters();
-    let task = letters.into_iter().find(|l| l.id == id)?.task?;
-    task["responsible"]
+    letter(doc, id)?.task?["responsible"]
         .as_str()
         .filter(|who| *who != "captain")
         .map(str::to_owned)
@@ -553,11 +553,7 @@ fn of_the_board(doc: &MailboxFile, id: &str) -> bool {
     let Some(meta) = doc.meta.get(id).filter(|m| m.sender_id == BOARD) else {
         return false;
     };
-    let task = doc.load_mailbox().ok().and_then(|mailbox| {
-        let letters = mailbox.chronological_letters();
-        letters.into_iter().find(|l| l.id == id)?.task
-    });
-    match task {
+    match letter(doc, id).and_then(|l| l.task) {
         Some(task) => task["turn"] == "work",
         None => meta.scope == format!("system:{BOARD}"),
     }
@@ -567,8 +563,7 @@ fn of_the_board(doc: &MailboxFile, id: &str) -> bool {
 /// unasked: unread, and carried to Telegram and Slack as any other.
 fn say(doc: &mut MailboxFile, origin: &str, said: &str, now: u64) -> Option<String> {
     let asked = doc.meta.get(origin)?.clone();
-    let letters = doc.load_mailbox().ok()?.chronological_letters();
-    let person = letters.into_iter().find(|l| l.id == origin)?.sender;
+    let person = letter(doc, origin)?.sender;
     let request = format!("said-{}", super::super::new_claim_id().ok()?);
     speak(doc, request, person, asked, said, now)
 }
@@ -759,19 +754,12 @@ pub(in super::super) fn split(
         files,
         quiet: false,
     };
-    // A vote of a lounge turn is counted with its line; of any other turn, here.
-    let vote = of("crew_vote")
-        .filter(|_| !lounge)
-        .find_map(|c| Some((field(&c["text"])?, c)));
+    // A vote alone in a lounge turn is counted with its line; any other, here.
+    let vote = of("crew_vote").find_map(|c| Some((field(&c["text"])?, c)));
     // Whoever was asked answers who asked, and may ask others on the way.
     if colleague && step % 2 == 1 {
-        let asker = doc.load_mailbox().ok().and_then(|mailbox| {
-            let letters = mailbox.chronological_letters();
-            let letter = letters
-                .into_iter()
-                .find(|l| letter_ids.first() == Some(&l.id))?;
-            Some(letter.sender.name.to_lowercase())
-        });
+        let first = letter_ids.first().and_then(|id| letter(doc, id));
+        let asker = first.map(|l| l.sender.name.to_lowercase());
         // What goes back, and what the sender's own line keeps of it.
         let (mut back, mut mine) = (Vec::new(), Vec::new());
         // Words to the captain go from this turn too, and who asked hears that they went: they ask no second time.
@@ -848,7 +836,7 @@ pub(in super::super) fn split(
     } else {
         to_captain
     };
-    if said.is_some() || !questions.is_empty() || vote.is_some() || shares {
+    if said.is_some() || !questions.is_empty() || (vote.is_some() && !lounge) || shares {
         let mut shown = Vec::new();
         post.origin = origin.clone().filter(|_| board || held);
         let responsible = board
@@ -1064,7 +1052,6 @@ impl Post {
             let message = PostBody {
                 text: with_files(state.media, &who, agent, &files, &thread, &text),
                 client_id,
-                to: None,
                 via: Some("crew".into()),
                 answers,
             };
@@ -1204,11 +1191,7 @@ async fn held_work(state: &InboxState, agent: &str, id: &str) -> Option<(Option<
     let _guard = state.locks.lock(agent).await.ok()?;
     let doc = state.load_doc(agent).await.ok()?;
     doc.meta.get(id).filter(|m| m.awaits.is_some())?;
-    let letters = doc.load_mailbox().ok()?.chronological_letters();
-    letters
-        .into_iter()
-        .find(|l| l.id == id)
-        .map(|l| (l.task, l.text))
+    letter(&doc, id).map(|l| (l.task, l.text))
 }
 
 /// The same, apart: the caller holds the lock of the box.
@@ -1391,6 +1374,31 @@ mod vote_tests {
         v["voter"] = json!("a");
         assert!(parse_vote(&v.to_string(), "c").is_none());
         assert!(parse_vote("We should exclude b", "a").is_none());
+    }
+    /// Beside words to the captain the line no longer holds the vote.
+    #[test]
+    fn a_vote_beside_another_act_is_counted_in_the_lounge_too() {
+        let meta = json!({"requestId": "r", "senderId": "ann", "source": "group", "scope": "group:crew",
+            "binding": {"subscriptionId": "s"}, "deliveryState": "claimed"});
+        let doc: MailboxFile = serde_json::from_value(json!({"meta": {"l-1": meta}})).unwrap();
+        let of = |answer: &str| split(&doc, &["l-1".to_owned()], answer, &[]);
+        let vote =
+            r#"{"action":"crew_vote","target":"b","round":0,"decision":"exclude","text":"Idle"}"#;
+        let captain = r#"{"action":"captain","text":"Come"}"#;
+        let post = of(&format!("Agreed.\n{vote}\n{captain}")).unwrap();
+        assert_eq!(
+            post.vote
+                .as_deref()
+                .and_then(|v| parse_vote(v, "a"))
+                .unwrap()
+                .target,
+            "b"
+        );
+        assert_eq!(post.reply, "Agreed.\n\nCome\n\nIdle");
+        assert!(
+            of(&format!("Agreed.\n{vote}")).is_none(),
+            "alone it is read off the line"
+        );
     }
     #[test]
     fn only_a_command_is_kept_from_the_group() {

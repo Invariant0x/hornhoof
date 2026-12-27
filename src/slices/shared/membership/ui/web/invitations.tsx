@@ -99,7 +99,7 @@ export function Invitations({ session, externalLink, publicUrl, ensureAddress }:
   }, [owner, revision, address.value]);
   const waiting = list.length > 0;
   useEffect(() => {
-    // A link is used on another device: the list is asked again while any link waits.
+    // A link is used on another device or runs out: the list is asked again while any link waits.
     if (!waiting) return;
     return pollVisible(10_000, (signal) => {
       const sent = turn.current;
@@ -109,18 +109,6 @@ export function Invitations({ session, externalLink, publicUrl, ensureAddress }:
       }).catch(() => {});
     });
   }, [waiting]);
-  useEffect(() => {
-    if (!list.length) return;
-    const first = Math.min(...list.map((item) => item.expiresAt)) * 1000;
-    const timer = window.setTimeout(
-      () => {
-        show((current) => current.filter((item) => item.expiresAt * 1000 > Date.now()));
-        issue((last) => (last && last.invitation.expiresAt * 1000 <= Date.now() ? undefined : last));
-      },
-      Math.max(0, Math.min(86_400_000, first - Date.now() + 50)),
-    );
-    return () => window.clearTimeout(timer);
-  }, [list]);
 
   async function run(operation: () => Promise<void>) {
     if (busy || turn.current % 2) return;

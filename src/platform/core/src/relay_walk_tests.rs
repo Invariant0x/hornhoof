@@ -17,12 +17,10 @@ fn a_wait_leaves_the_list_as_it_is() {
 }
 
 #[test]
-fn a_drop_and_a_done_take_the_entry_off_and_give_nothing_back() {
-    for reply in [Reply::Drop, Reply::Done] {
-        let mut list = waiting_list();
-        assert!(settle(&mut list, |x| x.0 == 2, reply).is_none());
-        assert_eq!(list, [(1, "a"), (3, "c")]);
-    }
+fn a_done_takes_the_entry_off_and_gives_nothing_back() {
+    let mut list = waiting_list();
+    assert!(settle(&mut list, |x| x.0 == 2, Reply::Done).is_none());
+    assert_eq!(list, [(1, "a"), (3, "c")]);
 }
 
 #[test]
@@ -36,12 +34,7 @@ fn a_send_takes_the_entry_off_and_gives_it_back_with_the_text() {
 #[test]
 fn an_entry_that_is_not_there_any_more_gives_nothing_and_changes_nothing() {
     let mut list = waiting_list();
-    for reply in [
-        Reply::Wait,
-        Reply::Drop,
-        Reply::Done,
-        Reply::Send("x".into()),
-    ] {
+    for reply in [Reply::Wait, Reply::Done, Reply::Send("x".into())] {
         assert!(settle(&mut list, |x| x.0 == 9, reply).is_none());
     }
     assert_eq!(list, waiting_list());
@@ -207,8 +200,8 @@ fn each_letter_is_settled_once_by_what_the_person_and_the_inbox_say() {
         [
             (1, Reply::Send("Done.".into())),
             (2, Reply::Send("Done.".into())),
-            (3, Reply::Drop),
-            (4, Reply::Drop),
+            (3, Reply::Done),
+            (4, Reply::Done),
             (7, Reply::Wait),
             (8, Reply::Held),
         ],
@@ -218,146 +211,52 @@ fn each_letter_is_settled_once_by_what_the_person_and_the_inbox_say() {
 
 // ----- a portion of a group feed applied to a binding -----
 
-struct Line {
-    id: Option<&'static str>,
-    body: Option<&'static str>,
-    text: Option<&'static str>,
-    via: Option<&'static str>,
-    name: Option<&'static str>,
-    agent: Option<&'static str>,
+type Line = &'static [(&'static str, &'static str)];
+
+fn field<'a>(line: &'a Line, key: &str) -> Option<&'a str> {
+    line.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
 }
 
-fn said(id: &'static str, text: &'static str) -> Line {
-    Line {
-        id: Some(id),
-        body: None,
-        text: Some(text),
-        via: None,
-        name: None,
-        agent: None,
-    }
-}
-
-fn field<'a>(l: &'a Line, path: &[&str]) -> Option<&'a str> {
-    match path {
-        ["id"] => l.id,
-        ["body"] => l.body,
-        ["text"] => l.text,
-        ["via"] => l.via,
-        ["name"] => l.name,
-        ["agentId"] => l.agent,
-        _ => None,
-    }
-}
-
-/// Applies a portion; `after`/`started` are the state of the binding, `same` says if it is still the same one.
-fn portion<'a>(
-    same: bool,
-    after: &mut Option<String>,
-    started: &mut bool,
-    cursor: Option<&str>,
-    lines: &'a [Line],
-) -> Vec<FeedLine<'a, Line>> {
-    let at = Cursor { after, started };
-    take_portion(
-        same,
-        at,
-        cursor.map(str::to_owned),
-        lines,
-        "slack",
-        |id| id == "own",
-        field,
-    )
-}
-
-fn ids(taken: &[FeedLine<'_, Line>]) -> Vec<String> {
-    taken.iter().map(|l| l.id.to_owned()).collect()
-}
+const LINES: [Line; 2] = [
+    &[("id", "l1"), ("body", "hi"), ("name", "Anna")],
+    &[("id", "l2"), ("body", "there"), ("agentId", "mira")],
+];
 
 #[test]
-fn a_binding_that_changed_meanwhile_gives_nothing_and_leaves_the_cursor() {
-    let (mut after, mut started) = (Some("c1".to_owned()), true);
-    let lines = [said("l1", "hi")];
-    let taken = portion(false, &mut after, &mut started, Some("c2"), &lines);
-    assert!(taken.is_empty());
-    assert_eq!((after.as_deref(), started), (Some("c1"), true));
-}
-
-#[test]
-fn the_first_portion_only_moves_the_cursor() {
-    let lines = [said("l1", "hi"), said("l2", "there")];
+fn the_first_portion_only_moves_the_cursor_and_an_empty_one_keeps_it() {
     let (mut after, mut started) = (None, false);
-    assert!(portion(true, &mut after, &mut started, Some("c9"), &lines).is_empty());
-    assert_eq!((after.as_deref(), started), (Some("c9"), true));
-    let (mut after, mut started) = (None, false);
-    assert!(portion(true, &mut after, &mut started, None, &lines).is_empty());
-    assert_eq!(
-        (after.as_deref(), started),
-        (Some("l2"), true),
-        "the last line when no cursor"
-    );
+    let mut portion = |cursor: Option<&str>, lines: &[Line]| {
+        let cursor = cursor.map(str::to_owned);
+        let taken = take_portion(&mut after, &mut started, cursor, lines, "slack", field);
+        (taken.len(), after.clone().unwrap_or_default())
+    };
+    assert_eq!(portion(Some("l2"), &LINES), (0, "l2".into()));
+    assert_eq!(portion(Some("l4"), &LINES), (2, "l4".into()));
+    assert_eq!(portion(None, &[]), (0, "l4".into()));
 }
 
 #[test]
-fn a_later_portion_gives_its_lines_and_moves_the_cursor() {
-    let lines = [said("l1", "hi"), said("l2", "there")];
-    let (mut after, mut started) = (Some("c1".to_owned()), true);
-    let taken = portion(true, &mut after, &mut started, Some("c2"), &lines);
-    assert_eq!(ids(&taken), ["l1", "l2"]);
-    assert_eq!(after.as_deref(), Some("c2"));
-}
-
-#[test]
-fn a_body_is_read_before_a_text() {
-    let mut line = said("l1", "the text");
-    line.body = Some("the body");
-    let lines = [line];
-    let (mut after, mut started) = (None, true);
-    let taken = portion(true, &mut after, &mut started, None, &lines);
-    assert_eq!(taken[0].text, "the body");
-}
-
-#[test]
-fn a_line_without_an_id_or_without_a_text_is_skipped() {
-    let mut no_id = said("x", "hi");
-    no_id.id = None;
-    let mut no_text = said("l2", "x");
-    no_text.text = None;
-    let lines = [no_id, no_text, said("l3", "ok")];
-    let (mut after, mut started) = (None, true);
-    let taken = portion(true, &mut after, &mut started, None, &lines);
-    assert_eq!(ids(&taken), ["l3"]);
-}
-
-#[test]
-fn what_came_from_the_service_what_it_wrote_and_what_is_empty_is_skipped() {
-    let mut from_slack = said("l1", "from us");
-    from_slack.via = Some("slack");
-    let mut from_other = said("l2", "from another");
-    from_other.via = Some("telegram");
-    let lines = [
-        from_slack,
-        from_other,
-        said("own", "ours"),
-        said("l4", "   "),
-        said("l5", "real"),
+fn a_line_goes_with_its_author_unless_it_came_from_the_service_or_is_empty() {
+    let lines: [Line; 6] = [
+        LINES[0],
+        LINES[1],
+        &[("id", "l3"), ("body", "from us"), ("via", "slack")],
+        &[("id", "l4"), ("body", "from another"), ("via", "telegram")],
+        &[("id", "l5"), ("body", " \n")],
+        &[("id", "l6")],
     ];
     let (mut after, mut started) = (None, true);
-    let taken = portion(true, &mut after, &mut started, None, &lines);
-    assert_eq!(ids(&taken), ["l2", "l5"]);
-}
-
-#[test]
-fn the_author_and_the_agent_are_handed_on() {
-    let mut line = said("l1", "hi");
-    line.name = Some("Anna");
-    line.agent = Some("mira");
-    let lines = [line, said("l2", "no author")];
-    let (mut after, mut started) = (None, true);
-    let taken = portion(true, &mut after, &mut started, None, &lines);
+    let taken = take_portion(&mut after, &mut started, None, &lines, "slack", field);
+    let seen: Vec<_> = taken
+        .iter()
+        .map(|l| (l.id, l.text, l.author, l.agent))
+        .collect();
     assert_eq!(
-        (taken[0].author, taken[0].agent),
-        (Some("Anna"), Some("mira"))
+        seen,
+        [
+            ("l1", "hi", Some("Anna"), None),
+            ("l2", "there", None, Some("mira")),
+            ("l4", "from another", None, None),
+        ]
     );
-    assert_eq!((taken[1].author, taken[1].agent), (None, None));
 }

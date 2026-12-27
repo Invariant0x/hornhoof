@@ -57,14 +57,13 @@ const diff: Diff = {
   compat: ["web-server"],
 };
 const overview: Overview = {
-  active: { release_id: "1.0-aaaaaaaaaaaa", since: 1, approved_by: "sys-owner" },
+  active: { release_id: "1.0-aaaaaaaaaaaa" },
   candidates: [
     { release_id: "1.0-aaaaaaaaaaaa", verified: true, approved: true },
     { release_id: "2.0-0123456789ab", verified: true, approved: false },
-    { release_id: "3.0-bbbbbbbbbbbb", verified: false, approved: false, code: "release_tampered" },
+    { release_id: "3.0-bbbbbbbbbbbb", verified: false, approved: false },
   ],
-  integrity: { ok: true, lines: 4 },
-  principal_id: "sys-owner",
+  integrity: { ok: true },
 };
 const noop = () => undefined;
 const screen = (props: Partial<ScreenProps> = {}, language: "en" | "ru" | "pt-BR" = "en") =>

@@ -1,9 +1,7 @@
 import { useMessengerOverview, type Connector } from "#controls";
-import { client, type Overview } from "./client";
+import { slack, type Overview } from "./client";
 import { Logo } from "./logo";
 import { words, useSlackText } from "./copy";
-
-export const ENDPOINT = "/api/shared/slack";
 
 /**
  * The connector of the service for the one who looks, from the answer of `GET /`. A working integration (an app
@@ -26,11 +24,9 @@ export function connectorFor(
   return { ...base, state: overview.link.state === "linked" ? "linked" : "ready" };
 }
 
-const readOverview = (signal: AbortSignal) => client(ENDPOINT).overview(signal);
-
 /** For the host: reads `GET /` itself and gives the connector, or nothing while the integration does not work. */
 export function useConnector({ paused = false, open }: { paused?: boolean; open: () => void }): Connector | undefined {
-  const overview = useMessengerOverview(readOverview, paused);
+  const overview = useMessengerOverview(slack.overview, paused);
   const text = useSlackText();
   return connectorFor(overview, open, text.connector, text.connectorSetup);
 }

@@ -350,16 +350,9 @@ async fn enter(State(entry): State<Arc<Entry>>, request: Request) -> Response {
     let (status, body) = if !ours {
         (StatusCode::NOT_FOUND, Bytes::new())
     } else {
-        let declared = request
-            .headers()
-            .get(header::CONTENT_LENGTH)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.parse::<usize>().ok());
         match to_bytes(request.into_body(), MAX_BODY).await {
-            Ok(body) if declared.is_none_or(|length| length <= MAX_BODY) => {
-                (entry.handler)(body).await
-            }
-            _ => (StatusCode::PAYLOAD_TOO_LARGE, Bytes::new()),
+            Ok(body) => (entry.handler)(body).await,
+            Err(_) => (StatusCode::PAYLOAD_TOO_LARGE, Bytes::new()),
         }
     };
     say(&entry.journal, &status.as_u16().to_string());

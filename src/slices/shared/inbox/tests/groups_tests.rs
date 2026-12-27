@@ -226,7 +226,7 @@ async fn a_person_sees_only_their_departments_and_the_owner_sees_all() {
         list,
         json!({ "groups": [
             { "id": "crew", "name": "Crew lounge", "members": ["mira", "zed"] },
-            { "id": "dept-1", "name": "Ops", "leadId": "mira", "members": ["mira", "zed"] }
+            { "id": "dept-1", "name": "Ops", "members": ["mira", "zed"] }
         ] })
     );
     let (_, all) = h

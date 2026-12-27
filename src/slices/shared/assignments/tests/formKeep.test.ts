@@ -9,7 +9,7 @@ import {
   writeHandIn,
   type BoardNow,
 } from "../ui/web/view";
-import { handInRetrier } from "../ui/web/handIn";
+import { handInAgain } from "../ui/web/handIn";
 
 // A task form and a hand-in retry wait while the board goes on. What they write is the person's own changes over the
 // board as it stands at the write, never over the board of the press.
@@ -34,8 +34,9 @@ const arrived: WorkItem & { repository: object; review: object } = {
 const other: WorkItem = { id: "t2", title: "Another", detail: "", ownerIds: ["dev"], status: "active" };
 
 const writer = () => vi.fn<(items: WorkItem[]) => Promise<boolean>>(async () => true);
-const board = (items: WorkItem[], write = writer(), running?: string) => {
-  const now: BoardNow = { current: { items, write, running } };
+const board = (items: WorkItem[]) => {
+  const write = writer();
+  const now: BoardNow = { current: { items, write } };
   return { now, write };
 };
 const written = (write: ReturnType<typeof writer>) => write.mock.calls[0]?.[0] ?? [];
@@ -56,12 +57,19 @@ describe("an edit of a task", () => {
     expect(written(write)[0]).not.toHaveProperty("dueOn");
   });
 
-  test("is not written while the task runs, nor when the board cannot write", () => {
-    const running = board([arrived], undefined, "t1");
+  test("stays open while the project refuses it, and is closed once it is taken", async () => {
+    const { now, write } = board([arrived]);
+    write.mockResolvedValueOnce(false);
     const done = vi.fn();
-    expect(writeForm(running.now, arrived, false, done)).toBeUndefined();
+    expect(await writeForm(now, arrived, false, done)).toBe(false);
+    expect(done).not.toHaveBeenCalled();
+    expect(await writeForm(now, arrived, false, done)).toBe(true);
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  test("is not written when the board cannot write", () => {
+    const done = vi.fn();
     expect(writeForm({ current: { items: [arrived] } }, arrived, false, done)).toBeUndefined();
-    expect(running.write).not.toHaveBeenCalled();
     expect(done).not.toHaveBeenCalled();
   });
 });
@@ -70,14 +78,11 @@ test("a retried hand-in is saved through the board's write of the time it answer
   const { now, write: old } = board([arrived]);
   const next = writer();
   const answer: HandIn = { outcome: "unchanged", commit: "c2" };
-  const result = await handInRetrier().retry(
-    async () => {
-      now.current = { items: [arrived, other], write: next };
-      return answer;
-    },
-    (handIn) => writeHandIn(now, arrived, handIn),
-  );
-  expect(result).toBe("done");
+  const ask = async () => {
+    now.current = { items: [arrived, other], write: next };
+    return answer;
+  };
+  expect(await handInAgain({ ask, apply: (task, handIn) => writeHandIn(now, task, handIn) }, arrived)).toBeUndefined();
   expect(old).not.toHaveBeenCalled();
   expect(written(next)).toEqual([{ ...arrived, handIn: answer }, other]);
 });

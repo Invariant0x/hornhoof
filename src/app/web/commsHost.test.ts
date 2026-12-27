@@ -125,7 +125,7 @@ describe("useCommsHost: the messenger's host", () => {
   it("a contact picked closes the meeting; an opened direct dialog is the contact; files in every direct dialog, the officer's too, and in a department group", () => {
     const { deps, selectWorkId, closeMeeting } = setup("kai");
     const chat = hostOf(deps).workChat;
-    chat.onSelect("kai");
+    chat.onSelectThread({ kind: "direct", id: "kai" });
     expect(closeMeeting).toHaveBeenCalledTimes(1);
     chat.onDialog({ kind: "direct", id: "lea" });
     expect(selectWorkId.mock.calls).toEqual([["kai"], ["lea"]]);
@@ -138,7 +138,6 @@ describe("useCommsHost: the messenger's host", () => {
     const { deps } = setup("kai");
     const ports = hostOf(deps).workChat.media;
     expect(ports?.url("direct:kai", "a".repeat(32))).toMatch(/\/media\/a{32}$/);
-    expect(ports?.maxBytes).toBeGreaterThan(0);
     expect(ports?.delivery).toBeTypeOf("function");
     // A file the project already has is attached from its list or by its address, without sending it again.
     expect(ports?.files).toBeTypeOf("function");

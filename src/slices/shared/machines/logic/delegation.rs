@@ -288,94 +288,32 @@ pub(super) fn validate_for(path: &str, body: &Value, on_machine: bool) -> Result
             model_effort(body)?;
         }
         "session" => {
-            let fields: &[&str] = match field(body, "action")? {
-                "history" => &["action", "expectedProfile", "agentId"],
-                "attach" => &[
-                    "action",
-                    "expectedProfile",
-                    "agentId",
-                    "cols",
-                    "rows",
-                    "takeover",
-                    "model",
-                    "effort",
-                    "start",
-                ],
-                "read" => &[
-                    "action",
-                    "expectedProfile",
-                    "agentId",
-                    "connectionId",
-                    "connection",
-                    "cursor",
-                ],
-                "resize" => &[
-                    "action",
-                    "expectedProfile",
-                    "agentId",
-                    "connectionId",
-                    "connection",
-                    "cols",
-                    "rows",
-                ],
-                "detach" => &[
-                    "action",
-                    "expectedProfile",
-                    "agentId",
-                    "connectionId",
-                    "connection",
-                ],
+            let own: &[&str] = match field(body, "action")? {
+                "attach" => &["cols", "rows", "takeover", "model", "effort", "start"],
+                "read" => &["connection", "cursor"],
+                "resize" => &["connection", "cols", "rows"],
+                "detach" => &["connection"],
                 // Keystrokes go only to a machine of the fleet: the ship's owner types into their own
                 // agent there as at home. A paired machine never types.
-                "input" if on_machine => &[
-                    "action",
-                    "expectedProfile",
-                    "agentId",
-                    "connectionId",
-                    "connection",
-                    "seq",
-                    "data",
-                    "paste",
-                    "atThreshold",
-                ],
+                "input" if on_machine => &["connection", "seq", "data", "paste", "atThreshold"],
                 // F73: the ship's duty engineer, on its own machine of the fleet only. F46: the card reads
                 // what its agent there runs with.
-                "screen" | "facts" if on_machine => &["action", "expectedProfile", "agentId"],
-                "press" if on_machine => &[
-                    "action",
-                    "expectedProfile",
-                    "agentId",
-                    "data",
-                    "atThreshold",
-                ],
+                "screen" | "facts" if on_machine => &[],
+                "press" if on_machine => &["data", "atThreshold"],
                 _ => return Err(Error::DENIED),
             };
-            permitted(fields, body)?;
+            permitted(
+                &[&["action", "expectedProfile", "agentId"], own].concat(),
+                body,
+            )?;
             model_effort(body)?;
             if body.get("start").is_some_and(|start| *start != true) {
                 return Err(Error::INVALID);
             }
-            if fields.contains(&"connectionId") {
-                // Exactly one spelling of the connection, and an opaque id.
-                let (a, b) = (body.get("connectionId"), body.get("connection"));
-                if a.is_some() == b.is_some()
-                    || !id(
-                        field(
-                            body,
-                            if a.is_some() {
-                                "connectionId"
-                            } else {
-                                "connection"
-                            },
-                        )?,
-                        256,
-                    )
-                {
-                    return Err(Error::INVALID);
-                }
+            if own.contains(&"connection") && !id(field(body, "connection")?, 256) {
+                return Err(Error::INVALID);
             }
-            if fields.contains(&"cursor") && body["cursor"].as_u64().is_none_or(|n| n >= (1 << 53))
-            {
+            if own.contains(&"cursor") && body["cursor"].as_u64().is_none_or(|n| n >= (1 << 53)) {
                 return Err(Error::INVALID);
             }
             if body["action"] == "input"
@@ -463,41 +401,18 @@ pub(super) fn session_response(raw: &Value, request: &Value, alias: &str) -> Res
     {
         return Err(Error::DENIED);
     }
-    let mut out = json!({"profileId":profile,"agentId":agent,"kind":kind,"entries":[],"busy":raw["busy"]==true,"write":false});
-    if request["action"] == "history" {
-        let rows = raw["entries"]
-            .as_array()
-            .filter(|a| a.len() <= 12)
-            .ok_or(Error::UNREACHABLE)?;
-        let mut entries = Vec::new();
-        for row in rows {
-            let role = field(row, "role")?;
-            let text = field(row, "text")?;
-            let at = row["at"].as_u64().ok_or(Error::UNREACHABLE)?;
-            if !matches!(role, "user" | "assistant") || text.len() > 24 * 1024 {
-                return Err(Error::UNREACHABLE);
-            }
-            entries.push(json!({"role":role,"text":text,"at":at}));
-        }
-        out["entries"] = Value::Array(entries);
-        if out.to_string().len() > 32 * 1024 {
-            return Err(Error::UNREACHABLE);
-        }
-        return Ok(out);
-    }
-    if let Some(opaque) = raw.get("connection").or_else(|| raw.get("connectionId")) {
+    let mut out = json!({"profileId":profile,"agentId":agent,"kind":kind,"busy":raw["busy"]==true,"write":false});
+    if let Some(opaque) = raw.get("connection") {
         let s = opaque
             .as_str()
             .filter(|s| id(s, 256))
             .ok_or(Error::UNREACHABLE)?;
-        if let Some(expected) = request
-            .get("connectionId")
-            .or_else(|| request.get("connection"))
-            && opaque != expected
+        if request
+            .get("connection")
+            .is_some_and(|asked| asked != opaque)
         {
             return Err(Error::DENIED);
         }
-        out["connectionId"] = json!(s);
         out["connection"] = json!(s);
     }
     // What the read-only terminal view shows about the line (the mirror's own fields, bounded).
@@ -563,7 +478,7 @@ mod tests {
         ] {
             assert!(validate("session", &attach(bad)).is_err());
         }
-        let read = json!({"action":"read","expectedProfile":"main","agentId":"mira","connectionId":"v1","cursor":0,"model":"auto"});
+        let read = json!({"action":"read","expectedProfile":"main","agentId":"mira","connection":"v1","cursor":0,"model":"auto"});
         assert!(validate("session", &read).is_err());
     }
 
@@ -671,10 +586,10 @@ mod tests {
             rest.insert("agentId".into(), json!("peer_abc"));
             assert_eq!(lent, Value::Object(rest.clone()), "everything else as sent");
         }
-        let session = json!({"action":"history","expectedProfile":"main","agentId":"mira"});
+        let session = json!({"action":"attach","expectedProfile":"main","agentId":"mira"});
         assert_eq!(
             lent_body(&session, "peer_abc"),
-            json!({"action":"history","expectedProfile":"main","agentId":"peer_abc"})
+            json!({"action":"attach","expectedProfile":"main","agentId":"peer_abc"})
         );
     }
 
@@ -720,24 +635,14 @@ mod tests {
     }
 
     #[test]
-    fn the_terminal_views_connection_is_spelled_either_way_but_only_one_way_at_a_time() {
-        let base = json!({"expectedProfile":"main","agentId":"mira","cursor":0});
-        for key in ["connection", "connectionId"] {
-            let mut read = base.clone();
-            read["action"] = json!("read");
-            read[key] = json!("v1-abc");
-            assert!(validate("session", &read).is_ok(), "{key}");
-            let mut detach = json!({"action":"detach","expectedProfile":"main","agentId":"mira"});
-            detach[key] = json!("v1-abc");
-            assert!(validate("session", &detach).is_ok(), "{key}");
-        }
-        let mut both =
+    fn a_terminals_request_names_its_connection_and_only_the_fleet_types() {
+        let mut read =
             json!({"action":"read","expectedProfile":"main","agentId":"mira","cursor":0});
-        both["connection"] = json!("a");
-        both["connectionId"] = json!("a");
-        assert!(validate("session", &both).is_err());
-        let none = json!({"action":"read","expectedProfile":"main","agentId":"mira","cursor":0});
-        assert!(validate("session", &none).is_err());
+        assert!(validate("session", &read).is_err());
+        read["connection"] = json!("v1-abc");
+        assert!(validate("session", &read).is_ok());
+        let detach = json!({"action":"detach","expectedProfile":"main","agentId":"mira","connection":"v1-abc"});
+        assert!(validate("session", &detach).is_ok());
         let mut input =
             json!({"action":"input","expectedProfile":"main","agentId":"mira","data":"x"});
         input["connection"] = json!("a");
@@ -759,7 +664,6 @@ mod tests {
             "cols":100,"rows":30,"historyLines":12,"busy":false,"write":true,"cursor":4,"data":"hi","model":"sonnet","effort":"high","secret":"no"});
         let out = session_response(&raw, &req, "x").unwrap();
         assert_eq!(out["connection"], "c1");
-        assert_eq!(out["connectionId"], "c1");
         assert_eq!(out["state"], "live");
         assert_eq!(
             (out["cols"].as_u64(), out["rows"].as_u64()),

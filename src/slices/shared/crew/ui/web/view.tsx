@@ -8,10 +8,10 @@ import { ActionLine } from "./ActionLine";
 import { useCrewCopy, type CrewWords } from "./crewCopy";
 import { RemoveSubscription } from "./RemoveSubscription";
 import { canStart, linkIssue, availableConnections, operational, mayChange, isOwn } from "./connectionFlow";
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { saveNotice } from "./saveNotice";
 import { Tokens } from "./Tokens";
-import type { Connection, CrewPanelProps, Directory, Member } from "@contract";
+import type { Connection, CrewPanelProps, Directory } from "@contract";
 import {
   ChevronRight,
   Layers3,
@@ -80,7 +80,6 @@ const makeTabs = (words: CrewWords) =>
 const blank: Directory = { members: [], subscriptions: [], machines: [] };
 const idOf = (item: Item): Tab =>
   "kind" in item ? "members" : "provider" in item ? "subscriptions" : "machines";
-const kindName = (m: Member, words: CrewWords) => (m.kind === "agent" ? words.agent : words.human);
 
 function Emblem({ item }: { item: Item }) {
   if ("kind" in item) return <Portrait member={item} />;
@@ -95,8 +94,6 @@ function Emblem({ item }: { item: Item }) {
 function labelFor(d: Directory, item: Item, words: CrewWords) {
   if ("online" in item) return { text: item.online ? words.online : words.offline, ok: item.online };
   if ("provider" in item) return connectionStatus(item, words);
-  if (item.kind === "human" && d.subscriptions.some((s) => s.ownerId === item.id))
-    return { text: words.owner, ok: true };
   const sub = connectionFor(d, item);
   const machine = machineFor(d, item);
   if (sub && !sub.enabled) return { text: words.subOff, ok: false };
@@ -125,14 +122,12 @@ function ItemRow({
 }) {
   const words = useCrewCopy();
   const status = records ? rowStatus(records, words) : labelFor(data, item, words);
-  const profiles = useContext(Profiles);
   const primary =
     "kind" in item
-      ? item.role || kindName(item, words)
+      ? item.role || words.agent
       : "provider" in item
         ? providerSubtitle(item, words.localModel)
         : item.platform;
-  const showMeta = !("kind" in item) || !!context;
   const connection = "kind" in item ? connectionFor(data, item) : undefined;
   const machine =
     "kind" in item
@@ -150,43 +145,39 @@ function ItemRow({
       <button type="button" className={styles.itemBody} onClick={() => go(item)}>
         <span className={styles.name}>
           <strong>{itemName(item)}</strong>
-          {showMeta && <i data-on={status.ok} title={status.text} aria-label={status.text} />}
+          <i data-on={status.ok} title={status.text} aria-label={status.text} />
         </span>
         {primary && <span className={styles.secondary}>{primary}</span>}
         {"kind" in item && <ReserveMark data={data} member={item} />}
-        {showMeta ? (
-          <span className={styles.links}>
-            {context === "subscriptions" ? null : "kind" in item ? (
-              <>
-                <Layers3 />
-                {connection ? itemName(connection) : words.noSubscription}
-              </>
-            ) : "provider" in item ? (
-              <>
-                <UserRound />
-                {ownerName(data, item, words.noOwner)}
-              </>
-            ) : (
-              <>
-                <Users />
-                {agentsOnMachine(data, item.id).length}
-              </>
-            )}
-            {context === "machines" ? null : "online" in item ? (
-              <>
-                <Layers3 />
-                {subscriptionsFor(data, item).length}
-              </>
-            ) : (
-              <>
-                <Monitor />
-                {computers || words.noMachine}
-              </>
-            )}
-          </span>
-        ) : (
-          profiles[item.id]?.task && <span className={styles.links}>{profiles[item.id]?.task}</span>
-        )}
+        <span className={styles.links}>
+          {context === "subscriptions" ? null : "kind" in item ? (
+            <>
+              <Layers3 />
+              {connection ? itemName(connection) : words.noSubscription}
+            </>
+          ) : "provider" in item ? (
+            <>
+              <UserRound />
+              {ownerName(data, item, words.noOwner)}
+            </>
+          ) : (
+            <>
+              <Users />
+              {agentsOnMachine(data, item.id).length}
+            </>
+          )}
+          {context === "machines" ? null : "online" in item ? (
+            <>
+              <Layers3 />
+              {subscriptionsFor(data, item).length}
+            </>
+          ) : (
+            <>
+              <Monitor />
+              {computers || words.noMachine}
+            </>
+          )}
+        </span>
       </button>
       <ChevronRight className={styles.forward} />
     </CutFrame>
@@ -596,9 +587,6 @@ export default function View({
     const handle = window.setTimeout(() => lastAction(""), 3500);
     return () => window.clearTimeout(handle);
   }, [notice, stays]);
-  useEffect(() => {
-    if (startAdding) navigate("subscriptions", "", "add");
-  }, [startAdding]);
   // U1-2: the host's subtab (address, back and forward) is followed without telling it back.
   useEffect(() => {
     if (!hostTab || startAdding || hostTab === tab || (hostTab !== "members" && !!initialMemberId)) return;

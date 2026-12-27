@@ -21,9 +21,9 @@ function host(over: Partial<WorkChatProps> = {}): WorkChatProps {
   return {
     contacts,
     groups,
-    onSelect: vi.fn(),
     onSelectThread: vi.fn(),
     paused: false,
+    groupPaused: false,
     onTerminal: vi.fn(),
     onProfile: vi.fn(),
     onConnect: vi.fn(),
@@ -160,9 +160,7 @@ test("the group feed signs the lines of an agent who left by its name, and the l
   expect(html(p)).not.toContain("Leo");
 });
 
-test("groups appear only with onSelectThread; a selected group shows its members and no terminal", () => {
-  const first = html(host({ onSelectThread: undefined, selectedId: "mira" }));
-  expect(first).not.toContain("Groups");
+test("a selected group shows its members and no terminal", () => {
   const out = html(host({ onCreateGroup: vi.fn(), selected: { kind: "group", id: "dept-1" } }));
   expect(out).toContain("Groups");
   expect(out).toContain("New group");
@@ -222,9 +220,6 @@ test("groupPaused closes only the groups: a member who is not the owner writes i
   const split = host({ paused: true, groupPaused: false });
   expect(await typed(split, "group:dept-1")).toEqual({ canSend: true, disabled: false });
   expect(await typed(split, "direct:mira")).toEqual({ canSend: false, disabled: true });
-  // An older host passes only paused: the groups follow it, as before.
-  expect(await typed(host({ paused: true }), "group:dept-1")).toEqual({ canSend: false, disabled: true });
-  expect(await typed(host({ paused: false }), "group:dept-1")).toEqual({ canSend: true, disabled: false });
   // groupPaused alone closes the groups and leaves direct dialogs open.
   const groupsOnly = host({ paused: false, groupPaused: true });
   expect(await typed(groupsOnly, "group:dept-1")).toEqual({ canSend: false, disabled: true });

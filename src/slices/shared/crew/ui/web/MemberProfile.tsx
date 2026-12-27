@@ -143,7 +143,6 @@ export default function Profile(props: Props) {
     ...new Set([...text.roles, member?.role, readyRole?.title[language]].filter((v): v is string => !!v)),
   ];
   const managers = data.members.filter((someone) => canReportTo(data, newId, someone.id));
-  const activeAgent = !!member && agent && usable && profile?.status !== "Покинул экипаж";
   const tools = agent && member && !excluded ? memberTools?.(member) : null;
   const own = !agent && member && !excluded ? personTools?.(member) : null;
   const life = agent && member && !excluded ? memberLife?.(member) : null;
@@ -524,7 +523,7 @@ export default function Profile(props: Props) {
               member={draft}
               provider={provider}
               options={options}
-              account={activeAgent ? binding : undefined}
+              account={usable ? binding : undefined}
               loadRuntime={loadRuntime}
               terminalOpen={terminalOpen}
               loading={catalogLoading}
@@ -612,7 +611,7 @@ export default function Profile(props: Props) {
       {(!!tools || instructions) && (
         <section className={s.memberTools} data-embedded="true" aria-label={text.tools}>
           {tools}
-          {instructions && <Persona member={draft} patch={patch} readOnly={excluded} locked={locked} officerId={officerOf(data)?.id ?? ""} />}
+          {instructions && <Persona member={draft} patch={patch} locked={locked} officerId={officerOf(data)?.id ?? ""} />}
         </section>
       )}
       {canExclude && (

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { Session } from "@contract";
-import { ApiError } from "./api";
+import { allowStorageWrites, ApiError } from "./api";
 import { ProjectClient, type ProjectWiring } from "./project";
 
 type R = { a: number; b: number; c: number };
@@ -367,4 +367,24 @@ it("a batch receipt names only the records the server stored differently", async
   await owner.initialize({ a: 1, b: 2 });
   vi.unstubAllGlobals();
   expect([owner.read("a"), owner.read("b")]).toEqual([9, 2]);
+});
+
+it("a sign-out that was refused after a write had waited too long for room on the disk leaves the client saving", async () => {
+  vi.useFakeTimers();
+  allowStorageWrites(/^\/api\/s\/b$/);
+  let full = true;
+  vi.stubGlobal("fetch", vi.fn(async () => (full ? Response.json({ error: "full" }, { status: 507 }) : Response.json(saved))));
+  try {
+    const project = new ProjectClient<R>(session(true), () => undefined, wiring);
+    const write = project.put("b", 2);
+    const idle = project.idle();
+    await vi.advanceTimersByTimeAsync(15_000);
+    await idle;
+    full = false;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await write).toBe(true);
+    expect(await project.put("b", 3)).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
 });

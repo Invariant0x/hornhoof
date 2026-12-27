@@ -55,8 +55,6 @@ struct Calls {
     removed: BTreeSet<String>,
     next_id: usize,
     selects: usize,
-    messages: std::collections::BTreeMap<String, Value>,
-    sessions: usize,
     chat: usize,
     /// The bodies of the chats and sessions as the providers received them.
     bodies: Vec<Value>,
@@ -131,8 +129,6 @@ fn providers() -> (Port, Arc<Mutex<Calls>>) {
                 "chat" => {
                     current.chat += 1;
                     current.bodies.push(input.clone());
-                    let visible=input.get("displayMessage").unwrap_or(&input["message"]);
-                    current.messages.insert(alias,json!([{"role":"user","text":visible,"at":123,"internal":"never-export"}]));
                     json!({"reply":"test reply","extra":"never-export"})
                 }
                 "session" if input["action"]=="facts" => {
@@ -141,17 +137,9 @@ fn providers() -> (Port, Arc<Mutex<Calls>>) {
                         "via":"status-line","confirmedAt":5,"secret":"never-export"})
                 }
                 "session"=>{
-                    current.sessions+=1;
                     current.bodies.push(input.clone());
-                    let entries=current.messages.get(&alias).cloned().unwrap_or(json!([]));
-                    let mut response=json!({"agentId":alias,"profileId":input["expectedProfile"],"kind":"plan",
-                        "entries":entries,"busy":false,"write":true,"secret":"never-export"});
-                    if input["action"]!="history"{
-                        response["cursor"]=json!(1);
-                        response["connectionId"]=json!("view1");
-                        response["data"]=json!("output");
-                    }
-                    response
+                    json!({"agentId":alias,"profileId":input["expectedProfile"],"kind":"plan","busy":false,"write":true,
+                        "cursor":1,"connection":"view1","data":"output","secret":"never-export"})
                 }
                 "rates" => {
                     // The port of the full application turns this field into a header (see `providers/logic/facts.rs`).
@@ -1206,7 +1194,7 @@ fn queue_a1(server: &Shared, crew: &CrewSource, machine: &str) -> String {
     server
         .update(|book| {
             book.fleet
-                .queue_call(&snapshot, machine, "a1", None, lane, json!({}))
+                .queue_call(&snapshot, machine, "a1", lane, json!({}))
         })
         .unwrap()
 }
@@ -1944,13 +1932,12 @@ include!("door_waits_tests.rs");
 
 // ---- F69: opening the terminal of an agent on a machine of the fleet starts its line there ----
 
-/// A request of one of the actions on a lane's terminal or history.
+/// A request of one of the actions on a lane's terminal.
 fn session_body(action: &str, agent: &str) -> Value {
     let mut body = json!({"action":action,"expectedProfile":"main","agentId":agent});
     let extra = match action {
         "attach" => json!({"cols":80,"rows":24}),
-        "read" => json!({"connectionId":"view1","cursor":1}),
-        "history" => json!({}),
+        "read" => json!({"connection":"view1","cursor":1}),
         other => unreachable!("{other}"),
     };
     body.as_object_mut()

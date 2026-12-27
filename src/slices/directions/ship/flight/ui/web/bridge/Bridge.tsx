@@ -103,7 +103,6 @@ export function dispatchChatReply({
   logs,
   firstOfficerReply,
   agentReply,
-  reply,
   told,
 }: {
   activeId?: string;
@@ -112,23 +111,19 @@ export function dispatchChatReply({
   text: string;
   logs: Transcript;
   firstOfficerReply?: (text: string, told?: Told) => Promise<string>;
-  agentReply?: (id: string, text: string, history: Transcript, told?: Told) => Promise<string> | undefined;
-  reply: (input: string) => string | Promise<string>;
+  agentReply: (id: string, text: string, history: Transcript, told?: Told) => Promise<string> | undefined;
   told?: Told;
-}): string | Promise<string> {
+}): Promise<string> {
   // A failure is never an agent's words: the call fails and the dialog keeps what was written.
   const silent = () => Promise.reject(new Error(tr("Нет ответа от сервиса.")));
   if (!activeId || !sender || isHumanContact(activeId, sender)) return silent();
   if (activeId === leadId && firstOfficerReply) return firstOfficerReply(text, told);
-  const external = agentReply?.(activeId, text, logs, told);
-  if (external) return external;
-  if (agentReply) return silent();
-  return reply(text);
+  return agentReply(activeId, text, logs, told) ?? silent();
 }
 
 type Props = TeamSource & {
   account?: { name: string; owner: boolean; logout?: () => void };
-  agentReply?: (id: string, text: string, history: Transcript, told?: Told) => Promise<string> | undefined;
+  agentReply: (id: string, text: string, history: Transcript, told?: Told) => Promise<string> | undefined;
   loadConversation?: (id: string) => Promise<Transcript>;
   /** The signed-in reader's own inbox. Showing a preview does not acknowledge it. */
   inboxSummary?: InboxSummary;
@@ -151,7 +146,6 @@ type Props = TeamSource & {
   onChat?: (id: string | undefined) => void;
   motion: boolean;
   contacts: Record<string, Contact>;
-  deckContacts?: Record<string, Contact>;
   onTerminal?: (id: string) => void;
   onProfile: (id: string) => void;
   rosterIds: ReadonlySet<string>;
@@ -173,7 +167,6 @@ type Props = TeamSource & {
   channel?: string;
   radio: (paused: boolean) => ReactNode;
   summary: (paused: boolean) => ReactNode;
-  reply: (input: string) => string | Promise<string>;
   portrait: string;
 };
 
@@ -200,7 +193,6 @@ export default function Bridge({
   onChat,
   motion,
   contacts,
-  deckContacts,
   onTerminal,
   onProfile,
   rosterIds,
@@ -211,7 +203,6 @@ export default function Bridge({
   summary,
   radio,
   portrait,
-  reply,
   channel,
   crew,
   paused,
@@ -249,10 +240,9 @@ export default function Bridge({
   const hud = useRef<HTMLDivElement>(null);
   const state = controls.current;
   const { leadId, activeId, sender } = resolveContact(contacts, selected, firstOfficer?.id);
-  const people = deckContacts ?? contacts;
-  const peopleRef = useRef(people);
-  peopleRef.current = people;
-  const guestContact = guest ? people[guest] : undefined;
+  const peopleRef = useRef(contacts);
+  peopleRef.current = contacts;
+  const guestContact = guest ? contacts[guest] : undefined;
   const conversation = useConversation({
     channel,
     activeId,
@@ -299,7 +289,7 @@ export default function Bridge({
   state.count = count;
   state.motion = motion;
   state.rosterIds = rosterIds;
-  state.cast = deckCast(people, rosterIds);
+  state.cast = deckCast(contacts, rosterIds);
 
   state.selected = controlled ?? (mode === "chat" ? activeId : undefined);
   const logs = conversation.messages;
@@ -324,7 +314,6 @@ export default function Bridge({
       logs,
       firstOfficerReply: firstOfficer?.reply,
       agentReply,
-      reply,
     });
   }
   function pickOnDeck(id?: string, moving = false) {

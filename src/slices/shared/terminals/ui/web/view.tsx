@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CircleArrowUp, Layers3, RefreshCw, Unplug } from "lucide-react";
-import type { ClientUpdates, Directory, Feature, TerminalLaneKind, TerminalLaneState, TerminalMirror } from "@contract";
+import type { ClientUpdates, Directory, Feature, TerminalLaneKind } from "@contract";
 import { Button } from "#controls";
 import { useCopy } from "#locale";
 import { copy, type Words } from "./copy";
 import { Frame, type Placement } from "./frame";
-import { announcer, resolve, type Access, type Phase, type TerminalChannel, type View as Mirrored } from "./session";
+import { announcer, resolve, type Access, type Phase, type StateHandler, type TerminalChannel, type View as Mirrored } from "./session";
 import { line } from "./text";
 import { cliVersion } from "./update";
 import type { mount } from "./xterm";
@@ -17,7 +17,7 @@ export interface TerminalProps extends Partial<Feature> {
   directory?: Directory;
   memberId?: string;
   /** The lane's state or its model/effort changed (not on every frame); the host keeps its own copy. */
-  onState?: (state: TerminalLaneState, screen?: Pick<TerminalMirror, "model" | "effort">) => void;
+  onState?: StateHandler;
   paused?: boolean;
   onBack?: () => void;
   onConnect?: () => void;
@@ -92,7 +92,6 @@ const reasons = {
   cli_missing: { text: "cliMissingText", retry: true },
   start_failed: { text: "startRoomText", retry: true },
   other_machine: { text: "otherMachineText", retry: false },
-  profile_not_supported: { text: "profileNotSupportedText", retry: false },
 } as const satisfies Record<string, { text: keyof Words; retry: boolean }>;
 
 /** The sentence for `unavailable`: own words for a known code, a general one and the code itself for the rest. */

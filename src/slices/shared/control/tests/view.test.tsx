@@ -652,13 +652,8 @@ describe("a request the server never answers", () => {
 
 describe("localized pause confirmation modal", () => {
   it("renders English by default and supports RU and pt-BR", () => {
-    const closed = renderToStaticMarkup(
-      <PauseDialog open={false} busy={false} error={null} onCancel={() => {}} onConfirm={() => {}} />,
-    );
-    expect(closed).toBe("");
-
     const en = renderToStaticMarkup(
-      <PauseDialog open busy={false} error={null} onCancel={() => {}} onConfirm={() => {}} />,
+      <PauseDialog busy={false} error={null} onCancel={() => {}} onConfirm={() => {}} />,
     );
     expect(en).toContain("<dialog");
     expect(en).toContain("Pause all work on the ship?");
@@ -667,7 +662,7 @@ describe("localized pause confirmation modal", () => {
 
     const ru = renderToStaticMarkup(
       <LocaleProvider initial="ru">
-        <PauseDialog open busy error="conflict" onCancel={() => {}} onConfirm={() => {}} />
+        <PauseDialog busy error="conflict" onCancel={() => {}} onConfirm={() => {}} />
       </LocaleProvider>,
     );
     expect(ru).toContain("Приостановить всю работу на корабле?");
@@ -677,7 +672,7 @@ describe("localized pause confirmation modal", () => {
 
     const pt = renderToStaticMarkup(
       <LocaleProvider initial="pt-BR">
-        <PauseDialog open busy={false} error="connection" onCancel={() => {}} onConfirm={() => {}} />
+        <PauseDialog busy={false} error="connection" onCancel={() => {}} onConfirm={() => {}} />
       </LocaleProvider>,
     );
     expect(pt).toContain("Pausar todo o trabalho da nave?");
@@ -689,7 +684,7 @@ describe("localized pause confirmation modal", () => {
     function Probe({ started }: { started?: boolean }) {
       const clock = useCompanyClock({ hosted: true, owner: true, initialElapsed: 0, started });
       const seconds = clock.useSeconds();
-      return <span>{`${clock.ready}:${seconds}:${clock.paused}`}</span>;
+      return <span>{`${clock.canControl}:${seconds}:${clock.paused}`}</span>;
     }
     expect(renderToStaticMarkup(<Probe started={false} />)).toBe("<span>false:0:false</span>");
   });

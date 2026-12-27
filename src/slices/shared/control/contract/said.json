@@ -5,8 +5,5 @@
   "Could not read the company control state": { "ru": "Не удалось прочитать состояние паузы корабля", "pt-BR": "Não foi possível ler o estado de controle da nave" },
   "Not enough space to save the company state": { "ru": "Недостаточно места для сохранения состояния корабля", "pt-BR": "Espaço insuficiente para salvar o estado da nave" },
   "Could not save the company control state": { "ru": "Не удалось сохранить состояние паузы корабля", "pt-BR": "Não foi possível salvar o estado de controle da nave" },
-  "Only the owner can control the company's work": { "ru": "Только владелец может управлять работой корабля", "pt-BR": "Somente o proprietário pode controlar o trabalho da nave" },
-  "Request refused: a Host header is required": { "ru": "Запрос отклонён: требуется заголовок Host", "pt-BR": "Pedido recusado: é necessário o cabeçalho Host" },
-  "Request refused: an Origin header is required": { "ru": "Запрос отклонён: требуется заголовок Origin", "pt-BR": "Pedido recusado: é necessário o cabeçalho Origin" },
   "Expected JSON like {generation}": { "ru": "Ожидается JSON вида {generation}", "pt-BR": "Esperado JSON no formato {generation}" }
 }

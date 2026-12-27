@@ -1,8 +1,7 @@
 import { useMessengerOverview, type Connector } from "#controls";
-import { client, type Overview } from "./client";
+import { telegram, type Overview } from "./client";
 import { useTelegramText, words } from "./copy";
 import { Logo } from "./logo";
-import { ENDPOINT } from "./view";
 
 /** Faults of the bot that the viewer can only wait out: the connector stays and shows them. */
 const FAULTS: ReadonlySet<string> = new Set(["telegram_unreachable", "bot_taken"]);
@@ -30,10 +29,8 @@ export function connectorFor(
   return state && { id: "telegram", label: state === "setup" ? copy.connectSetup : copy.title, Logo, state, open };
 }
 
-const readOverview = (signal: AbortSignal) => client(ENDPOINT).overview(signal);
-
 /** For the host: reads `GET /` itself and gives the connector, or nothing while the integration does not work. */
 export function useConnector({ paused = false, open }: { paused?: boolean; open: () => void }): Connector | undefined {
-  const overview = useMessengerOverview(readOverview, paused);
+  const overview = useMessengerOverview(telegram.overview, paused);
   return connectorFor(overview, open, useTelegramText());
 }

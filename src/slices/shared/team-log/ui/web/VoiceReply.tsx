@@ -158,12 +158,10 @@ function Row({ state, seconds, view, press, stream, onLevel }: ControlsProps & {
         </small>
       )}
       <Wave stream={stream} onLevel={onLevel} />
-      {(held || view.ended) && (
-        <small className={s.slide} data-off={!live || undefined}>
-          <ChevronLeft aria-hidden />
-          <span>{t.slide}</span>
-        </small>
-      )}
+      <small className={s.slide} data-off={!live || undefined}>
+        <ChevronLeft aria-hidden />
+        <span>{t.slide}</span>
+      </small>
     </CutFrame>
   );
 }

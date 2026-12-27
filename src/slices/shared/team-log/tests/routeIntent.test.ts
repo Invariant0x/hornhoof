@@ -4,7 +4,7 @@
 // does not import another one; the host passes the real one.
 import { expect, test } from "vitest";
 import type { Directory, Member } from "@contract";
-import { chatAnswer, parseChatAction, parseMeetingTurnReply, type ChatPorts, type RouteIntent, type RouteRefusal } from "../ui/web/chatAction";
+import { chatAnswer, parseChatAction, parseMeetingTurnReply, type ChatPorts, type RouteIntent } from "../ui/web/chatAction";
 import { planConsent, type ConsentPorts } from "../ui/web/consentPlan";
 import { consentWords } from "../ui/web/words";
 
@@ -63,7 +63,7 @@ test("a question for a decision goes to the supervisor, without one to the first
   expect(route.asked).toEqual([{ kind: "decision" }, { kind: "decision" }]);
 
   const none = act(decision("Ship the patch tonight?"), "eng", inbox(undefined));
-  expect(none).toEqual({ kind: "refused", reason: "no_route" });
+  expect(none).toEqual({ kind: "refused" });
   expect(chatAnswer(none, consentWords.ru)).toEqual({ text: consentWords.ru.noRoute });
   expect(consentWords.ru.noRoute).toMatch(/руководител/);
 });
@@ -135,15 +135,4 @@ test("in a meeting a decision goes to its route: to that participant if they are
   expect(reply("nav", ["eng", "mira"])).toEqual({ ok: true, reply: { text: "Go or wait?", recipientId: "eng" } });
   expect(reply("nav", ["mira"])).toEqual({ ok: true, reply: "Go or wait?" });
   expect(route.asked).toEqual([{ kind: "decision" }, { kind: "decision" }]);
-});
-
-test("refusals have their own words in every language, with the old refusal as the fallback", () => {
-  for (const words of [consentWords.en, consentWords.ru, consentWords["pt-BR"]]) {
-    for (const reason of ["no_route", "no_intent", "recipient_gone"] satisfies RouteRefusal[]) {
-      const text = chatAnswer({ kind: "refused", reason }, words).text;
-      expect(text).not.toBe(words.invalidAction);
-      expect(text.length).toBeGreaterThan(10);
-    }
-  }
-  expect(chatAnswer({ kind: "refused", reason: "no_route" }, { ...consentWords.en, invalidAction: "old", noRoute: undefined }).text).toBe("old");
 });

@@ -111,6 +111,12 @@ async fn the_largest_piece_of_each_kind_a_machine_sends_up_passes_inbound_and_on
             let (wire, told, size) = posted(&w.server, &w.machine, chunk(protocol::UP_CHUNK)).await;
             assert_eq!((wire, told), (StatusCode::OK, 200), "{size}");
             assert!(size <= DOOR_BODY, "{size}");
+        }
+    })
+    .await;
+    while_open(&work, |order| {
+        let (session, token) = (session_of(&order), token_of(&order));
+        async move {
             let part = model_part_to(
                 &session,
                 &token,
@@ -678,40 +684,31 @@ async fn the_servers_refusal_of_a_request_of_the_model_is_told_to_the_line_by_it
 async fn a_call_that_cannot_be_queued_is_refused_before_the_lane_is_asked_for() {
     let _pause_guard = app_platform::work::pause_test_guard().await;
     let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    for (task, waiting, status, word) in
-        [(None, 64, 429, "limit"), (Some("t-1"), 1, 409, "task-busy")]
-    {
-        let counted = asked.clone();
-        let lanes = fleet::LaneOf(Arc::new(move |_, _, _, _| {
-            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(Some(in_lane(lane())))
-        }));
-        let work = work(lanes).await;
-        let snapshot = crew_source(&[("a1", Some(work.id.as_str()))])
-            .read()
-            .unwrap();
-        work.server
-            .update(|book| {
-                for _ in 0..waiting {
-                    let task = task.map(str::to_owned);
-                    book.fleet
-                        .queue_call(&snapshot, &work.id, "a1", task, lane(), json!({}))?;
-                }
-                Ok(())
-            })
-            .unwrap();
-        let body = match task {
-            Some(task) => chat_for_task(task, None),
-            None => chat_body(),
-        };
-        let (got, told) = chat_with(&work, body).await;
-        assert_eq!(
-            (got.as_u16(), told["error"].as_str()),
-            (status, Some(word)),
-            "{told}"
-        );
-        assert_eq!(held(&work.server), (waiting, 0, waiting));
-    }
+    let counted = asked.clone();
+    let lanes = fleet::LaneOf(Arc::new(move |_, _, _, _| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Some(in_lane(lane())))
+    }));
+    let work = work(lanes).await;
+    let snapshot = crew_source(&[("a1", Some(work.id.as_str()))])
+        .read()
+        .unwrap();
+    work.server
+        .update(|book| {
+            for _ in 0..64 {
+                book.fleet
+                    .queue_call(&snapshot, &work.id, "a1", lane(), json!({}))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let (status, told) = chat(&work).await;
+    assert_eq!(
+        (status.as_u16(), told["error"].as_str()),
+        (429, Some("limit")),
+        "{told}"
+    );
+    assert_eq!(held(&work.server), (64, 0, 64));
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 

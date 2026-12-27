@@ -1442,12 +1442,10 @@ fn private_topics_made(w: &World) -> usize {
 }
 
 #[tokio::test]
-async fn presses_at_once_and_again_make_each_topic_once() {
+async fn the_structure_brought_again_makes_no_second_topic() {
     let w = world();
     a_supergroup_of_the_owner(&w);
-    w.bot.slow.store(true, Ordering::SeqCst);
-    let (a, b) = tokio::join!(press(&w), press(&w));
-    assert_eq!((a, b), (Value::Null, Value::Null));
+    assert_eq!(press(&w).await, Value::Null);
     let topics = &w.state().groups["-100"].topics;
     assert_eq!(
         topics.keys().cloned().collect::<Vec<_>>(),
@@ -2755,7 +2753,7 @@ fn from_telegram(mut line: Value) -> Value {
     line
 }
 
-/// A bound group whose history gives the same line on every reading, as a repeated portion would.
+/// A bound group whose history has one line, given to whoever has not read past it.
 fn once_world() -> World {
     let w = world();
     w.link("cap", 500);
@@ -2763,12 +2761,11 @@ fn once_world() -> World {
     w.group(-100, "group:eng", &[501]);
     w.company.respond(|m, sub, body| {
         if sub.ends_with("/feed") {
-            let line = feed_line(
-                "g-0000000007",
-                ONCE,
-                app_core::relay::LineAuthor::Agent("ada"),
-            );
-            return Ok((200, json!({"messages": [line], "cursor": "g-0000000007"})));
+            let id = "g-0000000007";
+            let line = feed_line(id, ONCE, app_core::relay::LineAuthor::Agent("ada"));
+            let read = body.as_ref().is_some_and(|b| b["after"] == id);
+            let lines = if read { json!([]) } else { json!([line]) };
+            return Ok((200, json!({"messages": lines, "cursor": id})));
         }
         default_company(m, sub, body)
     });
@@ -2782,7 +2779,7 @@ fn sends_of_once(w: &World) -> usize {
 }
 
 #[tokio::test]
-async fn a_repeated_portion_of_the_history_sends_its_line_once() {
+async fn a_line_of_the_history_is_sent_once() {
     let w = once_world();
     for _ in 0..4 {
         w.engine.work_once().await;
@@ -2867,7 +2864,7 @@ fn the_kept_file_is_read_and_written_byte_for_byte() {
         r#""links":{"cap":{"telegramId":1,"name":"Cap","owner":true,"linkedAt":7,"topics":{"mira":4},"#,
         r#""heard":{"mira":["a"]}}},"#,
         r#""groups":{},"incoming":[],"awaiting":[],"outgoing":[],"replies":[],"#,
-        r#""noticed":{"900":9},"overflow":[],"inflight":{},"carried":{}}"#,
+        r#""noticed":{"900":9},"overflow":[],"inflight":{}}"#,
     );
     let state: super::model::State = serde_json::from_str(kept).unwrap();
     assert_eq!(serde_json::to_string(&state).unwrap(), kept);
@@ -3295,7 +3292,9 @@ async fn a_line_of_the_lounge_goes_to_general_without_a_topic_id() {
     w.company.respond(|m, sub, body| {
         if sub.ends_with("/feed") {
             let line = feed_line("l1", "morning", app_core::relay::LineAuthor::Agent("ada"));
-            return Ok((200, json!({"messages": [line], "cursor": "l1"})));
+            let read = body.as_ref().is_some_and(|b| b["after"] == "l1");
+            let lines = if read { json!([]) } else { json!([line]) };
+            return Ok((200, json!({"messages": lines, "cursor": "l1"})));
         }
         default_company(m, sub, body)
     });

@@ -136,8 +136,8 @@ impl Error {
         Self(StatusCode::SERVICE_UNAVAILABLE, "copies-not-connected");
     /// Task-copies refused the bundle of the task for the agent.
     const COPY_REFUSED: Self = Self(StatusCode::CONFLICT, "copy-refused");
-    /// A call that names no task has no bundle.
-    const NO_TASK: Self = Self(StatusCode::CONFLICT, "no-task");
+    /// A turn on a task for an agent on the ship's subscription: no computer has the task's copy for it.
+    const WORKSPACE_NOT_READY: Self = Self(StatusCode::SERVICE_UNAVAILABLE, "workspace-not-ready");
     /// What a failed step with task-copies is for the machine: not connected, or refused (by its own word when it gave one).
     fn of_copies(error: copies::CopiesError) -> Self {
         match error {
@@ -327,14 +327,14 @@ fn files_from_the_work_slice() -> fleet::LetterFiles {
     }))
 }
 /// The input of `fleet_lane`: the agent, the text of the letter and its number only when there is one.
-fn lane_input(agent: &str, message: Option<&str>, letter: Option<&fleet::LetterId>) -> Value {
+fn lane_input(agent: &str, message: Option<&str>, letter: Option<&str>) -> Value {
     let mut input = json!({ "agent": agent });
     // No key at all without a letter: the work slice takes a `null` as a wrong input.
     if let Some(message) = message {
         input["message"] = json!(message);
     }
-    if let Some(letter) = letter {
-        input["request"] = json!(letter);
+    if let Some(id) = letter {
+        input["request"] = json!({ "id": id });
     }
     input
 }
@@ -431,7 +431,7 @@ fn lane_for(
 ) -> std::result::Result<fleet::Laned, DataResult> {
     // The text of the letter being sent, and nothing of the history: the work slice refuses a letter it cannot run on a machine.
     let message = request.get("message").and_then(Value::as_str);
-    let number = underway.as_ref().map(|underway| &underway.letter);
+    let number = underway.as_ref().map(|underway| underway.id.as_str());
     match (lanes.0)(&user, agent, message, number) {
         Ok(Some(fleet::Told::Lane(laned))) => {
             if let Some(underway) = underway {
@@ -1407,17 +1407,15 @@ async fn through_the_fleet(dir: &Shared, call: FleetThrough<'_>) -> DataResult {
     let (Some(lane), Some(user)) = (lane, user) else {
         return Err(Error::RUNTIME_NOT_READY);
     };
-    let task = request
-        .get("taskId")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    if request.get("taskId").is_some() {
+        return Err(Error::WORKSPACE_NOT_READY);
+    }
     // Before anything is asked: a repeat of a numbered letter while this one is under way would be charged.
-    let letters::Taken::Free(mut underway) = dir.take_letter(agent, &request, task.as_deref())?
-    else {
+    let letters::Taken::Free(mut underway) = dir.take_letter(agent, &request)? else {
         return letters::busy();
     };
     // Asked before the lane, which takes a turn of the profile: a call that cannot be queued costs nothing.
-    dir.read(|book| book.fleet.room_for(id, task.as_deref()))??;
+    dir.read(|book| book.fleet.room_for(id, None))??;
     let fleet::Laned { lane, letter } =
         match lane_for(&lane, user, agent, &request, underway.as_mut()) {
             Ok(lane) => lane,
@@ -1425,9 +1423,7 @@ async fn through_the_fleet(dir: &Shared, call: FleetThrough<'_>) -> DataResult {
         };
     put_letter(&mut request, letter)?;
     let (order, session) = dir.update(|book| {
-        let order = book
-            .fleet
-            .queue_call(&crew, id, agent, task, lane, request)?;
+        let order = book.fleet.queue_call(&crew, id, agent, lane, request)?;
         let session = book.fleet.session_of(&order);
         Ok((order, session))
     })?;
@@ -1454,7 +1450,7 @@ async fn await_reply(dir: &Shared, order: &str, turn: bool) -> DataResult {
     let began = pause::epoch();
     loop {
         match dir.read(|book| book.fleet.call_state(order))? {
-            fleet::CallState::Answered { data, .. } => {
+            fleet::CallState::Answered(data) => {
                 log_refusal(&data);
                 break answer_of(&data);
             }

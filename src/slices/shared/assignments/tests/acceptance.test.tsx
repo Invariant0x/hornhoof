@@ -70,7 +70,7 @@ test("difficulty 1-10 and readiness criteria validate, preserve across edits, an
     ["ru", "Сложность: 7/10"],
     ["pt-BR", "Complexidade: 7/10"],
   ] as const) {
-    const boardHtml = renderLang(language, <View items={[rated]} directory={team} onChange={() => {}} />);
+    const boardHtml = renderLang(language, <View items={[rated]} directory={team} onSave={async () => true} />);
     expect(boardHtml).toContain("7/10");
     expect(boardHtml).toContain(label);
     const goalsHtml = renderLang(
@@ -137,6 +137,6 @@ test("acceptance fails closed unless owner is explicitly true, defaults to equal
   expect(summaryHtml).toContain("Принятая сложность");
   expect(summaryHtml).toContain("6/10");
 
-  const cardHtml = renderLang("ru", <View items={[accepted!]} directory={team} owner={false} onChange={() => {}} />);
+  const cardHtml = renderLang("ru", <View items={[accepted!]} directory={team} owner={false} onSave={async () => true} />);
   expect(cardHtml).toContain('aria-label="Результат принят"');
 });

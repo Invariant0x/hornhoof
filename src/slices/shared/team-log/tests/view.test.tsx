@@ -44,7 +44,7 @@ function fixture() {
       })),
     },
   };
-  const runtime: Runtime = { ...props, language: "en", roster: participants(props) };
+  const runtime: Runtime = { ...props, roster: participants(props) };
   return runtime;
 }
 
@@ -123,7 +123,6 @@ test("restoring a pending line costs nothing, changing profile aborts one explic
       }),
   );
   runtime.deliver = deliver;
-  runtime.ask = vi.fn();
   const events: string[] = [];
   const store: Journal = {
     read: async () => room,
@@ -154,7 +153,6 @@ test("restoring a pending line costs nothing, changing profile aborts one explic
   expect(deliver.mock.calls[0]![0].signal?.aborted).toBe(true);
   complete("Late");
   await vi.waitFor(() => expect(events).toEqual(["retry", "fail"]));
-  expect(runtime.ask).not.toHaveBeenCalled();
   engine.dispose();
 });
 
@@ -164,7 +162,7 @@ test.each([
 ])("%s retries only the reply, not the model", async (_, refusal) => {
   const runtime = fixture();
   const room = await initial(runtime);
-  runtime.ask = vi.fn().mockResolvedValue("Actual answer");
+  runtime.deliver = vi.fn().mockResolvedValue("Actual answer");
   let state: Snapshot | undefined;
   let fail = true;
   const store: Journal = {
@@ -195,7 +193,7 @@ test.each([
   await engine.send({ type: "retry", id: "a" });
   await vi.waitFor(() => expect(state?.unsaved).toBe(true));
   await engine.load();
-  expect(runtime.ask).toHaveBeenCalledOnce();
+  expect(runtime.deliver).toHaveBeenCalledOnce();
   expect(state?.meeting.lines[1]?.text).toBe("Actual answer");
   expect(state?.unsaved).toBe(false);
   engine.dispose();
@@ -205,7 +203,7 @@ test("an answer that came during a pause is written after a failed write, too", 
   const runtime = fixture();
   const room = await initial(runtime);
   let answer!: (text: string) => void;
-  runtime.ask = vi.fn(() => new Promise<string>((done) => (answer = done)));
+  runtime.deliver = vi.fn(() => new Promise<string>((done) => (answer = done)));
   let state: Snapshot | undefined;
   let saved = room;
   let fail = true;
@@ -241,7 +239,7 @@ test("an answer that came during a pause is written after a failed write, too", 
 test("a line that was written though the answer was lost is not written again", async () => {
   const runtime = fixture();
   const room = await initial(runtime);
-  runtime.ask = vi.fn().mockResolvedValue("Answer");
+  runtime.deliver = vi.fn().mockResolvedValue("Answer");
   let saved = room;
   let lost = true;
   const requests: unknown[] = [];
@@ -326,7 +324,7 @@ test("burst: one profile is strictly sequential, at most 4 others run together, 
   expect(peak).toBeLessThanOrEqual(MAX_LANES);
   expect(deliver).toHaveBeenCalledTimes(24);
 
-  expect(await engine.action({ id: "x1", type: "exclude", agentIds: [dept.ids[23]!] })).toBe(true);
+  expect(await engine.participants(dept.ids.slice(0, 23))).toBe(true);
   expect(ref.s?.meeting.members).toHaveLength(23);
   expect(ref.s?.meeting.lines.filter((l) => l.status === "answered")).toHaveLength(24);
   engine.dispose();
@@ -475,8 +473,7 @@ test("an answer that arrives during a pause is kept and written after the resume
   await new Promise((r) => setTimeout(r, 20));
   expect(events.map((e) => e.type)).toEqual(["retry", "stop"]);
   runtime.paused = false;
-  // An explicit retry right after the resume uses the kept answer and asks nothing.
-  await engine.send({ type: "retry", id: "a" });
+  engine.observe();
   await vi.waitFor(() => expect(events.map((e) => e.type)).toEqual(["retry", "stop", "answer"]));
   expect(runtime.deliver).toHaveBeenCalledTimes(1);
   engine.dispose();

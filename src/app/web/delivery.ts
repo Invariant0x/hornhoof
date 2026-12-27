@@ -2,15 +2,13 @@ import { useEffect, type ReactNode } from "react";
 import type { Directory, Receipt } from "@contract";
 import { useCopy } from "#locale";
 import { activeAccount, agentContext } from "../../slices/shared/crew/ui/web";
-import { loadGroup, sanitizePublicHistory, sendGroup, useInboxDelivery, type GroupDraft, type HistoryEntry, freshFor, publicLine, unreadOf, useInboxSummary } from "../../slices/shared/inbox/ui/web";
+import { loadGroup, sendGroup, useInboxDelivery, type GroupDraft, freshFor, publicLine, unreadOf, useInboxSummary } from "../../slices/shared/inbox/ui/web";
 import { meetingToolPrompt } from "../../slices/shared/team-log/ui/web";
 import { words } from "./words";
 import { dialogTo, filesIn } from "./messenger";
-import { fileLink, listFiles, mediaDelivery, mediaUrl, removeMedia, takeFile, uploadMedia, MAX_MEDIA_BYTES } from "../../slices/shared/message-media/ui/web";
+import { fileLink, listFiles, mediaDelivery, mediaUrl, removeMedia, takeFile, uploadMedia } from "../../slices/shared/message-media/ui/web";
 import type { Project } from "./project";
 import { useServices, type ServiceRoute } from "./services";
-
-export { sanitizePublicHistory, type HistoryEntry };
 
 type DeliveryOptions = Parameters<typeof useInboxDelivery>[0];
 type Params = Omit<DeliveryOptions, "ports"> & Pick<DeliveryOptions["ports"], "parseMeetingTurnReply">;
@@ -35,7 +33,7 @@ export function useHostInbox({ parseMeetingTurnReply, ...params }: Params & { di
   });
 }
 
-const ownMedia = { upload: uploadMedia, remove: removeMedia, url: mediaUrl, delivery: mediaDelivery, link: fileLink, maxBytes: MAX_MEDIA_BYTES };
+const ownMedia = { upload: uploadMedia, remove: removeMedia, url: mediaUrl, delivery: mediaDelivery, link: fileLink };
 // The files of the project are the captain's to take.
 const media = { ...ownMedia, files: listFiles, take: takeFile };
 export const memberMedia: typeof ownMedia & Partial<Pick<typeof media, "files" | "take">> = ownMedia;
@@ -119,10 +117,6 @@ export function useCommsHost(p: {
     filesIn,
     media: userId ? (p.canLink ? media : memberMedia) : undefined,
     onDialog: dialogTo(p.selectWorkId, p.groups.open),
-    onSelect: (id: string) => {
-      p.closeMeeting();
-      p.selectWorkId(id);
-    },
     groups: p.groups.list,
     onCreateGroup: p.groups.create,
     selectedId: workContact,

@@ -14,7 +14,6 @@ export type Records = {
   "directions/ship/shipyard": Ship;
   "directions/ship/decor": FurnitureLayout;
 };
-export type Slice = keyof Records;
 
 /** How the platform client reaches this ship's records: the composition table of the project. */
 export const wiring: ProjectWiring<Records> = {

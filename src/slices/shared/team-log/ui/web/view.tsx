@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Users, Send, Square, X, NotebookText } from "lucide-react";
 import { Back, Button, CloseButton, Notice, Select } from "#controls";
-import { useCopy, useLocale } from "#locale";
+import { useCopy } from "#locale";
 import { copy } from "./copy";
 import { MeetingEngine, empty, type Snapshot } from "./engine";
 import {
@@ -26,8 +26,7 @@ export default function TeamLog(props: MeetingProps) {
 
 function Room(props: MeetingProps) {
   const t = useCopy(copy);
-  const { language } = useLocale();
-  const runtime: Runtime = { ...props, roster: participants(props), language };
+  const runtime: Runtime = { ...props, roster: participants(props) };
   const scope = scopeOf(props.task);
   const live = useRef(runtime);
   const engine = useRef<MeetingEngine | undefined>(undefined);
@@ -55,7 +54,7 @@ function Room(props: MeetingProps) {
   const roster = runtime.roster;
   const present = roster.filter((p) => p.route && ids.includes(p.id));
   const lost = present.length !== members.length;
-  const readonly = !!props.paused || (!props.ask && !props.deliver);
+  const readonly = !!props.paused || !props.deliver;
   const locked = readonly || pending || !!fault || !loaded;
   const blocked = locked || stale || lost;
   const addressed = target ? ids.filter((id) => id === target) : ids;
@@ -105,11 +104,7 @@ function Room(props: MeetingProps) {
       });
   }, [loaded, pending, fault, readonly, props.initialMessageId, props.initialIds, props.action, !!props.directory]);
   useEffect(() => {
-    if (!loaded) return;
-    const current = live.current;
-    current.onParticipants?.(
-      current.roster.filter((p) => p.route && members.some((m) => m.id === p.id)).map((p) => p.id),
-    );
+    if (loaded) live.current.onParticipants?.(present.map((p) => p.id));
   }, [presentVersion, loaded]);
   useEffect(() => {
     let current = true;
@@ -172,7 +167,6 @@ function Room(props: MeetingProps) {
     }
   }
   function post() {
-    if (summary !== undefined) return;
     const sent = files.ready(thread);
     const text = meetingLetter(draft, sent);
     if (!text || files.busy(thread) || !addressed.length || blocked) return;

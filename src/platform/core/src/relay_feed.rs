@@ -1,35 +1,14 @@
-//! The feed of a group: the cursor, which lines are carried, one portion applied to a binding.
+//! The feed of a group: the cursor and one portion applied to a binding; a person's own dialogue.
 
 use std::{
     collections::BTreeSet,
     sync::atomic::{AtomicU64, Ordering},
 };
 
-/// After a portion of the feed: moves the cursor (the cursor the company gave, else the last line, else the
-/// old one) and says whether the lines of this portion are to be carried. The first portion only sets the
-/// cursor, so what was said before the binding is not poured into the service.
-pub(super) fn feed_advance(
-    after: &mut Option<String>,
-    started: &mut bool,
-    cursor: Option<String>,
-    last: Option<String>,
-) -> bool {
-    let was = *started;
-    *started = true;
-    *after = cursor.or(last).or_else(|| after.take());
-    was
-}
-
 /// The cursor fell out of the history, or the channel was bound or unbound again: begin at the end.
 pub fn feed_restart(after: &mut Option<String>, started: &mut bool) {
     *after = None;
     *started = false;
-}
-
-/// Whether a line of the feed goes out: not one that came from this service, not one this service wrote
-/// itself, and not an empty one.
-pub fn carry(via: Option<&str>, service: &str, own_line: bool, text: &str) -> bool {
-    via != Some(service) && !own_line && !text.trim().is_empty()
 }
 
 /// How much of an earlier conversation a service gets when it is moved there.
@@ -138,59 +117,39 @@ impl<'a> LineAuthor<'a> {
     }
 }
 
-/// A line of the feed to be carried: the slice's own line, borrowed, with what the contract read from it.
-pub struct FeedLine<'a, L> {
-    pub line: &'a L,
+/// A line of the feed to be carried.
+pub struct FeedLine<'a> {
     pub id: &'a str,
     pub text: &'a str,
     pub author: Option<&'a str>,
     pub agent: Option<&'a str>,
 }
 
-/// Where a binding has read the feed up to: the cursor and whether the first portion was seen.
-pub struct Cursor<'a> {
-    pub after: &'a mut Option<String>,
-    pub started: &'a mut bool,
-}
-
-/// One portion of a group feed applied to a binding. Nothing when the binding changed meanwhile (`same_binding`
-/// is false; the cursor is left as it is) or when it is the first portion (only the cursor moves). Else the
-/// lines with an id and a text (`body`, else `text`) that [`carry`] lets through. The slice reads a field of its
-/// line by the path of keys: `id`, `body`, `text`, `via`, `name`, `agentId`.
+/// One portion of a group feed applied to a binding: the cursor moves, and the lines that go out are those with
+/// words that did not come from this `service`. The first portion only moves the cursor, so what was said before
+/// the binding is not poured into the service. `field` reads a line by key.
 pub fn take_portion<'a, L>(
-    same_binding: bool,
-    at: Cursor<'_>,
+    after: &mut Option<String>,
+    started: &mut bool,
     cursor: Option<String>,
     lines: &'a [L],
     service: &str,
-    own: impl Fn(&str) -> bool,
-    field: impl Fn(&'a L, &[&str]) -> Option<&'a str>,
-) -> Vec<FeedLine<'a, L>> {
-    if !same_binding {
+    field: for<'b> fn(&'b L, &str) -> Option<&'b str>,
+) -> Vec<FeedLine<'a>> {
+    if cursor.is_some() {
+        *after = cursor;
+    }
+    if !std::mem::replace(started, true) {
         return Vec::new();
     }
-    let last = lines
-        .last()
-        .and_then(|l| field(l, &["id"]))
-        .map(str::to_owned);
-    if !feed_advance(at.after, at.started, cursor, last) {
-        return Vec::new();
-    }
-    let mut taken = Vec::new();
-    for line in lines {
-        let text = field(line, &["body"]).or_else(|| field(line, &["text"]));
-        let (Some(id), Some(text)) = (field(line, &["id"]), text) else {
-            continue;
-        };
-        if carry(field(line, &["via"]), service, own(id), text) {
-            taken.push(FeedLine {
-                line,
-                id,
-                text,
-                author: field(line, &[NAME_KEY]),
-                agent: field(line, &[AGENT_KEY]),
-            });
-        }
-    }
-    taken
+    let out = lines.iter().filter_map(|line| {
+        let text = field(line, "body").filter(|t| !t.trim().is_empty())?;
+        (field(line, "via") != Some(service)).then_some(FeedLine {
+            id: field(line, "id")?,
+            text,
+            author: field(line, NAME_KEY),
+            agent: field(line, AGENT_KEY),
+        })
+    });
+    out.collect()
 }

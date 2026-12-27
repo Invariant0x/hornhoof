@@ -15,9 +15,6 @@ use axum::http::Method;
 use serde_json::{Value, json};
 use std::future::Future;
 
-/// How many of the last lines carried to a channel are remembered.
-const MAX_CARRIED: usize = 500;
-
 /// The letters waited for, as `relay::answers_once` walks them: the entries, the people and the inbox are ours.
 struct Waiting<'a> {
     engine: &'a Engine,
@@ -281,33 +278,13 @@ impl Engine {
             return;
         };
         let _ = self.change_on(started, |s| {
-            let Some(c) = s.channels.get_mut(id) else {
+            let channel = s.channels.get_mut(id);
+            let Some(c) = channel.filter(|c| c.conversation.as_deref() == Some(conversation))
+            else {
                 return;
             };
-            let own = c.own_lines.clone();
-            let taken = relay::take_portion(
-                c.conversation.as_deref() == Some(conversation),
-                relay::Cursor {
-                    after: &mut c.after,
-                    started: &mut c.feed_started,
-                },
-                cursor,
-                &lines,
-                "slack",
-                |line_id| own.iter().any(|o| o == line_id),
-                at,
-            );
-            for line in taken {
-                let (line_id, text) = (line.id, line.text);
-                let out_id = relay::line_out_id(id, line_id);
-                if c.carried.iter().any(|done| done == line_id)
-                    || s.outgoing.iter().any(|o| o.id == out_id)
-                {
-                    continue;
-                }
-                c.carried.push(line_id.to_owned());
-                let extra = c.carried.len().saturating_sub(MAX_CARRIED);
-                c.carried.drain(..extra);
+            let (after, started) = (&mut c.after, &mut c.feed_started);
+            for line in relay::take_portion(after, started, cursor, &lines, "slack", field) {
                 let name: String = line
                     .author
                     .map(str::to_owned)
@@ -318,20 +295,15 @@ impl Engine {
                     })
                     .unwrap_or_default();
                 s.outgoing.push(Outgoing {
-                    id: out_id,
+                    id: relay::line_out_id(id, line.id),
                     channel: id.to_owned(),
-                    text: under(&name, text),
+                    text: under(&name, line.text),
                     kind: "line".into(),
                     ..Default::default()
                 });
             }
         });
     }
-}
-
-/// A field of a line of the feed by its path of keys: the contract's way to read the slice's JSON.
-fn at<'a>(line: &'a Value, path: &[&str]) -> Option<&'a str> {
-    path.iter().try_fold(line, |v, key| v.get(key))?.as_str()
 }
 
 fn field<'a>(turn: &'a Value, name: &str) -> Option<&'a str> {

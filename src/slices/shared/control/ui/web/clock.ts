@@ -180,11 +180,7 @@ function createBrowserSyncBus(): SyncBus {
 
   return {
     post(payload: BroadcastPayload) {
-      try {
-        channel?.postMessage(payload);
-      } catch {
-        /* Channel may be closed during teardown. */
-      }
+      channel?.postMessage(payload);
     },
     subscribe(handler) {
       listeners.add(handler);
@@ -194,11 +190,7 @@ function createBrowserSyncBus(): SyncBus {
     },
     close() {
       listeners.clear();
-      try {
-        channel?.close();
-      } catch {
-        /* Ignore close errors. */
-      }
+      channel?.close();
       channel = null;
     },
   };
@@ -275,8 +267,9 @@ export function createCompanyClockController(
   let baseElapsedMs = options.initialElapsed * 1000;
   let anchorWallMs = now();
   let generation = 0;
-  let serverCanControl = options.started && !options.hosted;
   let ready = options.started && !options.hosted;
+  /** Only of a clock that is ready. */
+  let serverCanControl = ready;
   let confirmOpen = false;
   let busy = false;
   let error: ClockError = null;
@@ -304,12 +297,11 @@ export function createCompanyClockController(
   }
 
   function computeViewState(): ClockViewState {
-    const canControl = options.started && options.owner && (options.hosted ? serverCanControl : true);
     return {
       paused,
       seconds: Math.floor(currentElapsedMs(now()) / 1000),
       ready,
-      canControl,
+      canControl: options.owner && serverCanControl,
       confirmOpen,
       busy,
       error,
@@ -464,7 +456,6 @@ export function createCompanyClockController(
     baseElapsedMs = payload.elapsedMs;
     anchorWallMs = now();
     generation = payload.generation;
-    ready = true;
     dropSettledWindow();
     scheduleTick();
     emit();
@@ -481,7 +472,6 @@ export function createCompanyClockController(
   }
 
   async function runResume(): Promise<void> {
-    if (!isRunning() || busy || !paused || !options.owner) return;
     if (!options.hosted) {
       paused = false;
       anchorWallMs = now();
@@ -492,7 +482,6 @@ export function createCompanyClockController(
       broadcastCurrent();
       return;
     }
-    if (!ready || !serverCanControl) return;
     await change(false);
   }
 
@@ -569,7 +558,7 @@ export function createCompanyClockController(
       broadcastCurrent();
       return;
     }
-    if (!ready || !serverCanControl) return;
+    if (!serverCanControl) return;
     await change(true);
   }
 
@@ -581,9 +570,7 @@ export function createCompanyClockController(
   }
 
   function request(wantPause: boolean) {
-    if (!isRunning() || busy) return;
-    const canControl = options.owner && (options.hosted ? ready && serverCanControl : ready);
-    if (!canControl) return;
+    if (!isRunning() || busy || !options.owner || !serverCanControl) return;
     if (wantPause) {
       if (paused) return;
       // Clicking stop only opens confirmation; work continues until explicitly confirmed.
@@ -655,7 +642,6 @@ export function createCompanyClockController(
       confirmOpen = false;
       busy = false;
       error = null;
-      lastReconcileAttemptMs = -Infinity;
       if (options.hosted) {
         ready = false;
         serverCanControl = false;
@@ -678,9 +664,6 @@ export function createCompanyClockController(
     if (!options.owner && !busy) {
       confirmOpen = false;
       error = null;
-    }
-    if (active) {
-      scheduleTick();
     }
     emit();
   }

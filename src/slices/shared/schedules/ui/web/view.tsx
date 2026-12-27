@@ -50,7 +50,8 @@ type Dict = {
   dailyAt: (at: string, tz: string) => string;
   onceIn: (m: number) => string;
   onceAt: (at: string, tz: string) => string;
-  hold: Record<HoldReason, string>;
+  /** `unrecognized`: a reason of a server newer than this page. */
+  hold: Record<HoldReason | "unrecognized", string>;
   letter: Record<LetterState, string>;
   loadFailed: string;
   saveFailed: string;
@@ -248,8 +249,6 @@ export default function View({
   // A schedule runs on the server: an open one is read again so that what it did shows by itself.
   useEffect(() => pollVisible(30_000, reload), [reload]);
 
-  const effectivePaused = Boolean(paused ?? data?.paused);
-
   /** A change of the schedules: the screen is busy, the list is read again, a refusal is shown. */
   async function run(change: () => Promise<void>) {
     setBusy(true);
@@ -282,15 +281,7 @@ export default function View({
 
   const onPatch = (id: string, patch: Parameters<typeof updateSchedule>[1]) =>
     run(async () => {
-      const updated = await updateSchedule(id, patch);
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              plans: prev.plans.map((plan) => (plan.id === updated.id ? updated : plan)),
-            }
-          : prev,
-      );
+      await updateSchedule(id, patch);
     });
 
   const onDelete = (id: string) =>
@@ -311,7 +302,7 @@ export default function View({
         </div>
       </header>
 
-      {effectivePaused && <Notice>{t.pausedBanner}</Notice>}
+      {paused && <Notice>{t.pausedBanner}</Notice>}
       {data && !data.workerConnected && <Notice>{t.offlineWorker}</Notice>}
       {data && error && <Notice error>{error.text}</Notice>}
 
@@ -323,6 +314,7 @@ export default function View({
         <ul className={styles.list}>
           {data.plans.map((plan) => {
             const effectiveHold = plan.holdReason ?? (plan.profileChanged ? "profile_changed" : undefined);
+            const letter = plan.lastLetter && t.letter[plan.lastLetter];
             return (
               <li
                 key={plan.id}
@@ -332,7 +324,7 @@ export default function View({
                   <div className={styles.badges}>
                     <span className={styles.scheduleLabel}>{scheduleHeading(plan, t)}</span>
                     {!plan.enabled && <Badge>{t.disabled}</Badge>}
-                    {plan.lastLetter && <Badge>{t.letter[plan.lastLetter]}</Badge>}
+                    {letter && <Badge>{letter}</Badge>}
                   </div>
                   <div className={styles.actions}>
                     {plan.profileChanged && (
@@ -362,7 +354,7 @@ export default function View({
                 </div>
 
                 {plan.order && <p className={styles.orderText}>{plan.order}</p>}
-                {effectiveHold && <p className={styles.warning}>{t.hold[effectiveHold]}</p>}
+                {effectiveHold && <p className={styles.warning}>{t.hold[effectiveHold] ?? t.hold.unrecognized}</p>}
 
                 <div className={styles.meta}>
                   <span>

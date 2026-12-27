@@ -48,26 +48,11 @@ impl PauseGate {
 
     #[cfg(test)]
     pub(super) fn set(&self, paused: bool) {
-        if let Some(counter) = &self.local {
-            let mut current = counter.load(std::sync::atomic::Ordering::Acquire);
-            loop {
-                if ((current & 1) != 0) == paused {
-                    return;
-                }
-                let next = current.wrapping_add(1);
-                if counter
-                    .compare_exchange_weak(
-                        current,
-                        next,
-                        std::sync::atomic::Ordering::AcqRel,
-                        std::sync::atomic::Ordering::Acquire,
-                    )
-                    .is_ok()
-                {
-                    return;
-                }
-                current = counter.load(std::sync::atomic::Ordering::Acquire);
-            }
+        use std::sync::atomic::Ordering::SeqCst;
+        if let Some(counter) = &self.local
+            && (counter.load(SeqCst) & 1 != 0) != paused
+        {
+            counter.fetch_add(1, SeqCst);
         }
     }
 
@@ -298,9 +283,6 @@ impl Bridge {
             return Err(Error::Changed);
         }
         if self.pause.is_paused() {
-            if let Some(old) = self.current.lock().map_err(|_| Error::Gone)?.take() {
-                old.revoke();
-            }
             return Err(Error::Gone);
         }
         let lease = Arc::new(Lease::new(owner, draft, self.pause.epoch()));
@@ -365,18 +347,18 @@ impl Bridge {
         }
         Ok(())
     }
-    /// The open screen: its lease, the phone it is bound to and whether it may draft. Never waits for a picture.
-    async fn screen(&self, owner: &str, id: &str) -> Result<(Arc<Lease>, Binding, bool, Instant)> {
+    /// The open screen: its lease, the phone it is bound to and when it ends. Never waits for a picture.
+    async fn screen(&self, owner: &str, id: &str) -> Result<(Arc<Lease>, Binding, Instant)> {
         let lease = self.lease(owner, id)?;
         let state = lease.state.lock().await;
         let binding = state.bound.clone().ok_or(Error::Gone)?;
-        let (draft, expires) = (state.draft, state.expires);
+        let expires = state.expires;
         drop(state);
         if lease.is_revoked(&self.pause) {
             self.clear_lease(&lease.id);
             return Err(Error::Gone);
         }
-        Ok((lease, binding, draft, expires))
+        Ok((lease, binding, expires))
     }
 
     fn failed(&self, lease: &Lease, err: Error) -> Error {
@@ -388,7 +370,7 @@ impl Bridge {
 
     /// One picture, for a browser or a phone that cannot do video.
     pub async fn frame(&self, owner: &str, id: &str) -> Result<Vec<u8>> {
-        let (lease, binding, _, expires) = self.screen(owner, id).await?;
+        let (lease, binding, expires) = self.screen(owner, id).await?;
         let png = lease
             .run(expires, &self.pause, async {
                 let png = self.adb.image(binding.device.transport).await?;
@@ -431,7 +413,7 @@ impl Bridge {
         owner: &str,
         id: &str,
     ) -> Result<((u32, u32), mpsc::Receiver<Vec<u8>>)> {
-        let (lease, binding, _, expires) = self.screen(owner, id).await?;
+        let (lease, binding, expires) = self.screen(owner, id).await?;
         let binding = lease
             .run(expires, &self.pause, self.rebind(&lease, binding))
             .await

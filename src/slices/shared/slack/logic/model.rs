@@ -88,13 +88,6 @@ pub(crate) struct Channel {
     /// Why nothing goes to the channel right now (a machine code), shown to the owner.
     #[serde(default)]
     pub blocked: Option<String>,
-    /// Lines of the group history that this slice wrote itself from Slack: they are not carried back.
-    #[serde(default)]
-    pub own_lines: Vec<String>,
-    /// Ids of the lines of the group history that were already put in the queue for this channel (the last
-    /// ones): a portion that comes again, with the same lines, queues nothing.
-    #[serde(default)]
-    pub carried: Vec<String>,
 }
 
 /// One Slack message waiting to be carried into the company. Its key is `(channel, ts)`.

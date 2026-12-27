@@ -93,25 +93,21 @@ export function storedIntent(consent: Extract<PendingConsent, { kind: "direct" }
   return undefined;
 }
 
-/** The words for a refusal the team log knows; others (and none) are the host's own `fallback`. */
-export type RefusalWords = { routeChanged?: string; senderGone?: string; recipientGone?: string; consentInvalid?: string };
+type RefusalWords = { routeChanged: string; senderGone: string; recipientGone: string; consentInvalid: string };
 
-/** What the captain reads when a confirmation sends nothing. */
+/** What the captain reads when a confirmation sends nothing; without a known reason it is the host's own `fallback`. */
 export function refusalText(plan: ConsentPlan, words: RefusalWords, fallback: string): string {
   if (plan.kind !== "unavailable" || !plan.reason) return fallback;
-  const said = {
+  return {
     route_changed: words.routeChanged,
     sender_gone: words.senderGone,
     recipient_gone: words.recipientGone,
     invalid: words.consentInvalid,
   }[plan.reason];
-  return said ?? fallback;
 }
-
-const REFUSED: ReadonlySet<string> = new Set<ConsentRefusal>(["route_changed", "sender_gone", "recipient_gone", "invalid"]);
 
 /** Whether a confirmation refused the proposal for good: a known refusal. The host then closes it and never
     confirms it again. `unavailable` without a reason is a passing fault (an agent offline) and is not stale. */
 export function isStale(plan: ConsentPlan): boolean {
-  return plan.kind === "unavailable" && plan.reason !== undefined && REFUSED.has(plan.reason);
+  return plan.kind === "unavailable" && plan.reason !== undefined;
 }

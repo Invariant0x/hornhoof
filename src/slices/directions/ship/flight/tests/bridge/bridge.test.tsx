@@ -311,9 +311,8 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
     expect(html).toContain("background-size:500% 500%");
   });
 
-  test("dispatchChatReply always uses real model when connected in any language and never returns canned reply", async () => {
+  test("dispatchChatReply always uses real model when connected in any language", async () => {
     const agentReply = vi.fn(() => Promise.resolve("real-model-answer"));
-    const reply = vi.fn(() => "canned-reply");
     const onlineContact = { name: "Alex", role: "Ops", subscription: "Claude", online: true };
 
     // Even words that sound like an order go to real model when connected.
@@ -324,13 +323,11 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
       text: "иди в машинное отделение",
       logs: [],
       agentReply,
-      reply,
     });
     expect(answer).toBe("real-model-answer");
     expect(agentReply).toHaveBeenCalledTimes(1);
-    expect(reply).not.toHaveBeenCalled();
 
-    // If connected agentReply returns undefined, do not fall back to fake canned reply.
+    // Without an answer of the model it is a failure, never somebody's words.
     const noCanned = dispatchChatReply({
       activeId: "alex",
       leadId: "mira",
@@ -338,10 +335,8 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
       text: "hello",
       logs: [],
       agentReply: () => undefined,
-      reply,
     });
     await expect(noCanned).rejects.toThrow(tr("Нет ответа от сервиса."));
-    expect(reply).not.toHaveBeenCalled();
 
     const offlineRegularChat = dispatchChatReply({
       activeId: "alex",
@@ -350,12 +345,10 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
       text: "what is our plan?",
       logs: [],
       agentReply: () => undefined,
-      reply,
     });
     await expect(offlineRegularChat).rejects.toThrow(tr("Нет ответа от сервиса."));
-    expect(reply).not.toHaveBeenCalled();
 
-    // Human contacts never dispatch to a model or a canned reply.
+    // Human contacts never dispatch to a model.
     const firstOfficerReply = vi.fn(() => Promise.resolve("should-not-run"));
     const humanBlocked = dispatchChatReply({
       activeId: "captain",
@@ -365,12 +358,10 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
       logs: [],
       firstOfficerReply,
       agentReply,
-      reply,
     });
     await expect(humanBlocked).rejects.toThrow(tr("Нет ответа от сервиса."));
     expect(firstOfficerReply).not.toHaveBeenCalled();
     expect(agentReply).toHaveBeenCalledTimes(1);
-    expect(reply).not.toHaveBeenCalled();
   });
 
   const deckProps = () => ({
@@ -398,7 +389,7 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
         canPause: true,
         radio: () => null,
         summary: () => null,
-        reply: () => "",
+        agentReply: () => undefined,
         portrait: "/mira-portrait.png",
       }),
     );
@@ -434,7 +425,7 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
         canPause: true,
         radio: () => null,
         summary: () => null,
-        reply: () => "",
+        agentReply: () => undefined,
         portrait: "/mira-portrait.png",
       }),
     );
@@ -470,7 +461,7 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
       canPause: true,
       radio: () => null,
       summary: () => null,
-      reply: () => "",
+      agentReply: () => undefined,
       portrait: "/mira-portrait.png",
     };
 
@@ -524,7 +515,7 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
         canPause: false,
         radio: () => null,
         summary: () => null,
-        reply: () => "",
+        agentReply: () => undefined,
         portrait: "/mira-portrait.png",
       }),
     );
@@ -557,7 +548,7 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
         canPause: true,
         radio: () => null,
         summary: () => null,
-        reply: () => "",
+        agentReply: () => undefined,
         portrait: "/mira-portrait.png",
       }),
     );

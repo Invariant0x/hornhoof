@@ -56,7 +56,6 @@ export type ChatPorts = {
   media?: (key: string) => MediaPorts | undefined;
 };
 
-const THREADS = /^(direct|group|meeting):/;
 const EMPTY: Thread = { draft: "", files: [], loading: false, sending: false };
 /** A group's lines with what came: each id once, in the server's order, lines it has not named yet at the end. */
 function joined(lines: readonly Line[], came: readonly Line[]) {
@@ -182,18 +181,14 @@ export class ChatStore {
   /** Files go into a direct dialog, a department group and a meeting: whatever the host's ports are given for. */
   canAttach(id: string) {
     const t = this.thread(id);
-    return Boolean(this.ports.media?.(id)) && THREADS.test(id) && !this.ports.paused(id) && t.files.length < MAX_FILES;
+    return Boolean(this.ports.media?.(id)) && !this.ports.paused(id) && t.files.length < MAX_FILES;
   }
 
-  /** Uploads a file as a draft of this dialog. A file over the limit is refused without sending it. */
+  /** Uploads a file as a draft of this dialog. */
   async attach(id: string, file: File) {
     const media = this.ports.media?.(id);
     if (!media || !this.canAttach(id)) return;
-    const base = { name: file.name, size: file.size };
-    if (file.size > media.maxBytes) {
-      return this.putFiles(id, [...this.thread(id).files, { ...base, key: randomId(), state: "failed", error: "media_too_large" }]);
-    }
-    await this.add(id, media, base, (signal) => media.upload(id, file, signal));
+    await this.add(id, media, { name: file.name, size: file.size }, (signal) => media.upload(id, file, signal));
   }
 
   /** The address of a file of this thread, to show it before the letter goes. */
@@ -355,8 +350,7 @@ export class ChatStore {
     const kept = this.recordings.get(file);
     if (kept) return kept;
     const media = this.ports.media?.(id);
-    if (!media || !THREADS.test(id) || this.ports.paused(id)) throw new Error("files are closed here");
-    if (file.size > media.maxBytes) throw Object.assign(new Error("media_too_large"), { code: "media_too_large" });
+    if (!media || this.ports.paused(id)) throw new Error("files are closed here");
     const made = { done: await media.upload(id, file), clientId: randomId() };
     this.recordings.set(file, made);
     return made;
@@ -460,14 +454,9 @@ export function localImage(image?: string) {
   return Boolean(image && /^(data:image\/(?:png|webp|jpeg);base64,|blob:|\/(?!\/)|\.\/)/i.test(image));
 }
 
-export type Pane = "list" | "dialog";
-export type PaneEvent = "select" | "back";
-
 /** Which screen a narrow window shows. A wide one shows both, so a turn of the phone keeps the
     screen the person was on: the pane is not derived from the width. */
-export function nextPane(_pane: Pane, event: PaneEvent): Pane {
-  return event === "back" ? "list" : "dialog";
-}
+export type Pane = "list" | "dialog";
 
 /** The screen shown and the dialog the address named when it was set ("" for none). */
 export type PaneState = Readonly<{ pane: Pane; routed: string }>;

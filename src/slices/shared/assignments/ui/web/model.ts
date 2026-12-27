@@ -322,10 +322,7 @@ export function replaceItem(
   const stays = draft.status === "blocked" || draft.status === original?.status;
   const reason = stays ? draft.reason?.trim() || undefined : undefined;
   if (draft.status === "blocked" && !reason) throw new TaskError("missingReason");
-  if (draft.dueOn !== undefined) {
-    if (typeof draft.dueOn !== "string") throw new TaskError("invalidDue");
-    if (draft.dueOn !== "" && !isDueOn(draft.dueOn)) throw new TaskError("invalidDue");
-  }
+  if (draft.dueOn !== undefined && draft.dueOn !== "" && !isDueOn(draft.dueOn)) throw new TaskError("invalidDue");
   const { difficulty, acceptanceCriteria } = validateDraftMeta(draft, throwTaskError);
   const dueOn = draft.dueOn || undefined;
   // A settings form may be older than a just-finished run. Only the host writes output & acceptance.

@@ -1566,7 +1566,9 @@ async fn f45_05_gateway_http_streaming_and_setup_ssrf_unification() {
     let client = endpoint::client_for(&ep, true, endpoint::HostMode::Native)
         .await
         .unwrap();
-    let gw = Gateway::start(client, ep.clone(), "stream").await.unwrap();
+    let gw = Gateway::start(Upstream::Http(client), ep.clone(), "stream")
+        .await
+        .unwrap();
     let model = gw.model_for("mira");
 
     let (_tx, rx) = watch::channel(false);
@@ -1625,21 +1627,6 @@ case "${1-}" in
     test "${OPENCODE_DISABLE_AUTOUPDATE-}" = "1"
     test "${OPENCODE_DISABLE_MODELS_FETCH-}" = "1"
     touch "$HOME/tmux.started"
-    printf '0\n' > "$HOME/captures"
-    exit 0
-    ;;
-  capture-pane)
-    n=0
-    if [ -f "$HOME/captures" ]; then
-      n=$(cat "$HOME/captures")
-    fi
-    n=$((n + 1))
-    printf '%s\n' "$n" > "$HOME/captures"
-    if [ "$n" -le 1 ]; then
-      printf '\n\n\n'
-      exit 0
-    fi
-    printf '\033[36mПривет, капитан!\033[0m secret=%s\n' "${OPENCODE_SERVER_PASSWORD-}"
     exit 0
     ;;
   -C)
@@ -1652,10 +1639,11 @@ case "${1-}" in
     esac
     IFS= read -r _asked || exit 0
     printf '%%begin 1 2 1\nhh-cursor 0 0 1\n%%end 1 2 1\n%%begin 1 3 1\n\n%%end 1 3 1\n'
-    # Emit an invisible cursor-hide sequence first (must not satisfy visible first frame),
-    # then emit a Cyrillic word split across two %output lines with interleaved control lines.
+    # Emit an invisible cursor-hide sequence first (must not satisfy visible first frame), then the first
+    # frame, then a Cyrillic word split across two %output lines with interleaved control lines.
     printf '%%output %%0 \\033[?25l\n'
     sleep 0.25
+    printf '%%output %%0 \\033[36mПривет, капитан!\\033[0m secret=%s\n' "${OPENCODE_SERVER_PASSWORD-}"
     printf '%%output %%0 \\033[32m\\320\n'
     printf '%%begin 1 2 0\n'
     printf '%%end 1 2 0\n'
@@ -1709,8 +1697,8 @@ esac
     .await
     .unwrap();
 
-    // Slow tmux startup: the picture in the stream and the first capture-pane are blank, the second paints
-    // ANSI + Cyrillic; the attach waits for it.
+    // Slow tmux startup: the picture in the stream is blank, ANSI + Cyrillic are painted later; the attach
+    // waits for it.
     rt.open_lane(&target, "mira", None).await.unwrap();
     rt.open_lane(&target, "navigator", None).await.unwrap();
     let pane = rt.pane(&target.id, "mira").await.unwrap();
@@ -1718,20 +1706,20 @@ esac
         .await
         .unwrap();
 
-    let mut cursor = 0i64;
-    let mut all = String::new();
-    for _ in 0..4 {
-        let pkt = viewer.read(cursor).await.unwrap();
-        cursor = pkt.cursor;
-        all.push_str(&pkt.data);
-        if all.contains("Привет, капитан!") && all.contains("Мостик") {
-            break;
-        }
-    }
+    let first = viewer.read(0).await.unwrap();
+    let (mut cursor, mut all) = (first.cursor, first.data);
     assert!(
         all.contains("\x1b[36mПривет, капитан!\x1b[0m"),
         "missing ANSI first frame: {all:?}"
     );
+    for _ in 0..3 {
+        if all.contains("Мостик") {
+            break;
+        }
+        let pkt = viewer.read(cursor).await.unwrap();
+        cursor = pkt.cursor;
+        all.push_str(&pkt.data);
+    }
     assert!(
         all.contains("\x1b[32mМостик\x1b[0m"),
         "split UTF-8 lost or corrupted: {all:?}"
@@ -2310,7 +2298,7 @@ async fn f54_gateway_structured_schema_is_one_shot_openai_only_on_http_and_mock(
     let client = endpoint::client_for(&ep_http, true, endpoint::HostMode::Native)
         .await
         .unwrap();
-    let gw_http = Gateway::start(client, ep_http.clone(), "f54h")
+    let gw_http = Gateway::start(Upstream::Http(client), ep_http.clone(), "f54h")
         .await
         .unwrap();
     let (_txh, rxh) = watch::channel(false);
@@ -3580,7 +3568,7 @@ async fn f45_an_ollama_model_is_called_by_our_name_with_a_real_window() {
             "parameters": {"num_ctx": 32_768}})
         ]
     );
-    let gateway = gateway::Gateway::start(client.clone(), ep.clone(), "lane-window")
+    let gateway = Gateway::start(Upstream::Http(client.clone()), ep.clone(), "lane-window")
         .await
         .unwrap();
     assert_eq!(gateway.limits().await.context, 32_768);
@@ -3610,7 +3598,7 @@ async fn f45_an_ollama_that_takes_no_name_keeps_its_window_and_that_window_is_th
     assert!(gateway::widen(&client, &mut ep).await);
     assert_eq!(ep.model, "qwen3:4b");
     assert_eq!(gateway::loaded(&client, &ep).await, Some(4096));
-    let gateway = gateway::Gateway::start(client, ep, "lane-narrow")
+    let gateway = Gateway::start(Upstream::Http(client), ep, "lane-narrow")
         .await
         .unwrap();
     assert_eq!(gateway.limits().await.context, 4096);

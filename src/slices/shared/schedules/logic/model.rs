@@ -65,7 +65,6 @@ pub struct Plan {
     #[serde(default)]
     pub last_letter: Option<String>,
     pub hold_reason: Option<HoldReason>,
-    pub created_by_actor: Option<String>,
     /// Gone with its one letter.
     #[serde(default)]
     pub once: bool,
@@ -514,7 +513,6 @@ pub fn create_task_plan(
         last_run_at_ms: None,
         last_letter: None,
         hold_reason: None,
-        created_by_actor: input.created_by_actor,
         once: input.once,
     };
     store.plans.push(plan.clone());

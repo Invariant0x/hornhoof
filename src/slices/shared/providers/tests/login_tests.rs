@@ -530,41 +530,6 @@ async fn sign_in_races_cleanup_and_secrets_for_claude_kimi_and_antigravity() {
 }
 
 #[tokio::test]
-async fn a_delegated_machine_cannot_rename_or_limit_a_profile() {
-    let Some(root) = env::var_os(CHILD).map(PathBuf::from) else {
-        let root = Scratch::temporary().unwrap();
-        child(&root.0, false);
-        return;
-    };
-    let state = Shared::default();
-    let send = |body: Value, delegated: bool| {
-        let state = state.clone();
-        async move {
-            let who = delegated.then_some(axum::Extension(app_core::access::Delegated));
-            call(profiles_change(State(state), who, Body::from(body.to_string())).await).await
-        }
-    };
-    let (status, added, _) = send(json!({"action":"add","kind":"plan","name":"Lee"}), false).await;
-    assert_eq!(status, StatusCode::OK);
-    let id = added["active"].as_str().unwrap().to_owned();
-    let before = fs::read(root.join("provider/profiles.json")).ok();
-    let body = json!({"action":"rename","id":id,"name":"Other"});
-    let (status, reply, text) = send(body.clone(), true).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{body}: {text}");
-    assert!(reply["error"].is_string());
-    assert_eq!(
-        fs::read(root.join("provider/profiles.json")).ok(),
-        before,
-        "a refused change wrote"
-    );
-    // Staging a new profile and selecting stay allowed for the machine.
-    let (status, _, text) = send(json!({"action":"add","kind":"plan","name":"Remote"}), true).await;
-    assert_eq!(status, StatusCode::OK, "{text}");
-    let (status, _, text) = send(json!({"action":"select","id":"main"}), true).await;
-    assert_eq!(status, StatusCode::OK, "{text}");
-}
-
-#[tokio::test]
 async fn a_codex_sign_in_needs_its_ticket_and_a_stranger_gets_nothing_and_ends_nothing() {
     let Some(root) = env::var_os(CHILD).map(PathBuf::from) else {
         let root = Scratch::temporary().unwrap();

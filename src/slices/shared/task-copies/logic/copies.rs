@@ -2,7 +2,7 @@
 //! the base, with no way back to the mirror (no remote, no alternates, no worktree of it); once the
 //! clone stands in its place the server never runs Git in it again. The agent's work comes back only
 //! as a bundle of that branch, taken through a quarantine (`Place::accept`). Copies made by earlier
-//! versions (worktrees of the mirror) are only looked at and removed, never lent or prepared again.
+//! versions (worktrees of the mirror) are never lent, prepared again or removed by the server.
 //! Nothing here takes a path from a request: every path is built from checked ids under the folder the
 //! host grants the slice (`src/app/server/resources.json`, `git`), and the disk is reached only through
 //! that `Dir`.
@@ -124,32 +124,20 @@ const MADE_AGAIN: &[&str] = &[
 ];
 
 /// What a removal let go (R4): build output in a folder at the top of the agent's clone.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Removed {
     pub(super) skipped: Vec<Skipped>,
-    /// The bytes of every file of the clone removed, its `.git` included, counted before the removal. Not
-    /// part of an answer.
-    #[serde(skip)]
+    /// The bytes of every file of the clone removed, its `.git` included, counted before the removal.
     pub(super) bytes: u64,
 }
 
 /// One folder of build output let go: its name, and how many files and bytes it held that the commit
 /// does not.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Skipped {
     pub(super) dir: String,
     pub(super) files: u64,
     pub(super) bytes: u64,
-}
-
-/// A2 (F65): the only files a hand-in moves into the mirror: a pack, its index and its reverse index.
-/// Anything else a repack could leave beside them (`.keep`, `.promisor`, `.bitmap`, `.mtimes`) is not
-/// the mirror's to get.
-pub(super) fn movable_pack(name: &str) -> bool {
-    name.starts_with("pack-")
-        && [".pack", ".idx", ".rev"]
-            .iter()
-            .any(|ending| name.ends_with(ending))
 }
 
 /// Why a step did not happen. Nothing was changed when one is returned.
@@ -223,25 +211,16 @@ enum CopyKind {
     None,
     /// The agent's own clone (decision B): its `.git` a folder. The server never runs Git in it.
     Clone,
-    /// A copy made by an earlier version: a worktree of the mirror, its `.git` a file (F65 G1).
+    /// A copy made by an earlier version: a worktree of the mirror, its `.git` a file. Never lent, prepared
+    /// or removed by the server (F65 G1).
     Worktree,
 }
 
-/// How Git reaches a copy made by an earlier version (F65 G1): the git dir the server keeps for it in
-/// the mirror (`<mirror>/worktrees/<task>`) and the copy as the work tree. Made only by `Place::copy_git`.
-struct CopyGit {
-    git_dir: PathBuf,
-    mirror: PathBuf,
-    copy: PathBuf,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Status {
     pub(super) head: String,
     pub(super) tip: String,
     pub(super) base_head: String,
-    pub(super) uncommitted: Vec<String>,
 }
 
 /// The mirrors of an earlier version the server took as plain outside a step (F65), by absolute name,
@@ -461,65 +440,6 @@ impl Place {
             Ok(stat) if stat.is_file() => Ok(CopyKind::Worktree),
             _ => Err(odd()),
         }
-    }
-
-    /// The way Git reaches a copy made by an earlier version, when it is the worktree the server made: its
-    /// `.git` is exactly the line `git worktree add` wrote (`gitdir: <mirror>/worktrees/<task>`) and the
-    /// mirror's note of that worktree points back at this copy. Anything else is `unsafe_path`: the `.git`
-    /// was the CLI's to write, so it may confirm the git dir, never name it, and Git never reads it
-    /// (`git_copy`). Such a copy is only looked at and removed (decision B).
-    fn copy_git(&self, target: &Target) -> Result<CopyGit, Refusal> {
-        self.take_mirror(target)?;
-        let mirror_rel = self.mirror_rel(target)?;
-        let copy_rel = self.copy_rel(&target.task_id)?;
-        let git_dir_rel = mirror_rel.join("worktrees").join(&target.task_id);
-        let git_dir = self.abs(&git_dir_rel)?;
-        let copy = self.abs(&copy_rel)?;
-        let moved = || {
-            refuse(
-                "unsafe_path",
-                "the copy's .git is not the one the server made",
-            )
-        };
-        let (Some(git_dir_name), Some(copy_name)) = (git_dir.to_str(), copy.to_str()) else {
-            return Err(moved());
-        };
-        let points =
-            self.short_file(&copy_rel.join(".git")) == Some(format!("gitdir: {git_dir_name}\n"));
-        let back =
-            self.short_file(&git_dir_rel.join("gitdir")) == Some(format!("{copy_name}/.git\n"));
-        // The git dir itself as Git wrote it: its common dir is the mirror, and no config of its own is
-        // read (the CLI may be granted this folder to commit; its `commondir` or `config.worktree` would
-        // otherwise bring config of the CLI's choosing).
-        let common = self.short_file(&git_dir_rel.join("commondir")).as_deref() == Some("../..\n");
-        let mirror = self.abs(&mirror_rel)?;
-        let own_config = self.root.exists(git_dir_rel.join("config.worktree"))
-            || self.reads_worktree_config(&mirror)?;
-        if points && back && common && !own_config {
-            Ok(CopyGit {
-                git_dir,
-                mirror,
-                copy,
-            })
-        } else {
-            Err(moved())
-        }
-    }
-
-    /// Whether the mirror reads per-worktree config (`extensions.worktreeConfig`): the server never turns it
-    /// on, so it being on means somebody else wrote the mirror's config.
-    fn reads_worktree_config(&self, mirror: &Path) -> Result<bool, Refusal> {
-        let run = self.run(
-            mirror,
-            Reach::Local,
-            &[
-                "config",
-                "--type=bool",
-                "--get",
-                "extensions.worktreeConfig",
-            ],
-        )?;
-        Ok(run.ok() && run.line() == "true")
     }
 
     /// A short regular file under the root, read without following a link; `None` for anything else.
@@ -800,27 +720,6 @@ impl Place {
                 }))
     }
 
-    /// Git over a task's copy, only through the git dir the server keeps for it (F65 G1), and only
-    /// while the mirror's config is the server's (G1b).
-    fn run_copy(&self, copy: &CopyGit, args: &[&str]) -> Result<Run, Refusal> {
-        let rel = self.copy_mirror(copy)?;
-        self.guarded(&rel, || {
-            git_copy(
-                &copy.git_dir,
-                &copy.mirror,
-                &copy.copy,
-                self.transports,
-                args,
-            )
-            .map_err(|m| refuse("git", m))
-        })
-    }
-
-    fn copy_mirror(&self, copy: &CopyGit) -> Result<PathBuf, Refusal> {
-        self.mirror_at(&copy.mirror)
-            .ok_or_else(|| refuse("unsafe_path", "the copy's mirror is not under the root"))
-    }
-
     fn must(&self, dir: &Path, args: &[&str]) -> Result<String, Refusal> {
         let run = self.run(dir, Reach::Local, args)?;
         if run.ok() {
@@ -1005,7 +904,7 @@ impl Place {
             Some(local) => {
                 // Integrated here and moved on the remote: bring the remote's work in when it merges
                 // cleanly; otherwise the base stays as it is.
-                if let Ok(tree) = self.merge(&mirror, &local, &origin)? {
+                if let Some(tree) = self.merge(&mirror, &local, &origin)? {
                     let message = format!("Merge origin/{base} into {base}");
                     let commit = [
                         "commit-tree",
@@ -1034,20 +933,10 @@ impl Place {
         let tip = self.commit_of(&mirror, &branch_ref)?.unwrap_or_default();
         let head = self.work_head(target, &mirror, tip.clone())?;
         let base_head = self.commit_of(&mirror, &base_ref)?.unwrap_or_default();
-        // Whatever stands in the copy's place is looked at without Git. The agent's clone is never read:
-        // its work counts once taken from a bundle. Only a copy made by an earlier version is looked into,
-        // through the server's git dir for it (F65 G1).
-        let kind = self.copy_kind(target)?;
-        let uncommitted = if kind == CopyKind::Worktree {
-            self.changes(&self.copy_git(target)?)?
-        } else {
-            Vec::new()
-        };
         Ok(Status {
             head,
             tip,
             base_head,
-            uncommitted,
         })
     }
 
@@ -1125,36 +1014,8 @@ impl Place {
             && self.on_remote(target, &mirror, &status.tip)?)
     }
 
-    /// Changed and untracked files of a copy made by an earlier version, through the server's git dir for
-    /// it. Submodules are not entered: their `.git` is the CLI's.
-    fn changes(&self, copy: &CopyGit) -> Result<Vec<String>, Refusal> {
-        let args = [
-            "status",
-            "--porcelain=v1",
-            "--untracked-files=all",
-            "--ignore-submodules=all",
-        ];
-        let run = self.run_copy(copy, &args)?;
-        if !run.ok() {
-            return Err(refuse("git", first_line(&run.err)));
-        }
-        // The porcelain lines as git wrote them: a code may start with a space (` M`), so nothing is trimmed
-        // before the `XY ` is cut off, and a name keeps every character of it.
-        Ok(run
-            .out
-            .lines()
-            .filter(|line| !line.starts_with("!! "))
-            .map(|line| line.get(3..).unwrap_or_default().to_owned())
-            .collect())
-    }
-
-    /// The tree of `ours` merged with `theirs`, or the conflicting files. Writes objects only, no ref.
-    fn merge(
-        &self,
-        mirror: &Path,
-        ours: &str,
-        theirs: &str,
-    ) -> Result<Result<String, Vec<String>>, Refusal> {
+    /// The tree of `ours` merged with `theirs`; `None` when they conflict. Writes objects only, no ref.
+    fn merge(&self, mirror: &Path, ours: &str, theirs: &str) -> Result<Option<String>, Refusal> {
         let run = self.run(
             mirror,
             Reach::Local,
@@ -1162,21 +1023,14 @@ impl Place {
                 "merge-tree",
                 "--write-tree",
                 "--allow-unrelated-histories",
-                "--name-only",
                 "--no-messages",
                 ours,
                 theirs,
             ],
         )?;
-        let mut lines = run.out.lines();
-        let tree = lines.next().unwrap_or_default().trim().to_owned();
         match run.code {
-            Some(0) => Ok(Ok(tree)),
-            Some(1) => Ok(Err(lines
-                .filter(|l| !l.is_empty())
-                .take(MAX_LISTED)
-                .map(str::to_owned)
-                .collect())),
+            Some(0) => Ok(Some(run.line())),
+            Some(1) => Ok(None),
             _ => Err(refuse("git", first_line(&run.err))),
         }
     }

@@ -1,5 +1,4 @@
 export {
-  MAX_MEDIA_BYTES,
   MediaError,
   fileLink,
   listFiles,

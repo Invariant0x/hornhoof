@@ -72,15 +72,6 @@ fn race_child() -> Option<PathBuf> {
     None
 }
 
-fn row_pa1() -> Profile {
-    load()
-        .unwrap()
-        .profiles
-        .into_iter()
-        .find(|p| p.id == "pa1")
-        .unwrap()
-}
-
 #[test]
 fn profiles_marked_from_four_threads_are_all_kept() {
     if race_child().is_none() {
@@ -93,7 +84,7 @@ fn profiles_marked_from_four_threads_are_all_kept() {
             profiles: IDS.map(|id| profile(id, "plan")).to_vec(),
         })
         .unwrap();
-        let threads = IDS.map(|id| std::thread::spawn(move || mark_confirmed(id).unwrap()));
+        let threads = IDS.map(|id| std::thread::spawn(move || set_connected(id, true).unwrap()));
         for thread in threads {
             thread.join().unwrap();
         }
@@ -127,25 +118,25 @@ async fn a_change_of_the_file_and_marks_at_the_same_time_lose_neither() {
     let marked = ids.clone();
     let marking = tokio::task::spawn_blocking(move || {
         for id in &marked {
-            mark_confirmed(id).unwrap();
+            set_connected(id, true).unwrap();
         }
     });
     let mut draft = None;
-    for n in 0..50 {
-        let body = json!({"action": "rename", "id": "pa1", "name": format!("Name {n}")});
+    for id in &ids[..50] {
+        let body = json!({"action": "select", "id": id});
         change(&body, &mut draft, &Runtime::default(), false)
             .await
             .unwrap();
     }
     marking.await.unwrap();
-    assert_eq!(row_pa1().name, "Name 49", "a change was lost");
-    let after = load().unwrap().profiles;
+    let after = load().unwrap();
+    assert_eq!(after.active, "pb49", "a change was lost");
     assert!(
-        after.iter().all(|p| p.confirmed == Some(true)),
+        after.profiles.iter().all(|p| p.confirmed == Some(true)),
         "a mark was lost"
     );
     assert!(
-        mark_confirmed("pa9").is_err(),
+        set_connected("pa9", true).is_err(),
         "a profile that is not there"
     );
 }
@@ -168,9 +159,9 @@ async fn an_old_count_and_limit_hold_nothing_back_and_are_written_as_zeros() {
     };
     let old = json!({"active": "pa1", "profiles": [spent("main"), spent("pa1")]}).to_string();
     data().unwrap().write(META, old.as_bytes(), 0o600).unwrap();
-    mark_confirmed("pa1").unwrap();
+    set_connected("pa1", true).unwrap();
     assert_eq!(data().unwrap().read(META).unwrap(), old.as_bytes());
-    let body = json!({"action": "rename", "id": "pa1", "name": "Renamed"});
+    let body = json!({"action": "select", "id": "pa1"});
     change(&body, &mut None, &Runtime::default(), false)
         .await
         .unwrap();

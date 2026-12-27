@@ -42,7 +42,7 @@ test("R1: an owner the captain removed does not come back with the next entry", 
   const { engine, ref, j } = boot(d, ok);
   await engine.load();
   expect(await engine.initialize([a, b], undefined, "gather-1")).toBe(true);
-  expect(await engine.action({ id: "x1", type: "exclude", agentIds: [b] })).toBe(true);
+  expect(await engine.participants([a])).toBe(true);
   const writes = j.writes();
   expect(await engine.initialize([a, b], undefined, "gather-2")).toBe(true);
   expect(ids(ref.s?.meeting.members), "the removed owner was brought back").toEqual([a]);
@@ -154,7 +154,7 @@ test("R2: a late answer of a member excluded after a pause is not written", asyn
   late.b.resolve("answer of b");
   await sleep(10);
   d.runtime.paused = false;
-  expect(await engine.action({ id: "x1", type: "exclude", agentIds: [b] })).toBe(true);
+  expect(await engine.participants([a])).toBe(true);
   engine.observe();
   await vi.waitFor(() => expect(ref.s?.meeting.lines.some((l) => l.author.id === a && l.status === "answered")).toBe(true));
   await sleep(20);

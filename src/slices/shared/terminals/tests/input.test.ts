@@ -31,7 +31,7 @@ const tick = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
 function open(request: LiveRequest) {
   const frames: TerminalFrame[] = [];
-  const attachment = createLiveChannel(request, options)(assignment, "act").attach({ cols: 80, rows: 24 }, (f) => frames.push(f));
+  const attachment = createLiveChannel(request, options)(assignment).attach({ cols: 80, rows: 24 }, (f) => frames.push(f));
   return { frames, attachment };
 }
 /** A server that answers attach and read, and lets a test decide what `input` does. */

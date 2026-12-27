@@ -1,4 +1,3 @@
-import { isMachine } from "./people";
 import { displayName, displayProvider } from "./catalog";
 import { availableConnections } from "./connectionFlow";
 import { compatibleMember, dynamicModels } from "./profile";
@@ -20,8 +19,7 @@ export function connectionFor(directory: Directory, member: Member) {
 }
 
 export function machineFor(directory: Directory, member: Member) {
-  const bound = connectionFor(directory, member)?.machineId;
-  const id = bound === "local" && isMachine(member.machineId) ? member.machineId : bound ?? member.machineId;
+  const id = connectionFor(directory, member)?.machineId ?? member.machineId;
   return directory.machines.find((m) => m.id === id);
 }
 

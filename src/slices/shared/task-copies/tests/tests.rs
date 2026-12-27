@@ -194,9 +194,6 @@ fn each_task_works_in_its_own_copy_on_its_own_branch_from_the_base() {
         "half done\n"
     );
     assert!(!two.join("draft.txt").exists());
-    let status = w.place.status(&w.target("t1")).unwrap();
-    // Decision B: the server never looks into the agent's clone; its work counts once handed in.
-    assert!(status.uncommitted.is_empty(), "{:?}", status.uncommitted);
 }
 
 /// feature.json: a copy with uncommitted, unintegrated or unrecoverable work is not removed. Decision B:
@@ -471,7 +468,7 @@ fn a_write_after_the_first_pass_keeps_the_clone() {
 }
 
 /// A copy made by an earlier version (a worktree of the mirror) is never removed by the server: the
-/// owner moves it over by hand. Its `.git` must still be the server's line (else `unsafe_path`).
+/// owner moves it over by hand.
 #[test]
 fn a_copy_made_before_is_never_removed_by_the_server() {
     let w = World::new("keep-old");
@@ -929,8 +926,7 @@ fn arm_gitdir(copy: &FsPath, marker: &FsPath) {
 /// F65 G1: the copy is the CLI's to write, `.git` included. The CLI points the copy's `.git` at a repository
 /// of its own inside the copy whose config names a filter (its command here only touches a marker in the
 /// test's own folder) and marks every file for it. Plain git in the copy runs that command: the attack is
-/// armed. The server never does: head, open_copy and path_of refuse the copy as `unsafe_path`, and so does
-/// its status, before any git runs over it.
+/// armed. The server never does: head, open_copy and path_of refuse the copy as `unsafe_path`.
 #[test]
 fn a_copy_whose_git_points_elsewhere_is_refused_and_runs_none_of_its_config() {
     let w = World::new("g1-gitdir");
@@ -954,12 +950,11 @@ fn a_copy_whose_git_points_elsewhere_is_refused_and_runs_none_of_its_config() {
         head_answer(&w.place, &data, "t1", &mira, &board())["reason"],
         "unsafe_path"
     );
-    assert_eq!(w.place.status(&t1).unwrap_err().code, "unsafe_path");
     assert!(!marker.exists(), "the copy's own config ran in the server");
 }
 
-/// F65 G1 on every step of the place over a copy whose `.git` the CLI pointed elsewhere: preparing again,
-/// status and remove all refuse `unsafe_path`, the copy stays, and none of the copy's config runs.
+/// F65 G1: preparing again and removing an old copy whose `.git` the CLI pointed elsewhere are refused,
+/// the copy stays, and none of the copy's config runs.
 #[test]
 fn every_step_over_a_copy_whose_git_points_elsewhere_refuses_and_runs_nothing() {
     let w = World::new("g1-steps");
@@ -969,82 +964,18 @@ fn every_step_over_a_copy_whose_git_points_elsewhere_refuses_and_runs_nothing() 
     let marker = w.dir.join("FILTER_RAN");
     arm_gitdir(&copy, &marker);
 
-    let unsafe_path = Some("unsafe_path");
-    assert_eq!(w.place.prepare(&t1).err().map(|r| r.code), unsafe_path);
-    assert_eq!(w.place.status(&t1).err().map(|r| r.code), unsafe_path);
-    assert_eq!(w.place.remove(&t1).err().map(|r| r.code), unsafe_path);
+    let outdated = Some("copy_outdated");
+    assert_eq!(w.place.prepare(&t1).err().map(|r| r.code), outdated);
+    assert_eq!(w.place.remove(&t1).err().map(|r| r.code), outdated);
     assert!(copy.join("x.txt").exists(), "the copy is kept");
     assert!(!marker.exists(), "the copy's own config ran in the server");
 }
 
-/// F65 G1, a submodule in a copy made by an earlier version: the CLI puts a repository of its own in the
-/// copy (its config names a filter that only touches a marker, its attributes mark every file) and
-/// records it as a submodule. Plain Git in the copy enters it and runs the filter; the server never enters
-/// a submodule, so nothing runs, and a copy holding one is not removed (its work is not looked into).
-/// Such a copy is never lent any more (decision B).
-#[test]
-fn a_submodule_in_the_copy_is_never_entered_and_keeps_the_copy() {
-    let w = World::new("g1-submodule");
-    let t1 = w.target("t1");
-    let copy = copy_made_before(&w, &t1);
-    let mut data = Copies::default();
-    data.copies.insert("t1".into(), entry(&t1));
-    let mira = app_platform::documents::crew_principal("mira", "Mira");
-    let marker = w.dir.join("FILTER_RAN");
-    let sub = copy.join("sub");
-    sh(&copy, &["init", "-q", "sub"]);
-    sh(
-        &sub,
-        &[
-            "config",
-            "filter.x.clean",
-            &format!("touch {}", marker.display()),
-        ],
-    );
-    write(&sub.join(".gitattributes"), "* filter=x\n");
-    let head = commit(&sub, "f", "a\n", "sub");
-    let git_dir = w.place.root().join("mirrors/dept-1/shop.git/worktrees/t1");
-    sh(
-        &copy,
-        &[
-            &format!("--git-dir={}", git_dir.display()),
-            &format!("--work-tree={}", copy.display()),
-            "update-index",
-            "--add",
-            "--cacheinfo",
-            &format!("160000,{head},sub"),
-        ],
-    );
-    write(&sub.join("f"), "b\n");
-    let _ = std::fs::remove_file(&marker);
-    sh(&copy, &["status", "--porcelain"]);
-    assert!(marker.exists(), "the attack is not armed");
-    std::fs::remove_file(&marker).unwrap();
-
-    assert!(w.place.status(&t1).is_ok());
-    assert_eq!(
-        lend_answer(&w.place, &data, "t1", &mira, &ready_turn()).err(),
-        Some(OperationError::Invalid("unsafe_path"))
-    );
-    assert_eq!(
-        head_answer(&w.place, &data, "t1", &mira, &board())["reason"],
-        "unsafe_path"
-    );
-    assert_eq!(
-        w.place.remove(&t1).err().map(|r| r.code),
-        Some("copy_outdated")
-    );
-    assert!(sub.join("f").exists(), "the copy is kept");
-    assert!(!marker.exists(), "a submodule's config ran in the server");
-}
-
 /// F65 G1 and decision B, copies already on disk: one made by an earlier version (a plain `git worktree
-/// add` from the mirror) is looked at, through the server's git dir for it, and removed; it is never lent
-/// again (it would give the agent the mirror's objects and refs) nor prepared again (`copy_outdated`).
-/// A `.git` naming the right git dir in any other way (relative) is not the line the server wrote:
-/// `unsafe_path`. Once removed, preparing gives the task a clone of its own.
+/// add` from the mirror) is never lent (it would give the agent the mirror's objects and refs), prepared
+/// again or removed (`copy_outdated`). Once removed by hand, preparing gives the task a clone of its own.
 #[test]
-fn a_copy_made_before_is_used_only_with_the_git_line_the_server_wrote() {
+fn a_copy_made_before_is_never_lent_and_gives_way_to_a_clone() {
     let w = World::new("g1-old");
     let t2 = w.target("t2");
     let old = copy_made_before(&w, &t2);
@@ -1060,29 +991,6 @@ fn a_copy_made_before_is_used_only_with_the_git_line_the_server_wrote() {
         Some("copy_outdated")
     );
 
-    let line = std::fs::read_to_string(old.join(".git")).unwrap();
-    write(
-        &old.join(".git"),
-        "gitdir: ../../mirrors/dept-1/shop.git/worktrees/t2\n",
-    );
-    assert_eq!(
-        w.place.status(&t2).err().map(|r| r.code),
-        Some("unsafe_path")
-    );
-    assert_eq!(
-        w.place.prepare(&t2).err().map(|r| r.code),
-        Some("unsafe_path")
-    );
-    assert_eq!(
-        path_answer(&w.place, &data, "t2", &mira, &ready_turn())["reason"],
-        "unsafe_path"
-    );
-    assert_eq!(
-        w.place.remove(&t2).err().map(|r| r.code),
-        Some("unsafe_path")
-    );
-    write(&old.join(".git"), &line);
-
     // The server never removes it; the owner does, by hand, and the next preparing makes a clone.
     assert_eq!(
         w.place.remove(&t2).err().map(|r| r.code),
@@ -1092,102 +1000,6 @@ fn a_copy_made_before_is_used_only_with_the_git_line_the_server_wrote() {
     let (clone, _) = w.place.prepare(&t2).unwrap();
     assert!(clone.join(".git").is_dir(), "not a clone of its own");
     assert!(lend_answer(&w.place, &data, "t2", &mira, &ready_turn()).is_ok());
-}
-
-/// F65 G1, the git dir the server keeps for the copy (`<mirror>/worktrees/<task>`): if the CLI can write
-/// there, its `commondir` could send Git to a common dir of the CLI's own (a repository in the copy whose
-/// config names a filter that only touches a marker), and `config.worktree` could add config when the
-/// mirror reads per-worktree config. Git run as the server runs it then runs the filter: armed. The server
-/// takes the git dir only as Git wrote it (`commondir` exactly `../..`, no `config.worktree`, no
-/// per-worktree config in the mirror): otherwise `unsafe_path`, and nothing runs.
-#[test]
-fn a_git_dir_of_the_copy_pointing_elsewhere_is_refused_and_runs_nothing() {
-    let w = World::new("g1-commondir");
-    let t1 = w.target("t1");
-    let copy = copy_made_before(&w, &t1);
-    let mut data = Copies::default();
-    data.copies.insert("t1".into(), entry(&t1));
-    let mira = app_platform::documents::crew_principal("mira", "Mira");
-    let marker = w.dir.join("FILTER_RAN");
-    let mirror = w.place.root().join("mirrors/dept-1/shop.git");
-    let git_dir = mirror.join("worktrees/t1");
-    let as_server = [
-        format!("--git-dir={}", git_dir.display()),
-        format!("--work-tree={}", copy.display()),
-        "status".to_owned(),
-        "--porcelain".to_owned(),
-        "--ignore-submodules=all".to_owned(),
-    ];
-    let as_server: Vec<&str> = as_server.iter().map(String::as_str).collect();
-    let refused = |what: &str| {
-        assert_eq!(
-            lend_answer(&w.place, &data, "t1", &mira, &ready_turn()).err(),
-            Some(OperationError::Invalid("unsafe_path")),
-            "{what}"
-        );
-        assert_eq!(
-            path_answer(&w.place, &data, "t1", &mira, &ready_turn())["reason"],
-            "unsafe_path",
-            "{what}"
-        );
-        assert_eq!(
-            head_answer(&w.place, &data, "t1", &mira, &board())["reason"],
-            "unsafe_path",
-            "{what}"
-        );
-        assert_eq!(
-            w.place.status(&t1).err().map(|r| r.code),
-            Some("unsafe_path"),
-            "{what}"
-        );
-        assert_eq!(
-            w.place.remove(&t1).err().map(|r| r.code),
-            Some("unsafe_path"),
-            "{what}"
-        );
-    };
-    let filter = format!("[filter \"x\"]\n\tclean = touch {}\n", marker.display());
-    write(&copy.join(".gitattributes"), "* filter=x\n");
-
-    // commondir sent to a repository of the CLI in the copy.
-    let common = std::fs::read_to_string(git_dir.join("commondir")).unwrap();
-    assert_eq!(common, "../..\n");
-    sh(
-        &copy,
-        &["clone", "-q", "--bare", mirror.to_str().unwrap(), "evil"],
-    );
-    write(&copy.join("evil/config"), &filter);
-    write(
-        &git_dir.join("commondir"),
-        &format!("{}\n", copy.join("evil").display()),
-    );
-    write(&copy.join("README.md"), "shoq\n");
-    sh(&copy, &as_server);
-    assert!(marker.exists(), "the commondir attack is not armed");
-    std::fs::remove_file(&marker).unwrap();
-    refused("commondir");
-    assert!(
-        !marker.exists(),
-        "a common dir of the CLI ran in the server"
-    );
-    write(&git_dir.join("commondir"), &common);
-
-    // config.worktree, read once the mirror takes per-worktree config.
-    write(&git_dir.join("config.worktree"), &filter);
-    refused("config.worktree");
-    sh(&mirror, &["config", "extensions.worktreeConfig", "true"]);
-    let _ = std::fs::remove_file(&marker);
-    write(&copy.join("README.md"), "shor\n");
-    sh(&copy, &as_server);
-    assert!(marker.exists(), "the config.worktree attack is not armed");
-    std::fs::remove_file(&marker).unwrap();
-    refused("config.worktree read");
-    std::fs::remove_file(git_dir.join("config.worktree")).unwrap();
-    refused("per-worktree config in the mirror");
-    assert!(!marker.exists(), "per-worktree config ran in the server");
-    // The mirror's config was written outside the server (G1b): putting it back does not lift that.
-    sh(&mirror, &["config", "--unset", "extensions.worktreeConfig"]);
-    refused("config put back");
 }
 
 /// F65 G1b: a copy is a worktree of the repository's mirror, so a plain `git config` the CLI runs in it
@@ -1439,7 +1251,6 @@ fn a_mirror_without_its_head_and_fingerprint_is_not_taken_as_new() {
     write(&copy.join("README.md"), "shoq\n");
     let armed = git_copy(
         &mirror.join("worktrees/t1"),
-        &mirror,
         &copy,
         Transports::HttpsAndLocal,
         &["status", "--porcelain", "--ignore-submodules=all"],
@@ -1498,65 +1309,23 @@ fn refs_above(repo: &FsPath) -> String {
     sh(repo, &["for-each-ref", "--format=%(refname) %(objectname)"])
 }
 
-/// F65 G1c: Git over a copy names the mirror as the common dir in its environment too, so a `commondir`
-/// pointing at a repository of the CLI (whose config names a filter that only touches a marker) is not
-/// followed even by a run that skipped the server's checks.
-#[test]
-fn git_over_a_copy_never_follows_a_commondir_elsewhere() {
-    let w = World::new("g1c-common");
-    let t1 = w.target("t1");
-    let copy = copy_made_before(&w, &t1);
-    let marker = w.dir.join("FILTER_RAN");
-    let mirror = w.place.root().join("mirrors/dept-1/shop.git");
-    let git_dir = mirror.join("worktrees/t1");
-    sh(
-        &copy,
-        &["clone", "-q", "--bare", mirror.to_str().unwrap(), "evil"],
-    );
-    write(
-        &copy.join("evil/config"),
-        &format!("[filter \"x\"]\n\tclean = touch {}\n", marker.display()),
-    );
-    write(
-        &git_dir.join("commondir"),
-        &format!("{}\n", copy.join("evil").display()),
-    );
-    write(&copy.join(".gitattributes"), "* filter=x\n");
-    write(&copy.join("README.md"), "shoq\n");
-    let run = git_copy(
-        &git_dir,
-        &mirror,
-        &copy,
-        Transports::HttpsAndLocal,
-        &["status", "--porcelain", "--ignore-submodules=all"],
-    )
-    .unwrap();
-    assert!(run.ok(), "{}", run.err);
-    assert!(!marker.exists(), "a common dir of the CLI was followed");
-}
-
 /// F65 G1, a `.gitattributes` names a filter that only files inside the copy define. The agent's clone
-/// (decision B) is lent as usual and no Git runs over it; a copy made by an earlier version, looked into
-/// through the server's git dir, reads the mirror's config, never the copy's. Nothing runs either way.
+/// (decision B) is lent as usual and no Git runs over it, so nothing runs.
 #[test]
 fn a_filter_named_only_inside_the_copy_never_runs() {
     let w = World::new("g1-attributes");
     let t1 = w.target("t1");
-    let t2 = w.target("t2");
     let (clone, _) = w.place.prepare(&t1).unwrap();
-    let old = copy_made_before(&w, &t2);
     let mut data = Copies::default();
     data.copies.insert("t1".into(), entry(&t1));
     let mira = app_platform::documents::crew_principal("mira", "Mira");
     let marker = w.dir.join("FILTER_RAN");
     let filter = format!("[filter \"x\"]\n\tclean = touch {}\n", marker.display());
-    for copy in [&clone, &old] {
-        for name in [".gitconfig", "config", ".git-config", "evil/config"] {
-            write(&copy.join(name), &filter);
-        }
-        write(&copy.join(".gitattributes"), "* filter=x\n");
-        write(&copy.join("README.md"), "shoq\n");
+    for name in [".gitconfig", "config", ".git-config", "evil/config"] {
+        write(&clone.join(name), &filter);
     }
+    write(&clone.join(".gitattributes"), "* filter=x\n");
+    write(&clone.join("README.md"), "shoq\n");
 
     assert!(lend_answer(&w.place, &data, "t1", &mira, &ready_turn()).is_ok());
     assert_eq!(
@@ -1567,29 +1336,7 @@ fn a_filter_named_only_inside_the_copy_never_runs() {
         head_answer(&w.place, &data, "t1", &mira, &board())["outcome"],
         "ready"
     );
-    assert!(w.place.status(&t1).unwrap().uncommitted.is_empty());
-    let status = w.place.status(&t2).unwrap();
-    assert!(
-        status.uncommitted.iter().any(|f| f == "README.md"),
-        "{:?}",
-        status.uncommitted
-    );
     assert!(!marker.exists(), "a filter of the copy ran in the server");
-}
-
-/// F65 G1 follow-up: the names in a copy's status are the paths themselves. Git's porcelain line is
-/// `XY path`, and the first line of a tracked change starts with a space (` M`): trimming the output
-/// before cutting the code off ate the first letter of that name (`EADME.md`).
-#[test]
-fn the_status_names_every_changed_file_whole() {
-    let w = World::new("g1-names");
-    let t1 = w.target("t1");
-    let copy = copy_made_before(&w, &t1);
-    write(&copy.join("README.md"), "changed\n");
-    write(&copy.join("notes.txt"), "new\n");
-    let mut names = w.place.status(&t1).unwrap().uncommitted;
-    names.sort();
-    assert_eq!(names, ["README.md", "notes.txt"]);
 }
 
 /// open_copy lends to a turn named `work` only: any other name is no valid input, before anything is read.
@@ -2700,7 +2447,7 @@ fn the_executors_work_turn_hands_in_its_bundle_and_a_repeat_moves_nothing() {
     // Taken and in the repository, the copy still waits for the lane: only its end of the turn lets it go.
     assert_eq!(d.remove(9), Err("turn_running"));
     assert_eq!(
-        end_turn_in(&d.store, &d.w.place, &mira, "t1", Some(&a)).unwrap()["outcome"],
+        end_turn_in(&d.store, &d.w.place, &mira, "t1", &a).unwrap()["outcome"],
         "ended"
     );
     assert_eq!(d.remove(9), Ok(()));
@@ -2931,16 +2678,16 @@ fn a_running_turn_keeps_the_copy_and_ends_with_the_lane() {
 
     let lead = app_platform::documents::crew_principal("lead", "Lead");
     assert_eq!(
-        end_turn_in(&d.store, &d.w.place, &lead, "t1", Some(&a)),
+        end_turn_in(&d.store, &d.w.place, &lead, "t1", &a),
         Err(OperationError::Forbidden)
     );
     assert_eq!(
-        end_turn_in(&d.store, &d.w.place, &mira, "t1", Some(&a)).unwrap()["outcome"],
+        end_turn_in(&d.store, &d.w.place, &mira, "t1", &a).unwrap()["outcome"],
         "ended"
     );
     assert!(d.recorded().turns.is_empty());
     assert_eq!(
-        end_turn_in(&d.store, &d.w.place, &mira, "t1", Some(&a)).unwrap()["outcome"],
+        end_turn_in(&d.store, &d.w.place, &mira, "t1", &a).unwrap()["outcome"],
         "none"
     );
 
@@ -2959,7 +2706,7 @@ fn a_running_turn_keeps_the_copy_and_ends_with_the_lane() {
 
 /// Liza H2 (F65): a turn ends only its own mark. Turn A opens the copy; meanwhile a hand-in again (or
 /// another turn) opens it as well and ends its own: A's mark stays and the copy is not removed. A
-/// stranger's token ends nothing; the member must name the turn; the owner may end every mark at once.
+/// stranger's token ends nothing.
 #[test]
 fn a_turn_ends_only_its_own_mark() {
     let d = desk("turn-token");
@@ -2969,7 +2716,7 @@ fn a_turn_ends_only_its_own_mark() {
     drop(open_turn_in(&d.store, &d.w.place, &ready_turn(), &mira, "t1", &h, 6).unwrap());
     assert_eq!(d.recorded().turns.len(), 2);
     assert_eq!(
-        end_turn_in(&d.store, &d.w.place, &mira, "t1", Some(&h)).unwrap()["outcome"],
+        end_turn_in(&d.store, &d.w.place, &mira, "t1", &h).unwrap()["outcome"],
         "ended"
     );
     let left: Vec<String> = d.recorded().turns.into_iter().map(|m| m.token).collect();
@@ -2980,32 +2727,14 @@ fn a_turn_ends_only_its_own_mark() {
     );
     assert_eq!(d.remove(9), Err("turn_running"));
     assert_eq!(
-        end_turn_in(&d.store, &d.w.place, &mira, "t1", Some(&c)).unwrap()["outcome"],
+        end_turn_in(&d.store, &d.w.place, &mira, "t1", &c).unwrap()["outcome"],
         "none"
-    );
-    assert_eq!(
-        end_turn_in(&d.store, &d.w.place, &mira, "t1", None),
-        Err(OperationError::Invalid("invalid_input"))
     );
     assert_eq!(d.recorded().turns.len(), 1);
     // The same turn opening again keeps one mark, at its latest start.
     drop(open_turn_in(&d.store, &d.w.place, &ready_turn(), &mira, "t1", &a, 7).unwrap());
     let marks = d.recorded().turns;
     assert_eq!((marks.len(), marks[0].started_at), (1, 7));
-
-    let owner = Principal {
-        id: "owner".into(),
-        name: "Owner".into(),
-        email: "owner@example.test".into(),
-        owner: true,
-    };
-    drop(open_turn_in(&d.store, &d.w.place, &ready_turn(), &mira, "t1", &c, 8).unwrap());
-    assert_eq!(
-        end_turn_in(&d.store, &d.w.place, &owner, "t1", None).unwrap()["outcome"],
-        "ended"
-    );
-    assert!(d.recorded().turns.is_empty());
-    assert_eq!(d.remove(9), Ok(()));
 }
 
 /// A copy holds at most [`MAX_TURNS`] marks of this start: one more turn is `busy`, not a mark dropped.
@@ -3081,22 +2810,9 @@ fn a_bundle_naming_the_branch_twice_is_refused() {
     assert_eq!(w.mirror_ref("refs/heads/task-t1"), base);
 }
 
-/// A2: only a pack, its index and its reverse index move into the mirror; A3: a bundle is at most 256 MiB,
-/// and is taken only with room for itself and twice its size after.
+/// A3: a bundle is at most 256 MiB, and is taken only with room for itself and twice its size after.
 #[test]
-fn only_packs_move_into_the_mirror_and_a_bundle_needs_room() {
-    for (name, moves) in [
-        ("pack-1.pack", true),
-        ("pack-1.idx", true),
-        ("pack-1.rev", true),
-        ("pack-1.keep", false),
-        ("pack-1.promisor", false),
-        ("pack-1.bitmap", false),
-        ("pack-1.mtimes", false),
-        ("other.pack", false),
-    ] {
-        assert_eq!(super::copies::movable_pack(name), moves, "{name}");
-    }
+fn a_bundle_needs_room() {
     assert_eq!(super::copies::MAX_BUNDLE, 256 << 20);
     // B2 (F65): the room is that of the place's own root (quarantine, packs, mirror).
     let w = World::new("room");
@@ -3684,7 +3400,7 @@ fn every_operation_through_the_record_waits_for_the_step_that_runs() {
         ),
         (
             "end_turn",
-            Box::new(|| ok(end_turn_in(store, place, &mira, "t1", Some(a.as_str())))),
+            Box::new(|| ok(end_turn_in(store, place, &mira, "t1", a.as_str()))),
         ),
     ];
     std::thread::scope(|scope| {
@@ -3926,8 +3642,9 @@ fn a_step_through_between_the_readers_look_and_its_lock_is_no_alarm() {
         ],
     );
     let put_back = mirror.join("config");
-    d.w.place
-        .before_trying_step(move || std::fs::write(put_back, config).unwrap());
+    d.w.place.at_seam("before_try_step", move || {
+        std::fs::write(put_back, config).unwrap()
+    });
     let read = d.w.place.status(&d.t);
     assert!(read.is_ok(), "{:?}", read.err());
     assert!(!alarm.exists(), "a false alarm after the step was through");

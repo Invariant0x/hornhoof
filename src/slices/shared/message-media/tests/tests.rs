@@ -1,9 +1,9 @@
-//! MEDIA delivery 1: storage, rights, types, limits, quota, pause and ranges of attachments.
+//! MEDIA delivery 1: storage, rights, types, limits, quota and ranges of attachments.
 use super::*;
 use app_core::access::Principal;
 use axum::{body::to_bytes, http::Request};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use tower::ServiceExt;
 
 static N: AtomicU64 = AtomicU64::new(0);
@@ -18,7 +18,6 @@ impl Drop for Tmp {
 struct Rig {
     tmp: Tmp,
     app: Router,
-    paused: Arc<AtomicBool>,
     store: SliceStore,
 }
 
@@ -28,15 +27,12 @@ fn rig_with_quota(quota: u64) -> Rig {
     let n = N.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("hornhoof-media-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let paused = Arc::new(AtomicBool::new(false));
-    let p = paused.clone();
     let mut state = MediaState::new(
         Store::new(dir.join("data"), quota),
         Arc::new(|t: &Thread| {
             matches!(t, Thread::Direct(a) if a == "mira" || a == "lev")
                 || matches!(t, Thread::Meeting(s) if s == "task/t1")
         }),
-        Arc::new(move || p.load(Ordering::SeqCst)),
         Arc::new(|| 1_000_000),
     );
     // "lev" is the guest's own agent, "mira" the captain's.
@@ -45,7 +41,6 @@ fn rig_with_quota(quota: u64) -> Rig {
     Rig {
         tmp: Tmp(dir),
         app: routes(state),
-        paused,
         store,
     }
 }
@@ -433,7 +428,7 @@ async fn the_type_comes_from_the_bytes_and_markup_is_never_shown_inline() {
 }
 
 #[tokio::test]
-async fn too_large_and_paused_uploads_say_why_and_keep_nothing() {
+async fn a_too_large_upload_says_why_and_keeps_nothing() {
     let rig = rig();
     let big = vec![0u8; MAX_BYTES + 1];
     let res = call(
@@ -444,16 +439,6 @@ async fn too_large_and_paused_uploads_say_why_and_keep_nothing() {
     .await;
     assert_eq!(res.status(), StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(json_of(res).await["code"], "media_too_large");
-
-    rig.paused.store(true, Ordering::SeqCst);
-    let res = call(
-        &rig,
-        post("direct:mira", PNG, "a.png", "image/png"),
-        Some(access(true, false)),
-    )
-    .await;
-    assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(json_of(res).await["code"], "paused");
     let dir = rig.tmp.0.join("data/message-media/direct-mira");
     let files = std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0);
     assert_eq!(files, 0, "a refused upload leaves no file");
@@ -562,34 +547,6 @@ fn types_are_recognised_by_their_signatures() {
         media::disposition(media::Kind::Document, "отчёт \"1\".pdf")
             .starts_with("attachment; filename=\"")
     );
-}
-
-// ---- review of delivery 1 (the gateway's pause rules: app/server policy_tests, access.txt) ----------------------------------------------------------------------
-
-#[tokio::test]
-async fn while_paused_the_owner_still_views_and_removes() {
-    let rig = rig();
-    let r = upload_png(&rig).await;
-    let id = r["id"].as_str().unwrap();
-    rig.paused.store(true, Ordering::SeqCst);
-    let res = call(
-        &rig,
-        Request::get(format!("/direct:mira/media/{id}"))
-            .body(Body::empty())
-            .unwrap(),
-        Some(access(true, false)),
-    )
-    .await;
-    assert_eq!(res.status(), StatusCode::OK);
-    let res = call(
-        &rig,
-        Request::delete(format!("/direct:mira/media/{id}"))
-            .body(Body::empty())
-            .unwrap(),
-        Some(access(true, false)),
-    )
-    .await;
-    assert_eq!(res.status(), StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]

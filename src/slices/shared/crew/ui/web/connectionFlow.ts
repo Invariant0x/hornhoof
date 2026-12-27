@@ -1,5 +1,4 @@
 import type { Connection, Directory, CrewPanelProps, Machine, Member } from "@contract";
-import { isMachine } from "./people";
 import { randomId } from "#api";
 import { providerId, PROVIDER_NAMES, hasName, displayName } from "./catalog";
 
@@ -88,10 +87,7 @@ export function operational(
   return (
     member?.kind === "agent" &&
     !!member.subscriptionId &&
-    confirmed.some((c) => c.id === member.subscriptionId && (
-      !member.machineId || member.machineId === c.machineId ||
-      (c.machineId === "local" && isMachine(member.machineId))
-    ))
+    confirmed.some((c) => c.id === member.subscriptionId && (!member.machineId || member.machineId === c.machineId))
   );
 }
 

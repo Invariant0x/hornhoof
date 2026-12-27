@@ -318,8 +318,7 @@ pub(crate) mod test_facts {
         private: true,
         access: &[Route::new(Sub::Slice, Methods::NotGet)
             .who(Who::Owner)
-            .closed()
-            .sets_pause()],
+            .closed()],
         ..Facts::NONE
     };
     const PROVIDERS: Facts = Facts {

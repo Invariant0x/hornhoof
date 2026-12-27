@@ -45,7 +45,7 @@ export function department(
     task: { id: "dept", title: "Department sync", ownerIds: [], status: "active", detail: "" },
     directory,
   };
-  const runtime: Runtime = { ...props, language: "en", roster: participants(props) };
+  const runtime: Runtime = { ...props, roster: participants(props) };
   return { directory, runtime, ids, leaders };
 }
 

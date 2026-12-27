@@ -28,8 +28,6 @@ impl Place {
         match self.copy_kind(target)? {
             CopyKind::Clone => return Ok((copy, base_head)),
             CopyKind::Worktree => {
-                // Its `.git` must still be the server's (else unsafe_path, F65 G1).
-                self.copy_git(target)?;
                 return Err(refuse(
                     "copy_outdated",
                     "the task's copy was made by an earlier version; remove it and prepare again",
@@ -113,7 +111,7 @@ impl Place {
         self.signing(&update, |args| self.own_must(&git_dir, args))?;
         let checked_out = self
             .signing(&["reset", "-q", "--hard"], |args| {
-                git_copy(&git_dir, &git_dir, &work_tree, self.transports, args)
+                git_copy(&git_dir, &work_tree, self.transports, args)
             })
             .map_err(|m| refuse("git", m))?;
         if !checked_out.ok() {

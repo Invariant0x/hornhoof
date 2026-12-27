@@ -25,21 +25,22 @@ const media: MediaPorts = {
   upload: vi.fn(),
   remove: vi.fn(),
   url: (thread, id) => "/api/m/" + encodeURIComponent(thread) + "/" + id,
-  maxBytes: 50 * 1024 * 1024,
 };
 
 function host(over: Partial<WorkChatProps> = {}): WorkChatProps {
   return {
     contacts,
     groups,
-    onSelect: vi.fn(),
+    onSelectThread: vi.fn(),
     paused: false,
+    groupPaused: false,
     onTerminal: vi.fn(),
     onProfile: vi.fn(),
     onConnect: vi.fn(),
     loadConversation: vi.fn(async (): Promise<Messages> => []),
     onSend: vi.fn(async () => ""),
     loadGroup: vi.fn(async (): Promise<GroupMessages> => []),
+    onSendGroup: vi.fn(async (): Promise<GroupMessages> => []),
     media,
     ...over,
   };

@@ -5,7 +5,7 @@ import type { Directory, HandIn, WorkItem } from "@contract";
 import {
   HandInStatus,
   retryHelps,
-  handInRetrier,
+  handInAgain,
   handInText,
   handInWords,
   handedIn,
@@ -57,7 +57,7 @@ describe("F91: the hand-in of the executor's turn", () => {
   });
 
   test("the card shows the refusal and the retry, in the task's own card, only for a refused hand-in", () => {
-    const retry: HandInRetry = { ask: async () => refused, apply: () => true };
+    const retry: HandInRetry = { ask: async () => refused, apply: async () => true };
     const html = renderToStaticMarkup(
       <LocaleProvider initial="ru">
         <HandInStatus item={task(refused)} retry={retry} locked={false} />
@@ -106,7 +106,7 @@ describe("F91: the hand-in of the executor's turn", () => {
         close={() => undefined}
         save={() => undefined}
         accept={() => undefined}
-        handIn={{ ask, apply: () => true }}
+        handIn={{ ask, apply: async () => true }}
       />,
     );
     expect(html).toContain("data-hand-in");
@@ -136,33 +136,17 @@ describe("F91: the hand-in of the executor's turn", () => {
 });
 
 describe("F91: retrying a hand-in", () => {
-  test("one retry at a time: a second press while it runs asks nothing", async () => {
-    const retrier = handInRetrier();
-    let answer: (h: HandIn) => void = () => undefined;
-    const ask = vi.fn(() => new Promise<HandIn>((resolve) => (answer = resolve)));
+  test("the answer is saved into the task; an ask or a save that fails is said", async () => {
+    const taken: HandIn = { outcome: "taken", commit: "c2" };
+    const ask = async () => taken;
     const apply = vi.fn(async () => true);
-    const first = retrier.retry(ask, apply);
-    expect(await retrier.retry(ask, apply)).toBe("busy");
-    answer({ outcome: "taken", commit: "c2" });
-    expect(await first).toBe("done");
-    expect(ask).toHaveBeenCalledTimes(1);
-    expect(apply).toHaveBeenCalledWith({ outcome: "taken", commit: "c2" });
-  });
-
-  test("a closed card applies no late answer; a failed retry leaves the retry free", async () => {
-    const retrier = handInRetrier();
-    let answer: (h: HandIn) => void = () => undefined;
-    const apply = vi.fn(async () => true);
-    const late = retrier.retry(() => new Promise<HandIn>((resolve) => (answer = resolve)), apply);
-    retrier.cancel();
-    answer({ outcome: "taken", commit: "c2" });
-    expect(await late).toBe("cancelled");
-    expect(apply).not.toHaveBeenCalled();
-
-    const again = handInRetrier();
-    expect(await again.retry(async () => Promise.reject(Error("offline")), apply)).toBe("failed");
-    expect(await again.retry(async () => ({ outcome: "unchanged", commit: "c1" }), apply)).toBe("done");
+    expect(await handInAgain({ ask, apply }, task(refused))).toBeUndefined();
+    expect(apply).toHaveBeenCalledWith(task(refused), taken);
+    expect(await handInAgain({ ask: async () => Promise.reject(Error("offline")), apply }, task(refused))).toBe("retry");
     expect(apply).toHaveBeenCalledTimes(1);
+    for (const failing of [async () => false, async () => Promise.reject(Error("offline"))])
+      expect(await handInAgain({ ask, apply: failing }, task(refused))).toBe("save");
+    expect(handInWords.ru.unsaved).toBe("Не удалось сохранить результат сдачи");
   });
 
   test("the answer goes only onto the same result; the prepared work is not touched", () => {
@@ -197,7 +181,7 @@ describe("F91: the copy's gates, said so the owner knows what to do", () => {
     }
     expect(retryHelps(handIn)).toBe(want.retry);
     const html = renderToStaticMarkup(
-      <HandInStatus item={task(handIn)} retry={{ ask: async () => handIn, apply: () => true }} locked={false} />,
+      <HandInStatus item={task(handIn)} retry={{ ask: async () => handIn, apply: async () => true }} locked={false} />,
     );
     // A retry is offered only where it can mend the refusal; otherwise the words say to run the turn.
     expect(html.includes("Retry hand-in")).toBe(want.retry);
@@ -207,40 +191,5 @@ describe("F91: the copy's gates, said so the owner knows what to do", () => {
     const handIn: HandIn = { outcome: "refused", reason: "something_new" };
     expect(handInText(handInWords.en, handIn)).toBe(handInWords.en.general);
     expect(retryHelps(handIn)).toBe(true);
-  });
-});
-
-describe("F91: the retried hand-in waits for its save", () => {
-  test("a save that refuses or fails is said, leaves the task as it was and the retry free", async () => {
-    for (const apply of [async () => false, async () => Promise.reject(Error("offline"))]) {
-      const retrier = handInRetrier();
-      expect(await retrier.retry(async () => ({ outcome: "taken", commit: "c2" }), apply)).toBe("unsaved");
-      // Free again: the next press asks anew.
-      const ask = vi.fn(async (): Promise<HandIn> => ({ outcome: "taken", commit: "c2" }));
-      expect(await retrier.retry(ask, async () => true)).toBe("done");
-      expect(ask).toHaveBeenCalledTimes(1);
-    }
-    expect(handInWords.ru.unsaved).toBe("Не удалось сохранить результат сдачи");
-  });
-
-  test("while the save runs a second press asks nothing; a closed card neither applies a late answer", async () => {
-    const retrier = handInRetrier();
-    let saved: (ok: boolean) => void = () => undefined;
-    const apply = vi.fn(() => new Promise<boolean>((resolve) => (saved = resolve)));
-    const ask = vi.fn(async (): Promise<HandIn> => ({ outcome: "taken", commit: "c2" }));
-    const first = retrier.retry(ask, apply);
-    await vi.waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
-    expect(await retrier.retry(ask, apply)).toBe("busy");
-    saved(true);
-    expect(await first).toBe("done");
-
-    const closed = handInRetrier();
-    let answer: (h: HandIn) => void = () => undefined;
-    const late = vi.fn(async () => true);
-    const pending = closed.retry(() => new Promise<HandIn>((resolve) => (answer = resolve)), late);
-    closed.cancel();
-    answer({ outcome: "taken", commit: "c3" });
-    expect(await pending).toBe("cancelled");
-    expect(late).not.toHaveBeenCalled();
   });
 });

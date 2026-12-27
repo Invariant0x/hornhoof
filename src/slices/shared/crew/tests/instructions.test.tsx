@@ -34,10 +34,10 @@ function profile(id: string): Profile {
 const name = (id: string, language: Language = "en") => profile(id)[language][0] ?? id;
 const coordination = profile("coordination");
 
-const open = (member: Member, { language = "en" as Language, readOnly = false, locked = false, officerId = "mira" } = {}) =>
+const open = (member: Member, { language = "en" as Language, locked = false, officerId = "mira" } = {}) =>
   renderToStaticMarkup(
     <LocaleProvider initial={language}>
-      <Persona member={member} patch={vi.fn()} readOnly={readOnly} locked={locked} officerId={officerId} initiallyOpen rulesOpen />
+      <Persona member={member} patch={vi.fn()} locked={locked} officerId={officerId} initiallyOpen rulesOpen />
     </LocaleProvider>,
   );
 /** The checkbox in front of a name: its attributes, or undefined when the name has no checkbox. */
@@ -142,12 +142,10 @@ test("the officer sees one fixed «Team coordination», not its eight internal r
 });
 
 test("an excluded or paused agent's instructions are read only: the text, the profiles and skills, no controls", () => {
-  for (const state of [{ readOnly: true }, { locked: true }]) {
-    const html = open({ ...lara, profiles: ["software"] }, state);
-    expect(html, JSON.stringify(state)).not.toMatch(/<textarea|<input|<button[^>]*aria-label/);
-    expect(html).toContain("Keep it short");
-    expect(html).toContain(name("software"));
-    expect(html).toContain(label("eng-programming"));
-    expect(html).not.toContain(label("eng-code-review"));
-  }
+  const html = open({ ...lara, profiles: ["software"] }, { locked: true });
+  expect(html).not.toMatch(/<textarea|<input|<button[^>]*aria-label/);
+  expect(html).toContain("Keep it short");
+  expect(html).toContain(name("software"));
+  expect(html).toContain(label("eng-programming"));
+  expect(html).not.toContain(label("eng-code-review"));
 });

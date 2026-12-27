@@ -61,7 +61,7 @@ function picker(inputMs: number) {
 test("F66 latency: a key on an idle picker is read back at once, not after the idle poll pause (default timings)", async () => {
   vi.useFakeTimers();
   const s = picker(5);
-  const attachment = createLiveChannel(s.request)(assignment, "act").attach({ cols: 120, rows: 36 }, () => {});
+  const attachment = createLiveChannel(s.request)(assignment).attach({ cols: 120, rows: 36 }, () => {});
   // The picker has been idle long enough for the empty-read pause to reach its largest value.
   await vi.advanceTimersByTimeAsync(6000);
   // Type 1 ms after an empty read came back, when the viewer has just started its longest pause.
@@ -83,7 +83,7 @@ test("F66 latency: a key on an idle picker is read back at once, not after the i
 test("F66 latency: ten ↓ and one ↑ 30 ms apart reach the console in order, each once, without waiting a round trip per key", async () => {
   vi.useFakeTimers();
   const s = picker(100);
-  const attachment = createLiveChannel(s.request)(assignment, "act").attach({ cols: 120, rows: 36 }, () => {});
+  const attachment = createLiveChannel(s.request)(assignment).attach({ cols: 120, rows: 36 }, () => {});
   await vi.advanceTimersByTimeAsync(10);
   const keys = [...Array.from({ length: 10 }, () => down), up];
   let upAt = 0;
@@ -108,7 +108,7 @@ test("F66 latency: ten ↓ and one ↑ 30 ms apart reach the console in order, e
 test("F66 latency: emoji and escape sequences queued together are joined whole, never cut, within 4096 bytes", async () => {
   vi.useFakeTimers();
   const s = picker(50);
-  const attachment = createLiveChannel(s.request)(assignment, "act").attach({ cols: 120, rows: 36 }, () => {});
+  const attachment = createLiveChannel(s.request)(assignment).attach({ cols: 120, rows: 36 }, () => {});
   await vi.advanceTimersByTimeAsync(10);
   const big = "ж".repeat(2047);
   const typed = ["x", "👍", up, "Привет", "\x1b[1;5C", big, "🙂", down];

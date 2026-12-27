@@ -332,18 +332,11 @@ impl Directory {
         }
         let key = format!("left/{from}/{task}");
         if offset == 0 {
-            // What a try before this one left goes first: its slot too, which may have opened after the link broke.
+            // What a try before this one left goes first.
             self.packages
                 .lock()
                 .map_err(|_| Error::STORAGE)?
                 .remove(&key);
-            let (keeper, who, task, slot) = (
-                self.keeper(),
-                service_account(),
-                task.to_owned(),
-                slot_id(&key),
-            );
-            let _ = tokio::task::spawn_blocking(move || keeper.keep(&who, &task, &slot)).await;
         }
         let told = self
             .receive_chunk(&ask, &key, offset, data, done, true)
@@ -393,10 +386,14 @@ impl Directory {
                 let opened = {
                     let (keeper, who, task, slot_name) =
                         (keeper.clone(), who.clone(), task.clone(), slot_name.clone());
-                    tokio::task::spawn_blocking(move || keeper.open(&who, &task, &slot_name))
-                        .await
-                        .map_err(|_| Error::COPIES_NOT_CONNECTED)?
-                        .map_err(Error::of_copies)?
+                    tokio::task::spawn_blocking(move || {
+                        // The slot may have opened after the link of a try before this one broke: it is let go.
+                        let _ = keeper.keep(&who, &task, &slot_name);
+                        keeper.open(&who, &task, &slot_name)
+                    })
+                    .await
+                    .map_err(|_| Error::COPIES_NOT_CONNECTED)?
+                    .map_err(Error::of_copies)?
                 };
                 // The call may have ended while the slot was opening: it is held only when it still lives, the check and the insert one step
                 // under the lock that the end of a call takes after it has finished the call; else the slot is let go at once.

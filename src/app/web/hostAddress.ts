@@ -60,17 +60,15 @@ export type Known = {
 
 /**
  * What an address is checked against: the crew of the host's directory without those who are gone (excluded or
- * sent away), its tasks and the groups it shows, when they are known.
+ * sent away) and its tasks.
  */
 export const knownOf = (
   crew: { members: readonly { id: string }[]; subscriptions?: readonly { id: string }[]; machines?: readonly { id: string }[] },
   tasks: readonly { id: string }[],
   gone: readonly string[] = [],
-  groups?: readonly string[],
 ): Known => ({
   memberIds: new Set(crew.members.map((m) => m.id).filter((id) => !gone.includes(id))),
   taskIds: new Set(tasks.map((t) => t.id)),
-  groupIds: groups && new Set(groups),
   cardIds: new Set([PHONES, ...[...(crew.subscriptions ?? []), ...(crew.machines ?? [])].map((card) => card.id)]),
 });
 
@@ -354,8 +352,8 @@ export function useAddressHost(
   const state = addressState({ ...s, crewTab, cardId, docker, connect, groupId: groups.id });
   const withGroups = { ...known, groupIds: groups.ids && new Set(groups.ids) };
   const address = useHostAddress(start, state, withGroups, { ...act, setCrewTab, setCardId, setDocker, setConnect, selectGroup: groups.open });
-  // As the panels themselves, a card and the Docker page are left behind with their screen.
-  const panel = s.stack.at(-1);
+  // As the panels themselves, a card and the Docker page are left behind with their screen; a window over it keeps them.
+  const panel = state.panels.at(-1);
   useEffect(() => {
     if (panel !== "crew") setCardId(undefined);
     if (panel !== "settings") setDocker(false);

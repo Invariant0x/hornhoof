@@ -1,4 +1,3 @@
-use super::feed::feed_advance;
 use super::*;
 use std::{
     cell::RefCell,
@@ -209,45 +208,10 @@ fn a_letter_without_text_is_done_and_an_unfinished_one_waits() {
 // ----- the feed -----
 
 #[test]
-fn the_first_portion_only_sets_the_cursor() {
-    let (mut after, mut started) = (None, false);
-    assert!(!feed_advance(
-        &mut after,
-        &mut started,
-        Some("c1".into()),
-        Some("l1".into())
-    ));
-    assert_eq!((after.as_deref(), started), (Some("c1"), true));
-    assert!(feed_advance(
-        &mut after,
-        &mut started,
-        None,
-        Some("l2".into())
-    ));
-    assert_eq!(after.as_deref(), Some("l2"));
-    assert!(feed_advance(&mut after, &mut started, None, None));
-    assert_eq!(
-        after.as_deref(),
-        Some("l2"),
-        "an empty portion keeps the cursor"
-    );
-}
-
-#[test]
 fn a_restart_begins_at_the_end_again() {
     let (mut after, mut started) = (Some("c".to_owned()), true);
     feed_restart(&mut after, &mut started);
     assert_eq!((after, started), (None, false));
-}
-
-#[test]
-fn a_line_of_this_service_or_its_own_or_an_empty_one_is_not_carried() {
-    assert!(carry(None, "slack", false, "hello"));
-    assert!(carry(Some("telegram"), "slack", false, "hello"));
-    assert!(!carry(Some("slack"), "slack", false, "hello"));
-    assert!(!carry(None, "slack", true, "hello"));
-    assert!(!carry(None, "slack", false, " \n"));
-    assert_eq!(line_out_id("C1", "g-7"), "g-C1-g-7");
 }
 
 // ----- the round -----
@@ -353,15 +317,14 @@ mod walk;
 #[test]
 fn a_paused_company_keeps_a_carried_message_and_a_lasting_refusal_closes_it() {
     use super::{Taken, taken};
-    let of = |status, missing| taken::<(), ()>(&Ok((status, ())), missing);
-    assert_eq!(of(201, false), Taken::Kept);
+    let of = |status| taken::<(), ()>(&Ok((status, ())));
+    assert_eq!(of(201), Taken::Kept);
     for status in [408, 423, 429, 500, 503] {
-        assert_eq!(of(status, false), Taken::Later, "{status}");
+        assert_eq!(of(status), Taken::Later, "{status}");
     }
-    assert_eq!(of(403, false), Taken::Refused);
-    assert_eq!(of(404, false), Taken::Refused);
-    assert_eq!(of(404, true), Taken::Later);
-    assert_eq!(taken::<(), ()>(&Err(()), false), Taken::Later);
+    assert_eq!(of(403), Taken::Refused);
+    assert_eq!(of(404), Taken::Refused);
+    assert_eq!(taken::<(), ()>(&Err(())), Taken::Later);
 }
 
 #[test]

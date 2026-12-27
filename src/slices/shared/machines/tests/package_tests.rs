@@ -73,10 +73,12 @@ impl package::Keeper for FakeKeeper {
         task: &str,
         slot: &str,
     ) -> std::result::Result<(), copies::CopiesError> {
-        self.steps
-            .lock()
-            .unwrap()
-            .push(Step::Keep(task.to_owned(), slot.to_owned()));
+        let mut steps = self.steps.lock().unwrap();
+        // A slot nobody opened holds nothing.
+        if !steps.iter().any(|step| matches!(step, Step::Open(..))) {
+            return Err(copies::CopiesError::Rejected("no_bundle"));
+        }
+        steps.push(Step::Keep(task.to_owned(), slot.to_owned()));
         self.keep
     }
     fn accept(
@@ -324,7 +326,7 @@ async fn a_chunk_from_another_machine_or_session_or_without_the_token_is_403_and
         got
     };
     let (_, (status, told)) = tokio::join!(chat(&work), machine_side);
-    assert_eq!((status, word(&told)), (409, Some("no-task")), "{told}");
+    assert_eq!((status, word(&told)), (403, Some("denied")), "{told}");
     assert!(steps_of(&kept).is_empty());
 }
 
@@ -427,24 +429,42 @@ impl package::Keeper for OneSlot {
     }
 }
 
-// F101: the link broke while the ship was opening the slot for what a disconnected computer still had.
+// F101: the link broke while the ship was opening the slot of a package. The next try has it, of a live call and of what a
+// disconnected computer still had.
 #[tokio::test]
-async fn what_a_disconnected_computer_had_is_taken_after_a_try_cut_off_at_the_opening() {
+async fn a_package_whose_link_broke_while_its_slot_was_opening_comes_with_the_next_try() {
     let _pause_guard = app_platform::work::pause_test_guard().await;
-    let w = work(lane_of(Ok(Some(lane())))).await;
+    let work = work(lane_of(Ok(Some(lane())))).await;
+    let w = &work;
+    let one_slot = || {
+        let (keeper, kept) = good_keeper();
+        w.server
+            .set_keeper(Arc::new(OneSlot(keeper, Mutex::new(false))));
+        kept
+    };
+    let cut = std::time::Duration::from_millis(100);
+    let head = commit();
+    let kept = one_slot();
+    let (status, told) = while_task_open(w, |order| {
+        let head = head.clone();
+        async move {
+            let token = token_of(&order);
+            let send = || package_of(w, &w.machine, &order, &token, 0, b"live", Some(&head));
+            assert!(tokio::time::timeout(cut, send()).await.is_err());
+            send().await
+        }
+    })
+    .await;
+    assert_eq!((status, &told["outcome"]), (200, &json!("taken")), "{told}");
+    assert_eq!(*kept.bytes.lock().unwrap(), b"live");
+
+    let kept = one_slot();
     w.server.update(|book| book.fleet.revoke(&w.id)).unwrap();
-    let (keeper, kept) = good_keeper();
-    w.server
-        .set_keeper(Arc::new(OneSlot(keeper, Mutex::new(false))));
-    let (data, head) = (STANDARD.encode(b"left"), commit());
+    let data = STANDARD.encode(b"left");
     let send = || w.server.take_left(&w.id, "t-1", 0, &data, Some(&head));
-    let cut = tokio::time::timeout(std::time::Duration::from_millis(100), send()).await;
-    assert!(cut.is_err());
-    let told = send().await;
-    assert_eq!(
-        told.map_err(|error| error.1),
-        Ok(json!({"done": true, "outcome": "taken"}))
-    );
+    assert!(tokio::time::timeout(cut, send()).await.is_err());
+    let told = send().await.map_err(|error| error.1);
+    assert_eq!(told, Ok(json!({"done": true, "outcome": "taken"})));
     assert_eq!(*kept.bytes.lock().unwrap(), b"left");
 }
 
@@ -631,7 +651,7 @@ async fn a_call_that_ends_with_its_slot_open_keeps_the_session_once_and_one_that
         );
         order["session"].as_str().unwrap().to_owned()
     };
-    let (cut, session) = tokio::join!(chat_with(&work, chat_for_task("t-1", None)), machine_side);
+    let (cut, session) = tokio::join!(turn_on(&work, "t-1"), machine_side);
     assert_eq!(cut.0, StatusCode::GATEWAY_TIMEOUT);
     for _ in 0..50 {
         if steps_of(&kept).iter().any(|s| matches!(s, Step::Keep(..))) {

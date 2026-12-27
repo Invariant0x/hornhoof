@@ -200,11 +200,7 @@ pub(super) async fn group(
 }
 
 fn summary(d: &Department, crew: &Value) -> Value {
-    let mut group = json!({ "id": d.id, "name": d.name, "members": agents(d, crew) });
-    if let Some(lead) = &d.lead_id {
-        group["leadId"] = json!(lead);
-    }
-    group
+    json!({ "id": d.id, "name": d.name, "members": agents(d, crew) })
 }
 
 /// The groups this person may open.
@@ -307,7 +303,7 @@ pub(super) async fn create(
         return Err(invalid());
     }
     let shown = summary(&room, &crew);
-    let guard = lock(ROOMS).await;
+    let guard = lock(&state, ROOMS).await?;
     let mut saved = rooms(&state).await?;
     saved.push(room);
     let store = state.store;

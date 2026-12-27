@@ -14,7 +14,5 @@ it("uses the structured public code even with translated messages, without keepi
   } finally {
     vi.unstubAllGlobals();
   }
-  expect(apiCode({ body: { code: "denied" } })).toBe("denied");
-  expect(apiCode({ body: { code: 403 } })).toBeUndefined();
   expect(apiCode(new ApiError(409, "stale"))).toBeUndefined();
 });

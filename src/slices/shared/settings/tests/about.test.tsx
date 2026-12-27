@@ -69,9 +69,9 @@ describe("a member's entry is checked apart from the owner's", () => {
   });
 
   it("asks the installation only from the Docker tab, which only an owner of a hosted project can open", () => {
-    expect(viewSource.match(/useDetails<Installation>\(/g)).toHaveLength(1);
+    expect(viewSource.match(/api<Installation>\(/g)).toHaveLength(1);
     const docker = viewSource.slice(viewSource.indexOf("function Docker()"), viewSource.indexOf("export function LimitsEditor"));
-    expect(docker).toContain("useDetails<Installation>(address)");
+    expect(docker).toContain("api<Installation>(address, ");
     expect(viewSource).toMatch(/const mayRead = hosted && !participant;/);
     expect(viewSource.match(/<Docker \/>/g)).toHaveLength(1);
     expect(viewSource).toMatch(/\{mayRead && docker \? \(\s*<Docker \/>/);

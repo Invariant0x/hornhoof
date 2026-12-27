@@ -2,10 +2,10 @@
 //! (`null` for the first), `seq` counts from 1. A line outside the chain, a gap or a half line is an integrity error,
 //! and while it stands no decision is recorded.
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{io, path::Path};
 
 use super::super::Dir;
+use super::release::sha256_hex;
 
 /// The history inside `canon/` (grant `canon`).
 pub const HISTORY: &str = "history.jsonl";
@@ -22,7 +22,6 @@ pub struct Line {
     pub principal_id: Option<String>,
     pub expected_active: Option<String>,
     pub code: Option<String>,
-    pub count: Option<u64>,
     pub prev: Option<String>,
 }
 
@@ -35,7 +34,6 @@ pub struct Entry {
     pub principal_id: Option<String>,
     pub expected_active: Option<String>,
     pub code: Option<String>,
-    pub count: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -81,13 +79,6 @@ impl Chain {
     }
 }
 
-pub fn digest(raw: &str) -> String {
-    Sha256::digest(raw.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
 fn broken(line: usize, reason: impl Into<String>) -> Broken {
     Broken {
         line,
@@ -127,7 +118,7 @@ pub fn read(canon: &Dir) -> Result<Chain, Broken> {
                 format!("seq {}, expected {number}: the chain has a gap", line.seq),
             ));
         }
-        let expected = (index > 0).then(|| digest(rows[index - 1]));
+        let expected = (index > 0).then(|| sha256_hex(rows[index - 1].as_bytes()));
         if line.prev != expected {
             return Err(broken(
                 number,
@@ -139,7 +130,7 @@ pub fn read(canon: &Dir) -> Result<Chain, Broken> {
         }
         lines.push(line);
     }
-    let hashes = rows.iter().map(|row| digest(row)).collect();
+    let hashes = rows.iter().map(|row| sha256_hex(row.as_bytes())).collect();
     Ok(Chain {
         lines,
         hashes,
@@ -159,7 +150,6 @@ pub fn append(canon: &Dir, at: u64, entry: Entry) -> Result<(Line, Anchor), Brok
         principal_id: entry.principal_id,
         expected_active: entry.expected_active,
         code: entry.code,
-        count: entry.count,
         prev: chain.hashes.last().cloned(),
     };
     let raw = serde_json::to_string(&line).map_err(|e| broken(0, e.to_string()))?;
@@ -170,7 +160,7 @@ pub fn append(canon: &Dir, at: u64, entry: Entry) -> Result<(Line, Anchor), Brok
         .map_err(|e| broken(0, format!("the history cannot be written: {e}")))?;
     let anchor = Anchor {
         seq: line.seq,
-        line_sha256: digest(&raw),
+        line_sha256: sha256_hex(raw.as_bytes()),
     };
     Ok((line, anchor))
 }

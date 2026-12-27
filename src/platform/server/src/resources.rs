@@ -39,7 +39,6 @@ mod build_rules;
 mod dir;
 mod rules;
 mod temp;
-pub(crate) use dir::remove_left;
 pub use dir::{Dir, Entry, FolderId, Kind, Lent, Lock, Stat};
 pub use rules::Root;
 use temp::private_dirs;

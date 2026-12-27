@@ -209,7 +209,6 @@ async fn a_chat_for_an_agent_on_an_online_machine_is_a_call_order_for_that_machi
             "order",
             "request",
             "session",
-            "task",
             "token"
         ]
     );
@@ -221,7 +220,6 @@ async fn a_chat_for_an_agent_on_an_online_machine_is_a_call_order_for_that_machi
         json!({"kind": "api", "protocol": "openai", "model": "m-1"})
     );
     assert_eq!(order["request"], chat_body());
-    assert_eq!(order["task"], Value::Null);
     let (session, token) = (
         order["session"].as_str().unwrap(),
         order["token"].as_str().unwrap(),

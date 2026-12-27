@@ -50,7 +50,7 @@ test("in a group the letters of agents stand aside from those of people, only wh
   const aside = (kind: "direct" | "group", crew: Record<string, Contact>) =>
     [...renderToStaticMarkup(
       <ChatDialog open={{ kind, id: kind === "group" ? "crew" : "mira" }} contacts={crew} groups={{ crew: { name: "Crew", members: ["mira"] } }}
-        store={store as never} paused={false} onBack={() => undefined} onTerminal={() => undefined} onProfile={() => undefined} />,
+        store={store as never} paused={false} groupPaused={false} onBack={() => undefined} onTerminal={() => undefined} onProfile={() => undefined} />,
     ).matchAll(/data-who="(\w+)" data-owned/g)].map((m) => m[1]);
   expect(aside("group", contacts)).toEqual(["agent"]);
   expect(aside("group", { mira: agent("Mira", "First officer") })).toEqual([]);

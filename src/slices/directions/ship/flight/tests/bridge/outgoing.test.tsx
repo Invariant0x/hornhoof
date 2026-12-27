@@ -60,14 +60,14 @@ test("the bridge marks your lines and says Offline as the Communications centre 
 test("the send callback is passed on, and a failure is never an agent's words", async () => {
   const told = vi.fn();
   const sender = { name: "Alex", role: "Ops", subscription: "Claude", online: true };
-  const base = { activeId: "alex", leadId: "mira", sender, text: "hi", logs: [], order: () => "order", reply: () => "canned" };
+  const base = { activeId: "alex", leadId: "mira", sender, text: "hi", logs: [] };
   const agentReply = vi.fn(async () => "answer");
   await dispatchChatReply({ ...base, agentReply, told });
   expect(agentReply).toHaveBeenCalledWith("alex", "hi", [], told);
   const officer = vi.fn(async () => "answer");
-  await dispatchChatReply({ ...base, activeId: "mira", firstOfficerReply: officer, told });
+  await dispatchChatReply({ ...base, activeId: "mira", firstOfficerReply: officer, agentReply, told });
   expect(officer).toHaveBeenCalledWith("hi", told);
-  await expect(Promise.resolve(dispatchChatReply({ ...base, agentReply: () => undefined }))).rejects.toThrow();
+  await expect(dispatchChatReply({ ...base, agentReply: () => undefined })).rejects.toThrow();
 });
 
 test("your line stands in the log before the answer comes, once, and the answer follows it", async () => {

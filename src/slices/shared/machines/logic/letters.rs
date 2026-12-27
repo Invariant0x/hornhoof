@@ -15,7 +15,7 @@ pub(super) fn busy() -> DataResult {
 pub(super) struct Underway {
     dir: Shared,
     agent: String,
-    pub(super) letter: fleet::LetterId,
+    pub(super) id: String,
     /// Whom the end is owed to: set when a lane is given, taken back when nothing can be said of the end.
     owed: Option<Principal>,
     reply: Option<String>,
@@ -53,7 +53,7 @@ fn reply_of(data: &Value) -> Option<String> {
 impl Drop for Underway {
     fn drop(&mut self) {
         if let Some(user) = &self.owed {
-            let mut input = json!({"agent": self.agent, "request": self.letter});
+            let mut input = json!({"agent": self.agent, "request": {"id": self.id}});
             if let Some(reply) = &self.reply {
                 input["reply"] = json!(reply);
             }
@@ -70,7 +70,7 @@ impl Drop for Underway {
         if let Ok(mut held) = self.dir.letters.lock() {
             held.remove(&(
                 std::mem::take(&mut self.agent),
-                std::mem::take(&mut self.letter.id),
+                std::mem::take(&mut self.id),
             ));
         }
     }
@@ -83,12 +83,11 @@ pub(super) enum Taken {
     Busy,
 }
 impl Directory {
-    /// Takes the number (`requestId`) of a letter of an agent, with the task it is of.
+    /// Takes the number (`requestId`) of a letter of an agent.
     pub(super) fn take_letter(
         self: &std::sync::Arc<Self>,
         agent: &str,
         request: &Value,
-        task: Option<&str>,
     ) -> Result<Taken> {
         let Some(id) = request.get("requestId").and_then(Value::as_str) else {
             return Ok(Taken::Free(None));
@@ -101,10 +100,7 @@ impl Directory {
         Ok(Taken::Free(Some(Underway {
             dir: self.clone(),
             agent: agent.to_owned(),
-            letter: fleet::LetterId {
-                id: id.to_owned(),
-                task: task.map(str::to_owned),
-            },
+            id: id.to_owned(),
             owed: None,
             reply: None,
         })))

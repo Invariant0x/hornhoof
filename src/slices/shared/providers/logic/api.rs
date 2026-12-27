@@ -936,9 +936,6 @@ async fn profiles_change(
     .await
     {
         Ok(catalog) => catalog,
-        Err(error) if error == profiles::DELEGATED_DENIED => {
-            return fail(StatusCode::FORBIDDEN, error);
-        }
         Err(error) if error == profiles::GONE => return fail(StatusCode::NOT_FOUND, error),
         Err(error) => return upstream(error),
     };
@@ -1103,7 +1100,6 @@ fn validate_profile(value: &Value) -> Result<(), &'static str> {
             "action", "kind", "name", "key", "protocol", "baseUrl", "model",
         ],
         "select" | "delete" | "sign-out" => &["action", "id"],
-        "rename" => &["action", "id", "name"],
         _ => return Err("Unknown action"),
     };
     if object.keys().any(|k| !allowed.contains(&k.as_str())) {
@@ -1118,10 +1114,8 @@ fn validate_profile(value: &Value) -> Result<(), &'static str> {
             return Err("Invalid profile id");
         }
     }
-    if action == "add" || action == "rename" {
-        profiles::name_of(value)?;
-    }
     if action == "add" {
+        profiles::name_of(value)?;
         setup::validate(value)?;
     }
     Ok(())
@@ -1291,7 +1285,7 @@ async fn admit(state: &Shared, target: &profiles::Target) -> Result<(), Response
     if at_threshold(state, target).await {
         return Err(threshold_response());
     }
-    if profiles::mark_confirmed(&target.id).is_err() {
+    if profiles::set_connected(&target.id, true).is_err() {
         return Err(upstream("The profile is unavailable".into()));
     }
     Ok(())
@@ -1416,9 +1410,6 @@ fn copy_moved(result: &Result<String, String>) -> Option<Response> {
         Err(error) if error == codex::TASK_UNAVAILABLE => {
             Some(refused_as(CODEX_TASK_UNAVAILABLE, "codex_task_unavailable"))
         }
-        Err(error) if error == chat::PROFILE_NOT_SUPPORTED => {
-            Some(refused_as(error, "profile_not_supported"))
-        }
         _ => None,
     }
 }
@@ -1431,13 +1422,6 @@ fn copies_of(state: &Shared, request: &Value) -> task_copy::Copies {
     } else {
         state.copies
     }
-}
-
-/// The hook-up: a task's turn takes its copy only on a profile whose CLI has a task's lane
-/// ([`lane::Cli::for_task`]: Claude, Kimi, Antigravity, and OpenCode for an OpenCode runtime) or a line of
-/// its own (Codex on a `codex_api` profile, [`codex::takes_copy`]).
-fn copy_unsupported(kind: &str) -> bool {
-    lane::Cli::for_task(kind).is_none() && !codex::takes_copy(kind)
 }
 
 /// Seam 1: what a task's turn on a Codex profile answers when its line cannot be had.
@@ -1535,17 +1519,12 @@ fn opening_of(state: &Shared) -> lane::Opening {
 
 /// F69, the operations other slices have of this one (operations.rs): the crew is this server's own, read now,
 /// and the line is the one `fleet::lane` finds in it.
-pub(super) fn fleet_lane(
-    agent: &str,
-    message: Option<&str>,
-    request: Option<(&str, Option<&str>)>,
-) -> Value {
+pub(super) fn fleet_lane(agent: &str, message: Option<&str>, request: Option<&str>) -> Value {
     let crew = (mirror::Crew::default().0)().unwrap_or(Value::Null);
     let replays = replay::Replays::default();
-    let asked = request.map(|(id, task)| fleet::Asked {
+    let asked = request.map(|id| fleet::Asked {
         replays: &replays,
         id,
-        task,
     });
     fleet::lane(&crew, agent, message, asked, &runtime::Runtime::default())
 }
@@ -1566,17 +1545,12 @@ pub(super) fn usage_report(profiles: &[&str]) -> Value {
 }
 
 /// F69: how the turn of a fleet machine for this letter ended (`fleet::done`).
-pub(super) fn fleet_done(
-    agent: &str,
-    (id, task): (&str, Option<&str>),
-    reply: Option<&str>,
-) -> Value {
+pub(super) fn fleet_done(agent: &str, id: &str, reply: Option<&str>) -> Value {
     let crew = (mirror::Crew::default().0)().unwrap_or(Value::Null);
     let replays = replay::Replays::default();
     let asked = fleet::Asked {
         replays: &replays,
         id,
-        task,
     };
     fleet::done(&crew, agent, &asked, reply)
 }
@@ -1665,10 +1639,7 @@ async fn fleet_chat(state: &Shared, delegated: bool, request: Value) -> Response
     if attachments::names_files(asked["message"].as_str().unwrap_or_default()) {
         return refused_as(chat::ATTACHMENTS_UNSUPPORTED, "attachments_unsupported");
     }
-    let (prompt, system) = match chat::fleet_prompts(&asked) {
-        Ok(prompts) => prompts,
-        Err(message) => return fail(StatusCode::BAD_REQUEST, message),
-    };
+    let (prompt, system) = chat::fleet_prompts(&asked);
     let answer = match state.fleet.chat(&point, agent, &prompt, &system).await {
         Ok(answer) => answer,
         Err(StatusCode::PAYLOAD_TOO_LARGE) => return upstream(chat::REPLY_TOO_LARGE.into()),
@@ -1724,10 +1695,6 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
         Ok(target) => target,
         Err(response) => return response,
     };
-    // Only a lane keeps a folder of its own to work in: another way of calling a model gets no copy.
-    if task.is_some() && copy_unsupported(&target.kind) {
-        return task_refused("copy_unsupported");
-    }
     // F65 H3: what a task's OpenCode lane can be refused for without starting it is refused here, before
     // the turn is held or its copy opened, so a turn that cannot run costs nothing: a lane that
     // could have no gateway. chat::reply refuses it too, for a race.

@@ -457,7 +457,7 @@ async fn sandbox_blocks_secrets_other_projects_non_owner_pause_and_stale_revisio
 }
 
 #[tokio::test]
-async fn rollback_blocks_unactivated_or_unconsented_version_and_pause_allows_teardown() {
+async fn rollback_blocks_unactivated_version_and_pause_allows_teardown() {
     let rig = Rig::new("rollback-consent-pause");
     let owner = make_access("captain", true);
 
@@ -601,7 +601,7 @@ async fn rollback_blocks_unactivated_or_unconsented_version_and_pause_allows_tea
         .call(
             Method::POST,
             &format!("/{id}/versions/2/reject"),
-            Some(json!({ "expectedRevision": rev, "reason": "На паузе отклонено" })),
+            Some(json!({ "expectedRevision": rev })),
             owner.clone(),
         )
         .await;
@@ -1250,27 +1250,8 @@ async fn control_characters_are_rejected_in_tool_and_rejection_text_fields() {
     let mut valid = base.clone();
     valid["purpose"] = json!("Строка 1\n\tСтрока 2");
     valid["verificationHint"] = json!("Шаг 1\nШаг 2");
-    let (st, created) = rig
-        .call(Method::POST, "/", Some(valid), owner.clone())
-        .await;
+    let (st, _) = rig.call(Method::POST, "/", Some(valid), owner).await;
     assert_eq!(st, StatusCode::CREATED);
-    let id = created["tool"]["id"].as_str().unwrap().to_owned();
-    let rev = created["revision"].as_u64().unwrap();
-
-    // Rejection reason with disallowed control character fails with 422 without rejecting version.
-    let (st, bad_rej) = rig
-        .call(
-            Method::POST,
-            &format!("/{id}/versions/1/reject"),
-            Some(json!({ "expectedRevision": rev, "reason": "Отказ\u{0000}1" })),
-            owner.clone(),
-        )
-        .await;
-    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(bad_rej["code"], "invalid_input");
-
-    let (_, state) = rig.call(Method::GET, "/", None, owner).await;
-    assert_eq!(state["tools"][0]["versions"][0]["status"], "draft");
 }
 
 fn ok_runner(result: Value) -> RunnerFn {
@@ -1403,8 +1384,8 @@ async fn js_module_artifact_storage_source_compare_and_orphan_cleanup() {
     rig.data.write(orphan_file, b"{}", 0o600).unwrap();
     let storage = (rig.deps.store)().unwrap();
     let data = load_store(&storage).unwrap();
-    let removed = cleanup_orphan_modules(&(rig.deps.modules)().unwrap(), &data);
-    assert_eq!(removed, 1);
+    sweep_modules(&(rig.deps.modules)().unwrap(), &data);
+    assert!(rig.data.exists(&v1_file));
     assert!(!rig.data.exists(orphan_file));
     assert!(!rig.data.exists(orphan_dir));
     let _ = rev;
@@ -1768,11 +1749,9 @@ async fn lock_free_runner_post_checks_pause_revision_preserves_last_good() {
     let owner = make_access("captain", true);
     let lock_was_free = Arc::new(AtomicBool::new(false));
     let fail_next = Arc::new(AtomicBool::new(false));
-    let huge_out = Arc::new(AtomicBool::new(false));
     let pause_during = Arc::new(AtomicBool::new(false));
     let lf = lock_was_free.clone();
     let fn_flag = fail_next.clone();
-    let ho_flag = huge_out.clone();
     let rig = Rig::new("lock-free");
     // The lock of this rig's store: other tests' stores have their own and cannot make it look held.
     let store_lock = rig.deps.lock.clone();
@@ -1782,7 +1761,6 @@ async fn lock_free_runner_post_checks_pause_revision_preserves_last_good() {
         let lf = lf.clone();
         let store_lock = store_lock.clone();
         let fn_flag = fn_flag.clone();
-        let ho_flag = ho_flag.clone();
         let pd_flag = pd_flag.clone();
         let paused_ref = paused_ref.clone();
         Box::pin(async move {
@@ -1795,9 +1773,6 @@ async fn lock_free_runner_post_checks_pause_revision_preserves_last_good() {
             }
             if fn_flag.load(Ordering::SeqCst) {
                 return Err("Module crashed".into());
-            }
-            if ho_flag.load(Ordering::SeqCst) {
-                return Ok(json!({ "summary": "huge", "blob": "x".repeat(130 * 1024) }));
             }
             Ok(json!({ "summary": "Fresh live output", "inputKeys": input.as_object().unwrap().keys().collect::<Vec<_>>() }))
         })
@@ -1871,28 +1846,6 @@ async fn lock_free_runner_post_checks_pause_revision_preserves_last_good() {
     assert_eq!(failed["code"], "module_run_failed");
     assert_eq!(failed["tool"]["lastGoodResult"], good_result);
     assert_eq!(failed["tool"]["lastRunError"], "Module crashed");
-    rev = failed["revision"].as_u64().unwrap();
-    fail_next.store(false, Ordering::SeqCst);
-
-    // Output > 128 KiB preserves lastGoodResult and records error.
-    huge_out.store(true, Ordering::SeqCst);
-    let (st, big) = rig
-        .call(
-            Method::POST,
-            &format!("/{id}/run"),
-            Some(json!({ "expectedRevision": rev, "snapshot": sample_snapshot() })),
-            owner,
-        )
-        .await;
-    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(big["code"], "module_run_failed");
-    assert_eq!(big["tool"]["lastGoodResult"], good_result);
-    assert!(
-        big["tool"]["lastRunError"]
-            .as_str()
-            .unwrap()
-            .contains("128 KiB")
-    );
 }
 
 #[tokio::test]
@@ -1955,15 +1908,13 @@ async fn rich_and_arbitrary_json_outputs_and_legacy_manifest_compatibility() {
         json!({ "summary": "All green", "rows": [{ "label": "Score", "value": 98 }] }),
         vec!["tasks".into()],
         100,
-    )
-    .unwrap();
+    );
     assert_eq!(rich.summary, "All green");
     assert_eq!(rich.rows[0].label, "Score");
     assert_eq!(rich.rows[0].value, "98");
     assert!(rich.raw_output.is_none(), "its rows are what is shown");
 
-    let arbitrary =
-        module::output_to_trial_report(json!([1, 2, 3]), vec!["results".into()], 101).unwrap();
+    let arbitrary = module::output_to_trial_report(json!([1, 2, 3]), vec!["results".into()], 101);
     assert_eq!(arbitrary.summary, "");
     assert_eq!(arbitrary.raw_output, Some(json!([1, 2, 3])));
 
@@ -1972,8 +1923,7 @@ async fn rich_and_arbitrary_json_outputs_and_legacy_manifest_compatibility() {
         json!({ "summary": "ok", "rows": [{ "title": "Время чтения", "value": "80 мин" }] }),
         vec!["web".into()],
         102,
-    )
-    .unwrap();
+    );
     assert_eq!(titled.rows.len(), 1);
     assert_eq!(titled.rows[0].label, "Время чтения");
     assert_eq!(titled.rows[0].value, "80 мин");

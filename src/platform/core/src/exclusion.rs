@@ -7,8 +7,8 @@
 //! - `shared/crew` publishes the excluded member ids ([`publish_excluded`]) at boot and on every
 //!   exclusion.
 //! - `shared/providers` refuses and stops live access of an excluded member ([`is_excluded`]).
-//! - `shared/assignments` hands every unfinished task of an excluded member to the orchestrator: it
-//!   keeps the task, its history, results and remaining co-assignees and sets the handed-off status.
+//! - `shared/assignments` leaves the tasks of an excluded member as they are and asks the keeper of the
+//!   board who takes them.
 //!
 //! Every step is idempotent: a repeated exclusion, a restart or a second reconcile never duplicates a
 //! task or a completed step.

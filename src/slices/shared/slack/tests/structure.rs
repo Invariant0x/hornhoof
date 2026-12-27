@@ -67,7 +67,6 @@ async fn a_line_written_from_slack_is_not_carried_back_and_the_others_go_out_onc
         let c = s.channels.entry("C1".into()).or_default();
         c.conversation = Some("group:ops".into());
         c.feed_started = true;
-        c.own_lines.push("g-0000000001".into());
     });
     stand.fake.set(
         "conversations.history#C1",
@@ -77,18 +76,16 @@ async fn a_line_written_from_slack_is_not_carried_back_and_the_others_go_out_onc
         "chat.postMessage",
         Ok(json!({ "ok": true, "ts": "1700000009.000100" })),
     );
-    stand
-        .inbox
-        .otherwise
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .replace((
-            200,
-            json!({ "cursor": "g-0000000003", "messages": [
-            feed_line("g-0000000001", "from Slack", app_core::relay::LineAuthor::Person { id: "anna", name: "Anna" }),
-            feed_line("g-0000000002", "from Mira", app_core::relay::LineAuthor::Agent("mira")),
-        ] }),
-        ));
+    let anna = app_core::relay::LineAuthor::Person {
+        id: "anna",
+        name: "Anna",
+    };
+    let mut own = feed_line("g-0000000001", "from Slack", anna);
+    own["via"] = json!("slack");
+    let mira = app_core::relay::LineAuthor::Agent("mira");
+    let lines = json!([own, feed_line("g-0000000002", "from Mira", mira)]);
+    let portion = json!({ "cursor": "g-0000000002", "messages": lines });
+    inbox_says(&stand, 200, portion);
     stand.fake.set(
         "conversations.members",
         Ok(json!({ "ok": true, "members": ["U0BOT", "U1"] })),

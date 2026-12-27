@@ -819,9 +819,11 @@ async fn a_joined_machine_serves_its_server_the_subscriptions_window_and_keeps_i
     long["displayMessage"] = json!("Hi");
     let (status, told) = request("chat", "", Some(long)).await;
     assert_eq!((status, told), (200, json!({"reply":"test reply"})));
-    let (_, history) = request("session", "", Some(session_body("history", "a1"))).await;
-    assert_eq!(history["agentId"], "a1");
-    assert_eq!(history["entries"][0]["text"], "Hi");
+    let (_, seen) = request("session", "", Some(session_body("read", "a1"))).await;
+    assert_eq!(
+        (&seen["agentId"], &seen["data"]),
+        (&json!("a1"), &json!("output"))
+    );
     assert_eq!(node_calls.lock().unwrap().chat, 2);
     assert_eq!(host_calls.lock().unwrap().chat, 0);
     assert_eq!(host_calls.lock().unwrap().rates, 0);

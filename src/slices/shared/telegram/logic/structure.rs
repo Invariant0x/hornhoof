@@ -177,7 +177,6 @@ fn topic_refused(error: &BotError) -> &'static str {
 /// Brings Telegram to what the Centre of communication holds now. What is there already is left as it is; the
 /// error says what is lacking.
 pub(super) async fn bring(engine: &Engine) -> Result<(), &'static str> {
-    let _setup = engine.setup.lock().await;
     let api = engine.api().ok_or("no_bot")?;
     let (bot_id, links) = engine
         .read(|s| (s.bot.as_ref().map(|b| b.id), s.links.clone()))
@@ -345,7 +344,6 @@ async fn common_chat(
                 g.blocked = None;
                 s.outgoing
                     .retain(|o| o.chat_id != chat_id || o.conversation != conversation);
-                s.carried.remove(&format!("{chat}/{conversation}"));
             }
         })
         .map_err(|_| "storage_unavailable")?;
@@ -399,7 +397,6 @@ async fn common_chat(
                     t.feed_started = conversation != LOUNGE;
                 }
                 g.blocked = None;
-                s.carried.remove(&format!("{chat}/{conversation}"));
             })
             .map_err(|_| "storage_unavailable")?;
     }
@@ -525,6 +522,6 @@ impl Engine {
     }
 }
 
-fn field<'a>(turn: &'a Value, name: &str) -> Option<&'a str> {
+pub(super) fn field<'a>(turn: &'a Value, name: &str) -> Option<&'a str> {
     turn[name].as_str()
 }

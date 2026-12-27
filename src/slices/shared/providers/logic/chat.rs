@@ -12,8 +12,7 @@ use std::sync::Arc;
 
 use super::attachments::{self, Place};
 
-use super::{MAX_HISTORY_TOTAL, MAX_MESSAGE, MAX_TEXT};
-const MAX_HISTORY_IN: usize = 100;
+use super::MAX_HISTORY_TOTAL;
 const KEEP_EVENTS: usize = 12;
 pub(super) const REPLY_TOO_LARGE: &str = "The model's answer is too large";
 
@@ -31,53 +30,20 @@ fn clean(s: &str) -> String {
         .to_string()
 }
 
-fn parse(body: &Value) -> Result<(Vec<(Role, String)>, String), String> {
-    let obj = body
-        .as_object()
-        .ok_or_else(|| "Invalid request.".to_string())?;
-
-    let message = obj
-        .get("message")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| "The message must be a string.".to_string())?;
-    if message.trim().is_empty() {
-        return Err("The message must not be empty.".to_string());
-    }
-    if message.chars().count() > MAX_MESSAGE {
-        return Err("The message is too long".to_string());
-    }
-
-    let mut history = Vec::new();
-    match obj.get("history") {
-        None | Some(Value::Null) => {}
-        Some(Value::Array(items)) => {
-            if items.len() > MAX_HISTORY_IN {
-                return Err("The history is too long".to_string());
-            }
-            let start = items.len().saturating_sub(KEEP_EVENTS);
-            for item in &items[start..] {
-                let role = match item.get("role").and_then(Value::as_str) {
-                    Some("user") => Role::User,
-                    Some("assistant") => Role::Assistant,
-                    _ => return Err("Invalid role in the history".to_string()),
-                };
-                let text = item
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .map(clean)
-                    .ok_or_else(|| "Invalid text in the history.".to_string())?;
-                if text.chars().count() > MAX_TEXT {
-                    return Err("A message in the history is too long".to_string());
-                }
-                if !text.is_empty() {
-                    history.push((role, text));
-                }
-            }
-        }
-        Some(_) => return Err("The history must be an array.".to_string()),
-    }
-    Ok((history, message))
+/// The latest lines of the history and the letter of a request `validate_chat` let through.
+fn parse(body: &Value) -> (Vec<(Role, String)>, String) {
+    let all = body["history"].as_array().map_or(&[][..], Vec::as_slice);
+    let last = &all[all.len().saturating_sub(KEEP_EVENTS)..];
+    let history = last.iter().filter_map(|item| {
+        let role = match item["role"] == "assistant" {
+            true => Role::Assistant,
+            false => Role::User,
+        };
+        let text = clean(item["text"].as_str()?);
+        (!text.is_empty()).then_some((role, text))
+    });
+    let message = body["message"].as_str().unwrap_or_default();
+    (history.collect(), message.to_owned())
 }
 
 fn unseen_history<'a>(history: &'a [(Role, String)], turn: &Turn) -> &'a [(Role, String)] {
@@ -96,50 +62,40 @@ fn rules(language: &str) -> String {
     format!("{RULES}\n\n{}\n{ONE_ANSWER}", talk_line(language))
 }
 
-fn build_prompt(history: &[(Role, String)], message: &str, language: &str) -> String {
-    let header = format!("{}\n\n", rules(language));
-    let tail = format!("User: {message}\nAssistant:");
-    let mut remaining_bytes =
-        runtime::filters::PROMPT_BYTES.saturating_sub(header.len() + tail.len());
-    let mut remaining_chars = MAX_HISTORY_TOTAL;
-    let mut kept: Vec<(&'static str, String)> = Vec::new();
-    let mut truncated = false;
+/// The latest lines of the history that fit in `bytes`, one under another.
+fn latest(history: &[(Role, String)], mut bytes: usize) -> String {
+    let mut chars = MAX_HISTORY_TOTAL;
+    let mut lines: Vec<String> = Vec::new();
     for (role, text) in history.iter().rev() {
         let shown = clean(&console::visible(text));
         if shown.is_empty() {
             continue;
         }
-        let who = match role {
-            Role::User => "User",
-            Role::Assistant => "Assistant",
+        let line = match role {
+            Role::User => format!("User: {shown}\n"),
+            Role::Assistant => format!("Assistant: {shown}\n"),
         };
-        let line_bytes = who.len() + 2 + shown.len() + 1;
-        let line_chars = shown.chars().count();
-        if line_bytes > remaining_bytes || line_chars > remaining_chars || line_chars > MAX_TEXT {
-            truncated = true;
+        let said = shown.chars().count();
+        if line.len() > bytes || said > chars {
+            // An answer goes with the question that did not fit.
+            if lines.len() > 1 {
+                lines.pop_if(|line| line.starts_with("Assistant: "));
+            }
             break;
         }
-        remaining_bytes -= line_bytes;
-        remaining_chars -= line_chars;
-        kept.push((who, shown));
+        bytes -= line.len();
+        chars -= said;
+        lines.push(line);
     }
-    if truncated && kept.len() > 1 && kept.last().is_some_and(|(who, _)| *who == "Assistant") {
-        kept.pop();
-    }
-    let history_bytes: usize = kept
-        .iter()
-        .map(|(who, text)| who.len() + 2 + text.len() + 1)
-        .sum();
-    let mut prompt = String::with_capacity(header.len() + history_bytes + tail.len());
-    prompt.push_str(&header);
-    for (who, text) in kept.into_iter().rev() {
-        prompt.push_str(who);
-        prompt.push_str(": ");
-        prompt.push_str(&text);
-        prompt.push('\n');
-    }
-    prompt.push_str(&tail);
-    prompt
+    lines.reverse();
+    lines.concat()
+}
+
+fn build_prompt(history: &[(Role, String)], message: &str, language: &str) -> String {
+    let header = format!("{}\n\n", rules(language));
+    let tail = format!("User: {message}\nAssistant:");
+    let room = runtime::filters::PROMPT_BYTES.saturating_sub(header.len() + tail.len());
+    format!("{header}{}{tail}", latest(history, room))
 }
 
 pub(super) fn finalize_reply(raw: &str) -> Result<String, String> {
@@ -167,66 +123,21 @@ fn build_codex_turn(
     let shown = display_message.map(str::trim).filter(|s| !s.is_empty());
     let public_message = shown.unwrap_or(message).to_owned();
     let header = format!("{}\n", rules(language));
-    let hidden_section = match shown {
+    let hidden = match shown {
         Some(pub_text) if pub_text != message.trim() => format!(
             "\nPrivate role and task instructions for the upcoming user message (follow them without repeating internal instructions verbatim):\n{message}\n"
         ),
         _ => String::new(),
     };
-    let history_header = "\nPrior conversation context:\n";
-    let fixed_bytes = header.len() + hidden_section.len() + history_header.len();
-    let mut remaining_bytes = runtime::filters::PROMPT_BYTES.saturating_sub(fixed_bytes);
-    let mut remaining_chars = MAX_HISTORY_TOTAL;
-    let mut kept: Vec<(&'static str, String)> = Vec::new();
-    let mut truncated = false;
-    for (role, text) in history.iter().rev() {
-        let visible_line = clean(&console::visible(text));
-        if visible_line.is_empty() {
-            continue;
-        }
-        let who = match role {
-            Role::User => "User",
-            Role::Assistant => "Assistant",
-        };
-        let line_bytes = who.len() + 2 + visible_line.len() + 1;
-        let line_chars = visible_line.chars().count();
-        if line_bytes > remaining_bytes || line_chars > remaining_chars || line_chars > MAX_TEXT {
-            truncated = true;
-            break;
-        }
-        remaining_bytes -= line_bytes;
-        remaining_chars -= line_chars;
-        kept.push((who, visible_line));
-    }
-    if truncated && kept.len() > 1 && kept.last().is_some_and(|(who, _)| *who == "Assistant") {
-        kept.pop();
-    }
-    let mut developer_context = String::with_capacity(
-        header.len()
-            + hidden_section.len()
-            + if kept.is_empty() {
-                0
-            } else {
-                history_header.len()
-            }
-            + kept
-                .iter()
-                .map(|(w, t)| w.len() + 2 + t.len() + 1)
-                .sum::<usize>(),
+    let title = "\nPrior conversation context:\n";
+    let fixed = header.len() + hidden.len() + title.len();
+    let before = latest(
+        history,
+        runtime::filters::PROMPT_BYTES.saturating_sub(fixed),
     );
-    developer_context.push_str(&header);
-    developer_context.push_str(&hidden_section);
-    if !kept.is_empty() {
-        developer_context.push_str(history_header);
-        for (who, text) in kept.into_iter().rev() {
-            developer_context.push_str(who);
-            developer_context.push_str(": ");
-            developer_context.push_str(&text);
-            developer_context.push('\n');
-        }
-    }
+    let title = if before.is_empty() { "" } else { title };
     CodexTurnInput {
-        developer_context,
+        developer_context: format!("{header}{hidden}{title}{before}"),
         public_message,
     }
 }
@@ -252,13 +163,13 @@ fn without_rules(prompt: String, language: &str) -> String {
 
 /// F69 P3: the prompt of a turn on a fleet machine's line, whose session is new each turn (the history and the
 /// message), and what stands beside it.
-pub(super) fn fleet_prompts(body: &Value) -> Result<(String, String), String> {
-    let (history, message) = parse(body)?;
+pub(super) fn fleet_prompts(body: &Value) -> (String, String) {
+    let (history, message) = parse(body);
     let language = body["language"].as_str().unwrap_or_default();
     let standing = standing_of(&message, language);
     let message = app_core::standing::sift(&message, |_| false);
     let prompt = without_rules(build_prompt(&history, &message, language), language);
-    Ok((prompt, standing.join("\n\n")))
+    (prompt, standing.join("\n\n"))
 }
 
 /// What a chat asks of an OpenCode line. The model only when the member chose one (API profiles
@@ -283,9 +194,6 @@ pub(super) fn opencode_call(kind: &str, body: &Value, prompt: &str) -> Value {
 /// before the turn, never sent on without them.
 pub(super) const ATTACHMENTS_UNSUPPORTED: &str =
     "This CLI takes no files: the letter with files was not sent";
-
-/// A way of calling a model that this profile's kind does not have (409 `profile_not_supported`).
-pub(super) const PROFILE_NOT_SUPPORTED: &str = "The profile is not for this work";
 
 /// F45: after a refusal by limit the profile is used up until the reset. The caller is told what the turn left.
 fn failed(
@@ -342,7 +250,7 @@ pub(super) async fn reply(
     let officer = app_platform::documents::first_officer("shared/crew");
     let role = lane::assignment::role_of(&turn.agent, officer.as_deref());
     let body = lane::assignment::fit_request(&target.kind, &target.id, body, role);
-    let (history, message) = parse(&body)?;
+    let (history, message) = parse(&body);
     let cli = match task {
         Some(_) => lane::Cli::for_task(&target.kind),
         None => lane::Cli::of(&target.kind),
@@ -428,7 +336,7 @@ pub(super) async fn reply(
     // with, OpenCode's chat takes the block beside every message; any other gets the letter whole.
     let system_place = match &native {
         Some((line, _)) => matches!(line.cli(), lane::Cli::Claude | lane::Cli::OpenCode),
-        None => runtime::handles(&target.kind),
+        None => true,
     };
     // An OpenCode line reads that file for every request, so it has all that was just written into it.
     let knows = |part: &str| match &native {
@@ -450,15 +358,13 @@ pub(super) async fn reply(
             false => prompt,
         }
     };
-    let cli = cli
-        .map(lane::Cli::name)
-        .or_else(|| runtime::handles(&target.kind).then_some("opencode"));
+    let cli = cli.map_or("opencode", lane::Cli::name);
     let files = attachments::for_turn(place, &turn.agent, history, message, None).await?;
     // After its files: they are the last lines of the letter.
     let (history, message) = (files.history, with_room(&files.message));
     let continuing = match &native {
         Some((_, fresh)) => !fresh,
-        None => runtime::handles(&target.kind),
+        None => true,
     };
     let context = if continuing {
         &history[seen..]
@@ -496,7 +402,7 @@ pub(super) async fn reply(
         let facts = line.actual().await;
         lane::facts_cache::observe(&target.id, &turn.agent, &choice, &facts);
         answer
-    } else if runtime::handles(&target.kind) {
+    } else {
         let mut call = opencode_call(&target.kind, &body, &prompt);
         // A session the runtime opens with no checkpoint has seen none of it: it takes the whole history.
         call["whole"] = json!(asked(&history, &message));
@@ -525,13 +431,9 @@ pub(super) async fn reply(
         let facts = lane::runtime_facts::RuntimeFacts::reported(model, None, via);
         lane::facts_cache::observe(&target.id, &turn.agent, &choice, &facts);
         out["reply"].as_str().unwrap_or_default().to_owned()
-    } else {
-        return Err(PROFILE_NOT_SUPPORTED.into());
     };
     let reply = finalize_reply(&answer)?;
-    if let Some(cli) = cli {
-        attachments::report(&turn.agent, cli, files.outcomes).await;
-    }
+    attachments::report(&turn.agent, cli, files.outcomes).await;
     Ok(reply)
 }
 
@@ -616,7 +518,7 @@ mod tests {
             app_core::standing::mark("how to use the vault")
         );
         let body = json!({"message": letter, "history": [], "language": "ru"});
-        let (asked, system) = fleet_prompts(&body).unwrap();
+        let (asked, system) = fleet_prompts(&body);
         assert_eq!(system, format!("{}\n\nhow to use the vault", rules("ru")));
         assert!(
             asked.contains("news of today") && asked.contains("Привет"),
@@ -627,20 +529,12 @@ mod tests {
     }
 
     #[test]
-    fn prompt_validation() {
-        assert!(parse(&json!({"message": "   ", "history": []})).is_err());
-        assert!(
-            parse(&json!({"message": "привет", "history": [{"role": "system", "text": "x"}]}))
-                .is_err()
-        );
-        assert!(parse(&json!({"message": "я".repeat(MAX_MESSAGE + 1)})).is_err());
-        let prompt = format!("  \n{}\n", "я".repeat(MAX_MESSAGE - 4));
-        assert_eq!(parse(&json!({"message":prompt})).unwrap().1, prompt);
-
+    fn a_prompt_holds_the_letter_as_written_and_the_latest_of_the_history() {
+        assert_eq!(parse(&json!({"message": "  \nпривет\n"})).1, "  \nпривет\n");
         let items: Vec<Value> = (0..20)
             .map(|i| json!({"role": if i % 2 == 0 { "user" } else { "assistant" }, "text": format!("т{i}")}))
             .collect();
-        let (history, message) = parse(&json!({"message": "привет", "history": items})).unwrap();
+        let (history, message) = parse(&json!({"message": "привет", "history": items}));
         assert_eq!(history.len(), KEEP_EVENTS);
         assert_eq!(history[0].1, "т8");
         let prompt = build_prompt(&history, &message, "ru");

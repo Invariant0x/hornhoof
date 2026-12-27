@@ -490,33 +490,31 @@ async fn only_a_whole_call_for_this_machine_is_accepted() {
     }
 }
 
+/// A ship of an earlier version sends one: nothing makes a working copy for it here.
 #[tokio::test]
 async fn a_call_with_a_task_is_refused_for_want_of_a_working_copy_and_nothing_of_it_runs() {
     let _pause_guard = app_platform::work::pause_test_guard().await;
     let wired = lane_runtime_line(Line::Speaks);
     let af = afleet(Some(wired.port.clone())).await;
-    let (relay, asked) = relay_saying(Ok(model_ok()));
-    af.server.set_relay(relay);
-    let _rounds = up(&af).await;
-    let (status, told) = chat_through(&af, chat_for_task("t-1", None)).await;
+    let order = json!({"op": "call", "order": "o-1", "machineId": af.id, "agent": "a1", "task": "t-1",
+        "session": "s-1", "token": "k-1", "lane": {"kind": "api", "protocol": "openai", "model": null},
+        "request": chat_for_task("t-1", None)});
+    let order = machine::accepted(&order, &af.id).unwrap();
+    let client = af.machine.client().unwrap().unwrap();
+    // The server gave no such order: only what the machine says is looked at.
+    let _ = af.machine.run_call(&client, order).await;
+    let said = &sent_with(&af, "reply")[0];
     assert_eq!(
-        (status, told["error"].as_str()),
-        (StatusCode::SERVICE_UNAVAILABLE, Some("workspace-not-ready")),
-        "{told}"
+        (&said["status"], &said["data"]),
+        (
+            &json!("refused"),
+            &json!({"status": 503, "body": {"error": "workspace-not-ready"}})
+        )
     );
     assert!(
         wired.told.lock().unwrap().is_empty(),
         "providers was not asked"
     );
-    assert!(asked.lock().unwrap().is_empty());
-    let ops = sent_ops(&af);
-    assert!(
-        !ops.iter()
-            .any(|op| matches!(op.as_str(), "fetch" | "model" | "package")),
-        "{ops:?}"
-    );
-    assert_eq!(sent_with(&af, "reply")[0]["status"], "refused");
-    assert_eq!(held(&af.server), (0, 0, 0));
 }
 
 #[tokio::test]

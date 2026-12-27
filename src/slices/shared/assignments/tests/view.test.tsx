@@ -98,7 +98,7 @@ test("an owner filter includes shared tasks even for a secondary participant", (
 });
 
 test("a new workspace starts with one creation action even without a goal", () => {
-  const first = renderToStaticMarkup(<View onChange={() => {}} />);
+  const first = renderToStaticMarkup(<View onSave={async () => true} />);
   expect(first).toContain("No tasks yet");
   expect(first.match(/data-tone="primary"/g)).toHaveLength(1);
   expect(first).toContain("Goals");
@@ -106,6 +106,8 @@ test("a new workspace starts with one creation action even without a goal", () =
   expect(first).not.toMatch(/aria-haspopup="listbox"|type="search"/i);
   const [created] = replaceItem([], { ...task, ownerIds: [] }, false);
   expect(created?.title).toBe(task.title);
+  // A board that saves nothing is read only.
+  expect(renderToStaticMarkup(<View />)).not.toContain("New task");
 });
 test("localizes controls and status search without translating task text", () => {
   for (const [language, cta, board, query] of [
@@ -115,7 +117,7 @@ test("localizes controls and status search without translating task text", () =>
   ] as const) {
     const html = renderToStaticMarkup(
       <LocaleProvider initial={language}>
-        <View items={[task]} onChange={() => {}} />
+        <View items={[task]} onSave={async () => true} />
       </LocaleProvider>,
     );
     expect(html).toContain(cta);
@@ -282,7 +284,7 @@ test("board uses shared CutFrame/Button without adding navigation tabs", () => {
     <View
       directory={linked}
       items={[task]}
-      onChange={() => {}}
+      onSave={async () => true}
       onMeeting={() => {}}
       onSendToPhone={() => {}}
     />,
@@ -460,7 +462,7 @@ test("cancelled tasks are excluded from execution, workloads and progress counte
   expect(groups.some((g) => g.id === unassigned)).toBe(false);
 
   const boardHtml = renderToStaticMarkup(
-    <View directory={linked} items={items} goal="Launch" onChange={() => {}} />,
+    <View directory={linked} items={items} goal="Launch" onSave={async () => true} />,
   );
   expect(boardHtml).toContain("Completed 1 of 2");
   expect(boardHtml.match(/<section class="[^"]*column[^"]*"/g)).toHaveLength(4);
@@ -468,13 +470,13 @@ test("cancelled tasks are excluded from execution, workloads and progress counte
   expect(boardHtml).toContain('data-due="overdue"');
 
   const noCancelledHtml = renderToStaticMarkup(
-    <View directory={linked} items={[items[0]!, items[3]!]} goal="Launch" onChange={() => {}} />,
+    <View directory={linked} items={[items[0]!, items[3]!]} goal="Launch" onSave={async () => true} />,
   );
   expect(noCancelledHtml.match(/<section class="[^"]*column[^"]*"/g)).toHaveLength(4);
   expect(noCancelledHtml).not.toContain("cancelledBar");
 
   const pausedBoardHtml = renderToStaticMarkup(
-    <View directory={linked} items={items} goal="Launch" paused onChange={() => {}} />,
+    <View directory={linked} items={items} goal="Launch" paused onSave={async () => true} />,
   );
   expect(pausedBoardHtml).toContain('aria-label="Paused"');
   expect(pausedBoardHtml).toContain('data-due="overdue"');
@@ -560,7 +562,7 @@ test("a task handed off after an exclusion shows its own status and who left, in
   ] as const) {
     const html = renderToStaticMarkup(
       <LocaleProvider initial={language}>
-        <View items={[task, handed]} directory={team} onChange={() => {}} />
+        <View items={[task, handed]} directory={team} onSave={async () => true} />
       </LocaleProvider>,
     );
     expect(html).toContain(label);
@@ -569,7 +571,7 @@ test("a task handed off after an exclusion shows its own status and who left, in
   }
   const plain = renderToStaticMarkup(
     <LocaleProvider initial="en">
-      <View items={[task]} directory={team} onChange={() => {}} />
+      <View items={[task]} directory={team} onSave={async () => true} />
     </LocaleProvider>,
   );
   expect(plain).toContain('data-wide="false"');
@@ -784,7 +786,7 @@ test("an open task says why its agent cannot be asked; a finished one and a reas
       <View
         directory={linked}
         items={[{ ...task, status: "pending", ownerIds: ["b"], ...row }]}
-        onChange={() => {}}
+        onSave={async () => true}
         waiting={() => "Threshold reached"}
       />,
     );

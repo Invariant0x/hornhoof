@@ -53,7 +53,7 @@ async fn fetch(
     };
     ask(&work.server, from, command).await
 }
-/// A call for the task `t-1` that is open while `during` runs on the machine's side.
+/// A turn on the task `t-1` that is open while `during` runs on the machine's side.
 async fn while_task_open<T, F, Fut>(work: &Work, during: F) -> T
 where
     F: FnOnce(Value) -> Fut,
@@ -72,7 +72,7 @@ where
         .await;
         got
     };
-    let (_, got) = tokio::join!(chat_with(work, chat_for_task("t-1", None)), machine_side);
+    let (_, got) = tokio::join!(turn_on(work, "t-1"), machine_side);
     got
 }
 
@@ -191,7 +191,7 @@ async fn a_fetch_is_refused_without_asking_for_a_bundle_unless_it_is_the_open_ca
     // The call is over: its token does not fetch any more.
     let token = order["token"].as_str().unwrap().to_owned();
     assert_eq!(fetch(&work, &work.machine, &order, &token, 0).await.0, 403);
-    // A call with no task has no bundle: said so, and nothing is asked of task-copies.
+    // A call with no task has no bundle: nothing is asked of task-copies.
     let machine_side = async {
         let order = next_order(&work.server, &work.machine).await;
         let token = order["token"].as_str().unwrap().to_owned();
@@ -209,7 +209,7 @@ async fn a_fetch_is_refused_without_asking_for_a_bundle_unless_it_is_the_open_ca
     let (_, (status, told)) = tokio::join!(chat(&work), machine_side);
     assert_eq!(
         (status, told["error"].as_str()),
-        (409, Some("no-task")),
+        (403, Some("denied")),
         "{told}"
     );
     assert!(
@@ -312,7 +312,7 @@ async fn an_export_is_held_while_the_call_lives_and_let_go_with_it_and_the_next_
     };
     work.server
         .set_call_wait(std::time::Duration::from_millis(300));
-    let (cut, ()) = tokio::join!(chat_with(&work, chat_for_task("t-1", None)), machine_side);
+    let (cut, ()) = tokio::join!(turn_on(&work, "t-1"), machine_side);
     assert_eq!(cut.0, StatusCode::GATEWAY_TIMEOUT);
     for _ in 0..50 {
         if seen.lock().unwrap().given[1].upgrade().is_none() {

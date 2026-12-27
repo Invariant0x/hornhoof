@@ -186,7 +186,6 @@ async fn removing_a_draft_link_leaves_the_original_and_a_link_survives_a_restart
     let restarted = routes(MediaState::new(
         Store::new(rig.store.data_dir().to_path_buf(), 64 * 1024 * 1024),
         Arc::new(|_: &Thread| true),
-        Arc::new(|| false),
         Arc::new(|| 2_000_000),
     ));
     let mut req = get("direct:lev", &link);
@@ -253,16 +252,6 @@ async fn the_project_files_are_the_sent_originals_newest_first() {
     assert!(files[0].get("path").is_none());
 }
 
-/// A router over the rig's folder with its own quota and pause: the project after a restart, or in another state.
-fn router(rig: &Rig, quota: u64, paused: bool) -> Router {
-    routes(MediaState::new(
-        Store::new(rig.store.data_dir().to_path_buf(), quota),
-        Arc::new(|_: &Thread| true),
-        Arc::new(move || paused),
-        Arc::new(|| 2_000_000),
-    ))
-}
-
 async fn asked_of(app: Router, req: Request<Body>, access: Access) -> (StatusCode, Value) {
     let mut req = req;
     req.extensions_mut().insert(access);
@@ -275,7 +264,7 @@ async fn asked_of(app: Router, req: Request<Body>, access: Access) -> (StatusCod
 }
 
 #[tokio::test]
-async fn only_the_captain_takes_and_lists_and_a_paused_project_or_a_failed_write_leaves_no_draft() {
+async fn only_the_captain_takes_and_lists_and_a_refusal_leaves_no_draft() {
     let rig = rig();
     let source = upload(&rig, "direct:mira").await;
     send_letter(&rig, "direct:mira", "l1", &source);
@@ -283,16 +272,11 @@ async fn only_the_captain_takes_and_lists_and_a_paused_project_or_a_failed_write
         user: Some(person("guest", false)),
         ..owner_access()
     };
-    let take = || take_request("direct:lev", "direct:mira", &source);
-    for req in [take(), Request::get("/files").body(Body::empty()).unwrap()] {
-        let (status, _) = asked_of(router(&rig, 1 << 26, false), req, guest()).await;
+    let take = take_request("direct:lev", "direct:mira", &source);
+    for req in [take, Request::get("/files").body(Body::empty()).unwrap()] {
+        let (status, _) = asked_of(rig.app.clone(), req, guest()).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
-    let (status, body) = asked_of(router(&rig, 1 << 26, true), take(), owner_access()).await;
-    assert_eq!(
-        (status, body["code"].as_str()),
-        (StatusCode::SERVICE_UNAVAILABLE, Some("paused"))
-    );
     assert!(files_on_disk(&rig, "direct-lev").is_empty());
     // A letter that took the source but is not written yet: not a sent file.
     let pending = upload(&rig, "direct:mira").await;

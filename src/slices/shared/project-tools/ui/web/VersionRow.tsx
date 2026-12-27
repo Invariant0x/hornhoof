@@ -40,23 +40,22 @@ function canRollbackVersion(tool: ProjectTool, ver: ToolVersion): boolean {
       tool.activeVersion &&
       tool.activeVersion !== ver.version &&
       ver.activatedAt != null &&
-      ver.permissions.every((p) => tool.grantedPermissions.includes(p)) &&
-      (ver.initiator !== "officer" || ver.consentedAt != null),
+      ver.permissions.every((p) => tool.grantedPermissions.includes(p)),
   );
 }
 
 export function VersionRow({
   ver,
-  applyAndClearDiff,
+  changedAnew,
   ...actions
-}: ToolActions & { ver: ToolVersion; applyAndClearDiff: ToolActions["apply"] }) {
-  const { tool, revision, owner, paused, busy, snapshot, t, run, apply } = actions;
+}: ToolActions & { ver: ToolVersion; changedAnew: () => void }) {
+  const { tool, revision, owner, paused, busy, snapshot, t, run, changed } = actions;
   const [consent, setConsent] = useState(false);
   const code = useVersionSource(tool.id, ver.version);
   // The consent was given for one activation: an activated or rejected version asks again.
-  const settle: ToolActions["apply"] = (rev, updated) => {
+  const settled = () => {
     setConsent(false);
-    applyAndClearDiff(rev, updated);
+    changedAnew();
   };
   return (
     <div className={s.version}>
@@ -76,11 +75,6 @@ export function VersionRow({
               ? ` · ${t.sourceSize}: ${ver.sourceBytes} ${t.bytesLabel}`
               : ""}
           </p>
-          {ver.rejectReason && (
-            <p className={s.sub}>
-              {t.rejectReason}: {ver.rejectReason}
-            </p>
-          )}
         </div>
         {ver.sourceFile && (
           <Button
@@ -107,7 +101,7 @@ export function VersionRow({
             <Button
               type="button"
               disabled={busy || paused}
-              onClick={press(run, apply, (signal) =>
+              onClick={press(run, changed, (signal) =>
                 runToolTrial(tool.id, ver.version, revision, snapshot, signal),
               )}
             >
@@ -130,7 +124,7 @@ export function VersionRow({
             type="button"
             variant="primary"
             disabled={busy || paused || !ver.lastTrial?.passed}
-            onClick={press(run, settle, (signal) =>
+            onClick={press(run, settled, (signal) =>
               activateToolVersion(tool.id, ver.version, revision, ver.consentRequired && consent, signal),
             )}
           >
@@ -140,7 +134,7 @@ export function VersionRow({
             <Button
               type="button"
               disabled={busy}
-              onClick={press(run, applyAndClearDiff, (signal) =>
+              onClick={press(run, changedAnew, (signal) =>
                 rollbackProjectTool(tool.id, revision, ver.version, signal),
               )}
             >
@@ -150,8 +144,8 @@ export function VersionRow({
           <Button
             type="button"
             disabled={busy}
-            onClick={press(run, settle, (signal) =>
-              rejectToolVersion(tool.id, ver.version, revision, undefined, signal),
+            onClick={press(run, settled, (signal) =>
+              rejectToolVersion(tool.id, ver.version, revision, signal),
             )}
           >
             {t.rejectBtn}

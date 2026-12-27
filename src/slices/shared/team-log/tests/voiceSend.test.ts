@@ -10,7 +10,7 @@ const done = { id: "a".repeat(32), name: "voice.webm", type: "audio/webm", size:
 const recording = () => new File([new Uint8Array(3)], "voice.webm", { type: "audio/webm" });
 
 async function rig(over: Partial<ChatPorts> = {}, media: Partial<MediaPorts> = {}) {
-  const ports: MediaPorts = { upload: vi.fn(async () => done), remove: vi.fn(async () => undefined), url: () => "", maxBytes: 10, ...media };
+  const ports: MediaPorts = { upload: vi.fn(async () => done), remove: vi.fn(async () => undefined), url: () => "", ...media };
   const send = vi.fn<ChatPorts["send"]>(async () => [{ who: "mira", body: "heard" }]);
   const store = new ChatStore({ load: async () => [], send, paused: () => false, media: () => ports, ...over });
   store.open("direct:mira");
@@ -65,8 +65,8 @@ test("a refused send takes the line back and rejects; the retry uploads nothing 
   expect(r.store.thread("direct:mira").messages).toHaveLength(1);
 });
 
-test("a pause, a missing port, a too large file: nothing is uploaded or sent", async () => {
-  for (const r of [await rig({ paused: () => true }), await rig({ media: () => undefined }), await rig({}, { maxBytes: 1 })]) {
+test("a pause or a missing port: nothing is uploaded or sent", async () => {
+  for (const r of [await rig({ paused: () => true }), await rig({ media: () => undefined })]) {
     await expect(r.store.sendVoice("direct:mira", recording())).rejects.toThrow();
     expect(r.media.upload).not.toHaveBeenCalled();
     expect(r.send).not.toHaveBeenCalled();

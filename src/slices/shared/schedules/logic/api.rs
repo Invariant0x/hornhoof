@@ -42,7 +42,7 @@ fn shared_runtime() -> &'static Arc<Runtime> {
 }
 
 pub(super) fn start_live(dispatcher: Arc<dyn WorkerDispatch>, mailbox: Arc<dyn Mailbox>) {
-    shared_runtime().start_once(dispatcher, mailbox);
+    shared_runtime().start(dispatcher, mailbox);
 }
 
 pub(super) fn router() -> Router {
@@ -163,7 +163,6 @@ struct ListQuery {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SnapshotResponse {
-    paused: bool,
     worker_connected: bool,
     plans: Vec<PlanView>,
 }
@@ -207,7 +206,6 @@ async fn list_schedules(
     let plans = plans.iter().map(|p| runtime.view(p, &staff)).collect();
 
     Json(SnapshotResponse {
-        paused: runtime.is_paused(),
         worker_connected,
         plans,
     })
@@ -826,7 +824,6 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::CREATED);
         assert_eq!(body["agentId"], "dev-1");
-        assert_eq!(h.plan(0).created_by_actor.as_deref(), Some("dev-1"));
 
         // A developer schedules for QA, as a person in the crew would
         let (s, _, _) = send(
@@ -864,6 +861,5 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::CREATED);
         assert_eq!(body["agentId"], "qa-1");
-        assert_eq!(h.plan(2).created_by_actor.as_deref(), Some("cap-1"));
     }
 }

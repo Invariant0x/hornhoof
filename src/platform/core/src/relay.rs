@@ -152,13 +152,11 @@ pub enum Taken {
 }
 
 /// A refusal closes a message only when the same request would always get it: a time limit, a paused
-/// company (423) and too many requests wait. With `route_may_be_missing` a 404 or 405 waits too: the
-/// owner's route is not there yet.
-pub fn taken<V, E>(answer: &Result<(u16, V), E>, route_may_be_missing: bool) -> Taken {
+/// company (423) and too many requests wait.
+pub fn taken<V, E>(answer: &Result<(u16, V), E>) -> Taken {
     match answer {
         Ok((200..300, _)) => Taken::Kept,
         Ok((408 | 423 | 429, _)) => Taken::Later,
-        Ok((404 | 405, _)) if route_may_be_missing => Taken::Later,
         Ok((400..500, _)) => Taken::Refused,
         _ => Taken::Later,
     }
@@ -232,12 +230,10 @@ pub fn gate(linked: bool, person: Option<Person>) -> Gate {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reply {
-    /// Nobody may receive it any more: stop waiting for it.
-    Drop,
     Wait,
     /// The text to send to the person.
     Send(String),
-    /// Finished with nothing to send.
+    /// Finished with nothing to send, or nobody may receive it any more.
     Done,
     /// It waits at a limit of the subscription: the person is told, once, and the answer is still waited for.
     Held,
@@ -255,7 +251,7 @@ pub fn letter_reply(state: &str, text: Option<&str>) -> Reply {
 }
 
 /// Takes the letter's entry off the list of those waited for, as the reply says. `Wait` and `Held` leave the
-/// list as it is; `Drop` and `Done` take the entry off; `Send` takes it off and gives it back with the text to send.
+/// list as it is; `Done` takes the entry off; `Send` takes it off and gives it back with the text to send.
 /// An entry that is not there any more (taken off before) gives nothing and changes nothing.
 pub fn settle<T>(
     awaiting: &mut Vec<T>,
@@ -265,7 +261,7 @@ pub fn settle<T>(
     let at = awaiting.iter().position(is)?;
     match reply {
         Reply::Wait | Reply::Held => None,
-        Reply::Drop | Reply::Done => {
+        Reply::Done => {
             awaiting.remove(at);
             None
         }
@@ -308,7 +304,7 @@ pub async fn answers_once(a: &impl Answers) {
             Ok(served) => served,
             Err(Gate::Wait) => continue,
             Err(_) => {
-                a.settle(&item, Reply::Drop);
+                a.settle(&item, Reply::Done);
                 continue;
             }
         };

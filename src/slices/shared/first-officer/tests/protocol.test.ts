@@ -13,49 +13,21 @@ const officer = (extra: Partial<Directory["members"][number]>): Directory => ({
   ],
   machines: [{ id: "m", name: "Air", platform: "mac", online: true }],
 });
-const count = (text: string, part: string) => text.split(part).length - 1;
-const talk: Line[] = [
-  { role: "user", text: "Хочу двуязычный сайт студии, русский и английский." },
-  { role: "assistant", text: "Понял. С чего начнём?" },
-];
-
-test("only enabled custom skills reach the chat, each once, and mission-dialogue alone opens goal discovery", async () => {
-  const skills = [
-    { id: "warm", label: "Tone", instruction: "Answer warmly." },
-    { id: "french", label: "Goal discovery", instruction: "OFF RULE: always reply in French." },
-    { id: "leaky", label: "Old", instruction: "api_key=disabled-and-never-sent" },
-  ];
-  const on = officer({ skills: [MISSION_DIALOGUE, "warm"], customSkills: skills, prompt: "Keep a calm tone." });
-  // The host profile already carries the enabled instruction: it must not be repeated.
+test("the profile goes to the model as it is, and mission-dialogue alone opens goal discovery", async () => {
   const profile = "Identity: Nova.\nAnswer warmly.";
   const send = vi.fn(async (_prompt: string, _history: readonly Line[], _display: string) => "Расскажите подробнее.");
-  const chat = await discuss({ kind: "main" }, "Привет", send, profile, on, "ru");
-  send.mockResolvedValueOnce("Для кого сайт?");
-  await discuss({ kind: "main", history: talk }, "Дальше", send, profile, on, "ru");
-  // A secret in a switched-off skill neither leaks nor blocks the conversation.
-  const prompts = [send.mock.calls[0]![0], send.mock.calls[1]![0]];
+  const chat = await discuss({ kind: "main" }, "Привет", send, profile, officer({ skills: [MISSION_DIALOGUE] }), "ru");
   expect(chat.message).toBe("Расскажите подробнее.");
-  for (const prompt of prompts) {
-    expect(count(prompt, "Answer warmly.")).toBe(1);
-    expect(count(prompt, "Keep a calm tone.")).toBe(1);
-    expect(prompt).not.toContain("OFF RULE");
-    expect(prompt).not.toContain("disabled-and-never-sent");
-  }
+  expect(send.mock.calls[0]![0]).toContain(profile);
   expect(send.mock.calls[0]![0]).toContain(GOAL_CONTINUATION_RULE);
 
-  // Without the stable ID there is no discovery, even if a
-  // disabled skill or the profile talks about goal discovery.
-  const off = officer({ skills: ["warm"], customSkills: skills });
-  await discuss({ kind: "main" }, "Привет", send, "goal discovery please", off, "ru");
-  expect(send.mock.calls[2]![0]).not.toContain(GOAL_CONTINUATION_RULE);
-  expect(send.mock.calls[2]![0]).toContain("Answer warmly.");
+  // Without the stable ID there is no discovery, even if the profile talks about it.
+  await discuss({ kind: "main" }, "Привет", send, "goal discovery please", officer({ skills: ["warm"] }), "ru");
+  expect(send.mock.calls[1]![0]).not.toContain(GOAL_CONTINUATION_RULE);
 
-  // A record that predates the skills list keeps every rule it was given.
-  const legacy = officer({ customSkills: [skills[0]!, skills[1]!] });
-  await discuss({ kind: "main" }, "Привет", send, "", legacy, "ru");
-  const old = send.mock.calls[3]![0];
-  expect(old).toContain("Answer warmly.");
-  expect(old).toContain("OFF RULE");
+  // A record that predates the skills list goes by its profile.
+  await discuss({ kind: "main" }, "Привет", send, "goal discovery please", officer({}), "ru");
+  expect(send.mock.calls[2]![0]).toContain(GOAL_CONTINUATION_RULE);
 });
 
 test("the infinite voyage rule follows mission-dialogue", () => {

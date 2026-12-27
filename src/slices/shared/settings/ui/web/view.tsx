@@ -1,5 +1,5 @@
 import type { Feature } from "@contract";
-import { api } from "#api";
+import { api, useResource } from "#api";
 import { BrandMark, Button, CopyButton, Field, LanguageMenu, Notice, Loading, Switch } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -50,29 +50,6 @@ type Props = Partial<Feature> & {
 const repo = "https://github.com/Invariant0x/hornhoof";
 const address = "/api/shared/settings";
 
-function useDetails<T>(path: string) {
-  const [result, setResult] = useState<T | null>();
-  const [attempt, refresh] = useState(0);
-  useEffect(() => {
-    const request = new AbortController();
-    api<T>(path, { signal: request.signal })
-      .then((value) => {
-        if (!request.signal.aborted) setResult(value);
-      })
-      .catch(() => {
-        if (!request.signal.aborted) setResult(null);
-      });
-    return () => request.abort();
-  }, [path, attempt]);
-  return {
-    result,
-    retry: () => {
-      setResult(undefined);
-      refresh((n) => n + 1);
-    },
-  };
-}
-
 /** The version page for a given state; «Try again» is offered only when the version could not be had. */
 export function AboutSheet({ state, onRetry, check }: { state: AboutState; onRetry: () => void; check?: Check | null }) {
   const t = useCopy(copy);
@@ -103,8 +80,8 @@ export function AboutSheet({ state, onRetry, check }: { state: AboutState; onRet
 }
 
 function useVersion() {
-  const { result, retry } = useDetails<{ version: string }>(address + "/version");
-  return { state: aboutState(result), onRetry: retry };
+  const { data, error, run } = useResource((signal) => api<{ version: string }>(address + "/version", { signal }));
+  return { state: aboutState(error ? null : (data ?? undefined)), onRetry: () => void run(async () => {}) };
 }
 function About() {
   return <AboutSheet {...useVersion()} check={useCheck()} />;
@@ -116,9 +93,9 @@ function MemberAbout() {
 
 function Docker() {
   const t = useCopy(copy);
-  const { result, retry } = useDetails<Installation>(address);
-  if (!result) return <Loading text={t.loading} error={result !== undefined && t.loadError} onRetry={retry} />;
-  return <LimitsEditor data={result} />;
+  const { data, error, run } = useResource((signal) => api<Installation>(address, { signal }));
+  if (!data) return <Loading text={t.loading} error={!!error && t.loadError} onRetry={() => void run(async () => {})} />;
+  return <LimitsEditor data={data} />;
 }
 
 export function LimitsEditor({ data }: { data: Installation }) {

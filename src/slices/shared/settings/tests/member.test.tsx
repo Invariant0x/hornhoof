@@ -16,7 +16,6 @@ test("a member's save sends the saved name and the chosen motion; the owner's ne
     name: "Маяк",
     motion: true,
   });
-  expect(submission({ name: "x", motion: "yes" } as never, unnamed, true)).toBeUndefined();
   expect(submission({ name: " Маяк ", motion: false }, { name: "Сокол", motion: true }, false)).toEqual({
     name: "Маяк",
     motion: false,

@@ -101,7 +101,6 @@ const media: MediaPorts = {
   },
   remove: async () => undefined,
   url: (thread, id) => "/api/shared/message-media/" + thread + "/media/" + id,
-  maxBytes: 1,
 };
 const file = { id: "a".repeat(32), name: "voice-20261221-021500.webm", type: "audio/webm", size: 2048 };
 const show = (body: string) =>

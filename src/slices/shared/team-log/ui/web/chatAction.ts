@@ -7,11 +7,6 @@ import { plain, type DirectedReply, type Mode } from "./meeting";
     route the inbox knows, a clarification to the member named. The same shape as the inbox's own. */
 export type RouteIntent = { kind: "decision" } | { kind: "clarification"; to: string };
 
-/** The inbox's refusals the chat explains in words; any other refusal is the plain `invalidAction`. */
-export type RouteRefusal = "no_route" | "no_intent" | "recipient_gone";
-const REFUSALS: ReadonlySet<string> = new Set<RouteRefusal>(["no_route", "no_intent", "recipient_gone"]);
-const isRefusal = (reason?: string): reason is RouteRefusal => reason !== undefined && REFUSALS.has(reason);
-
 /** Who a letter of this intent reaches, as the inbox's `resolveRecipient` answers. */
 export type ResolveRecipient = (
   directory: Directory,
@@ -68,7 +63,8 @@ export type ChatActionResult =
   | { kind: "consent"; proposal: PendingConsent }
   /** A question for a decision whose route ends at a person: it stays in the chat as text addressed to them. */
   | { kind: "to_person"; recipientId: string; name: string; text: string }
-  | { kind: "refused"; reason: RouteRefusal }
+  /** A question for a decision that has nobody to decide it. */
+  | { kind: "refused" }
   | { kind: "invalid" };
 
 export type MeetingReplyResult = { ok: true; reply: DirectedReply } | { ok: false };
@@ -156,7 +152,7 @@ function readChatAction(
     case "decision": {
       const { text } = command.command;
       const route = ports.resolveRecipient(directory, actorId, { kind: "decision" });
-      if (!route.ok) return isRefusal(route.reason) ? { kind: "refused", reason: route.reason } : { kind: "invalid" };
+      if (!route.ok) return { kind: route.reason === "no_route" ? "refused" : "invalid" };
       const { recipient } = route;
       if (recipient.kind === "human") return { kind: "to_person", recipientId: recipient.id, name: recipient.name, text };
       if (!ports.isConnectedAgent(directory, recipient.id)) return { kind: "invalid" };
@@ -197,14 +193,12 @@ export function parseMeetingTurnReply(
   return { ok: false };
 }
 
-/** The words `chatAnswer` uses; the refusals and the question for a person fall back when a host has older words. */
+/** The words `chatAnswer` uses. */
 export type AnswerWords = {
   invalidAction: string;
-  noRoute?: string;
-  noIntent?: string;
-  recipientGone?: string;
+  noRoute: string;
   /** The heading of a question for a decision that stays for a person; `{name}` is their name. */
-  decisionFor?: string;
+  decisionFor: string;
   /** The line of an action the agent gave no words of its own: a schedule after or every `{m}` minutes, once or
       daily at `{at}`; a meeting; a question to it or a letter to a colleague. `{order}` is what it says. */
   inMinutes: string;
@@ -241,14 +235,10 @@ function answerTo(parsed: ChatActionResult, words: AnswerWords): { text: string;
       return { text: parsed.text };
     case "invalid":
       return { text: words.invalidAction };
-    case "refused": {
-      const said = { no_route: words.noRoute, no_intent: words.noIntent, recipient_gone: words.recipientGone }[parsed.reason];
-      return { text: said ?? words.invalidAction };
-    }
-    case "to_person": {
-      const heading = words.decisionFor ? words.decisionFor.replace("{name}", parsed.name) : parsed.name;
-      return { text: heading + "\n\n" + parsed.text };
-    }
+    case "refused":
+      return { text: words.noRoute };
+    case "to_person":
+      return { text: words.decisionFor.replace("{name}", parsed.name) + "\n\n" + parsed.text };
     case "consent":
       return { text: told(parsed.proposal, words), consent: parsed.proposal };
   }

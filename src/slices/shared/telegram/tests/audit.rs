@@ -166,14 +166,12 @@ async fn common_chat_prunes_removed_department_topic_with_thread_id() {
                 text: "stale".into(),
                 ..Default::default()
             });
-            s.carry_line("-100/group:old", "l-old");
         })
         .unwrap();
     assert_eq!(press(&w).await, Value::Null);
     let state = w.state();
     assert!(!state.groups["-100"].topics.contains_key("group:old"));
     assert!(state.outgoing.iter().all(|o| o.conversation != "group:old"));
-    assert!(!state.carried.contains_key("-100/group:old"));
     w.run().await;
     assert!(w.company.calls_to("groups/old/feed").is_empty());
 }

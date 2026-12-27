@@ -57,7 +57,7 @@ test("opening the terminal asks the server to start the lane, on every attach of
     return body.action === "attach" ? mirror({ state: "no-lane", connection: undefined }) : mirror();
   });
   const frames: TerminalFrame[] = [];
-  const view = createLiveChannel(request, options)(assignment, "act").attach({ cols: 80, rows: 24 }, (f) => frames.push(f));
+  const view = createLiveChannel(request, options)(assignment).attach({ cols: 80, rows: 24 }, (f) => frames.push(f));
   await vi.advanceTimersByTimeAsync(1200);
   view.dispose();
   const attaches = bodies.filter((b) => b.action === "attach");
@@ -78,7 +78,7 @@ test("a lane that is not running is not a dead end: it is a state with a screen,
 });
 
 function channel(): TerminalChannel {
-  return { activation: "1", assignment, attach: () => ({ send: vi.fn(), dispose: vi.fn() }) };
+  return { assignment, attach: () => ({ send: vi.fn(), dispose: vi.fn() }) };
 }
 
 test("'view only' is not claimed before the server has said write:false", () => {
@@ -111,7 +111,7 @@ test("while the lane starts, the same attach is asked again about once a second 
   });
   const frames: TerminalFrame[] = [];
   const { waitMs: _, ...defaults } = options;
-  const view = createLiveChannel(request, defaults)(assignment, "act").attach({ cols: 80, rows: 24 }, (f) => frames.push(f));
+  const view = createLiveChannel(request, defaults)(assignment).attach({ cols: 80, rows: 24 }, (f) => frames.push(f));
   await vi.advanceTimersByTimeAsync(1100);
   view.dispose();
   expect(attaches).toBe(2);
@@ -137,7 +137,7 @@ test("a failed start carries the server's reason code; only a plain machine code
   for (const reason of ["cli_missing", "spawn.exit-127", "no spaces allowed", "x".repeat(65), 7]) {
     const request = vi.fn<LiveRequest>(async () => mirror({ state: "unavailable", write: false, connection: undefined, reason }));
     const frames: TerminalFrame[] = [];
-    const view = createLiveChannel(request, options)(assignment, "act").attach({ cols: 80, rows: 24 }, (f) => frames.push(f));
+    const view = createLiveChannel(request, options)(assignment).attach({ cols: 80, rows: 24 }, (f) => frames.push(f));
     await vi.advanceTimersByTimeAsync(50);
     view.dispose();
     const last = frames.filter((f) => f.type === "mirror").at(-1) as { state: string; screen: { reason?: string } };
@@ -176,7 +176,7 @@ test("a server that does not know start (400 on the field) still shows the conso
     return body.action === "attach" ? mirror({ state: "no-lane", write: false, connection: undefined }) : mirror({ state: "live" });
   });
   const frames: TerminalFrame[] = [];
-  const view = createLiveChannel(request, options)(assignment, "act").attach({ cols: 80, rows: 24 }, (f) => frames.push(f));
+  const view = createLiveChannel(request, options)(assignment).attach({ cols: 80, rows: 24 }, (f) => frames.push(f));
   await vi.advanceTimersByTimeAsync(1200);
   view.dispose();
   expect(frames.map((f) => f.type)).not.toContain("refused");

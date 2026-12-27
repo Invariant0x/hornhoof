@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 import { LocaleProvider } from "#locale";
-import { client, parseOverview } from "../ui/web/client";
+import { telegram } from "../ui/web/client";
 import { words } from "../ui/web/copy";
 import ConnectPanel, { TelegramNick } from "../ui/web/view";
 
@@ -49,7 +49,7 @@ function renderPanel(data: unknown, error: string | null = null): string {
   hooks.error = error;
   return renderToStaticMarkup(
     <LocaleProvider initial="en">
-      <ConnectPanel endpoint="/api/shared/telegram" />
+      <ConnectPanel />
     </LocaleProvider>,
   );
 }
@@ -63,20 +63,20 @@ test("OwnerPanel shows load error and stays empty while loading", () => {
 });
 
 test("OwnerPanel hides done, lacking and blocked groups when revoked, and status/stillInGroup without bot", () => {
-  const revoked = renderPanel(parseOverview({ ...base, status: "token_revoked", admin: { ...base.admin, lacking: "no_supergroup" } }));
+  const revoked = renderPanel({ ...base, status: "token_revoked", admin: { ...base.admin, lacking: "no_supergroup" } });
   expect(revoked).toContain(words.en.errors.token_revoked);
   expect(revoked).not.toContain(words.en.open);
   expect(revoked).not.toContain(words.en.errors.no_supergroup);
   expect(revoked).not.toContain(words.en.errors.topic_gone);
   expect(revoked).not.toContain("https://t.me/hornbot?start=ship");
 
-  const detached = renderPanel(parseOverview({ ...base, status: "telegram_unreachable", bot: null }));
+  const detached = renderPanel({ ...base, status: "telegram_unreachable", bot: null });
   expect(detached).not.toContain(words.en.errors.telegram_unreachable);
   expect(detached).not.toContain("Eve");
 });
 
 test("OwnerPanel with lacking fetches resource only once", () => {
-  renderPanel(parseOverview({ ...base, admin: { ...base.admin, groups: [], lacking: "no_supergroup" } }));
+  renderPanel({ ...base, admin: { ...base.admin, groups: [], lacking: "no_supergroup" } });
   expect(hooks.calls).toBe(1);
 });
 
@@ -100,9 +100,8 @@ test("the client passes an AbortSignal", async () => {
       headers: { "content-type": "application/json" },
     });
   });
-  const api = client("/api/shared/telegram");
-  await api.overview();
-  await api.connect("123456:token");
+  await telegram.overview();
+  await telegram.connect("123456:token");
   expect(seen[0]?.signal).toBeInstanceOf(AbortSignal);
   expect(seen[1]?.signal).toBeInstanceOf(AbortSignal);
 });

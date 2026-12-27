@@ -77,14 +77,16 @@ fn a_task_held_by_hand_names_its_letter_to_be_taken_off() {
             std::slice::from_ref(&letter)
         );
     }
-    // Closed with a result, and a letter about it may still wait for its copy: it is named too.
-    let mut accepted = task("a", "dev", "done");
-    accepted["output"] = json!({"agentId": "dev", "text": "Report", "at": 77});
-    accepted["remark"] = json!("Once more");
-    let closed = board(vec![accepted]);
-    let named = held(&closed, &crew(), &BTreeSet::new());
-    assert_eq!(named.len(), 1);
-    assert_eq!(named[0]["id"], work_id(&closed["items"][0]));
+    // Closed with a result while a letter of the owner's button waits: that one is taken off too.
+    let mut row = task("a", "dev", "active");
+    row["output"] = json!({"agentId": "dev", "text": "Report", "at": 77});
+    let none = BTreeSet::new();
+    let asked = wanted(&board(vec![row.clone()]), &crew(), &none, "a", "dev", None).unwrap();
+    row["status"] = json!("done");
+    assert_eq!(
+        held(&board(vec![row]), &crew(), &none),
+        [json!({"agent": "dev", "id": asked["id"]})]
+    );
 }
 
 #[test]
@@ -213,6 +215,8 @@ fn the_button_names_the_same_letter_and_carries_the_remark() {
     assert_eq!(letter["id"], json!(letter_id("t-1", "work", 5, 0)));
     let text = letter["text"].as_str().unwrap();
     assert!(text.contains("Draft") && text.contains("Add the dates"));
+    // The button sends it for a task with a result too: a letter that is not sent is not told the task's files.
+    assert_eq!(letter["send"], "free");
     assert!(ask("t-1", "qa", None).is_none() && ask("t-2", "dev", None).is_none());
 }
 

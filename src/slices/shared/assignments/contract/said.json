@@ -18,7 +18,6 @@
   "Only a result saved beforehand can be accepted": { "ru": "Принять можно только заранее сохранённый результат", "pt-BR": "Só é possível aceitar um resultado salvo antes" },
   "The work result is missing": { "ru": "Не указан результат работы", "pt-BR": "Falta o resultado do trabalho" },
   "The confirmation does not match the saved result": { "ru": "Подтверждение не совпадает с сохранённым результатом", "pt-BR": "A confirmação não coincide com o resultado salvo" },
-  "The result hash does not match the saved text": { "ru": "Хэш результата не совпадает с сохранённым текстом", "pt-BR": "O hash do resultado não coincide com o texto salvo" },
   "A confirmed acceptance cannot be changed or deleted": { "ru": "Подтверждённую приёмку изменить или удалить нельзя", "pt-BR": "Um aceite confirmado não pode ser alterado nem excluído" },
   "Check the format of the acceptance confirmation": { "ru": "Проверьте формат подтверждения приёмки", "pt-BR": "Verifique o formato da confirmação de aceite" },
   "A result of this task was already accepted": { "ru": "По этой задаче результат уже был принят ранее", "pt-BR": "Um resultado desta tarefa já foi aceito" },

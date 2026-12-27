@@ -2,8 +2,8 @@
 //! Hooks of the repository, fsmonitor and the `ext::` transport are off; Git never asks for a password
 //! (a private repository uses the credentials Git already has on this machine, so only the runs that talk
 //! to the remote read the machine's own Git config; local runs read the repository's config alone).
-//! A task's copy is the CLI's to write, its `.git` included: Git over a copy goes only through
-//! [`git_copy`], never by finding the repository from the copy (F65 G1). Output is bounded and any
+//! A task's copy is the CLI's to write, its `.git` included: the server runs no Git in it, and the checkout
+//! of a clone being made names its repository ([`git_copy`], F65 G1). Output is bounded and any
 //! `user:secret@` in it is masked before it reaches a response or a log.
 
 use std::ffi::OsString;
@@ -57,11 +57,8 @@ enum Repo<'a> {
     Outside,
     /// A mirror the server keeps, named as the git dir: one without HEAD is no repository, never one above.
     Mirror,
-    /// A task's copy: the server's git dir for it, the mirror as the common dir, the copy as the work tree.
-    Copy {
-        git_dir: &'a Path,
-        common_dir: &'a Path,
-    },
+    /// A work tree with its git dir named.
+    Copy(&'a Path),
 }
 
 /// `git -C <dir> <args>` in a folder that is no repository (`init`, `config --file`), with the fixed
@@ -75,7 +72,7 @@ pub(super) fn git(
     run(dir, Repo::Outside, transports, reach, args)
 }
 
-/// Git on a mirror the server keeps (`--git-dir=<mirror>`): never in a task's copy, see [`git_copy`].
+/// Git on a mirror the server keeps (`--git-dir=<mirror>`): never in a task's copy.
 pub(super) fn git_mirror(
     mirror: &Path,
     transports: Transports,
@@ -123,24 +120,17 @@ pub(super) fn git_mirror_keyed(
     finish(command, NETWORK_TIMEOUT)
 }
 
-/// Git over a task's copy (F65 G1). The server names the git dir it keeps for the copy
-/// (`<mirror>/worktrees/<task>`) and the copy as the work tree, so the copy's `.git` is never read and only
-/// the mirror's config applies: a filter, diff driver, hook or include the CLI wrote in the copy is never
-/// found. The mirror is also named as the common dir (`GIT_COMMON_DIR`, G1c), so the git dir's `commondir`
-/// is never followed. Submodules are not entered (their `.git` is the CLI's too); local runs only.
+/// Git with the git dir and the work tree both named, so a `.git` in the work tree is never read (F65 G1):
+/// the checkout of a clone being made. Submodules are not entered; local runs only.
 pub(super) fn git_copy(
     git_dir: &Path,
-    common_dir: &Path,
     work_tree: &Path,
     transports: Transports,
     args: &[&str],
 ) -> Result<Run, String> {
     run(
         work_tree,
-        Repo::Copy {
-            git_dir,
-            common_dir,
-        },
+        Repo::Copy(git_dir),
         transports,
         Reach::Local,
         args,
@@ -171,7 +161,7 @@ fn command(
         Repo::Mirror => {
             command.arg(named("--git-dir=", dir));
         }
-        Repo::Copy { git_dir, .. } => {
+        Repo::Copy(git_dir) => {
             command
                 .arg(named("--git-dir=", git_dir))
                 .arg(named("--work-tree=", dir))
@@ -227,10 +217,6 @@ fn command(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Repo::Copy { common_dir, .. } = repo {
-        // G1c: the common dir is the mirror whatever the git dir's `commondir` says.
-        command.env("GIT_COMMON_DIR", common_dir);
-    }
     command
 }
 

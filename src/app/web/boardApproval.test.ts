@@ -45,7 +45,7 @@ describe("approving the board", () => {
     const { view } = await approveWhileAResultArrives();
     const put = vi.fn<(key: "shared/assignments", value: unknown) => Promise<boolean>>(async () => true);
     await saveTasks({
-      server: { put, assignments: (next: Purpose) => next.tasks },
+      server: { put, assignments: (next: Purpose) => next.tasks, work: () => undefined },
       purpose: view.now(),
       tasks: view.now().tasks,
       update: () => {},

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ComponentType, type ReactNode, type SVGProps } from "react";
 import { useCopy, type Copy } from "#locale";
-import { keepSame, left, pollVisible } from "#api";
+import { errorCode, keepSame, left, pollVisible } from "#api";
 import { Button, ButtonLink, CutFrame } from "./controls";
 import s from "./messenger.module.css";
 
@@ -69,9 +69,10 @@ export function messengerWords(service: string) {
   };
 }
 
-/** The words of a failure by its code. */
-export function messengerError(errors: Record<string, string>, code: string | null): string | null {
-  if (!code) return null;
+/** The words of a failure, or of a state named by its code. */
+export function messengerError(errors: Record<string, string>, of: unknown): string | null {
+  if (!of) return null;
+  const code = typeof of === "string" ? of : errorCode(of);
   return errors[code] ?? errors.failed ?? code;
 }
 

@@ -508,7 +508,6 @@ async fn scenario() {
     // Passes: the bound owner, signed in locally.
     let reply = send(&local, false, "GET", SLICE, Some(&bob), None, &[]).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
-    assert_eq!(reply.body["principal_id"], json!(bob_id));
     let unknown = send(
         &local,
         false,

@@ -4,7 +4,6 @@ export type Config = { name: string; motion: boolean };
 export const defaults: Config = { name: "Keel", motion: true };
 
 export function normalise(candidate: Config): Config | undefined {
-  if (typeof candidate?.name !== "string" || typeof candidate.motion !== "boolean") return;
   const name = candidate.name.trim();
   if (!/^[\p{L}\p{N} -]{2,32}$/u.test(name) || !/[\p{L}\p{N}]/u.test(name)) return;
   return { name, motion: candidate.motion };
@@ -14,7 +13,6 @@ export function normalise(candidate: Config): Config | undefined {
  *  even when it is still empty. The owner's new name is validated; an unchanged saved name is kept as it is, because the server
  *  checks only a changed name ("a goal saved under an older rule stays editable") and still refuses an empty or over-long one. */
 export function submission(draft: Config, saved: Config, participant: boolean): Config | undefined {
-  if (typeof draft?.name !== "string" || typeof draft.motion !== "boolean") return;
   if (participant) return { name: saved.name, motion: draft.motion };
   if (draft.name === saved.name && saved.name.trim() && [...saved.name].length <= 32)
     return { name: saved.name, motion: draft.motion };

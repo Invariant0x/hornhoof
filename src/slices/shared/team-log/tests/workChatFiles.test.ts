@@ -22,7 +22,6 @@ function rig(media: Partial<MediaPorts> = {}, over: Partial<ChatPorts> = {}) {
     upload: vi.fn(async () => ref(++n)),
     remove: vi.fn(async () => undefined),
     url: (thread, id) => "/m/" + thread + "/" + id,
-    maxBytes: 10,
     ...media,
   };
   const chat: ChatPorts = {
@@ -81,14 +80,6 @@ test("while a file is uploading, or after it was refused, nothing is sent; remov
   expect(r.media.remove).not.toHaveBeenCalled();
 });
 
-test("a file over the server's limit is refused without being sent", async () => {
-  const r = rig();
-  const id = await opened(r);
-  await r.store.attach(id, file("big.png", 11));
-  expect(r.media.upload).not.toHaveBeenCalled();
-  expect(r.store.thread(id).files[0]).toMatchObject({ state: "failed", error: "media_too_large", name: "big.png" });
-});
-
 test("taking out a file cancels its upload, and a draft that still arrives is removed from the server", async () => {
   const wait = deferred<MediaFile>();
   let signal: AbortSignal | undefined;
@@ -134,8 +125,6 @@ test("files are offered in a direct dialog, a department group and a meeting, wi
   expect(r.store.canAttach("group:ops")).toBe(true);
   expect(r.store.canAttach("meeting:project")).toBe(true);
   expect(r.store.canAttach("meeting:task/a")).toBe(true);
-  expect(r.store.canAttach("mira")).toBe(false);
-  expect(r.store.canAttach("other:x")).toBe(false);
   for (const key of [id, "group:ops", "meeting:project"]) expect(rig({}, { media: undefined }).store.canAttach(key)).toBe(false);
   r.pause(true);
   for (const key of [id, "group:ops", "meeting:project"]) expect(r.store.canAttach(key)).toBe(false);

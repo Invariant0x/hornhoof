@@ -3,7 +3,7 @@
 use super::super::endpoint::Protocol;
 use super::*;
 use app_platform::storage::Store;
-use std::path::Path;
+use std::{collections::VecDeque, path::Path};
 use tokio::{io::AsyncWriteExt, net::TcpStream, sync::mpsc};
 
 /// The gateway's refusal codes (READY, the names and types contract and the v2 additions).
@@ -670,30 +670,35 @@ async fn an_event_too_large_cuts_the_stream() {
 }
 
 /// §8.10, §4: the model of a turn is the one every completed request named; two names, none completed,
-/// or a turn never begun: none.
+/// or no turn begun: none. It is the turn begun last, ended or not.
 #[tokio::test]
 async fn the_model_of_a_turn_is_what_the_provider_named() {
     let st = stage().await;
-    let one = st.gw.begin_turn();
+    assert_eq!(st.gw.ran_model(), None);
+    st.gw.begin_turn();
     st.queue(reply(200, vec![completed("gpt-5.5-2026-03-01")]));
     st.queue(reply(200, vec![completed("gpt-5.5-2026-03-01")]));
     st.post(&body()).await;
     st.post(&body()).await;
-    let two = st.gw.begin_turn();
+    st.gw.end_turn();
+    // One the terminal opened by itself is not the line's turn.
+    st.queue(reply(200, vec![completed("gpt-5.5-mini")]));
+    st.post(&body()).await;
+    assert_eq!(st.gw.ran_model().as_deref(), Some("gpt-5.5-2026-03-01"));
+    st.gw.begin_turn();
+    assert_eq!(st.gw.ran_model(), None);
     st.queue(reply(200, vec![completed("gpt-5.5")]));
     st.queue(reply(200, vec![completed("gpt-5.5-mini")]));
     st.post(&body()).await;
     st.post(&body()).await;
-    let three = st.gw.begin_turn();
+    assert_eq!(st.gw.ran_model(), None);
+    st.gw.begin_turn();
     st.queue(reply(
         200,
         vec![event(&json!({"type": "response.created"}))],
     ));
     st.post(&body()).await;
-    assert_eq!(st.gw.ran_model(one).as_deref(), Some("gpt-5.5-2026-03-01"));
-    assert_eq!(st.gw.ran_model(two), None);
-    assert_eq!(st.gw.ran_model(three), None);
-    assert_eq!(st.gw.ran_model(three + 1), None);
+    assert_eq!(st.gw.ran_model(), None);
 }
 
 /// §8.11, V2: ending the turn cuts what of it still streams.
@@ -835,11 +840,11 @@ async fn an_unparsable_head_gets_no_answer() {
 #[tokio::test]
 async fn a_gateway_started_and_a_turn_begun_ask_the_provider_nothing() {
     let st = stage().await;
-    let mark = st.gw.begin_turn();
+    st.gw.begin_turn();
     st.gw.end_turn();
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(st.seen(), 0);
-    assert_eq!(st.gw.ran_model(mark), None);
+    assert_eq!(st.gw.ran_model(), None);
 }
 
 /// A stand-in provider on 127.0.0.1 that answers every request with `status`, diagnostic headers of its own

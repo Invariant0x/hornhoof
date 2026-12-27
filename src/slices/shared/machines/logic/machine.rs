@@ -3,7 +3,7 @@
 //! the lane the server named and the loopback endpoint of a relay that lives as long as the call. The line of the machine speaks to that relay,
 //! and the relay sends only the body of what it was asked to the server, in parts (`Model`), and takes the answer in pieces (`Answer`). The
 //! answer of the call goes up as a Reply.
-//! A call that carries a task needs a working copy of it, and nothing makes one for such a call: it is refused `workspace-not-ready`.
+//! A call that carries a task (a ship of an earlier version sends one) is refused `workspace-not-ready`: nothing makes a working copy for it.
 use super::{
     Result,
     client::Client,
@@ -292,32 +292,10 @@ impl Relay {
     ) -> std::result::Result<Vec<u8>, Refusal> {
         let (mut bytes, mut size) = (Vec::new(), None);
         loop {
-            let (Some(total), Some(at), Some(text), Some(done)) = (
-                piece["size"].as_u64(),
-                piece["offset"].as_u64(),
-                piece["data"].as_str(),
-                piece["done"].as_bool(),
-            ) else {
-                return Err(bad_model_answer());
-            };
-            let chunk = STANDARD.decode(text).map_err(|_| bad_model_answer())?;
-            if at != bytes.len() as u64
-                || total > MODEL_MOST as u64
-                || size.is_some_and(|before| before != total)
-                || chunk.len() > CHUNK
-                || bytes.len() as u64 + chunk.len() as u64 > total
-                || (chunk.is_empty() && !done)
+            if take_piece(&mut bytes, &mut size, &piece, MODEL_MOST as u64)
+                .ok_or_else(bad_model_answer)?
             {
-                return Err(bad_model_answer());
-            }
-            size = Some(total);
-            bytes.extend(chunk);
-            if done {
-                return if bytes.len() as u64 == total {
-                    Ok(bytes)
-                } else {
-                    Err(bad_model_answer())
-                };
+                return Ok(bytes);
             }
             let offset = bytes.len() as u64;
             piece = self
@@ -330,6 +308,28 @@ impl Relay {
                 .await?;
         }
     }
+}
+
+/// Adds the next piece of what the server gives in pieces `{size, offset, data, done}`, of at most `most` bytes in all, checked against what
+/// the ones before said: whether it was the last, `None` for a piece that does not fit them.
+fn take_piece(
+    bytes: &mut Vec<u8>,
+    size: &mut Option<u64>,
+    piece: &Value,
+    most: u64,
+) -> Option<bool> {
+    let (total, done) = (piece["size"].as_u64()?, piece["done"].as_bool()?);
+    let chunk = STANDARD.decode(piece["data"].as_str()?).ok()?;
+    let now = bytes.len() as u64 + chunk.len() as u64;
+    let fits = piece["offset"].as_u64()? == bytes.len() as u64
+        && total <= most
+        && *size.get_or_insert(total) == total
+        && chunk.len() <= CHUNK
+        && now <= total
+        && (done || !chunk.is_empty())
+        && (!done || now == total);
+    bytes.extend(chunk);
+    fits.then_some(done)
 }
 
 /// A reply that says no: the number of the status and the word, as the caller of the call is told.
@@ -388,7 +388,6 @@ impl Directory {
         have: &str,
     ) -> std::result::Result<Vec<u8>, Failure> {
         let remote = client.server_remote();
-        let bad = || failure(502, "bad-package");
         let (mut bytes, mut size) = (Vec::new(), None);
         loop {
             let receipt = self
@@ -408,33 +407,10 @@ impl Directory {
             if receipt.status != 200 {
                 return Err(told_no(receipt.status, &receipt.data, "fetch-failed"));
             }
-            let told = &receipt.data;
-            let (Some(total), Some(at), Some(text), Some(done)) = (
-                told["size"].as_u64(),
-                told["offset"].as_u64(),
-                told["data"].as_str(),
-                told["done"].as_bool(),
-            ) else {
-                return Err(bad());
-            };
-            let chunk = STANDARD.decode(text).map_err(|_| bad())?;
-            if at != bytes.len() as u64
-                || total > MAX_PACKAGE
-                || size.is_some_and(|before| before != total)
-                || chunk.len() > CHUNK
-                || bytes.len() as u64 + chunk.len() as u64 > total
-                || (chunk.is_empty() && !done)
+            if take_piece(&mut bytes, &mut size, &receipt.data, MAX_PACKAGE)
+                .ok_or_else(|| failure(502, "bad-package"))?
             {
-                return Err(bad());
-            }
-            size = Some(total);
-            bytes.extend(chunk);
-            if done {
-                return if bytes.len() as u64 == total {
-                    Ok(bytes)
-                } else {
-                    Err(bad())
-                };
+                return Ok(bytes);
             }
         }
     }

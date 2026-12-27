@@ -24,8 +24,6 @@ export type MediaPorts = {
   take?: (thread: string, source: FileSource, signal?: AbortSignal) => Promise<MediaFile>;
   /** The file a text is the address of; undefined for any other text. */
   link?: (text: string) => FileSource | undefined;
-  /** The server's limit for one file, so a too large file is refused before it is sent. */
-  maxBytes: number;
 };
 
 export const MAX_FILES = 4;

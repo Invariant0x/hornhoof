@@ -36,13 +36,12 @@ fn reachable(crew: &Value, agent: &str) -> Option<Target> {
     profiles::target(Some(assigned.profile_id.as_str())).ok()
 }
 
-/// The request id of the letter a fleet machine's turn is for (`request: {id, task?}`), and where the outcome is
+/// The request id of the letter a fleet machine's turn is for (`request: {id}`), and where the outcome is
 /// kept: under the key a chat of this server keeps the same letter's reply (`replay`), so a repeat finds it
 /// also when the agent has moved between the server and a machine.
 pub(super) struct Asked<'a> {
     pub(super) replays: &'a Replays,
     pub(super) id: &'a str,
-    pub(super) task: Option<&'a str>,
 }
 
 impl Asked<'_> {
@@ -50,11 +49,6 @@ impl Asked<'_> {
     fn key(&self, crew: &Value, agent: &str) -> Option<String> {
         let assigned = assignment(crew, agent).filter(|a| !a.excluded)?;
         Some(replay::key(&assigned.profile_id, agent, self.id))
-    }
-
-    /// A task's turn of a fleet machine is its work turn, as `begin_replay` names a chat's.
-    fn letter(&self) -> Letter {
-        Letter::of(self.task, self.task.map(|_| "work"))
     }
 }
 
@@ -76,9 +70,11 @@ pub(super) fn lane(
     asked: Option<Asked>,
     runtime: &Runtime,
 ) -> Value {
-    let asked = asked.and_then(|a| Some((a.key(crew, agent)?, a.letter(), a.replays)));
-    if let Some((key, letter, replays)) = &asked
-        && let Some(known) = replays.known(key, letter)
+    // A turn on a task never goes to a machine this way.
+    let plain = Letter::default();
+    let asked = asked.and_then(|a| Some((a.key(crew, agent)?, a.replays)));
+    if let Some((key, replays)) = &asked
+        && let Some(known) = replays.known(key, &plain)
     {
         let (code, error) = match known {
             Known::Reply(reply) => return json!({ "reply": reply }),
@@ -104,14 +100,14 @@ pub(super) fn lane(
             return json!({ "refused": { "code": "attachments_unsupported", "error": error } });
         }
     };
-    if let Some((key, letter, replays)) = &asked
-        && replays.mark(key, letter).is_err()
+    if let Some((key, replays)) = &asked
+        && replays.mark(key, &plain).is_err()
     {
         return refused("unavailable");
     }
-    if profiles::mark_confirmed(&target.id).is_err() {
-        if let Some((key, letter, replays)) = &asked {
-            replays.unmark(key, letter);
+    if profiles::set_connected(&target.id, true).is_err() {
+        if let Some((key, replays)) = &asked {
+            replays.unmark(key, &plain);
         }
         return refused("unavailable");
     }
@@ -128,13 +124,13 @@ pub(super) fn lane(
 /// Safe to call again, and for a letter never marked.
 pub(super) fn done(crew: &Value, agent: &str, asked: &Asked, reply: Option<&str>) -> Value {
     let kept = asked.key(crew, agent).is_some_and(|key| {
-        let letter = asked.letter();
+        let plain = Letter::default();
         match reply {
             Some(reply) => {
-                filters::reply_within_bounds(reply) && asked.replays.answer(&key, &letter, reply)
+                filters::reply_within_bounds(reply) && asked.replays.answer(&key, &plain, reply)
             }
             None => {
-                asked.replays.unmark(&key, &letter);
+                asked.replays.unmark(&key, &plain);
                 false
             }
         }

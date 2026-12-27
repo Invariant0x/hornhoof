@@ -1,14 +1,11 @@
-import { useCallback, useState } from "react";
-import { say } from "#api";
-import { Button, Notice, useViewActions } from "#controls";
+import { errorText, say, useResource } from "#api";
+import { Button, Notice } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import type { Feature } from "@contract";
-import { press, withTool } from "./actions";
+import { press } from "./actions";
 import {
   fetchProjectTools,
   runActiveProjectTool,
-  type ProjectTool,
-  type ProjectToolsState,
   type SandboxSnapshot,
 } from "./client";
 import { copy } from "./copy";
@@ -33,26 +30,10 @@ export default function ProjectToolsView({
 }: ProjectToolsProps) {
   const t = useCopy(copy);
   const { language } = useLocale();
-  const [tools, setTools] = useState<ProjectTool[]>([]);
-
-  const showTools = useCallback((state: ProjectToolsState) => setTools(state.tools), []);
-  // A new `refreshKey` closes the view's calls and reads its state again.
-  const { calls, revision, setRevision, serverPaused, error, busy, runAction } = useViewActions(
-    { fetch: fetchProjectTools, show: showTools },
-    t.failed,
-    refreshKey,
-  );
-  const effectivePaused = paused || serverPaused;
-
-  const applyTool = useCallback(
-    (rev: number, updated: ProjectTool) => {
-      if (!calls.live) return;
-      setRevision(rev);
-      setTools((prev) => withTool(prev, updated));
-      onMutated?.();
-    },
-    [onMutated],
-  );
+  const { data, error, busy, run } = useResource(fetchProjectTools, refreshKey);
+  const { tools, revision, paused: serverPaused } = data ?? { tools: [], revision: 0 };
+  const effectivePaused = paused || Boolean(serverPaused);
+  const changed = () => onMutated?.();
 
   const activeSnapshot: SandboxSnapshot = snapshot ?? {
     goalTitle: "",
@@ -70,7 +51,7 @@ export default function ProjectToolsView({
         </div>
       </div>
 
-      <Notice error>{error}</Notice>
+      <Notice error>{error ? errorText(error, {}, t.failed) : null}</Notice>
 
       {activeTools.length > 0 && (
         <section className={s.live} aria-label={t.liveModules}>
@@ -91,7 +72,7 @@ export default function ProjectToolsView({
                     <Button
                       type="button"
                       disabled={busy || effectivePaused}
-                      onClick={press(runAction, applyTool, (signal) =>
+                      onClick={press(run, changed, (signal) =>
                         runActiveProjectTool(tool.id, revision, activeSnapshot, signal),
                       )}
                     >
@@ -130,8 +111,8 @@ export default function ProjectToolsView({
           busy={busy}
           snapshot={activeSnapshot}
           t={t}
-          run={runAction}
-          apply={applyTool}
+          run={run}
+          changed={changed}
         />
       ))}
 

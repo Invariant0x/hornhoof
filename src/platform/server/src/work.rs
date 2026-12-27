@@ -21,17 +21,15 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::sync::watch;
 use tower::ServiceExt;
 
 const INSTALLATION_PATH: &str = "state/installation.json";
 const BINDING_DOMAIN: &[u8] = b"hornhoof/work/binding/v1";
 const MAX_ID_LEN: usize = 128;
 const MAX_PROFILE_LEN: usize = 64;
-const MAX_CHAT_HISTORY: usize = 200;
 const MAX_REQUEST_ID_LEN: usize = 80;
 const PAUSE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -41,45 +39,11 @@ pub type InstructionCompiler = fn(&Value) -> Result<String, &'static str>;
 
 static INSTALL_LOCK: Mutex<()> = Mutex::new(());
 
-fn pause_watch() -> &'static watch::Sender<u64> {
-    static TX: OnceLock<watch::Sender<u64>> = OnceLock::new();
-    TX.get_or_init(|| watch::channel(pause::epoch()).0)
-}
-
-/// Broadcasts any change to `app_core::pause::epoch()` so in-flight `select!`
-/// branches wake immediately without waiting for the fallback tick.
-pub fn sync_pause_watch() {
-    let current = pause::epoch();
-    pause_watch().send_if_modified(|seen| {
-        if *seen != current {
-            *seen = current;
-            true
-        } else {
-            false
-        }
-    });
-}
-
-/// Resolves as soon as company work is paused or was paused since `generation`.
+/// Resolves when company work is paused or was paused since `generation`. It looks once every
+/// `PAUSE_POLL_INTERVAL`.
 pub async fn wait_paused_since(generation: u64) {
-    let mut rx = pause_watch().subscribe();
-    if pause::paused_since(generation) {
-        return;
-    }
-    let mut tick = tokio::time::interval(PAUSE_POLL_INTERVAL);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    tick.tick().await;
-    loop {
-        if pause::paused_since(generation) {
-            return;
-        }
-        tokio::select! {
-            res = rx.changed() => {
-                let _ = res;
-                let _ = *rx.borrow_and_update();
-            }
-            _ = tick.tick() => {}
-        }
+    while !pause::paused_since(generation) {
+        tokio::time::sleep(PAUSE_POLL_INTERVAL).await;
     }
 }
 
@@ -364,9 +328,7 @@ impl Dispatch {
             return Err(DeliveryError::Status(StatusCode::SERVICE_UNAVAILABLE));
         }
 
-        let mut reply = self.send_chat(&bound, body, generation, line).await?;
-        reply.hand_in = reply.hand_in.filter(|_| line.task().is_some());
-        Ok(reply)
+        self.send_chat(&bound, body, generation, line).await
     }
 
     async fn send_chat(
@@ -814,12 +776,11 @@ pub enum MachineOfMember {
     Local,
     /// The agent is bound to a machine: the 64-hex id of the paired installation.
     Machine(String),
-    /// No such member, or an agent that is not bound: no enabled subscription of a valid profile, a name or a role missing,
-    /// a `machineId` that is not empty, `local` or 64-hex, or the agent and its subscription naming different machines.
+    /// No such member, a member that is not an agent, or an agent that is not bound: no enabled subscription of a valid
+    /// profile, a name or a role missing, a `machineId` that is not empty, `local` or 64-hex, or the agent and its
+    /// subscription naming different machines.
+    /// When a person and an agent share an id, the agent is the one that is found.
     Unbound,
-    /// The crew has a member with this id and it is not an agent (a person): it has no machine and no run. When a person and
-    /// an agent share an id, the agent is the one that is found.
-    NotAnAgent,
 }
 
 /// How the slice that knows the machines sees one of them now; the platform reads no slice's files.
@@ -835,8 +796,6 @@ pub enum Liveness {
 pub enum Refusal {
     /// The agent is not bound, so it has no machine at all.
     Unbound,
-    /// The member is not an agent: nothing runs for it.
-    NotAnAgent,
     /// The agent is bound to another machine than the one the run would start on.
     Foreign,
     Offline,
@@ -850,16 +809,7 @@ pub fn machine_of_member(crew: &documents::CrewSnapshot, member_id: &str) -> Mac
         .iter()
         .find(|member| agent_id(member) == Some(member_id))
     else {
-        // No agent of this id: a person of the crew has it, or nobody.
-        let a_person = crew
-            .members
-            .iter()
-            .any(|member| member_id_of(member) == Some(member_id));
-        return if a_person {
-            MachineOfMember::NotAnAgent
-        } else {
-            MachineOfMember::Unbound
-        };
+        return MachineOfMember::Unbound;
     };
     match crate::catalog::get().seat(crew, member) {
         None => MachineOfMember::Unbound,
@@ -892,10 +842,8 @@ pub fn run_allowed(
     live: impl Fn(&str) -> Liveness,
 ) -> Result<(), Refusal> {
     let own = machine_of_member(crew, member_id);
-    match own {
-        MachineOfMember::Unbound => return Err(Refusal::Unbound),
-        MachineOfMember::NotAnAgent => return Err(Refusal::NotAnAgent),
-        _ => {}
+    if own == MachineOfMember::Unbound {
+        return Err(Refusal::Unbound);
     }
     if own != *here {
         return Err(Refusal::Foreign);
@@ -930,11 +878,6 @@ fn agent_id(member: &Value) -> Option<&str> {
     if member.get("kind").and_then(Value::as_str) != Some("agent") {
         return None;
     }
-    member_id_of(member)
-}
-
-/// The id of a member of the crew, of whatever kind.
-fn member_id_of(member: &Value) -> Option<&str> {
     member.get("id").and_then(Value::as_str).and_then(valid_id)
 }
 
@@ -974,9 +917,6 @@ fn clean_chat_text(s: &str) -> Option<String> {
 }
 
 fn clean_chat_history(history: &[ChatTurn]) -> Option<Vec<Value>> {
-    if history.len() > MAX_CHAT_HISTORY {
-        return None;
-    }
     let mut out = Vec::with_capacity(history.len());
     for turn in history {
         // The sender bounds a turn of the past: an earlier answer is not refused here for its length.
@@ -1107,7 +1047,6 @@ impl Drop for PauseTestGuard {
     // Runs before the gate is let go: the next holder starts with Stop off.
     fn drop(&mut self) {
         pause::set(false);
-        sync_pause_watch();
     }
 }
 
@@ -1116,7 +1055,6 @@ impl Drop for PauseTestGuard {
 pub async fn pause_test_guard() -> PauseTestGuard {
     let alone = pause_test_gate::alone();
     pause::set(false);
-    sync_pause_watch();
     PauseTestGuard { _alone: alone }
 }
 
@@ -1741,7 +1679,6 @@ mod tests {
 
         // Pre-paused suppresses dispatch completely.
         pause::set(true);
-        sync_pause_watch();
         assert_eq!(
             say(&dispatch, &local.id, &local.binding, "Plan")
                 .await
@@ -1752,7 +1689,6 @@ mod tests {
 
         // Unpause, start concurrent local & remote calls, then pause mid-flight.
         pause::set(false);
-        sync_pause_watch();
         let d_local = dispatch.clone();
         let d_remote = dispatch.clone();
         let l_id = local.id.clone();
@@ -1766,7 +1702,6 @@ mod tests {
         assert_eq!(agent_state(&local.id), Some(State::Working));
         assert_eq!(agent_state(&remote.id), Some(State::Working));
         pause::set(true);
-        sync_pause_watch();
 
         assert_eq!(
             h_local.await.unwrap().unwrap_err(),
@@ -1948,9 +1883,7 @@ mod tests {
         let paused_task = tokio::spawn(async move { say(&d, &id, &bind, "Before pause").await });
         entered.notified().await;
         pause::set(true);
-        sync_pause_watch();
         pause::set(false);
-        sync_pause_watch();
         assert_eq!(
             paused_task.await.unwrap().unwrap_err(),
             DeliveryError::Interrupted
@@ -2285,7 +2218,7 @@ mod tests {
             )
             .await;
         let plain = plain.unwrap();
-        assert_eq!((plain.text.as_str(), plain.hand_in), ("done", None));
+        assert_eq!(plain.text, "done");
 
         let bodies = seen.lock().unwrap();
         assert_eq!(
@@ -2360,7 +2293,6 @@ mod tests {
             );
         }
         pause::set(true);
-        sync_pause_watch();
         assert_eq!(
             d.deliver("agent-local", b, "Hi", &[], "req-ok", "", Line::Talk)
                 .await

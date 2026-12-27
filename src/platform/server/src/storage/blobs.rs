@@ -10,7 +10,7 @@ use std::os::unix::fs::MetadataExt;
 
 use super::{
     RESERVED_TOP_DIRS, SliceStore, Store, StoreError, coordinator_for, not_dir_error,
-    remove_left_of, slice_storage_prefix, symlink_error, sync_dir, validate_rel, write_atomic,
+    slice_storage_prefix, symlink_error, sync_dir, validate_rel, write_atomic,
 };
 
 /// What tells one version of a file from another without reading it. An atomic replacement is another
@@ -38,11 +38,6 @@ impl FileStamp {
 }
 
 impl Store {
-    /// Platform-internal unrestricted binary write. Slices write through [`SliceStore::write_blob`].
-    pub(crate) fn write_bytes(&self, rel: &str, data: &[u8]) -> Result<(), StoreError> {
-        self.write_bytes_with_writer(rel, data, write_atomic)
-    }
-
     /// The regular file at `rel` and its length, opened without following a symlink.
     pub(crate) fn open_file(&self, rel: &str) -> io::Result<Option<(File, u64)>> {
         let Some(file) = self.open_confined(rel)? else {
@@ -60,8 +55,6 @@ impl Store {
         let Some(path) = self.resolve_existing(rel, &parts)? else {
             return Ok(false);
         };
-        let folder = path.parent().unwrap_or(&self.dir);
-        remove_left_of(folder, &parts[parts.len() - 1]);
         match fs::symlink_metadata(&path) {
             Ok(m) if m.file_type().is_symlink() => return Err(symlink_error(rel).into()),
             Ok(m) if !m.is_file() => {
@@ -78,7 +71,7 @@ impl Store {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e.into()),
         }
-        sync_dir(folder);
+        sync_dir(path.parent().unwrap_or(&self.dir));
         Ok(true)
     }
 }
@@ -87,15 +80,13 @@ impl SliceStore {
     /// Writes a binary file of this slice: `<slice folder>/…/<stem>.bin`.
     pub fn write_blob(&self, rel: &str, data: &[u8]) -> Result<(), StoreError> {
         self.check_blob(rel)?;
-        self.store.write_bytes(rel, data)
+        self.store.write_bytes_with_writer(rel, data, write_atomic)
     }
 
     /// Opens a binary file of this slice for reading (range reads seek in it).
     pub fn open_blob(&self, rel: &str) -> io::Result<Option<(File, u64)>> {
-        self.check_blob(rel).map_err(|e| match e {
-            StoreError::Io(e) => e,
-            other => io::Error::new(ErrorKind::PermissionDenied, other.to_string()),
-        })?;
+        self.check_blob(rel)
+            .map_err(|e| io::Error::new(ErrorKind::PermissionDenied, e.to_string()))?;
         self.store.open_file(rel)
     }
 

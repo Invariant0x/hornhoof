@@ -3,7 +3,7 @@
 // switches the narrow screen.
 import { expect, test } from "vitest";
 import type { WorkChatProps } from "../ui/web";
-import { nextPane, routedPane, type PaneState } from "../ui/web/workChatState";
+import { routedPane, type PaneState } from "../ui/web/workChatState";
 import { workChatHtml, workChatProps } from "./workChatRender";
 
 const pane = (out: string) => /<section [^>]*data-pane="(list|dialog)"/.exec(out)?.[1];
@@ -18,7 +18,7 @@ test("a reload on #/chat/<agent> shows the conversation, on #/chat the list", ()
 });
 
 test("a reload on a group's address shows the group", () => {
-  const p = workChatProps({ groups, onSelectThread: () => undefined, selected: { kind: "group", id: "ops" } });
+  const p = workChatProps({ groups, selected: { kind: "group", id: "ops" } });
   expect(pane(workChatHtml(p))).toBe("dialog");
 });
 
@@ -37,7 +37,7 @@ test("back and forward follow the address; the person's own moves stand until th
   let s: PaneState = routedPane(undefined, "direct:mira");
   expect(s.pane).toBe("dialog");
   // Back in the chat: the list, and the host takes the address back to #/chat.
-  s = { ...s, pane: nextPane(s.pane, "back") };
+  s = { ...s, pane: "list" };
   s = routedPane(s, "");
   expect(s.pane).toBe("list");
   // The browser's forward: #/chat/mira again.
@@ -50,6 +50,6 @@ test("back and forward follow the address; the person's own moves stand until th
   s = routedPane(s, "group:ops");
   expect(s.pane).toBe("dialog");
   // A meeting opened over the list stays while the address is the same.
-  s = routedPane({ pane: nextPane("list", "select"), routed: "" }, "");
+  s = routedPane({ pane: "dialog", routed: "" }, "");
   expect(s.pane).toBe("dialog");
 });

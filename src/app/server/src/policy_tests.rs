@@ -374,7 +374,6 @@ async fn who_may_reach_which_route_is_pinned() {
             };
             for paused in [false, true] {
                 app_core::pause::set(paused);
-                app_platform::work::sync_pause_watch();
                 let mut actors: Vec<(&str, Option<&str>)> =
                     vec![("anonymous", None), ("machine", None)];
                 if let Some((ref member, ref owner)) = sessions {
@@ -409,7 +408,6 @@ async fn who_may_reach_which_route_is_pinned() {
                 }
             }
             app_core::pause::set(false);
-            app_platform::work::sync_pause_watch();
         }
         return;
     }
@@ -445,7 +443,6 @@ async fn who_may_reach_which_route_is_pinned() {
         let member = cookie_for(&app, remote, "member").await;
         for paused in [false, true] {
             app_core::pause::set(paused);
-            app_platform::work::sync_pause_watch();
             for (actor, cookie) in [
                 ("anonymous", None),
                 ("member", Some(member.as_str())),
@@ -466,7 +463,6 @@ async fn who_may_reach_which_route_is_pinned() {
             }
         }
         app_core::pause::set(false);
-        app_platform::work::sync_pause_watch();
     }
     if let Some(diff) = pin("access.txt", &table) {
         panic!("the access policy changed:\n{diff}");

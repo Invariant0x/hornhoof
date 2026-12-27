@@ -50,7 +50,6 @@ use store::{Part, Pending, write_new};
 const SLICE_ID: &str = "shared/message-media";
 
 type Known = Arc<dyn Fn(&Thread) -> bool + Send + Sync>;
-type Flag = Arc<dyn Fn() -> bool + Send + Sync>;
 type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 type Mine = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
 
@@ -60,7 +59,6 @@ struct MediaState {
     /// Whether the other side of a conversation exists for a new file: an agent of the crew
     /// who was not excluded.
     known: Known,
-    paused: Flag,
     now: Clock,
     /// Whether this agent is this person's own.
     mine: Mine,
@@ -71,7 +69,6 @@ impl MediaState {
         let mut state = Self::new(
             Store::configured(),
             Arc::new(known_in_project),
-            Arc::new(app_core::pause::is_paused),
             Arc::new(now_ms),
         );
         state.mine = Arc::new(|person, agent| {
@@ -88,11 +85,10 @@ impl MediaState {
         state
     }
 
-    fn new(store: Store, known: Known, paused: Flag, now: Clock) -> Self {
+    fn new(store: Store, known: Known, now: Clock) -> Self {
         Self {
             store: store.for_slice(SLICE_ID).unwrap_or_else(|e| panic!("{e}")),
             known,
-            paused,
             now,
             mine: Arc::new(|_, _| false),
         }
@@ -286,7 +282,6 @@ pub(super) fn router() -> Router {
 
 fn routes(state: MediaState) -> Router {
     Router::new()
-        .route("/", get(|| async { Json(json!({ "ready": true })) }))
         .route("/files", get(library::list))
         .route("/{thread}/media", post(upload).get(of_thread))
         .route("/{thread}/media/{id}/keep", post(keep))
@@ -448,14 +443,6 @@ fn load(state: &MediaState, thread: &Thread, id: &str) -> Result<Option<Attachme
     })
 }
 
-fn paused() -> Response {
-    fail(
-        StatusCode::SERVICE_UNAVAILABLE,
-        app_core::pause::REFUSED_CODE,
-        app_core::pause::REFUSED_MESSAGE,
-    )
-}
-
 /// Everything about a new file that is known before its bytes are read.
 fn admit(
     state: &MediaState,
@@ -467,9 +454,6 @@ fn admit(
     let who = viewer(state, access, &thread)?;
     if who == Viewer::Task {
         return Err(denied());
-    }
-    if (state.paused)() {
-        return Err(paused());
     }
     let declared_len = headers
         .get(header::CONTENT_LENGTH)
@@ -510,9 +494,6 @@ async fn upload(
             );
         }
     };
-    if (state.paused)() {
-        return paused();
-    }
     let name = media::clean_name(
         &headers
             .get("x-file-name")

@@ -66,7 +66,6 @@ import Graph from "./Graph";
 import { Avatar, DifficultyBadge, DifficultySelect, Due, TaskMeta, Who, State } from "./TaskParts";
 import TaskRun, { type Execution } from "./TaskRun";
 import TaskFiles from "./TaskFiles";
-import { whenSaved, type SaveFailure } from "./save";
 import { HandInStatus, withHandIn, type HandInRetry } from "./handIn";
 import { useCopy, useLocale } from "#locale";
 import { randomId, say } from "#api";
@@ -395,7 +394,7 @@ type PanelProps = Execution & {
   /** The server takes this viewer's files. */
   canAttach?: boolean;
   close: () => void;
-  save: (draft: WorkItem, statusSeen?: Status) => void | Promise<boolean>;
+  save: (draft: WorkItem, statusSeen?: Status) => Promise<boolean> | undefined;
   accept: (item: WorkItem, contributions?: readonly TaskContribution[]) => void;
   /** F91: retrying the hand-in of the task's prepared work, when the host offers it. */
   handIn?: HandInRetry;
@@ -406,8 +405,7 @@ type PanelProps = Execution & {
 export type BoardNow = {
   current: {
     items: readonly WorkItem[];
-    write?: (items: WorkItem[]) => void | Promise<boolean>;
-    running?: string;
+    write?: (items: WorkItem[]) => Promise<boolean>;
   };
 };
 /** The fields the person changed in a task's form; its executors are kept apart, as `OwnerMarks`. */
@@ -440,8 +438,9 @@ export function statusSeenAfter(item: WorkItem, seen: Status | undefined, next: 
   return next.status === item.status ? undefined : item.status;
 }
 /**
- * Saves a task's form over the list as it stands; nothing while the board cannot write or the task runs. A status
- * chosen over `statusSeen` is not written over another one, so an accepted task is not rolled back.
+ * Saves a task's form over the list as it stands; nothing while the board cannot write. A status chosen over
+ * `statusSeen` is not written over another one, so an accepted task is not rolled back. `done` follows a save that
+ * went through: a refused one leaves the form open with what was typed.
  */
 export function writeForm(
   now: BoardNow,
@@ -450,18 +449,21 @@ export function writeForm(
   done: () => void,
   statusSeen?: Status,
 ) {
-  const { items, write, running } = now.current;
-  if (!write || draft.id === running) return;
+  const { items, write } = now.current;
+  if (!write) return;
   const status = items.find((item) => item.id === draft.id)?.status;
   if (statusSeen && status && status !== statusSeen && status !== draft.status)
     throw new TaskError("statusChanged");
-  return whenSaved(write(replaceItem(items, draft, assignOnly)), done);
+  return write(replaceItem(items, draft, assignOnly)).then((taken) => {
+    if (taken) done();
+    return taken;
+  });
 }
 /** F91: writes a retried hand-in over the tasks as they are when its answer comes. */
-export function writeHandIn(now: BoardNow, task: WorkItem, answer: HandIn): boolean | Promise<boolean> {
+export async function writeHandIn(now: BoardNow, task: WorkItem, answer: HandIn): Promise<boolean> {
   const { items, write } = now.current;
   const next = withHandIn(items, task, answer);
-  return next && write ? (write(next) ?? true) : false;
+  return next && write ? write(next) : false;
 }
 export function Panel({
   item,
@@ -495,7 +497,7 @@ export function Panel({
   const [owners, mark] = useState<OwnerMarks>({});
   const [statusSeen, see] = useState<Status>();
   const form = formOf(item, edits, owners);
-  const [error, fail] = useState<TaskError["key"] | "failed" | "missingGoal" | SaveFailure | null>(null);
+  const [error, fail] = useState<TaskError["key"] | "failed" | "missingGoal" | "notSaved" | null>(null);
   const [saving, setSaving] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   // What had the focus when a save began.
@@ -863,11 +865,9 @@ export default function View({
   owner,
   viewer,
   canAttach,
-  onChange: localChange,
-  onSave,
+  onSave: write,
   onTalk,
   onRun,
-  onReturn,
   onMeeting,
   onSendToPhone,
   retryHandIn,
@@ -887,10 +887,9 @@ export default function View({
   const [mode, show] = useState<Mode>("board");
   const [filters, filter] = useState<Filters>(clean);
   const [picking, pick] = useState(false);
-  const [pending, setPending] = useState<string>();
+  const [running, setRunning] = useState<string>();
   const [failure, setFailure] = useState<{ taskId: string; message: string }>();
   const requesting = useRef(false);
-  const running = pending;
   const [selected, select] = useState<{ id: string; draft?: WorkItem; assignOnly?: boolean } | null>(
     openId ? { id: openId } : null,
   );
@@ -906,11 +905,11 @@ export default function View({
   const { done, total } = progressOf(items, gone);
   const active = Boolean(filters.owner || filters.status || filters.subscription);
   const narrowed = active || Boolean(filters.query.trim());
-  // The host's onSave answers whether the project took the list; an older host has only the canon onChange.
-  const write = onSave ?? localChange;
   const canWrite = !!write && !paused;
-  const latest = useRef<BoardNow["current"]>({ items, write, running });
-  latest.current = { items, write, running };
+  const latest = useRef<BoardNow["current"]>({ items, write });
+  latest.current = { items, write };
+  // A closed board writes nothing: the tasks it knew may have changed since.
+  useEffect(() => () => void (latest.current = { items: [] }), []);
   const handIn: HandInRetry | undefined =
     retryHandIn && write
       ? {
@@ -934,17 +933,16 @@ export default function View({
       selected?.draft ||
       !onRun ||
       paused ||
-      running ||
       requesting.current ||
       !availableAgents(chosen, index).some((a) => a.id === agentId)
     )
       return false;
     const taskId = chosen.id;
     requesting.current = true;
-    setPending(taskId);
+    setRunning(taskId);
     setFailure(undefined);
     try {
-      await (remark ? onReturn?.(taskId, agentId, remark) : onRun(taskId, agentId));
+      await onRun(taskId, agentId, remark);
       return true;
     } catch (e) {
       const message = e instanceof Error ? e.message : typeof e === "string" ? e : "";
@@ -952,13 +950,12 @@ export default function View({
       return false;
     } finally {
       requesting.current = false;
-      setPending(undefined);
+      setRunning(undefined);
     }
   }
-  const save = (draft: WorkItem, statusSeen?: Status): void | Promise<boolean> => {
+  const save = (draft: WorkItem, statusSeen?: Status) => {
     if (!canWrite || !selected) return;
     const { draft: isNew, assignOnly } = selected;
-    // A refused save keeps the panel and its draft open; one that went through closes it as before.
     const done = () => {
       if (isNew) clear();
       const showDetails = onRun && !assignOnly && availableAgents(draft, index).length > 0;
@@ -971,9 +968,8 @@ export default function View({
   const accept = (target: WorkItem, contributions?: readonly TaskContribution[]) => {
     const theirs = ownerCanAccept || (!!viewer && viewer === responsible(target, index));
     if (!canWrite || !theirs || !selected || target.id === running) return;
-    const outcome: unknown = write(acceptItem(items, target, contributions));
-    // An acceptance closes the panel as before; a refusal is the host's to show (it puts its list back).
-    if (outcome instanceof Promise) outcome.catch(() => undefined);
+    // An acceptance closes the panel; a refusal is the host's to show (it puts its list back).
+    void write(acceptItem(items, target, contributions));
     select(null);
   };
   function add(goalId?: string) {

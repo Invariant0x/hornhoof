@@ -128,8 +128,6 @@ pub(super) struct ToolVersion {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activated_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reject_reason: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_trial: Option<TrialReport>,
 }
 
@@ -168,8 +166,6 @@ pub(super) struct ProjectTool {
 #[serde(rename_all = "camelCase")]
 pub(super) struct ProjectToolsStore {
     pub revision: u64,
-    #[serde(default)]
-    pub next_seq: u64,
     pub tools: Vec<ProjectTool>,
 }
 
@@ -326,27 +322,27 @@ fn validate_metric_access(
     Ok(())
 }
 
-fn push_event(
-    next_seq: &mut u64,
+/// Closes a change of `tool`: the next revision of the store, and a line of the tool's history of that number.
+fn record(
+    revision: &mut u64,
     tool: &mut ProjectTool,
-    at: u64,
+    now: u64,
     actor: &str,
     kind: &str,
     detail: String,
-) {
-    *next_seq += 1;
-    let seq = *next_seq;
+) -> ProjectTool {
+    *revision += 1;
+    tool.updated_at = now;
     tool.history.push(ToolEvent {
-        id: format!("ev-{at}-{seq}"),
-        at,
+        id: format!("ev-{now}-{revision}"),
+        at: now,
         actor: actor.to_owned(),
         kind: kind.to_owned(),
         detail,
     });
-    if tool.history.len() > MAX_HISTORY {
-        let drop_n = tool.history.len() - MAX_HISTORY;
-        tool.history.drain(0..drop_n);
-    }
+    let extra = tool.history.len().saturating_sub(MAX_HISTORY);
+    tool.history.drain(..extra);
+    tool.clone()
 }
 
 fn compute_added_permissions(granted: &[String], requested: &[String]) -> Vec<String> {
@@ -377,17 +373,6 @@ fn compute_consent_required(
     requested
         .iter()
         .any(|p| !STANDARD_PERMISSIONS.contains(&p.as_str()) && !granted.iter().any(|g| g == p))
-}
-
-pub(super) fn find_by_request_id<'a>(
-    store: &'a ProjectToolsStore,
-    rid: &str,
-) -> Option<&'a ProjectTool> {
-    store.tools.iter().find(|t| {
-        t.versions
-            .iter()
-            .any(|v| v.request_id.as_deref() == Some(rid))
-    })
 }
 
 pub(super) struct PreparedSource {
@@ -488,7 +473,6 @@ fn draft_version(
         consented_at: None,
         consented_by: None,
         activated_at: None,
-        reject_reason: None,
         last_trial: None,
     };
     Ok((version, source))
@@ -541,15 +525,14 @@ pub(super) fn create_tool_plan(
         now,
     )?;
     tool.versions.push(v1);
-    push_event(
-        &mut store.next_seq,
+    let tool = record(
+        &mut store.revision,
         &mut tool,
         now,
         actor,
         "created",
         format!("Draft v1 “{name}” is ready in the project sandbox"),
     );
-    store.revision += 1;
     store.tools.push(tool.clone());
     Ok(PlannedWrite {
         tool,
@@ -587,19 +570,16 @@ pub(super) fn propose_version_plan(
     )?;
     let next_ver = version.version;
     tool.versions.push(version);
-    tool.updated_at = now;
-    push_event(
-        &mut store.next_seq,
+    let tool = record(
+        &mut store.revision,
         tool,
         now,
         actor,
         "version_proposed",
         format!("Version v{next_ver} is ready in the sandbox"),
     );
-    let out = tool.clone();
-    store.revision += 1;
     Ok(PlannedWrite {
-        tool: out,
+        tool,
         artifact: prepared_source.map(|s| (tool_id.to_owned(), next_ver, s)),
     })
 }
@@ -858,24 +838,19 @@ pub(super) fn apply_trial_report(
 ) -> Result<ProjectTool, ModelError> {
     let tool = find_tool_mut(&mut store.tools, tool_id)?;
     let idx = find_version_idx(tool, version_num)?;
-    check_trialable(&tool.versions[idx])?;
     let summary = report.summary.clone();
     tool.versions[idx].last_trial = Some(report);
     if tool.versions[idx].status == VersionStatus::Draft {
         tool.versions[idx].status = VersionStatus::Tested;
     }
-    tool.updated_at = now;
-    push_event(
-        &mut store.next_seq,
+    Ok(record(
+        &mut store.revision,
         tool,
         now,
         actor,
         "trial_run",
         format!("Trial run of v{version_num} in the sandbox: {summary}"),
-    );
-    let out = tool.clone();
-    store.revision += 1;
-    Ok(out)
+    ))
 }
 
 pub(super) fn apply_active_run_result(
@@ -887,27 +862,17 @@ pub(super) fn apply_active_run_result(
     now: u64,
 ) -> Result<ProjectTool, ModelError> {
     let tool = find_tool_mut(&mut store.tools, tool_id)?;
-    if tool.active_version != Some(active_ver) {
-        return Err(ModelError::Conflict(
-            "revision_conflict",
-            "The active version of the tool changed during the run".into(),
-        ));
-    }
     let summary = report.summary.clone();
     tool.last_good_result = Some(report);
     tool.last_run_error = None;
-    tool.updated_at = now;
-    push_event(
-        &mut store.next_seq,
+    Ok(record(
+        &mut store.revision,
         tool,
         now,
         actor,
         "run_ok",
         format!("Update of v{active_ver}: {summary}"),
-    );
-    let out = tool.clone();
-    store.revision += 1;
-    Ok(out)
+    ))
 }
 
 pub(super) fn apply_active_run_error(
@@ -919,26 +884,16 @@ pub(super) fn apply_active_run_error(
     now: u64,
 ) -> Result<ProjectTool, ModelError> {
     let tool = find_tool_mut(&mut store.tools, tool_id)?;
-    if tool.active_version != Some(active_ver) {
-        return Err(ModelError::Conflict(
-            "revision_conflict",
-            "The active version of the tool changed during the run".into(),
-        ));
-    }
     let clean_msg: String = message.chars().take(400).collect();
     tool.last_run_error = Some(clean_msg.clone());
-    tool.updated_at = now;
-    push_event(
-        &mut store.next_seq,
+    Ok(record(
+        &mut store.revision,
         tool,
         now,
         actor,
         "run_failed",
         format!("Run error in v{active_ver}: {clean_msg}"),
-    );
-    let out = tool.clone();
-    store.revision += 1;
-    Ok(out)
+    ))
 }
 
 pub(super) fn activate_version(
@@ -1017,26 +972,21 @@ pub(super) fn activate_version(
     tool.disabled_at = None;
     tool.last_good_result = good;
     tool.last_run_error = None;
-    tool.updated_at = now;
     reconcile_version_consent(tool);
-    push_event(
-        &mut store.next_seq,
+    Ok(record(
+        &mut store.revision,
         tool,
         now,
         actor,
         "activated",
         format!("Version v{version_num} is connected"),
-    );
-    let out = tool.clone();
-    store.revision += 1;
-    Ok(out)
+    ))
 }
 
 pub(super) fn reject_version(
     store: &mut ProjectToolsStore,
     tool_id: &str,
     version_num: u32,
-    reason: Option<String>,
     actor: &str,
     now: u64,
 ) -> Result<ProjectTool, ModelError> {
@@ -1048,32 +998,15 @@ pub(super) fn reject_version(
             "Disable or roll back the active version instead of rejecting it as a draft".into(),
         ));
     }
-    let reject_reason = match reason.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(s)
-            if s.chars()
-                .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) =>
-        {
-            return Err(ModelError::Invalid(
-                "The rejection reason has characters that are not allowed",
-            ));
-        }
-        Some(s) => Some(s.chars().take(240).collect()),
-        None => None,
-    };
     tool.versions[idx].status = VersionStatus::Rejected;
-    tool.versions[idx].reject_reason = reject_reason;
-    tool.updated_at = now;
-    push_event(
-        &mut store.next_seq,
+    Ok(record(
+        &mut store.revision,
         tool,
         now,
         actor,
         "rejected",
         format!("Version v{version_num} is rejected; the working version is unchanged"),
-    );
-    let out = tool.clone();
-    store.revision += 1;
-    Ok(out)
+    ))
 }
 
 pub(super) fn disable_tool(
@@ -1092,10 +1025,9 @@ pub(super) fn disable_tool(
     tool.active_version = None;
     tool.granted_permissions.clear();
     tool.disabled_at = Some(now);
-    tool.updated_at = now;
     reconcile_version_consent(tool);
-    push_event(
-        &mut store.next_seq,
+    Ok(record(
+        &mut store.revision,
         tool,
         now,
         actor,
@@ -1106,10 +1038,7 @@ pub(super) fn disable_tool(
             }
             None => "The tool stays disabled".into(),
         },
-    );
-    let out = tool.clone();
-    store.revision += 1;
-    Ok(out)
+    ))
 }
 
 pub(super) fn rollback_tool(
@@ -1122,26 +1051,20 @@ pub(super) fn rollback_tool(
     let tool = find_tool_mut(&mut store.tools, tool_id)?;
     let target_idx = find_version_idx(tool, target_version)?;
     let target = &tool.versions[target_idx];
-    let was_activated = target.activated_at.is_some();
-    let trial_passed = target.last_trial.as_ref().is_some_and(|t| t.passed);
-    let missing_perms =
-        !compute_added_permissions(&tool.granted_permissions, &target.permissions).is_empty();
-    let missing_officer_consent =
-        target.initiator == Initiator::Officer && target.consented_at.is_none();
-    if !was_activated
-        || target.status == VersionStatus::Rejected
-        || target.status == VersionStatus::Active
-        || !trial_passed
-        || missing_perms
-        || missing_officer_consent
-    {
+    let approved = target.activated_at.is_some()
+        && !matches!(
+            target.status,
+            VersionStatus::Rejected | VersionStatus::Active
+        )
+        && target.last_trial.as_ref().is_some_and(|t| t.passed)
+        && compute_added_permissions(&tool.granted_permissions, &target.permissions).is_empty();
+    let Some(prev) = tool.active_version.filter(|_| approved) else {
         return Err(ModelError::Conflict(
             "invalid_rollback_target",
             "Roll back only to a previously activated and approved version that passed its check"
                 .into(),
         ));
-    }
-    let prev = tool.active_version;
+    };
     let next_perms = tool.versions[target_idx].permissions.clone();
     let good = tool.versions[target_idx].last_trial.clone();
     for v in &mut tool.versions {
@@ -1152,27 +1075,17 @@ pub(super) fn rollback_tool(
     tool.versions[target_idx].status = VersionStatus::Active;
     tool.active_version = Some(target_version);
     tool.granted_permissions = next_perms;
-    tool.disabled_at = None;
     tool.last_good_result = good;
     tool.last_run_error = None;
-    tool.updated_at = now;
     reconcile_version_consent(tool);
-    push_event(
-        &mut store.next_seq,
+    Ok(record(
+        &mut store.revision,
         tool,
         now,
         actor,
         "rolled_back",
-        match prev {
-            Some(v) => format!("Rolled back from v{v} to the checked version v{target_version}"),
-            None => format!(
-                "Rolled back from the disabled state to the checked version v{target_version}"
-            ),
-        },
-    );
-    let out = tool.clone();
-    store.revision += 1;
-    Ok(out)
+        format!("Rolled back from v{prev} to the checked version v{target_version}"),
+    ))
 }
 
 pub(super) fn compare_versions(

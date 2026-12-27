@@ -11,7 +11,6 @@ use reqwest::{Client, RequestBuilder};
 use serde_json::{Map, Value, json};
 use std::{
     io,
-    net::{IpAddr, Ipv4Addr},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering::SeqCst},
@@ -55,12 +54,6 @@ pub(super) enum Upstream {
     Http(Client),
     #[cfg(test)]
     Mock(MockHandler),
-}
-
-impl From<Client> for Upstream {
-    fn from(client: Client) -> Self {
-        Self::Http(client)
-    }
 }
 
 /// Model description handed to OpenCode: `url` is the gateway base url, `key` is the session token.
@@ -302,17 +295,13 @@ impl Revoke {
 }
 
 impl Gateway {
-    pub(super) async fn start(
-        upstream: impl Into<Upstream>,
-        e: Endpoint,
-        id: &str,
-    ) -> io::Result<Self> {
+    pub(super) async fn start(upstream: Upstream, e: Endpoint, id: &str) -> io::Result<Self> {
         Self::start_checked(upstream, e, id, None).await
     }
 
     /// Like [`Gateway::start`]; with `current`, every request first asks it (F65 G1).
     pub(super) async fn start_checked(
-        upstream: impl Into<Upstream>,
+        upstream: Upstream,
         e: Endpoint,
         id: &str,
         current: Option<Current>,
@@ -321,7 +310,7 @@ impl Gateway {
         let addr = listener.local_addr()?.to_string();
         let token = Secret::new(format!("hh-{}", hex(32)));
         let inner = Arc::new(Inner {
-            upstream: upstream.into(),
+            upstream,
             model: e,
             addr,
             path: format!("/internal/model/{id}"),
@@ -563,12 +552,6 @@ pub(super) fn mock_auth(e: &Endpoint) -> Option<(String, String)> {
 
 async fn serve(g: Arc<Inner>, mut s: TcpStream) {
     let _ = s.set_nodelay(true);
-    if !s
-        .peer_addr()
-        .is_ok_and(|p| p.ip() == IpAddr::V4(Ipv4Addr::LOCALHOST))
-    {
-        return reply(&mut s, 404, "").await;
-    }
     let Some((r, asked)) = timeout(IO, read_req(&mut s)).await.ok().flatten() else {
         return reply(&mut s, 400, "").await;
     };

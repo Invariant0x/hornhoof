@@ -62,9 +62,6 @@ pub(crate) struct Link {
     pub name: String,
     pub owner: bool,
     pub linked_at: u64,
-    /// The Telegram name of the account, as it was at linking; a link made before this has none.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub account: String,
     /// The language their Telegram named last.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub lang: String,
@@ -207,9 +204,6 @@ impl Outgoing {
     }
 }
 
-/// Lines remembered per group as already carried: far more than one portion of the history (200).
-const MAX_CARRIED: usize = 1024;
-
 /// A message seen in a chat: where a reply or a reaction to it goes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -257,10 +251,6 @@ pub(crate) struct State {
     /// history to ask, so a mark left after a restart or a failed save is never sent again.
     #[serde(default)]
     pub inflight: BTreeMap<String, (i64, usize)>,
-    /// The lines of each conversation's history already queued for Telegram, by chat and conversation, the newest last (at most
-    /// MAX_CARRIED): the key of one message per line is (chat, line id).
-    #[serde(default)]
-    pub carried: BTreeMap<String, Vec<String>>,
 }
 
 impl State {
@@ -333,7 +323,6 @@ impl State {
             name: nick.name.clone(),
             owner: nick.owner,
             linked_at: now,
-            account: username,
             lang: String::new(),
             topics: BTreeMap::new(),
             heard: Default::default(),
@@ -374,7 +363,6 @@ impl State {
             self.replies.clear();
             self.inflight.clear();
             self.overflow.clear();
-            self.carried.clear();
             for link in self.links.values_mut() {
                 link.topics.clear();
                 link.heard.clear();
@@ -522,18 +510,6 @@ impl State {
                 .all(|o| o.update_id >= item.update_id);
             (first && item.next_at <= now).then_some(at)
         })
-    }
-
-    /// Remembers that this line of the group's history was queued for Telegram; `false` when it already was.
-    pub fn carry_line(&mut self, chat: &str, line: &str) -> bool {
-        let seen = self.carried.entry(chat.to_owned()).or_default();
-        if seen.iter().any(|l| l == line) {
-            return false;
-        }
-        seen.push(line.to_owned());
-        let extra = seen.len().saturating_sub(MAX_CARRIED);
-        seen.drain(..extra);
-        true
     }
 
     pub fn remember(

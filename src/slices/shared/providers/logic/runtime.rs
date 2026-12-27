@@ -72,7 +72,7 @@ pub(super) fn keeps(kind: &str) -> bool {
 fn hex(n: usize) -> String {
     let mut b = vec![0u8; n];
     OsRng.fill_bytes(&mut b);
-    let out = b.iter().map(|x| format!("{x:02x}")).collect();
+    let out = hex_of(&b);
     wipe(&mut b);
     out
 }
@@ -781,11 +781,11 @@ impl super::codex::TaskAccess for CodexAccess {
     fn gateway(&self) -> (String, String) {
         (self.gateway.base_url(), self.gateway.token().to_owned())
     }
-    fn begin_turn(&self) -> u64 {
-        self.gateway.begin_turn()
+    fn begin_turn(&self) {
+        self.gateway.begin_turn();
     }
-    fn ran_model(&self, turn: u64) -> Option<String> {
-        self.gateway.ran_model(turn)
+    fn ran_model(&self) -> Option<String> {
+        self.gateway.ran_model()
     }
     fn end_turn(&self) {
         self.gateway.end_turn();
@@ -1115,8 +1115,7 @@ impl Runtime {
         if !keeps(&target.kind) || !data.is_object() || !target.home.is_absolute() {
             return Err(StatusCode::BAD_REQUEST);
         }
-        // Codex seam: of a profile OpenCode does not run, only its endpoint is kept here. Its chat and its
-        // lane are refused (a user's path answers `profile_not_supported` before this).
+        // Codex seam: of a profile OpenCode does not run, only its endpoint is kept here.
         if !handles(&target.kind) && !matches!(op, "configure" | "status" | "forget" | "export") {
             return Err(StatusCode::BAD_REQUEST);
         }

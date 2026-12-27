@@ -15,7 +15,7 @@ use serde_json::json;
 use super::media::Thread;
 use super::{
     Attachment, MediaRef, MediaState, Source, Viewer, admit, blob_of, broken, denied, fail, id_of,
-    not_found, owner, paused, refer, storage_failed, store,
+    not_found, owner, refer, storage_failed, store,
 };
 
 /// A request to take a file is a thread and an id, nothing more.
@@ -78,9 +78,6 @@ pub(super) async fn take(
         Ok(asked) => asked,
         Err(r) => return r,
     };
-    if (state.paused)() {
-        return paused();
-    }
     let slice = state.store.clone();
     let now = (state.now)();
     let done = tokio::task::spawn_blocking(move || link(&slice, &thread, &from, &id, now)).await;
