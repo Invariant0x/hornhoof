@@ -35,8 +35,6 @@ test("a damaged rules file is an error that names the place", () => {
     ["two access levels", (r) => { r.dependencies["web-server"].platformInternal.push("system"); }, /one access level/],
     ["invalid metric", (r) => { r.quality.thresholds.functionLines = 0; }, /functionLines/],
     ["test-only adapter", (r) => { r.dependencies["web-server"].platformModulesRestricted.test_support = []; }, /test module/],
-    ["unEnforced copies", (r) => { r.quality.crossOwnerCopies = "ignore"; }, /copies between owners/],
-    ["an unknown repeat marker", (r) => { r.nodes["web-server"].slice.nodes.ui.each = "everything"; }, /ui\.each: only "targets" is allowed/],
   ];
   for (const [what, damage, pattern] of cases) {
     const rules = clone();

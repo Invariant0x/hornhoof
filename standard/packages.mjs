@@ -1,8 +1,8 @@
 import { isBuiltin } from "node:module";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { extname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import ts from "typescript";
+import { scriptKindFor } from "./boundaries.mjs";
 import { directory, discover } from "./slices.mjs";
 
 const JS_TS_EXT = /\.(?:[cm]?[tj]s|[tj]sx)$/i;
@@ -16,17 +16,6 @@ const BIN_TO_PACKAGE = new Map([
   ["vitest", "vitest"],
   ["oxlint", "oxlint"],
 ]);
-
-function scriptKindFor(filePath) {
-  switch (extname(filePath).toLowerCase()) {
-    case ".tsx": return ts.ScriptKind.TSX;
-    case ".jsx": return ts.ScriptKind.JSX;
-    case ".js":
-    case ".mjs":
-    case ".cjs": return ts.ScriptKind.JS;
-    default: return ts.ScriptKind.TS;
-  }
-}
 
 function stripQueryHash(spec) {
   const q = spec.indexOf("?");
@@ -578,25 +567,4 @@ export function assertPackagesClean(options = {}) {
     throw new Error(result.errors.join("\n"));
   }
   return result;
-}
-
-if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
-  const args = process.argv.slice(2);
-  const json = args.includes("--json");
-  try {
-    const result = auditPackages();
-    if (json) {
-      console.log(JSON.stringify(result, null, 2));
-    } else if (result.ok) {
-      console.log(
-        `Package audit: OK · npm (${result.npm.dependencies.length} runtime, ${result.npm.devDependencies.length} dev) · Cargo (${result.cargo.members.length} crates)`,
-      );
-    } else {
-      console.error(result.errors.join("\n"));
-    }
-    if (!result.ok) process.exitCode = 1;
-  } catch (error) {
-    console.error(error.message);
-    process.exitCode = 1;
-  }
 }

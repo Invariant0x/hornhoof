@@ -4,6 +4,7 @@
     "No work starts or counts as done without a repository. As the first step the project lead (first officer) offers to create one or name an existing one. While there is no remote repository, work goes into local Git and the lead insists on a remote: a local one is lost with the computer.",
     "Each executor has its own branch. The project lead decides how to split branches.",
     "A task is finished when its result is pushed to the repository: code, texts, tables, decisions. What is in the branch is what gets accepted. Keys and other people's personal data do not go there; large materials are given as a link.",
+    "While working, check only your own slice: the full build and all tests run on GitHub once the branch is pushed, and it is merged after they are green (no checks there yet: write them; a project not on GitHub: run the full check once before merging).",
     "Branches do not pile up: the duty agent merges the accepted ones, deletes the merged and builds versions from the result. Unaccepted and unfinished work is not deleted.",
     "The project team decides in what order and how to merge."
   ],
@@ -74,8 +75,7 @@
       ],
       "slug": "[a-z][a-z0-9]*(?:-[a-z0-9]+)*",
       "maxSegment": 48
-    },
-    "crossScope": "to-common-only"
+    }
   },
   "root": {
     "web-server": {
@@ -529,9 +529,7 @@
         "project",
         "installation",
         "owner-link"
-      ],
-      "keyMustEqual": "slice-id",
-      "reads": "free"
+      ]
     }
   },
   "sources": {
@@ -688,9 +686,7 @@
       "functionNesting": 4,
       "duplicateMinTokens": 40,
       "duplicateMinLines": 8
-    },
-    "readability": "report",
-    "crossOwnerCopies": "block"
+    }
   },
   "resources": {
     "testModules": [

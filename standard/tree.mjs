@@ -18,7 +18,8 @@ export function ignored(root) {
   return (file) => paths.some((path) => (path.endsWith("/") ? file.startsWith(path) : file === path));
 }
 
-const outside = (dir, entry) => R.root.products.has(entry.name) || IGNORED(join(dir, entry.name) + (entry.isDirectory() ? "/" : ""));
+// .DS_Store is what Finder leaves in any folder it has shown.
+const outside = (dir, entry) => (entry.isFile() && entry.name === ".DS_Store") || R.root.products.has(entry.name) || IGNORED(join(dir, entry.name) + (entry.isDirectory() ? "/" : ""));
 
 function entries(dir) {
   return readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
@@ -76,6 +77,7 @@ function checkSlice(root, name, errors, ids) {
   const dir = join(root, base);
   if (lstatSync(dir).isSymbolicLink()) { errors.push(`${base}: a slice cannot be a symlink`); return; }
   for (const entry of entries(dir)) {
+    if (outside(dir, entry)) continue;
     if (entry.name.startsWith(".")) { errors.push(`${base}/${entry.name}: extra node in a slice`); continue; }
     if (!R.slice.nodeNames.has(entry.name)) {
       errors.push(`${base}/${entry.name}: extra node in a slice (allowed: ${[...R.slice.nodeNames].map((n) => (R.slice.nodes[n].kind === "dir" ? `${n}/` : n)).join(", ")})`);
@@ -315,6 +317,7 @@ export function treeErrors({ root = ".", rules } = {}) {
       const dir = parent ? join(src, parent) : src;
       if (!existsSync(dir)) continue;
       for (const entry of entries(dir)) {
+        if (outside(dir, entry)) continue;
         if (!entry.isDirectory() || !names.includes(entry.name)) errors.push(`src/${parent ? parent + "/" : ""}${entry.name}: not part of the tree (${names.join(", ")})`);
       }
     }

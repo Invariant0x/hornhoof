@@ -226,6 +226,39 @@ test("a shared repository: projects/<project_id>/ for each project and one stand
   assert.throws(() => createProject({ slug: "other", title: "Other", owner: "o", root: repo, shared: true }), /standard\/ in the root of the shared repository differs from release/);
 });
 
+test("in a shared repository a project is found by its exact name, not by the start of another's", () => {
+  const repo = fresh("names");
+  createProject({ slug: "app-two", title: "Two", owner: "o", root: repo, shared: true });
+  const app = createProject({ slug: "app", title: "App", owner: "o", root: repo, shared: true });
+  assert.match(projectOf(app.root).project_id, /^p-app-[0-9a-f]{6}$/);
+  assert.equal(readdirSync(join(repo, "projects")).length, 2);
+});
+
+test("Finder's .DS_Store is no part of the tree, wherever it lies", () => {
+  const root = fresh("finder");
+  createProject({ slug: "notes", title: "Project", owner: "o", root });
+  for (const rel of ["src/.DS_Store", "src/slices/.DS_Store", "src/slices/shared/.DS_Store", "src/slices/shared/note/.DS_Store"]) {
+    mkdirSync(join(root, rel, ".."), { recursive: true });
+    writeFileSync(join(root, rel), "x");
+  }
+  writeFileSync(join(root, "src/slices/shared/note/feature.json"), '{ "id": "shared/note" }\n');
+  mkdirSync(join(root, "src/slices/shared/note/tests"), { recursive: true });
+  writeFileSync(join(root, "src/slices/shared/note/tests/note.py"), "assert True\n");
+  assert.doesNotMatch(both(root), /DS_Store/);
+});
+
+test("only a file is Finder's .DS_Store: a folder of that name hides nothing from the checks", () => {
+  for (const rel of ["src/.DS_Store", "src/slices/.DS_Store", "src/slices/shared/note/.DS_Store"]) {
+    const root = fresh("finder-dir");
+    createProject({ slug: "notes", title: "Project", owner: "o", root });
+    put(root, "src/slices/shared/note/feature.json", '{ "id": "shared/note" }\n');
+    put(root, "src/slices/shared/note/tests/note.py", "assert True\n");
+    put(root, `${rel}/code.py`, "x = 1\n");
+    assert.match(both(root), /DS_Store/, rel);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 const treeBytes = (root) => {
   const out = {};
   const walk = (dir) => { for (const e of readdirSync(dir, { withFileTypes: true })) { const p = join(dir, e.name); if (e.isDirectory()) { out[`${relative(root, p)}/`] = 1; walk(p); } else out[relative(root, p)] = readFileSync(p, "utf8"); } };
@@ -369,7 +402,11 @@ test("an ID issued earlier survives migration; Hornhoof itself is not migrated",
   const previous = { ...projectOf(root), project_id: "p-older-name", canon: { version: "2.0", release_id: "2.0-000000000000" } };
   put(root, "project.json", JSON.stringify(previous));
   const migrate = () => generator.migrateProject({ root, systemDir: world.systemDir, releaseId: world.releaseId });
+  // A rule of the new canon reaches the AGENTS.md of a project begun before it.
+  const agents = join(root, "AGENTS.md");
+  writeFileSync(agents, readFileSync(agents, "utf8").replace(/<!-- canon:begin -->[\s\S]*<!-- canon:end -->/, "<!-- canon:begin -->\n<!-- canon:end -->"));
   assert.equal(migrate().project.project_id, previous.project_id);
+  assert.match(readFileSync(agents, "utf8"), /check only your own slice/);
   assert.equal(both(root), "");
   put(root, "project.json", JSON.stringify({ ...previous, kind: "web-server", targets: ["web", "server"] }));
   assert.throws(migrate, /web-server/);

@@ -345,7 +345,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: |
-          rustup toolchain install 1.92 --profile minimal
+          rustup toolchain install 1.92 --profile minimal -c rustfmt
           rustup default 1.92
       - id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -365,6 +365,7 @@ jobs:
             target
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - run: npm run check -- configs
+      - run: npm run check -- packages && rm -rf .github LICENSE && git config --global user.name Hornhoof && git config --global user.email noreply@hornhoof.org && node --test standard/*.test.mjs standard/canon/*.test.mjs stack/kit/bootstrap.test.mjs
 
   # The long runs on a machine that holds nobody's data: ships made by the installer itself, only for check/ships*.
   # Figures and logs are the artefact of each.

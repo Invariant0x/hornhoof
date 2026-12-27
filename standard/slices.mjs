@@ -39,6 +39,7 @@ export function sliceFolders(root = ".", rules = null, errors = []) {
     const children = readdirSync(join(root, rel), { withFileTypes: true });
     if (prefix && !children.length) errors.push(`${rel}: empty scope or direction`);
     for (const child of children) {
+      if (child.isFile() && child.name === ".DS_Store") continue;
       const path = `${rel}/${child.name}`;
       const id = prefix ? `${prefix}/${child.name}` : child.name;
       if (child.isSymbolicLink()) {
@@ -91,9 +92,4 @@ export function idOf(location, root = ".", read = readFileSync) {
   } catch {
     return null;
   }
-}
-
-/** True for a path inside a slice folder. */
-export function insideSlice(path) {
-  return locate(path) !== null;
 }

@@ -50,22 +50,19 @@ export function validateRules(raw) {
     for (const key of resourceKeys) strings(raw.resources[key], "$.resources." + key);
   const metrics = ["fileLines", "testFileLines", "functionLines", "testFunctionLines",
     "functionComplexity", "functionNesting", "duplicateMinTokens", "duplicateMinLines"];
-  if (object(raw.quality, "$.quality", ["thresholds", "readability", "crossOwnerCopies"])) {
+  if (object(raw.quality, "$.quality", ["thresholds"])) {
     if (object(raw.quality.thresholds, "$.quality.thresholds", metrics)) {
       for (const name of metrics) {
         const value = raw.quality.thresholds[name];
         if (!Number.isSafeInteger(value) || value < 1) at("$.quality.thresholds." + name, "a positive integer is required");
       }
     }
-    if (raw.quality.readability !== "report") at("$.quality.readability", "report is supported");
-    if (raw.quality.crossOwnerCopies !== "block") at("$.quality.crossOwnerCopies", "copies between owners must block");
   }
   if (raw.version !== 2) at("$.version", "version 2 is supported");
   const sections = ["root", "nodes", "dependencies", "ownership", "sources"];
   for (const name of sections) object(raw[name], `$.${name}`);
-  if (object(raw.slices, "$.slices", ["root", "id", "crossScope"])) {
+  if (object(raw.slices, "$.slices", ["root", "id"])) {
     template(raw.slices.root, "$.slices.root");
-    if (raw.slices.crossScope !== "to-common-only") at("$.slices.crossScope", "between scopes only a step into the shared scope is allowed");
     if (object(raw.slices.id, "$.slices.id", ["scopes", "slug", "maxSegment"])) {
       strings(raw.slices.id.scopes, "$.slices.id.scopes"); regex(raw.slices.id.slug, "$.slices.id.slug");
       const names = raw.slices.id.scopes;
@@ -131,7 +128,7 @@ export function validateRules(raw) {
       regex(set.server.forbiddenRuleFiles, path + ".server.forbiddenRuleFiles");
     if (object(set.decisions, `${path}.decisions`, ["extensions", "role"])) { strings(set.decisions.extensions, `${path}.decisions.extensions`); if (!is.str(set.decisions.role)) at(`${path}.decisions.role`, "role is empty"); }
     const slice = set.slice;
-    if (object(slice, `${path}.slice`, ["nodes", "bannedNames", "viewModule", "logicRootFiles", "template", "templateDir", "testFiles", "each", "screen"])) {
+    if (object(slice, `${path}.slice`, ["nodes", "bannedNames", "viewModule", "logicRootFiles", "template", "templateDir", "testFiles", "screen"])) {
       if (slice.screen !== undefined && object(slice.screen, `${path}.slice.screen`, ["flag", "file", "test"])) {
         for (const key of ["flag", "file", "test"]) template(slice.screen[key], `${path}.slice.screen.${key}`);
         for (const key of ["file", "test"]) {
@@ -140,13 +137,12 @@ export function validateRules(raw) {
       }
       if (object(slice.nodes, `${path}.slice.nodes`)) for (const [node, spec] of Object.entries(slice.nodes)) {
         const p = `${path}.slice.nodes.${node}`;
-        if (!object(spec, p, ["kind", "place", "role", "required", "requiredFiles", "targets", "each"])) continue;
+        if (!object(spec, p, ["kind", "place", "role", "required", "requiredFiles", "targets"])) continue;
         if (!["file", "dir"].includes(spec.kind)) at(`${p}.kind`, "file or dir");
         if (!is.str(spec.place)) at(`${p}.place`, "expected an address"); if (!is.str(spec.role)) at(`${p}.role`, "role is empty");
         if (spec.required !== undefined && !is.str(spec.required)) at(`${p}.required`, "expected the reason it is required");
         if (spec.requiredFiles !== undefined && object(spec.requiredFiles, `${p}.requiredFiles`)) for (const [file, why] of Object.entries(spec.requiredFiles)) { template(file, `${p}.requiredFiles.${file}`); if (!is.str(why)) at(`${p}.requiredFiles.${file}`, "expected a reason"); }
         if (spec.targets !== undefined) strings(spec.targets, `${p}.targets`);
-        if (spec.each !== undefined && spec.each !== "targets") at(`${p}.each`, "only \"targets\" is allowed");
       }
       strings(slice.bannedNames, `${path}.slice.bannedNames`); strings(slice.logicRootFiles, `${path}.slice.logicRootFiles`, { empty: true }); strings(slice.template, `${path}.slice.template`, { empty: true });
       regex(slice.testFiles, `${path}.slice.testFiles`); template(slice.templateDir, `${path}.slice.templateDir`);
@@ -178,7 +174,7 @@ export function validateRules(raw) {
   }
   for (const [name, set] of Object.entries(raw.ownership ?? {})) {
     const path = `$.ownership.${name}`;
-    if (!object(set, path, ["writers", "dataBinders", "privateBinders", "methodOrUfcsBinders", "pathWriters", "rawStoreType", "rawStoreConstructors", "rawStoreCustomConstructor", "stateDir", "reservedTopDirs", "platformStateStems", "keyMustEqual", "reads"])) continue;
+    if (!object(set, path, ["writers", "dataBinders", "privateBinders", "methodOrUfcsBinders", "pathWriters", "rawStoreType", "rawStoreConstructors", "rawStoreCustomConstructor", "stateDir", "reservedTopDirs", "platformStateStems"])) continue;
     strings(set.writers, `${path}.writers`);
     for (const key of ["dataBinders", "privateBinders", "pathWriters", "rawStoreConstructors", "reservedTopDirs", "platformStateStems"]) {
       if (set[key] !== undefined) strings(set[key], `${path}.${key}`, { empty: true });
@@ -197,8 +193,6 @@ export function validateRules(raw) {
     for (const key of ["rawStoreType", "rawStoreCustomConstructor", "stateDir"]) {
       if (set[key] !== undefined && !is.str(set[key])) at(`${path}.${key}`, "expected a non-empty string");
     }
-    if (set.keyMustEqual !== "slice-id") at(`${path}.keyMustEqual`, "\"slice-id\" is supported");
-    if (set.reads !== "free") at(`${path}.reads`, "\"free\" is supported");
   }
   if (object(raw.layout, "$.layout", ["sharedProjects"]) && !is.str(raw.layout.sharedProjects)) at("$.layout.sharedProjects", "expected a folder name");
   validateHistory(raw.history, at, { object, strings, regex, root: raw.root });
@@ -376,16 +370,15 @@ export function deriveRules(raw, kind, project = null) {
     slice: {
       root: sliceRoot, nodes: slice.nodes, nodeNames: new Set(Object.keys(slice.nodes)),
       uiTargets: new Set(slice.nodes.ui?.targets ?? []), required, bannedNames: new Set(slice.bannedNames),
-      slug, scopes, idPattern: new RegExp(`^(?:${scopes})\\/(${slug})$`), format: layout.format, maxSegment: layout.maxSegment,
+      idPattern: new RegExp(`^(?:${scopes})\\/(${slug})$`), format: layout.format, maxSegment: layout.maxSegment,
       viewModule: slice.viewModule, logicRootFiles: new Set(slice.logicRootFiles), template: slice.template, templateDir: slice.templateDir, testFile: new RegExp(slice.testFiles),
-      common: layout.common, directions: layout.directions, crossScope: raw.slices.crossScope,
-      pathPattern: layout.pathPattern, screen: slice.screen,
+      common: layout.common, directions: layout.directions, screen: slice.screen,
     },
     deps: {
       platformInternal: new Set(deps.platformInternal),
       publicImports: new Set(deps.publicImports), contractAlias: deps.contractAlias, platformModulesRestricted: new Map(Object.entries(deps.platformModulesRestricted).map(([module, ids]) => [module, new Set(ids)])),
       coreDir: deps.coreDir, containers: deps.containers, sliceCycles: deps.sliceCycles, operations: deps.operations ?? null, entryDir, entryPattern: new RegExp(`^${entryStem.replaceAll("/", "\\/")}(?:\\.[cm]?[tj]sx?)?$`),
-      entryFolder: entryDir, contractDir: deps.foreignSlice.contract,
+      contractDir: deps.foreignSlice.contract,
     },
     ownership: {
       writers: new Set(own.writers),

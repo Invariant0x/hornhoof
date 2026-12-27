@@ -157,6 +157,17 @@ test("root-cause 1/2/3-strike rule persists across restart, rename, author switc
   assert.equal(independent.iteration.policy, "post-review-redesign");
 });
 
+test("a review brings back no task that stopped without an escalated cause", (t) => {
+  const { statePath } = makeTempState(t);
+  const rootCause = { cause: "one-off", context: "cli", evidence: "seen once" };
+  startIteration(makeSpec({ rootCause, budget: { maxAttempts: 1, maxMinutes: 30, maxCommandRuns: 1, maxNoProgress: 1 } }), { statePath });
+  recordAttempt("iter-alpha", { command: "node --test", checkPassed: false, metricValue: 1000 }, { statePath });
+  const before = loadIterationState(statePath).iterations["iter-alpha"].status;
+  assert.notEqual(before, "active");
+  assert.equal(recordBlockReview("iter-alpha", { reviewer: "lisa", decision: "go on", statePath }).ok, false);
+  assert.equal(loadIterationState(statePath).iterations["iter-alpha"].status, before);
+});
+
 test("stops cleanly on budget exhaustion, no measurable progress, and out-of-scope edits without duplicating retries", (t) => {
   const { statePath } = makeTempState(t);
 

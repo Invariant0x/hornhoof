@@ -8,7 +8,7 @@ import { inlineModuleDepths, resolvedUses, rustPathErrors, rustTestSpans, tokeni
 import { clientResourceErrors, rustResourceErrors } from "./canon/resources.mjs";
 import { rulesFor } from "./canon/rules.mjs";
 import { directory, discover, locate, sliceFolders } from "./slices.mjs";
-import { ignored, targetBranchErrors } from "./tree.mjs";
+import { ignored } from "./tree.mjs";
 
 // The rules of the project being checked (standard/canon/rules.json for its kind), set by the entry points below.
 let R = null;
@@ -70,7 +70,7 @@ function npmPackageName(spec) {
   return parts[0];
 }
 
-function scriptKindFor(filePath) {
+export function scriptKindFor(filePath) {
   switch (extname(filePath).toLowerCase()) {
     case ".tsx": return ts.ScriptKind.TSX;
     case ".jsx": return ts.ScriptKind.JSX;
@@ -306,7 +306,7 @@ function checkPhysicalPath(candidatePath, boundaryDir, realBoundaryDir, mode, la
   }
 }
 
-function walkBoundary(boundaryDir, realBoundaryDir, labelPrefix, errors, { excludeDirs = new Set() } = {}) {
+function walkBoundary(boundaryDir, realBoundaryDir, labelPrefix, errors) {
   const files = [];
   const visitedRealDirs = new Set([realBoundaryDir]);
 
@@ -316,7 +316,6 @@ function walkBoundary(boundaryDir, realBoundaryDir, labelPrefix, errors, { exclu
       if (entry.name === ".git" || entry.name === "node_modules") continue;
       const fullPath = join(dir, entry.name);
       const relPath = relative(boundaryDir, fullPath);
-      if (excludeDirs.has(relPath)) continue;
       const fileLabel = `${labelPrefix}/${relPath}`;
       const st = lstatSync(fullPath);
 
@@ -548,8 +547,8 @@ export function foreignSlice(target, sliceDir) {
   const inner = relative(here.base, target).replaceAll("\\", "/");
   const other = locate(`${rules().slice.root}/${inner}`, rules().raw);
   if (!other) return null;
-  const { entryPattern, entryFolder, contractDir } = rules().deps;
-  const entry = entryPattern.test(other.inner) || other.inner === entryFolder;
+  const { entryPattern, entryDir, contractDir } = rules().deps;
+  const entry = entryPattern.test(other.inner) || other.inner === entryDir;
   const contract = other.inner === contractDir || other.inner.startsWith(`${contractDir}/`);
   return { from: here.id, name: other.name, dir: join(here.base, other.name), public: entry || contract, contract };
 }
@@ -1306,7 +1305,7 @@ function validateSharedInternal(root, errors) {
   const realRoot = realpathSync(absRoot);
 
   // 1. Disallow loose code files, index/registry files, and symlinks inside the slices container
-  const checkContainer = (relContainer, { allowDirsOnly = true } = {}) => {
+  const checkContainer = (relContainer) => {
     const dir = resolve(absRoot, relContainer);
     if (!existsSync(dir)) return;
     if (lstatSync(dir).isSymbolicLink()) {
@@ -1323,7 +1322,7 @@ function validateSharedInternal(root, errors) {
         continue;
       }
       if (st.isFile()) {
-        if (REGISTRY_FILE.test(entry.name) || (allowDirsOnly && CODE_EXT.test(entry.name))) {
+        if (REGISTRY_FILE.test(entry.name) || CODE_EXT.test(entry.name)) {
           errors.push(`${relPath}: a common index or registry of slices is forbidden`);
         }
       }
@@ -1334,17 +1333,17 @@ function validateSharedInternal(root, errors) {
   checkContainer(rules().slice.root);
 
   // 2. Shared client code: the platform layer.
-  const shared = rules().deps.containers.map((rel) => ({ rel, exclude: new Set() }))
-    .filter(({ rel }) => existsSync(resolve(absRoot, rel)));
+  const shared = rules().deps.containers
+    .filter((rel) => existsSync(resolve(absRoot, rel)));
   const sharedFiles = [];
-  for (const { rel, exclude } of shared) {
+  for (const rel of shared) {
     const dir = resolve(absRoot, rel);
     if (lstatSync(dir).isSymbolicLink()) {
       errors.push(`${rel}: the folder cannot be a symlink`);
       continue;
     }
     const real = realpathSync(dir);
-    for (const file of walkBoundary(dir, real, rel, errors, { excludeDirs: exclude })) {
+    for (const file of walkBoundary(dir, real, rel, errors)) {
       sharedFiles.push({ ...file, base: rel, boundaryDir: dir, realBoundaryDir: real });
     }
   }
@@ -1698,7 +1697,6 @@ export function validateBoundaries(targets, { root = ".", rules: override } = {}
   if (targets[0] === "core") {
     validateCoreInternal(absRoot, errors);
   } else if (targets[0] === "all") {
-    errors.push(...targetBranchErrors({ root: absRoot, rules: override }));
     validateStandardSelf(absRoot, errors);
     validateHostWebInternal(absRoot, errors);
     validateHostRustInternal(absRoot, errors);
