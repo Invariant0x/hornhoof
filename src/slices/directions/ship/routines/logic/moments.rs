@@ -32,9 +32,9 @@ pub enum Effect {
 pub const LATER: f64 = 30.0 * 60.0;
 
 /// Who gets a letter now, and whose letter to look after. A moment comes when there is no work, the time they
-/// asked for has passed or something happened to them.
+/// asked for has passed or something happened to them, and only once the ship has its goal.
 pub fn moments(st: &mut State, cx: &Context, ask: bool) -> Vec<Effect> {
-    let free = st.alive && st.alarm.is_none();
+    let free = st.alive && st.alarm.is_none() && !cx.aimless;
     let mut out = vec![];
     for p in &mut st.people {
         if let Some(id) = &p.letter {

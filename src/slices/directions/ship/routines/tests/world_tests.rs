@@ -129,6 +129,17 @@ fn a_thing_given_is_something_that_happened_to_the_other() {
 }
 
 #[test]
+fn a_moment_waits_for_the_goal_of_the_ship() {
+    let (mut st, mut cx) = world(&["mira"], &[]);
+    st.people.iter_mut().for_each(|p| p.nudged = true);
+    cx.aimless = true;
+    assert!(moments::moments(&mut st, &cx, false).is_empty());
+    cx.aimless = false;
+    let due = moments::moments(&mut st, &cx, false);
+    assert!(matches!(&due[..], [Effect::Send { who, .. }] if who == "mira"));
+}
+
+#[test]
 fn no_moment_while_working_or_with_the_initiative_off() {
     let (mut st, mut cx) = world(&["mira"], &[]);
     cx.work.insert(
