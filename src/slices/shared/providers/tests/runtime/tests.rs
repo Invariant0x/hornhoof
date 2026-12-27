@@ -1266,7 +1266,7 @@ async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and
     rt.call(&api, "mira", "chat", json!({ "prompt": "one" }))
         .await
         .unwrap();
-    let first = rt.room_for_test(&api, "mira").await.unwrap();
+    let first = rt.room(&api.id, "mira").await.unwrap();
     assert_eq!(first.binding.model, "gpt-5");
     rt.call(
         &api,
@@ -1277,7 +1277,7 @@ async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and
     .await
     .unwrap();
     assert!(Arc::ptr_eq(
-        &rt.room_for_test(&api, "mira").await.unwrap(),
+        &rt.room(&api.id, "mira").await.unwrap(),
         &first
     ));
     rt.call(
@@ -1288,7 +1288,7 @@ async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and
     )
     .await
     .unwrap();
-    let second = rt.room_for_test(&api, "mira").await.unwrap();
+    let second = rt.room(&api.id, "mira").await.unwrap();
     assert!(
         !Arc::ptr_eq(&second, &first),
         "another model on the same profile is a new room"
@@ -1303,7 +1303,7 @@ async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and
     .await
     .unwrap();
     assert!(Arc::ptr_eq(
-        &rt.room_for_test(&api, "mira").await.unwrap(),
+        &rt.room(&api.id, "mira").await.unwrap(),
         &second
     ));
     // The crew reconcile names the profile a member keeps by its ID, as the crew record does: the room on
@@ -1311,7 +1311,7 @@ async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and
     // reconcile tick closed every room and the terminal mirror never found one).
     rt.forget_agent_outside("mira", Some("p013")).await;
     assert!(
-        rt.room_for_test(&api, "mira")
+        rt.room(&api.id, "mira")
             .await
             .is_some_and(|room| Arc::ptr_eq(&room, &second)),
         "the room on the kept profile stays"
@@ -1319,7 +1319,7 @@ async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and
     // Moved to the local profile p012: the room on p013 ends, the one on p012 is the member's now.
     rt.forget_agent_outside("mira", Some("p012")).await;
     assert!(
-        rt.room_for_test(&api, "mira").await.is_none(),
+        rt.room(&api.id, "mira").await.is_none(),
         "a member moved to another profile loses the room on this one"
     );
     assert_eq!(
@@ -1343,7 +1343,7 @@ async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and
     assert!(r2["reply"].as_str().unwrap().contains("answer-"));
 
     // F94: a newer client was taken since the room was opened: the next turn is on it.
-    let room = rt.room_for_test(&target, "mira").await.unwrap();
+    let room = rt.room(&target.id, "mira").await.unwrap();
     let before = {
         let mut live = room.live.lock().await;
         live.client = Some("/the/client/before".into());
@@ -1741,7 +1741,7 @@ esac
 
     // Nobody has written for long, but a turn typed into the terminal has just asked the model.
     let long = IDLE_TTL + Duration::from_secs(1);
-    let room = rt.room_for_test(&target, "navigator").await.unwrap();
+    let room = rt.room(&target.id, "navigator").await.unwrap();
     *room.last.lock().unwrap() = Instant::now().checked_sub(long).unwrap();
     let (url, token) = {
         let live = room.live.lock().await;
@@ -1764,15 +1764,15 @@ esac
     assert_eq!(typed.status(), 200);
     rt.reap(Instant::now()).await;
     assert!(
-        rt.room_for_test(&target, "navigator").await.is_some(),
+        rt.room(&target.id, "navigator").await.is_some(),
         "the typed turn was cut"
     );
 
     // Idle past the term: the room whose terminal is open stays, the one nobody looks at goes.
     rt.reap(Instant::now() + IDLE_TTL + Duration::from_secs(1))
         .await;
-    assert!(rt.room_for_test(&target, "mira").await.is_some());
-    assert!(rt.room_for_test(&target, "navigator").await.is_none());
+    assert!(rt.room(&target.id, "mira").await.is_some());
+    assert!(rt.room(&target.id, "navigator").await.is_none());
     viewer.close().await;
 
     rt.shutdown().await;
@@ -2502,14 +2502,14 @@ esac
         before,
         "nothing is asked of the model"
     );
-    let room = rt.room_for_test(&target, "mira").await.unwrap();
+    let room = rt.room(&target.id, "mira").await.unwrap();
 
     // Opened again, with the member's model of another provider: the same live lane on the
     // profile's model, no second session (only an API profile takes the member's model).
     rt.open_lane(&target, "mira", Some("claude-opus".into()))
         .await
         .unwrap();
-    let again = rt.room_for_test(&target, "mira").await.unwrap();
+    let again = rt.room(&target.id, "mira").await.unwrap();
     assert!(Arc::ptr_eq(&room, &again));
     assert_eq!(sessions().lines().count(), 1);
     assert_eq!(asked.load(Ordering::SeqCst), before);
@@ -2526,10 +2526,10 @@ esac
     .await
     .unwrap();
     rt.open_lane(&api, "mira", None).await.unwrap();
-    let opened = rt.room_for_test(&api, "mira").await.unwrap();
+    let opened = rt.room(&api.id, "mira").await.unwrap();
     let call = super::super::chat::opencode_call("api", &json!({"model": "auto"}), "Привет");
     rt.call(&api, "mira", "chat", call).await.unwrap();
-    let chatted = rt.room_for_test(&api, "mira").await.unwrap();
+    let chatted = rt.room(&api.id, "mira").await.unwrap();
     assert!(
         Arc::ptr_eq(&opened, &chatted),
         "the chat used the opened room"

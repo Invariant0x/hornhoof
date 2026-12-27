@@ -98,6 +98,7 @@ pub(super) fn opencode_bin() -> Result<PathBuf, StatusCode> {
         .ok_or(StatusCode::FAILED_DEPENDENCY)
 }
 
+/// Resolves when the flag is set or its sender is gone.
 async fn fired(rx: &mut watch::Receiver<bool>) {
     loop {
         if *rx.borrow_and_update() || rx.changed().await.is_err() {
@@ -171,6 +172,17 @@ impl Room {
         let free = self.busy.try_lock().is_ok() && !terminal::watched(session.as_ref());
         let since = self.idle_since(&live).filter(|_| free);
         Some(since.map(|since| since.elapsed()))
+    }
+
+    /// Nothing went through it for [`IDLE_TTL`], and nobody looks at it.
+    fn expired(&self, now: Instant) -> bool {
+        let (Ok(_idle), Ok(live)) = (self.busy.try_lock(), self.live.try_lock()) else {
+            return false;
+        };
+        let watched = |s: &Arc<Session>| terminal::watched(s.as_ref());
+        self.idle_since(&live)
+            .is_some_and(|since| now.saturating_duration_since(since) >= IDLE_TTL)
+            && !live.session.as_ref().is_some_and(watched)
     }
 
     async fn ends_for(&self, why: &'static str) {
@@ -276,7 +288,7 @@ impl Room {
         model.limits = gw.limits().await;
         let mut life_rx = self.life.subscribe();
         let tag = rt.tags.line((self.profile.clone(), self.agent.clone()));
-        let open_res = tokio::select! {
+        let opened = tokio::select! {
             res = timeout(
                 super::lane::CLIENT_START,
                 Session::open(
@@ -286,32 +298,20 @@ impl Room {
                     work,
                     &tag,
                 ),
-            ) => Some(res),
-            _ = fired(&mut life_rx) => None,
+            ) => res,
+            _ = fired(&mut life_rx) => return Err(StatusCode::CONFLICT),
         };
-        let session = match open_res {
-            Some(Ok(Ok(s))) => Arc::new(s),
-            None => {
-                gw.stop();
-                return Err(StatusCode::CONFLICT);
-            }
-            Some(Ok(Err(why))) => {
-                gw.stop();
-                return Err(lost("open", why));
-            }
-            Some(Err(late)) => {
-                gw.stop();
-                return Err(lost("open", late));
-            }
+        let session = match opened {
+            Ok(Ok(session)) => Arc::new(session),
+            Ok(Err(why)) => return Err(lost("open", why)),
+            Err(late) => return Err(lost("open", late)),
         };
         if *self.life.borrow() {
-            gw.stop();
             session.stop().await;
             return Err(StatusCode::CONFLICT);
         }
         // The native TUI is part of the lane: it is there before anybody looks.
         if let Err(why) = terminal::start(session.as_ref(), 120, 36).await {
-            gw.stop();
             session.stop().await;
             return Err(lost("terminal", why));
         }
@@ -336,7 +336,6 @@ impl Room {
             activity::report(&self.agent, State::Cancelled);
             return Err(StatusCode::CONFLICT);
         }
-        let pause_gen = pause::epoch();
         let Ok(_busy) = self.busy.try_lock() else {
             // The letter was not given: busy, so it waits, as for a line with no room.
             return Err(super::capacity::FULL);
@@ -347,18 +346,29 @@ impl Room {
             subject: self.agent.clone(),
             active: true,
         };
+        let answer = self.turn(rt, work, text, whole, system, schema).await;
+        cancel_activity.active = false;
+        match &answer {
+            Ok(_) => activity::report(&self.agent, State::Finished),
+            Err(status) => report_agent_error(&self.agent, *status),
+        }
+        answer
+    }
+
+    /// The turn of [`Self::prompt`], which holds the room for it and tells how it ended.
+    async fn turn(
+        &self,
+        rt: &Runtime,
+        work: &Dir,
+        text: &str,
+        whole: Option<&str>,
+        system: Option<&str>,
+        schema: Option<Arc<Value>>,
+    ) -> Response {
+        let pause_gen = pause::epoch();
         self.leave_old_client().await;
-        let (gw, session) = match self.open(rt, work).await {
-            Ok(pair) => pair,
-            Err(status) => {
-                cancel_activity.active = false;
-                report_agent_error(&self.agent, status);
-                return Err(status);
-            }
-        };
+        let (gw, session) = self.open(rt, work).await?;
         if pause::paused_since(pause_gen) || *self.life.borrow() {
-            cancel_activity.active = false;
-            activity::report(&self.agent, State::Cancelled);
             return Err(StatusCode::CONFLICT);
         }
 
@@ -400,8 +410,6 @@ impl Room {
             self.life.send_replace(true);
             session.stop().await;
             session.end_started(since);
-            cancel_activity.active = false;
-            activity::report(&self.agent, State::Cancelled);
             return Err(StatusCode::CONFLICT);
         }
 
@@ -417,17 +425,12 @@ impl Room {
             self.life.send_replace(true);
         }
         if !(200..300).contains(&status) {
-            let code = endpoint::provider_error(status);
-            cancel_activity.active = false;
-            report_agent_error(&self.agent, code);
-            return Err(code);
+            return Err(endpoint::provider_error(status));
         }
         let model = match prompt_result {
             Some(Ok(model)) => model,
             failed => {
                 self.life.send_replace(true);
-                cancel_activity.active = false;
-                activity::report(&self.agent, State::Failure);
                 let why = failed.and_then(Result::err).map(|why| why.to_string());
                 return Err(lost("prompt", why.unwrap_or_default()));
             }
@@ -441,50 +444,30 @@ impl Room {
             lost("export", why);
         }
         let Some(Ok(mut snapshot)) = export_res else {
-            cancel_activity.active = false;
             if *self.life.borrow() || pause::paused_since(pause_gen) {
-                activity::report(&self.agent, State::Cancelled);
                 return Err(StatusCode::CONFLICT);
             }
-            activity::report(&self.agent, State::Failure);
             return Err(StatusCode::BAD_GATEWAY);
         };
         if *self.life.borrow() || pause::paused_since(pause_gen) {
             wipe(&mut snapshot);
-            cancel_activity.active = false;
-            activity::report(&self.agent, State::Cancelled);
             return Err(StatusCode::CONFLICT);
         }
         let save_res = self.archive.write(&snapshot);
         let answer = opencode::archive_reply(&snapshot, &msg_id);
         wipe(&mut snapshot);
         if save_res.is_err() {
-            cancel_activity.active = false;
-            activity::report(&self.agent, State::Failure);
             return Err(StatusCode::INTERNAL_SERVER_ERROR);
         }
-        let answer = match answer {
-            Ok(text) => text,
-            Err(opencode::ReplyError::TooLarge) => {
-                cancel_activity.active = false;
-                activity::report(&self.agent, State::Failure);
-                return Err(StatusCode::PAYLOAD_TOO_LARGE);
-            }
-            Err(opencode::ReplyError::Missing) => {
-                cancel_activity.active = false;
-                activity::report(&self.agent, State::Failure);
-                return Err(lost("reply", "none in the export"));
-            }
-        };
+        let answer = answer.map_err(|e| match e {
+            opencode::ReplyError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            opencode::ReplyError::Missing => lost("reply", "none in the export"),
+        })?;
         let clean = self.redactor(&gw, &session).scrub(&answer);
         if !filters::reply_within_bounds(&clean) {
-            cancel_activity.active = false;
-            activity::report(&self.agent, State::Failure);
             return Err(StatusCode::PAYLOAD_TOO_LARGE);
         }
         self.touch();
-        cancel_activity.active = false;
-        activity::report(&self.agent, State::Finished);
         Ok(json!({ "reply": clean, "unprimed": unprimed, "model": model }))
     }
 
@@ -576,17 +559,12 @@ impl Drop for TurnGuard {
     }
 }
 
+#[derive(Default)]
 struct ProfileRooms {
     rooms: Mutex<HashMap<String, Arc<Room>>>,
 }
 
 impl ProfileRooms {
-    fn new() -> Self {
-        Self {
-            rooms: Mutex::new(HashMap::new()),
-        }
-    }
-
     async fn shutdown_all(rooms: &mut HashMap<String, Arc<Room>>) {
         let active: Vec<Arc<Room>> = rooms.drain().map(|(_, r)| r).collect();
         for room in &active {
@@ -640,6 +618,7 @@ impl super::capacity::Lines for ProfileRooms {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Runtime {
     /// Rooms by profile ID: the ID the crew record names (`profileId`), so the crew reconcile
     /// (`forget_agent_outside`) and the terminal mirror (`pane`) find the same rooms.
@@ -708,6 +687,16 @@ fn sealed(roots_of: &RootsOf, t: &Target, agent: &str) -> Option<Endpoint> {
     let store = Store::open(roots).ok()?;
     let loc = store.location(t, agent)?;
     store.read(&loc, false).ok()
+}
+
+/// F65 G1: whether the endpoint sealed for (`t`, `agent`) is still `endpoint`: every request reads it anew.
+fn still(roots_of: RootsOf, t: &Target, agent: &str, endpoint: &Endpoint) -> gateway::Current {
+    let (revision, model) = (endpoint.revision.clone(), endpoint.model.clone());
+    let (target, who) = (t.clone(), agent.to_owned());
+    Arc::new(move || {
+        sealed(&roots_of, &target, &who)
+            .is_some_and(|now| now.revision == revision && now.model == model)
+    })
 }
 
 /// The members whose access has just ended, for the calls that have no room or line to be stopped with.
@@ -819,12 +808,7 @@ impl LaneGateway {
         endpoint: Endpoint,
         current: gateway::Current,
     ) -> std::io::Result<Self> {
-        let mut raw = [0u8; 8];
-        OsRng.fill_bytes(&mut raw);
-        let id = format!(
-            "lane-{}",
-            raw.iter().map(|b| format!("{b:02x}")).collect::<String>()
-        );
+        let id = format!("lane-{}", hex(8));
         let gateway = Gateway::start_checked(upstream, endpoint, &id, Some(current)).await?;
         let seen = gateway.model_for("");
         let limits = gateway.limits().await;
@@ -930,19 +914,6 @@ impl LaneGateway {
     }
 }
 
-impl Default for Runtime {
-    fn default() -> Self {
-        Self {
-            profiles: StdMutex::new(HashMap::new()),
-            tags: Tags::default(),
-            custom_roots: None,
-            host: None,
-            #[cfg(test)]
-            mock_upstream: None,
-        }
-    }
-}
-
 struct OpCtx<'a> {
     store: &'a Store,
     work: &'a Dir,
@@ -962,13 +933,6 @@ fn report_agent_error(agent: &str, status: StatusCode) {
         _ => State::Failure,
     };
     activity::report(agent, state);
-}
-
-fn has_disallowed_config_fields(data: &Value) -> bool {
-    ["key", "protocol", "baseUrl"].iter().any(|k| {
-        data.get(*k)
-            .is_some_and(|v| !v.is_null() && v.as_str() != Some(""))
-    })
 }
 
 fn endpoint_from_request(kind: Kind, data: &Value) -> Result<Endpoint, StatusCode> {
@@ -997,11 +961,8 @@ impl Runtime {
     #[cfg(test)]
     pub(super) fn with_test_mock(handler: gateway::MockHandler) -> Self {
         Self {
-            profiles: StdMutex::new(HashMap::new()),
-            tags: Tags::default(),
-            custom_roots: None,
-            host: None,
             mock_upstream: Some(handler),
+            ..Self::default()
         }
     }
 
@@ -1010,11 +971,9 @@ impl Runtime {
         // A session takes its line of the vault, and a test's own process has no catalog yet.
         super::super::ensure_catalog();
         Self {
-            profiles: StdMutex::new(HashMap::new()),
-            tags: Tags::default(),
             custom_roots: Some(base.try_clone().expect("test roots")),
-            host: None,
             mock_upstream,
+            ..Self::default()
         }
     }
 
@@ -1024,12 +983,9 @@ impl Runtime {
     /// 127.0.0.1. The slice's own runtime ([`Runtime::default`]) is not changed.
     pub(super) fn over(root: &Dir) -> std::io::Result<Self> {
         Ok(Self {
-            profiles: StdMutex::new(HashMap::new()),
-            tags: Tags::default(),
             custom_roots: Some(root.try_clone()?),
             host: Some(endpoint::HostMode::Native),
-            #[cfg(test)]
-            mock_upstream: None,
+            ..Self::default()
         })
     }
 
@@ -1058,10 +1014,7 @@ impl Runtime {
     /// The store's granted folders: agent-runtime and provider in the private folder (in the data folder
     /// when there is none), and data/provider for the old installation's profiles.
     fn roots(&self) -> Result<Roots, StatusCode> {
-        if let Some(ref base) = self.custom_roots {
-            return Roots::under(base).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR);
-        }
-        granted_roots().ok_or(StatusCode::INTERNAL_SERVER_ERROR)
+        (self.roots_of()?)().ok_or(StatusCode::INTERNAL_SERVER_ERROR)
     }
 
     /// What an earlier server left of its OpenCode sessions: their terminals and their folders, which hold
@@ -1144,7 +1097,7 @@ impl Runtime {
         let mut map = self.profiles.lock().unwrap_or_else(|e| e.into_inner());
         map.entry(name.to_string())
             .or_insert_with(|| {
-                let rooms = Arc::new(ProfileRooms::new());
+                let rooms = Arc::new(ProfileRooms::default());
                 let held = Arc::downgrade(&rooms);
                 super::capacity::register(move || Some(held.upgrade()?));
                 rooms
@@ -1165,9 +1118,6 @@ impl Runtime {
         // Codex seam: of a profile OpenCode does not run, only its endpoint is kept here. Its chat and its
         // lane are refused (a user's path answers `profile_not_supported` before this).
         if !handles(&target.kind) && !matches!(op, "configure" | "status" | "forget" | "export") {
-            return Err(StatusCode::BAD_REQUEST);
-        }
-        if op != "configure" && has_disallowed_config_fields(&data) {
             return Err(StatusCode::BAD_REQUEST);
         }
         if op == "chat" && !data["prompt"].as_str().is_some_and(filters::prompt) {
@@ -1391,25 +1341,24 @@ impl Runtime {
     /// For tests: the live OpenCode session of this work, as it is (OC1b).
     #[cfg(test)]
     async fn session_for_test(&self, profile: &str, agent: &str) -> Option<Arc<Session>> {
+        let room = self.room(profile, agent).await?;
+        room.live.lock().await.session.clone()
+    }
+
+    /// The agent's room on this profile, when there is one.
+    async fn room(&self, profile: &str, agent: &str) -> Option<Arc<Room>> {
         let entry = self
             .profiles
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(profile)
             .cloned()?;
-        let room = entry.rooms.lock().await.get(agent).cloned()?;
-        room.live.lock().await.session.clone()
+        entry.rooms.lock().await.get(agent).cloned()
     }
 
     /// What the mirror shows for this work: the lane's own TUI. Looking never starts anything.
     pub(super) async fn pane(&self, profile: &str, agent: &str) -> Option<super::mirror::Pane> {
-        let entry = self
-            .profiles
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(profile)
-            .cloned()?;
-        let room = entry.rooms.lock().await.get(agent).cloned()?;
+        let room = self.room(profile, agent).await?;
         if *room.life.borrow() {
             return None;
         }
@@ -1481,13 +1430,7 @@ impl Runtime {
 
     /// The endpoint sealed for (`t`, `agent`) now, for the callers above that keep only what they name.
     fn profile_endpoint(&self, t: &Target, agent: &str) -> Option<Endpoint> {
-        let roots = self.roots().ok()?;
-        if !roots.runtime.stat("machine.key").is_ok_and(|s| s.is_file()) {
-            return None;
-        }
-        let store = Store::open(roots).ok()?;
-        let loc = store.location(t, agent)?;
-        store.read(&loc, false).ok()
+        sealed(&self.roots_of().ok()?, t, agent)
     }
 
     /// F07/F66 O5 (the captain): a gateway of a task's OpenCode lane's own, over this profile's sealed
@@ -1505,27 +1448,26 @@ impl Runtime {
         let roots_of = self.roots_of()?;
         let endpoint = sealed(&roots_of, t, agent).ok_or(StatusCode::UNAUTHORIZED)?;
         let upstream = self.upstream(&endpoint, t.kind == "local_model").await?;
-        // F65 G1: every request reads the endpoint anew; it holds only while it is the same.
-        let (revision, model) = (endpoint.revision.clone(), endpoint.model.clone());
-        let (target, who) = (t.clone(), agent.to_owned());
-        let current: gateway::Current = Arc::new(move || {
-            sealed(&roots_of, &target, &who)
-                .is_some_and(|now| now.revision == revision && now.model == model)
-        });
+        let current = still(roots_of, t, agent, &endpoint);
         let lane = LaneGateway::start(upstream, endpoint, current)
             .await
             .map_err(|_| StatusCode::BAD_GATEWAY)?;
         lane.gateway.count_for(&t.home);
+        self.hold(t, agent, Revoke::Lane(lane.gateway.revoker()));
+        Ok(lane)
+    }
+
+    /// The gateway stands in [`LANE_GATEWAYS`] until it is gone or `agent`'s access ends.
+    fn hold(&self, t: &Target, agent: &str, revoke: Revoke) {
         let mut held = LANE_GATEWAYS.lock().unwrap_or_else(|e| e.into_inner());
         held.retain(|h| !h.revoke.gone());
         held.push(Held {
             profile: t.id.clone(),
             agent: agent.to_owned(),
-            revoke: Revoke::Lane(lane.gateway.revoker()),
+            revoke,
             #[cfg(test)]
             root: self.root_key(),
         });
-        Ok(lane)
     }
 
     /// Codex seam (Liza 1–3): the access of a `codex_api` task's line: a Responses gateway of its own over
@@ -1548,13 +1490,7 @@ impl Runtime {
             .await
             .map_err(|_| UNAVAILABLE)?;
         let salt = self.cache_salt().await.ok_or(UNAVAILABLE)?;
-        // F65 G1: every request reads the endpoint anew; it holds only while it is the same.
-        let (revision, model) = (endpoint.revision.clone(), endpoint.model.clone());
-        let (target, who) = (t.clone(), agent.to_owned());
-        let current: gateway::Current = Arc::new(move || {
-            sealed(&roots_of, &target, &who)
-                .is_some_and(|now| now.revision == revision && now.model == model)
-        });
+        let current = still(roots_of, t, agent, &endpoint);
         let line = responses::Line {
             profile: t.id.clone(),
             agent: agent.to_owned(),
@@ -1565,36 +1501,24 @@ impl Runtime {
             .map_err(|_| UNAVAILABLE)?;
         gateway.count_for(&t.home);
         let gateway = Arc::new(gateway);
-        let mut held = LANE_GATEWAYS.lock().unwrap_or_else(|e| e.into_inner());
-        held.retain(|h| !h.revoke.gone());
-        held.push(Held {
-            profile: t.id.clone(),
-            agent: agent.to_owned(),
-            revoke: Revoke::Codex(Arc::downgrade(&gateway)),
-            #[cfg(test)]
-            root: self.root_key(),
-        });
+        self.hold(t, agent, Revoke::Codex(Arc::downgrade(&gateway)));
         Ok(Arc::new(CodexAccess { gateway }))
     }
 
     /// The server's salt of the prompt cache (E1), from the slice's store; made once.
     async fn cache_salt(&self) -> Option<Vec<u8>> {
+        use app_platform::storage::Store;
         #[cfg(test)]
-        if let Some(ref base) = self.custom_roots {
-            let store = app_platform::storage::Store::new(
+        let store = match &self.custom_roots {
+            Some(base) => Store::new(
                 base.path().join("data"),
                 app_platform::storage::DEFAULT_QUOTA_BYTES,
-            )
-            .for_slice(SLICE_ID)
-            .ok()?;
-            return tokio::task::spawn_blocking(move || responses::cache_salt(&store))
-                .await
-                .ok()
-                .flatten();
-        }
-        let store = app_platform::storage::Store::current()
-            .for_slice(SLICE_ID)
-            .ok()?;
+            ),
+            None => Store::current(),
+        };
+        #[cfg(not(test))]
+        let store = Store::current();
+        let store = store.for_slice(SLICE_ID).ok()?;
         tokio::task::spawn_blocking(move || responses::cache_salt(&store))
             .await
             .ok()
@@ -1605,8 +1529,7 @@ impl Runtime {
     /// is there for the agent. Nothing is started or bound; it reads files, so it is called off the async
     /// workers. [`Runtime::lane_gateway`] still decides when the lane starts.
     pub(super) fn lane_gateway_ready(&self, t: &Target, agent: &str) -> bool {
-        self.roots_of()
-            .is_ok_and(|roots_of| sealed(&roots_of, t, agent).is_some())
+        self.profile_endpoint(t, agent).is_some()
     }
 
     /// In a test: the root this runtime's store is under (`None`: the slice's own).
@@ -1688,21 +1611,23 @@ impl Runtime {
                 }
                 !held.revoke.gone()
             });
-        let entries: Vec<Arc<ProfileRooms>> = self
-            .profiles
+        for entry in self.entries(keep) {
+            let room = entry.rooms.lock().await.remove(agent);
+            if let Some(room) = room {
+                room.stop().await;
+            }
+        }
+    }
+
+    /// The rooms of every profile but `keep`.
+    fn entries(&self, keep: Option<&str>) -> Vec<Arc<ProfileRooms>> {
+        self.profiles
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
             .filter(|(profile, _)| Some(profile.as_str()) != keep)
             .map(|(_, rooms)| rooms.clone())
-            .collect();
-        for entry in entries {
-            let room = entry.rooms.lock().await.remove(agent);
-            if let Some(room) = room {
-                room.life.send_replace(true);
-                room.stop().await;
-            }
-        }
+            .collect()
     }
 
     /// The agent is removed: what its rooms left running goes too.
@@ -1710,25 +1635,8 @@ impl Runtime {
         self.tags.end(|(_, a)| a == agent);
     }
 
-    /// The agent's room; held by the caller, so a replaced room is never mistaken for a kept one.
-    #[cfg(test)]
-    async fn room_for_test(&self, target: &Target, agent: &str) -> Option<Arc<Room>> {
-        let (store, _) = self.open_store().ok()?;
-        let loc = store.location(target, agent)?;
-        let entry = self.profile_entry(loc.profile());
-        let rooms = entry.rooms.lock().await;
-        rooms.get(agent).cloned()
-    }
-
     pub(super) async fn shutdown(&self) {
-        let entries: Vec<Arc<ProfileRooms>> = self
-            .profiles
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .cloned()
-            .collect();
-        for entry in entries {
+        for entry in self.entries(None) {
             let mut rooms = entry.rooms.lock().await;
             for room in rooms.values() {
                 // A room that answers a letter is cut as it is.
@@ -1741,50 +1649,20 @@ impl Runtime {
     }
 
     pub(super) async fn reap(&self, now: Instant) {
-        let entries: Vec<Arc<ProfileRooms>> = self
-            .profiles
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .cloned()
-            .collect();
-        reap_entries(entries, now).await;
-    }
-}
-
-async fn reap_entries(entries: Vec<Arc<ProfileRooms>>, now: Instant) {
-    for entry in entries {
-        let expired_rooms = {
-            let Ok(mut rooms) = entry.rooms.try_lock() else {
-                continue;
+        for entry in self.entries(None) {
+            let expired: Vec<Arc<Room>> = {
+                let Ok(mut rooms) = entry.rooms.try_lock() else {
+                    continue;
+                };
+                rooms
+                    .extract_if(|_, room| room.expired(now))
+                    .map(|(_, room)| room)
+                    .collect()
             };
-            let expired_ids: Vec<String> = rooms
-                .iter()
-                .filter_map(|(id, room)| {
-                    let _idle = room.busy.try_lock().ok()?;
-                    let live = room.live.try_lock().ok()?;
-                    let since = room.idle_since(&live)?;
-                    if now.saturating_duration_since(since) < IDLE_TTL {
-                        return None;
-                    }
-                    let session = live.session.as_ref();
-                    if session.is_some_and(|s| terminal::watched(s.as_ref())) {
-                        return None;
-                    }
-                    Some(id.clone())
-                })
-                .collect();
-            let mut expired_rooms = Vec::with_capacity(expired_ids.len());
-            for id in expired_ids {
-                if let Some(room) = rooms.remove(&id) {
-                    expired_rooms.push(room);
-                }
+            for room in expired {
+                room.ends_for("idle").await;
+                room.stop().await;
             }
-            expired_rooms
-        };
-        for room in expired_rooms {
-            room.ends_for("idle").await;
-            room.stop().await;
         }
     }
 }

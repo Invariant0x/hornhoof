@@ -191,17 +191,14 @@ pub(super) fn normalize_for(k: Kind, e: &mut Endpoint, mode: HostMode) -> Result
         Kind::CustomApi | Kind::LocalModel => {}
     }
     let local = k == Kind::LocalModel;
-    let key = e.key.as_str().trim().to_string();
-    if key.len() > 4096 || (!local && key.is_empty()) || !key.bytes().all(|b| b.is_ascii_graphic())
+    let key = Secret::new(e.key.as_str().trim().to_string());
+    let bytes = key.as_str().as_bytes();
+    if bytes.len() > 4096 || (!local && bytes.is_empty()) || !bytes.iter().all(u8::is_ascii_graphic)
     {
-        let mut key = key;
-        wipe_string(&mut key);
         return Err(Invalid::Key);
     }
     let model = e.model.trim().to_string();
     if model.is_empty() || model.len() > 256 || model.chars().any(char::is_control) {
-        let mut key = key;
-        wipe_string(&mut key);
         return Err(Invalid::Model);
     }
     let raw = e.base_url.trim();
@@ -209,64 +206,27 @@ pub(super) fn normalize_for(k: Kind, e: &mut Endpoint, mode: HostMode) -> Result
         || raw.contains(['?', '#', '\\', '@'])
         || raw.chars().any(char::is_whitespace)
     {
-        let mut key = key;
-        wipe_string(&mut key);
         return Err(Invalid::Address);
     }
-    let Ok(mut url) = Url::parse(raw) else {
-        let mut key = key;
-        wipe_string(&mut key);
-        return Err(Invalid::Address);
-    };
-    let Some(host) = url.host_str().filter(|h| !h.is_empty()).map(str::to_string) else {
-        let mut key = key;
-        wipe_string(&mut key);
-        return Err(Invalid::Address);
-    };
-    if !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || host.contains('%')
-        || !(url.scheme() == "https" || (local && url.scheme() == "http"))
-    {
-        let mut key = key;
-        wipe_string(&mut key);
+    let mut url = Url::parse(raw).map_err(|_| Invalid::Address)?;
+    if !(url.scheme() == "https" || (local && url.scheme() == "http")) {
         return Err(Invalid::Address);
     }
-    let exact_loopback = is_exact_loopback_host(&host);
-    let literal_loopback = exact_loopback && is_literal_loopback(raw);
-    if !local && exact_loopback {
-        let mut key = key;
-        wipe_string(&mut key);
-        return Err(Invalid::Address);
-    }
-    if local && exact_loopback {
-        if !literal_loopback {
-            let mut key = key;
-            wipe_string(&mut key);
+    let host = url.host_str().ok_or(Invalid::Address)?.to_string();
+    if is_exact_loopback_host(&host) {
+        if !local || !is_literal_loopback(raw) {
             return Err(Invalid::Address);
         }
-        if mode == HostMode::Container && url.set_host(Some("host.docker.internal")).is_err() {
-            let mut key = key;
-            wipe_string(&mut key);
-            return Err(Invalid::Address);
+        if mode == HostMode::Container {
+            url.set_host(Some("host.docker.internal"))
+                .map_err(|_| Invalid::Address)?;
         }
-    }
-    let final_host = url.host_str().unwrap_or("");
-    let allowed_native_loopback =
-        local && mode == HostMode::Native && literal_loopback && is_exact_loopback_host(final_host);
-    if final_host.contains('%')
-        || (!allowed_native_loopback
-            && parse_host_ip(final_host).is_some_and(|ip| !permitted(ip, local)))
-    {
-        let mut key = key;
-        wipe_string(&mut key);
+    } else if parse_host_ip(&host).is_some_and(|ip| !permitted(ip, local)) {
         return Err(Invalid::Address);
     }
     e.base_url = url.as_str().trim_end_matches('/').to_string();
     e.model = model;
-    e.key = Secret::new(key);
+    e.key = key;
     Ok(())
 }
 

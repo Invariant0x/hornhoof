@@ -107,7 +107,6 @@ pub(super) struct Session {
     child: Mutex<Option<Child>>,
     /// The line's mark, which the server and the TUI are started with; empty for a trial or a probe.
     tag: String,
-    tmux_started: AtomicBool,
     /// Opened with no checkpoint to restore: it knows nothing of the earlier turns, until its first prompt.
     unprimed: AtomicBool,
 }
@@ -155,10 +154,6 @@ impl terminal::PaneTarget for Session {
                 self.id.clone(),
             ],
         )
-    }
-
-    fn mark_tmux_started(&self) {
-        Session::mark_tmux_started(self);
     }
 
     fn tag(&self) -> Option<&str> {
@@ -330,7 +325,6 @@ impl Session {
             config: Secret::new(config(&m).to_string()),
             child: Mutex::new(None),
             tag: tag.to_owned(),
-            tmux_started: AtomicBool::new(false),
             unprimed: AtomicBool::new(false),
         };
         s.sockets = sockets_for(&s.own).map_err(|_| bad("socket directory failed"))?;
@@ -533,19 +527,10 @@ impl Session {
         self.unprimed.swap(false, Ordering::SeqCst)
     }
 
-    pub(super) fn mark_tmux_started(&self) {
-        self.tmux_started.store(true, Ordering::SeqCst);
-    }
-
-    pub(super) fn clear_tmux_started(&self) {
-        self.tmux_started.store(false, Ordering::SeqCst);
-    }
-
-    pub(super) fn has_tmux(&self) -> bool {
-        self.tmux_started.load(Ordering::SeqCst)
-            || terminal::PaneTarget::dir(self)
-                .stat("tmux.sock")
-                .is_ok_and(|s| !s.is_symlink())
+    fn has_tmux(&self) -> bool {
+        terminal::PaneTarget::dir(self)
+            .stat("tmux.sock")
+            .is_ok_and(|s| !s.is_symlink())
     }
 
     /// Removes the session folder with everything in it (a link in it goes as a link). A short
@@ -574,7 +559,6 @@ impl Session {
     pub(super) async fn stop(&self) {
         if self.has_tmux() {
             terminal::kill_server(self).await;
-            self.clear_tmux_started();
         }
         let child = self.child.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(mut c) = child {
@@ -586,7 +570,6 @@ impl Session {
     pub(super) fn stop_sync(&self) {
         if self.has_tmux() {
             terminal::kill_server_sync(self);
-            self.clear_tmux_started();
         }
         let child = self.child.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(mut c) = child {

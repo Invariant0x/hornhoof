@@ -192,39 +192,20 @@ impl Store {
             return Err(bad());
         }
         let owner_uid = root.uid;
-        let mut master = [0u8; 32];
-        match private_read(&runtime, KEY, 32, owner_uid) {
-            Ok(mut k) if k.len() == 32 => {
-                master.copy_from_slice(&k);
-                wipe(&mut k);
-            }
-            Ok(mut k) => {
-                wipe(&mut k);
+        if matches!(runtime.stat(KEY), Err(e) if e.kind() == ErrorKind::NotFound) {
+            let mut fresh = [0u8; 32];
+            OsRng.fill_bytes(&mut fresh);
+            // Whole or not at all, and only where nothing stands: a second server that won the race keeps its key.
+            let made = runtime.write_new(KEY, &fresh, 0o600);
+            wipe(&mut fresh);
+            if made.is_err_and(|e| e.kind() != ErrorKind::AlreadyExists) {
                 return Err(bad());
             }
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                OsRng.fill_bytes(&mut master);
-                // Whole or not at all, and only where nothing stands: a second server that won the race keeps its key.
-                match runtime.write_new(KEY, &master, 0o600) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                        wipe(&mut master);
-                        let mut k = private_read(&runtime, KEY, 32, owner_uid)?;
-                        if k.len() != 32 {
-                            wipe(&mut k);
-                            return Err(bad());
-                        }
-                        master.copy_from_slice(&k);
-                        wipe(&mut k);
-                    }
-                    Err(_) => {
-                        wipe(&mut master);
-                        return Err(bad());
-                    }
-                }
-            }
-            Err(e) => return Err(e),
         }
+        let mut key = private_read(&runtime, KEY, 32, owner_uid)?;
+        let master = <[u8; 32]>::try_from(key.as_slice());
+        wipe(&mut key);
+        let master = master.map_err(|_| bad())?;
         Ok(Store {
             runtime,
             private,

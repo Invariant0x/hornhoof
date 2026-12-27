@@ -44,7 +44,6 @@ impl terminal::PaneTarget for UsagePane {
     fn cwd(&self) -> PathBuf {
         self.work.path().to_owned()
     }
-    fn mark_tmux_started(&self) {}
     fn command(&self) -> (PathBuf, Vec<String>) {
         let mut args = vec!["--no-chrome", "--strict-mcp-config", "--tools", ""];
         let status_line = with_status_line(r#"{"autoMemoryEnabled":false}"#, self.dir.path());

@@ -55,7 +55,6 @@ impl terminal::PaneTarget for TrialPane {
     fn cwd(&self) -> PathBuf {
         self.work.clone()
     }
-    fn mark_tmux_started(&self) {}
     fn command(&self) -> (PathBuf, Vec<String>) {
         (self.program.clone(), self.args.clone())
     }

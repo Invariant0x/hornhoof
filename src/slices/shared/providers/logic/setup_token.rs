@@ -32,7 +32,6 @@ impl terminal::PaneTarget for SignInPane {
     fn cwd(&self) -> PathBuf {
         self.work.clone()
     }
-    fn mark_tmux_started(&self) {}
     fn command(&self) -> (PathBuf, Vec<String>) {
         let binary = self.binary.to_string_lossy().into_owned();
         let args = ["-c", RUN, "sh"].map(str::to_owned);
