@@ -45,7 +45,6 @@ async function seed() {
     const made = await call("POST", "/api/shared/departments", { expectedRevision: revision, department: { name: goals[i], purpose: goals[i], agentIds: ids.filter((_, n) => n % 4 === i), personIds: [] } });
     revision = made.json.revision ?? revision;
   }
-  await call("POST", "/api/shared/welcome/ship", { name: "Year" });
 }
 /** A letter of the captain's. What got no answer is sent again under its own id, as a page does. */
 async function send(agent, token = `L#${++serial}`, more = "") {

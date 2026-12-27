@@ -478,14 +478,7 @@ fn the_officers_letter_keeps_its_number_until_the_reason_changes() {
             {"id":"b","goalId":"g","title":"B","ownerIds":[],"status":second},
         ]})
     };
-    let number =
-        |board: &Value| board_letter(board, "qa", &[], "en").map(|letter| letter["id"].clone());
-    let asked_in = board_letter(&board("done", "done"), "qa", &[], "ru").unwrap();
-    let words = asked_in["text"].as_str().unwrap();
-    assert!(
-        words.ends_with("in the captain's language (ru)."),
-        "{words}"
-    );
+    let number = |board: &Value| board_letter(board, "qa", &[]).map(|letter| letter["id"].clone());
     assert_eq!(number(&board("active", "done")), None, "work is under way");
     let asked = number(&board("done", "done"));
     assert!(asked.is_some());

@@ -294,35 +294,21 @@ pub(super) fn team<'a>(crew: &'a Value, excluded: &BTreeSet<String>) -> Vec<&'a 
 /// F07: what the first officer is asked about the board itself. Its number follows why he is asked and which
 /// task was added last, not the words: his answer is read though the board moved on, and tasks once added are
 /// not added again. A count of the tasks would come round again once old ones leave the board.
-pub(super) fn board_letter(
-    board: &Value,
-    officer: &str,
-    team: &[&Value],
-    language: &str,
-) -> Option<Value> {
+pub(super) fn board_letter(board: &Value, officer: &str, team: &[&Value]) -> Option<Value> {
     let (reason, text) = super::officer_board::letter(board, team)?;
     let last = rows(board, "items").last();
-    Some(asking(officer, last, &reason, text, language))
+    Some(asking(officer, last, &reason, text))
 }
 
 /// The letter that asks `agent` for tasks, numbered by why and by the task added last.
-fn asking(agent: &str, last: Option<&Value>, reason: &str, text: String, language: &str) -> Value {
+fn asking(agent: &str, last: Option<&Value>, reason: &str, text: String) -> Value {
     let last = last.and_then(|task| task["id"].as_str());
     json!({
         "agent": agent,
         "id": letter_id(last.unwrap_or_default(), reason, 0, 0),
-        "text": format!("{text}\n{}", for_captain("what you tell the captain", language)),
+        "text": text,
         "send": "free",
     })
-}
-
-/// What an agent writes for the captain out of a letter of the server's is in the captain's language.
-fn for_captain(what: &str, language: &str) -> String {
-    format!("Write {what} in the captain's language ({language}).")
-}
-
-fn language(crew: &Value) -> &str {
-    crew["locale"].as_str().unwrap_or("en")
 }
 
 /// F103: each department with nothing waiting or under way, asked of its head, or of the officer when no
@@ -348,7 +334,7 @@ pub(super) fn department_letters(
         let theirs =
             rows(board, "items").filter(|item| super::officer_board::owned_by(item, &members));
         let agent = head.or(officer)?;
-        Some(asking(agent, theirs.last(), &reason, text, language(crew)))
+        Some(asking(agent, theirs.last(), &reason, text))
     };
     let all = departments.as_array().into_iter().flatten();
     all.filter_map(letter).collect()
@@ -499,14 +485,13 @@ fn keeper_letters(
     if events.is_empty() {
         return Vec::new();
     }
-    let reasons = for_captain("every \"reason\"", language(crew));
     events
         .into_iter()
         .map(|(id, what)| {
             json!({
                 "agent": keeper,
                 "id": id,
-                "text": format!("You keep the team's board. {what}\n{reasons}"),
+                "text": format!("You keep the team's board. {what}"),
                 "send": "free",
             })
         })
@@ -584,9 +569,7 @@ pub(super) fn due(
     letters.extend(
         officer
             .filter(|id| aboard(crew, id, excluded).is_some())
-            .and_then(|officer| {
-                board_letter(board, officer, &team(crew, excluded), language(crew))
-            }),
+            .and_then(|officer| board_letter(board, officer, &team(crew, excluded))),
     );
     letters
 }
