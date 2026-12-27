@@ -73,17 +73,17 @@ export class Project extends ProjectClient<Records> {
   putDecor(value: Records["directions/ship/decor"]) {
     return this.put("directions/ship/decor", value);
   }
-  /** Writes the first records of a project in one transaction. */
+  /** Writes the first records of a project in one transaction. `quiet`: as for `put`, a refusal is the caller's alone. */
   start(records: {
     crew?: Records["shared/crew"];
     goal?: Records["shared/goals"];
     work?: Records["shared/assignments"];
-  }) {
+  }, quiet?: boolean) {
     return this.initialize({
       ...(records.crew ? { "shared/crew": records.crew } : {}),
       ...(records.goal ? { "shared/goals": records.goal } : {}),
       ...(records.work ? { "shared/assignments": records.work } : {}),
-    });
+    }, quiet);
   }
   /** Calls back with which of the ship's records changed on the server. */
   watch(

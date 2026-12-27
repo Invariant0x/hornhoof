@@ -170,18 +170,29 @@ export async function fetchHullState(signal?: AbortSignal): Promise<HullStateRes
   return withTimeout((sig) => api<HullStateResponse>(BASE, { signal: sig }), signal);
 }
 
+/**
+ * A write of the hull. Another window may have written first (`revision_conflict`): the hull is read again; what was
+ * to be written standing there is a success, else it is written once more.
+ */
+async function writeHull(path: string, payload: object, hullId: string, hullVersion: string): Promise<HullStateResponse> {
+  const send = (body: object) =>
+    withTimeout((sig) => api<HullStateResponse>(`${BASE}/${path}`, { method: "POST", body: JSON.stringify(body), signal: sig }));
+  try {
+    return await send(payload);
+  } catch (error) {
+    if (apiCode(error) !== "revision_conflict") throw error;
+    const now = await fetchHullState();
+    if (now.binding?.hullId === hullId && now.binding.hullVersion === hullVersion) return now;
+    return send({ ...payload, expectedRevision: now.revision });
+  }
+}
+
 export async function selectHull(payload: {
   hullId: string;
   hullVersion: string;
   expectedRevision?: number;
 }): Promise<HullStateResponse> {
-  return withTimeout((sig) =>
-    api<HullStateResponse>(`${BASE}/select`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-      signal: sig,
-    }),
-  );
+  return writeHull("select", payload, payload.hullId, payload.hullVersion);
 }
 
 export async function recoverHull(payload: {
@@ -190,13 +201,7 @@ export async function recoverHull(payload: {
   targetHullVersion: string;
   expectedRevision: number;
 }): Promise<HullStateResponse> {
-  return withTimeout((sig) =>
-    api<HullStateResponse>(`${BASE}/recover`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-      signal: sig,
-    }),
-  );
+  return writeHull("recover", payload, payload.targetHullId, payload.targetHullVersion);
 }
 
 /** The draft kept for recovering a failed pin: the chosen hull and the ship's name. */
