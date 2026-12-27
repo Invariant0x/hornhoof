@@ -168,7 +168,7 @@ async fn the_published_character_follows_the_work_instructions_and_never_reaches
     // The work instructions arrive whole and first, the character only adds tone after them,
     // and the letter is still the last word.
     assert!(message.contains(work));
-    assert!(at(work) < at("Character aboard (manners and tone only"));
+    assert!(at(work) < at("Character aboard (manners and tone"));
     assert!(at("Character aboard") < at("Patience 2/5; drinks tea; close to Chen"));
     assert!(at("Patience 2/5") < at(order));
     assert!(message.ends_with(order));

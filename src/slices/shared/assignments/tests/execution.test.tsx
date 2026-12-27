@@ -71,7 +71,6 @@ describe("useTaskExecution difficulty, criteria, and advisory skills", () => {
     const miraMsg = ratedHook.chatAt.mock.calls[1]![2];
     expect(miraMsg).toContain("Audit sensors (difficulty 6/10) criteria: Zero gaps");
     expect(miraMsg).toContain("Sensor diagnostics");
-    expect(miraMsg).toContain("Advice: consider the task content");
   });
 });
 

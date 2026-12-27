@@ -390,13 +390,11 @@ fn started_until<'a>(
         .max()
 }
 
-/// The last plan shown in this talk by the time `said_at`, the one the person's words are about:
-/// `Some(None)` when it is started already.
+/// The last plan shown in this talk: `Some(None)` when it is started already.
 pub(super) async fn plan_open(
     state: &InboxState,
     doc: &MailboxFile,
     scope: &str,
-    said_at: u64,
 ) -> Result<Option<Option<(String, String)>>, Failure> {
     let Some(person) = scope.strip_prefix("direct:") else {
         return Ok(None);
@@ -409,7 +407,6 @@ pub(super) async fn plan_open(
         .iter()
         .filter(|(_, m)| m.scope == scope)
         .filter_map(|(id, m)| Some((m.completed_at_ms?, id, m.shown_plan()?)))
-        .filter(|(at, ..)| *at <= said_at)
         .max();
     // What was kept beside the box is named by conversation: any of it that is here.
     let closed = started_until(doc, scope, readers.closed.values());

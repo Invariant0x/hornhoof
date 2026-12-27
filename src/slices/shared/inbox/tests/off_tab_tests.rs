@@ -1215,7 +1215,7 @@ async fn a_yes_to_the_shown_plan_is_started_until_it_is_done_and_only_once() {
     fx.state.hiring = Arc::new(move |input| match input["do"].as_str() {
         Some("said") if input["text"] == "plan" => json!({ "text": "Plan", "plan": "{}" }),
         Some("said") if input["text"] == "better" => json!({ "text": "Plan", "plan": "[]" }),
-        Some("said") => json!({ "text": "Go", "go": true, "unshown": "No plan" }),
+        Some("said") => json!({ "text": "Go", "go": true }),
         Some("approve") => {
             let mut asked = sink.lock().unwrap();
             asked.push(input.clone());
@@ -1485,7 +1485,7 @@ async fn a_start_that_cannot_pass_is_told_to_the_officer_once() {
     fx.state.hiring = Arc::new(|input| match input["do"].as_str() {
         Some("said") if input["text"] == "plan" => json!({ "text": "Plan", "plan": "{}" }),
         Some("said") if input["text"] == "yes" => {
-            json!({ "text": "Go", "go": true, "unshown": "No plan" })
+            json!({ "text": "Go", "go": true })
         }
         Some("approve") => json!({ "refused": "the crew is full" }),
         _ => json!({}),
@@ -1601,10 +1601,10 @@ fn planning(name: &'static str) -> (TestFixture, Arc<MockRunner>, Arc<Mutex<Vec<
         Some("said") if input["text"] == "A" => json!({ "text": "Plan", "plan": "{}" }),
         Some("said") if input["text"] == "B" => json!({ "text": "Plan", "plan": "[]" }),
         Some("said") if input["text"] == "GO" => {
-            json!({ "text": "Go", "go": true, "unshown": "No plan" })
+            json!({ "text": "Go", "go": true })
         }
         Some("said") if input["text"] == "CHANGE" => {
-            json!({ "text": "We start!", "go": true, "unshown": "No plan", "plan": "[2]" })
+            json!({ "text": "We start!", "go": true, "plan": "[2]" })
         }
         Some("approve") => {
             sink.lock().unwrap().push(input["plan"].clone());
@@ -1715,21 +1715,15 @@ async fn a_yes_beside_a_new_plan_starts_it_at_once() {
     assert!(!text.contains("answer yes"), "{text}");
 }
 
-/// A yes sent before the changed plan was there starts the plan the captain saw; the changed one stays open.
+/// A yes starts the last plan shown and not started.
 #[tokio::test]
-async fn a_yes_starts_no_plan_finished_after_it() {
-    let (fx, runner, asked) = planning("approve-unseen");
+async fn a_yes_starts_the_last_plan_shown() {
+    let (fx, runner, asked) = planning("approve-last");
     say(&fx, &runner, "r1", "A").await;
-    let said = fx.harness.now.load(Ordering::SeqCst);
-    fx.advance(1_000);
     say(&fx, &runner, "r2", "B").await;
-    let later = fx.harness.now.load(Ordering::SeqCst);
-    fx.harness.now.store(said, Ordering::SeqCst);
     say(&fx, &runner, "r3", "GO").await;
-    assert_eq!(*asked.lock().unwrap(), [json!("{}")]);
-    fx.harness.now.store(later, Ordering::SeqCst);
     say(&fx, &runner, "r4", "GO").await;
-    assert_eq!(*asked.lock().unwrap(), [json!("{}"), json!("[]")]);
+    assert_eq!(*asked.lock().unwrap(), [json!("[]")]);
 }
 
 /// A newly approved plan takes the place of a stuck one, which is not tried again.

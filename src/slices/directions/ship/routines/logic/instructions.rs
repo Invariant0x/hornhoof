@@ -4,7 +4,7 @@
 
 use serde_json::Value;
 
-const HEADER: &str = "Character aboard (manners and tone only)";
+const HEADER: &str = "Character aboard (manners and tone)";
 
 const DECISIONS: &str = "Character aboard (manners, tone and your decisions)";
 
@@ -79,7 +79,7 @@ mod tests {
         let agent = json!({"id": "agent-a", "kind": "agent"});
         let en = compile(&agent).unwrap();
         let (head, line) = en.split_once('\n').expect("header, newline, line");
-        assert!(head.starts_with("Character aboard (manners and tone only)"));
+        assert!(head.starts_with("Character aboard (manners and tone)"));
         assert!(line.starts_with("Patience 2/5") && !line.contains('\n'));
         // Humans, strangers and missing ids get nothing, and never an error.
         assert_eq!(

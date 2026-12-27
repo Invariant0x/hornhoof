@@ -2786,32 +2786,25 @@ async fn settle_complete(
         told.any(|m| m.plan_started && m.plan.as_deref() == Some(plan))
     });
     if said["go"] == true {
-        // A plan finished after the captain's words is one they have not seen.
-        let said_at = leased
-            .iter()
-            .filter_map(|id| doc.meta.get(id)?.received_ms)
-            .max()
-            .unwrap_or(u64::MAX);
-        // The plan of this very answer goes before the one shown last: the captain may agree with a wish, or have
-        // said to go straight on.
+        // The plan of this very answer goes before the one shown last.
         let open = match said["plan"].as_str() {
             Some(_) if again => Some(None),
             Some(plan) => Some(leased.iter().max().map(|id| (id.clone(), plan.to_owned()))),
-            None => read::plan_open(state, &doc, scope, said_at).await?,
+            None => read::plan_open(state, &doc, scope).await?,
         };
         match open {
             // The server starts it, told like a hire until it is done: no page need be open.
             Some(Some((id, plan))) => {
+                if text.is_empty() {
+                    text = said["started"].as_str().unwrap_or_default();
+                }
                 start = Some(json!({
                     "do": "approve", "requestId": format!("approve-{id}"), "id": id, "plan": plan,
                 }));
             }
             // A second yes starts nothing: the officer's words stay, they are true.
             Some(None) => {}
-            None => {
-                text = said["unshown"].as_str().unwrap_or(text);
-                unread = Some("no plan is shown yet");
-            }
+            None => unread = Some("no plan is shown yet"),
         }
     }
     // The captain's word that the goal failed for good: `said` carries it for their own word alone. The chat

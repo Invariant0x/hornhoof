@@ -4,9 +4,6 @@ const MAX_SKILL_LABELS = 40;
 const MAX_SKILL_CHARS = 1200;
 const MAX_BRIEF_TASKS = 8;
 
-const ADVISORY_SKILL_NOTE =
-  "Advice: consider the task content, readiness criteria, and difficulty (1-10). If helpful, note which skills from the existing project library fit best by content and difficulty.";
-
 function boundedSkillLabels(source?: () => readonly { label: string }[]): string[] {
   if (!source) return [];
   const out: string[] = [];
@@ -52,7 +49,6 @@ export function chatTaskContext(
             .join(" "),
         ),
         skills.length ? `Available project skills: ${skills.join(", ")}` : "",
-        ADVISORY_SKILL_NOTE,
       ]
         .filter(Boolean)
         .join("\n")
@@ -62,7 +58,6 @@ export function chatTaskContext(
     own?.difficulty !== undefined ? `Difficulty: ${own.difficulty}/10` : "",
     own?.acceptanceCriteria ? "Readiness criteria: " + own.acceptanceCriteria : "",
     hasOwnMeta && skills.length > 0 ? `Available project skills: ${skills.join(", ")}` : "",
-    hasOwnMeta ? ADVISORY_SKILL_NOTE : "",
     officerLines,
   ].filter(Boolean);
 }

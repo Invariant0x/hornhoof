@@ -614,7 +614,7 @@ pub(in super::super) fn speak(
         response_compacted: false,
         owners_word: false,
         completed_at_ms: Some(now),
-        received_ms: None,
+        received_ms: Some(now),
         batch_id: None,
         origin: None,
         awaits: None,
@@ -1166,11 +1166,9 @@ impl Ask {
         }
         // A question that did not leave comes back to who asked, as an answer would.
         if !sent && self.step % 2 == 1 {
-            let why = match missing {
-                Some(file) => format!("you have no file «{file}»"),
-                None => "nobody of that name is aboard now, and who was here before has left or was taken off the crew; or they take no letters now".to_owned(),
-            };
-            let text = format!("Your message to «{}» was not delivered: {why}.", self.to);
+            let why = missing.map(|file| format!(": you have no file «{file}»"));
+            let why = why.unwrap_or_default();
+            let text = format!("Your message to «{}» was not delivered{why}.", self.to);
             let request = format!("{request}-no");
             let back = self.write(state, &crew, agent, agent, self.step + 1, request, text);
             if !back.await {
@@ -1376,7 +1374,7 @@ fn talk(batch: &ClaimedBatch, step: u8, asked_for: bool, held: bool, agent: &str
     match step {
         0 => String::new(),
         s if s % 2 == 1 => format!(
-            "\n{} writes to you privately. Your answer goes back to them. {{\"action\":\"silent\"}} sends nothing back. A file reaches them only as {{\"action\":\"direct\",\"to\":\"name\",\"text\":\"…\",\"files\":[\"ID or name\"]}}: naming it in words sends nothing.",
+            "\n{} writes to you privately. Your answer goes back to them. {{\"action\":\"silent\"}} sends nothing back. A file reaches them with {{\"action\":\"direct\",\"to\":\"name\",\"text\":\"…\",\"files\":[\"ID or name\"]}}.",
             first.sender.name
         ),
         _ => {

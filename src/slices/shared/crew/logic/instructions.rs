@@ -273,7 +273,7 @@ mod tests {
             agent(json!({"prompt":"  Hi  ","skills":["eng-programming","ops-work-planning"]}));
         assert_eq!(
             compile(&member).unwrap(),
-            "Hi\n\nProgramming\nWrite the requested function in the stated language and list the edge cases it handles.\n\nWork planning\nDraft a step-by-step plan from the goal below, listing owners and checkpoints for each phase."
+            "Hi\n\nProgramming\nWrites code in the language needed and knows its edge cases.\n\nWork planning\nBreaks a goal into phases with owners and checkpoints."
         );
     }
 
@@ -333,7 +333,7 @@ mod tests {
         let member = agent(json!({"prompt":"p","skills":["mission-team","ops-schedule"]}));
         let text = compile(&member).unwrap();
         assert!(text.encode_utf16().count() <= MAX_TOTAL);
-        assert!(text.ends_with("without catching up missed runs."));
+        assert!(text.ends_with("and recurring checks."));
     }
 }
 
