@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { compose, marker, mediaCode, split, type MediaFile } from "../ui/web/attachments";
+import { compose, letterWords, marker, mediaCode, split, type MediaFile } from "../ui/web/attachments";
 import { kindOf } from "#controls";
 
 const photo: MediaFile = { id: "a".repeat(32), name: "кот: рыжий].jpg", type: "image/jpeg", size: 2048 };
@@ -57,4 +57,10 @@ test("the machine code of a refusal is read from the error, and nothing else is 
   expect(mediaCode(Object.assign(new Error("x"), { code: "media_too_large" }))).toBe("media_too_large");
   expect(mediaCode(new Error("x"))).toBeUndefined();
   expect(mediaCode("media_too_large")).toBeUndefined();
+});
+
+test("a letter told in words shows its text and the names of its files, not their lines", () => {
+  const line = "[[hh-file:" + "a".repeat(32) + ":39:text/markdown:crew-note.md]]";
+  expect(letterWords("Notes\n" + line)).toBe("Notes\ncrew-note.md");
+  expect(letterWords(line)).toBe("crew-note.md");
 });

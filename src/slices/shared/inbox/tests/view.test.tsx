@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { allowStorageWrites, ApiError } from "#api";
 import type { Directory, Member } from "@contract";
 import type { CrewReads, RouteIntent } from "../ui/web/routing";
-import { formatTime, waitingWords } from "../ui/web/view";
+import { formatTime } from "../ui/web/view";
 import { createInbox, resolveBinding } from "../ui/web/delivery";
 import { resolveRecipient } from "../ui/web/routing";
 import { fakeInbox, makeDirectory } from "./fakeServer";
@@ -1102,10 +1102,4 @@ describe("inbox claims refused by the server: refusals that are not in a row (F7
     expect(ask).toHaveBeenCalledTimes(1);
     inbox.dispose();
   });
-});
-
-test("a waiting letter shows its words and the names of its files, not their lines", () => {
-  const line = "[[hh-file:" + "a".repeat(32) + ":39:text/markdown:crew-note.md]]";
-  expect(waitingWords("Notes\n" + line)).toBe("Notes\ncrew-note.md");
-  expect(waitingWords(line)).toBe("crew-note.md");
 });

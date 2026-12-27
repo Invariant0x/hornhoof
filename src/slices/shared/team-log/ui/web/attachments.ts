@@ -68,6 +68,12 @@ export function split(body: string): { text: string; files: MediaFile[] } {
   return { text: lines.join("\n").trimEnd(), files };
 }
 
+/** A letter told in words, where no file can be drawn: its text, then the names of its files. */
+export function letterWords(body: string) {
+  const { text, files } = split(body);
+  return [text, ...files.map((f) => f.name)].filter(Boolean).join("\n");
+}
+
 /** Codes with which inbox refuses a letter because of its files (the text alone would pass). */
 export const LETTER_CODES: ReadonlySet<string> = new Set([
   "invalid_attachment",
