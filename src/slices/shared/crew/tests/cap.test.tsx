@@ -352,6 +352,8 @@ test("a department written in another case is one section under its own name", (
 test("a threshold reached is news; a limit used up without one, or a reserve still being read, is not", () => {
   expect(capNews(team({ limits: { used: 100 } }, []), "ru")).toBeUndefined();
   expect(capNews(team({ cap: 40 }, []), "ru")).toContain("40");
+  // An agent put out of the crew keeps its subscription and holds no word.
+  expect(capNews(team({ cap: 40 }, [], [{ ...agent, excluded: { at: 1 } as never }]), "ru")).toBeUndefined();
   const reading = { ...spare, limits: undefined, limitsState: "loading" as const };
   expect(capNews(team({ cap: 40, reserveId: "b" }, [reading]), "ru")).toBeUndefined();
 });

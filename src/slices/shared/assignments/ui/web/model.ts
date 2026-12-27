@@ -165,8 +165,9 @@ export const firstOf = (all: Directory["subscriptions"], link: Directory["subscr
 /** Whether it is the agent who is to move on an open task: with a result and no remark it waits for review. */
 export const agentsTurn = (t: WorkItem) => !t.output || !!t.remark;
 
-/** `waiting`: the host's words for why an agent cannot be asked now, such as a threshold of its subscription. */
-export function directoryIndex(directory: Directory, items: readonly WorkItem[], waiting?: (agentId: string) => string | undefined) {
+/** `waiting`: the host's words for why an agent cannot be asked now, such as a threshold of its subscription; asked
+ * with no agent for the one who accepts results. */
+export function directoryIndex(directory: Directory, items: readonly WorkItem[], waiting?: (agentId?: string, owners?: readonly string[]) => string | undefined) {
   const people = new Map(directory.members.map((m) => [m.id, m]));
   const links = new Map(directory.subscriptions.map((s) => [s.id, s]));
   const devices = new Map(directory.machines.map((s) => [s.id, s]));
@@ -184,9 +185,10 @@ export function directoryIndex(directory: Directory, items: readonly WorkItem[],
     const link = connection(person);
     return link && firstOf(directory.subscriptions, link).id;
   };
-  /** Why a task that is still to be done waits, when the one it is for cannot be asked now. */
+  /** Why a task that is still to be done, or its result to be accepted, waits for an agent that cannot be asked now. */
   const waits = (t: WorkItem) => {
-    if ((t.status !== "pending" && t.status !== "active") || !agentsTurn(t)) return undefined;
+    if (t.status !== "pending" && t.status !== "active") return undefined;
+    if (!agentsTurn(t)) return waiting?.(undefined, t.ownerIds);
     const agent = t.ownerIds.find((id) => people.get(id)?.kind === "agent" && !people.get(id)?.excluded);
     return agent === undefined ? undefined : waiting?.(agent);
   };

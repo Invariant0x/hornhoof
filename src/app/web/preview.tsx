@@ -11,7 +11,7 @@ import Settings, { config, normalise, startingSettings, UpdateWindow } from "../
 import { useExecution } from "./execution";
 import { useQuietStatus } from "../../platform/web/ui/status";
 import { words } from "./words";
-import Crew, { queueNewMembers, agentPrompt, skillIds, skillLibraryOptions, PROVIDER_NAMES, providerId, activeAccount, confirmSubscription, galleryCast, localizeTeam, leaders, FirstConnection, savedTeam, saveTeam, inLanguage, profileChanged, startingCrew, chatGate, renameCaptain, captainOf, connectedAgent, namesById, officer, OFFICER_ID, reachable, keepHidden, firstAgentId, officerOf, dismissedIds, goneIds, rosterOf, namedCrew, buildHostContacts, useExclusion, capNews, capWait, groupOf, joinedByAccount } from "../../slices/shared/crew/ui/web";
+import Crew, { queueNewMembers, agentPrompt, skillIds, skillLibraryOptions, PROVIDER_NAMES, providerId, activeAccount, confirmSubscription, galleryCast, localizeTeam, leaders, FirstConnection, savedTeam, saveTeam, inLanguage, profileChanged, startingCrew, chatGate, renameCaptain, captainOf, connectedAgent, namesById, officer, OFFICER_ID, reachable, keepHidden, firstAgentId, officerOf, dismissedIds, goneIds, rosterOf, namedCrew, buildHostContacts, useExclusion, capNews, capWait, groupOf, joinedByAccount, keeperOf } from "../../slices/shared/crew/ui/web";
 import { fetchDepartments, type Department } from "../../slices/shared/departments/ui/web";
 import ProjectTools, {
   ProjectToolProposalDialog,
@@ -1032,13 +1032,12 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   // Why the captain's letter waits: the crew's limit first, else what the server saw of the last turn.
   const waitNote = (id: string) => {
     const why = { busy: t.atWork, no_answer: t.noAnswer, empty_reply: t.noAnswer, too_long: t.tooLong, limit: t.limitReached };
-    return capWait(rosterDirectory, id, language) ?? waitsFor(id) ?? why[comms.why?.[id] as keyof typeof why];
+    const note = capWait(rosterDirectory, id, language) ?? waitsFor(id) ?? why[comms.why?.[id] as keyof typeof why];
+    // Word for word what stands on top is not said twice: empty, so nobody is shown typing either.
+    return stopped && note === stopped ? "" : note;
   };
-  // A threshold reached is told once, as the ship tells anything in passing.
+  // A threshold reached stands on every screen as long as the work does.
   const stopped = capNews(rosterDirectory, language);
-  useEffect(() => {
-    if (stopped) announce(stopped);
-  }, [stopped]);
   // The officer's chat holds only what was said; its first turn is the model's own (`open`).
   const loadConversation = useCallback((id: string) => loadChatOf(id, () => restoreRef.current), []);
 
@@ -1414,6 +1413,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       {!panel && !meeting && bar}
       <div className={styles.alerts}>
         {server?.lost && <LostNotice text={server.lost} />}
+        {stopped && !showGuide && <Notice>{stopped}</Notice>}
         {feedback && !showGuide && (
           <button className={styles.feedback} onClick={() => inform("")}>
             <Notice error>{feedback}</Notice> ×
@@ -1540,7 +1540,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
               <Assignments
                 {...address.task}
                 directory={directory}
-                waiting={(id) => capWait(rosterDirectory, id, language)}
+                waiting={(id, owners) => capWait(rosterDirectory, id ?? keeperOf(rosterDirectory, owners)?.id ?? "", language)}
                 items={items}
                 goal={confirmedTitle(purpose, confirmed)}
                 subgoals={purpose.subgoals}

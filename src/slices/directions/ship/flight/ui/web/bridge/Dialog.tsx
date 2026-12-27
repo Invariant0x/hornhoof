@@ -150,7 +150,7 @@ export function Dialog({
   const days = dayStarts(history);
   // A letter that cannot be answered now: why is said, and nobody is typing.
   const why = waiting || history.some((line) => line.receipt === "deferred") ? waitNote : undefined;
-  const typing = sending || ((writing || waiting > 0) && !why);
+  const typing = sending || ((writing || waiting > 0) && why === undefined);
   const latest = useRef(messages);
   latest.current = messages;
   const alive = useRef(false);
