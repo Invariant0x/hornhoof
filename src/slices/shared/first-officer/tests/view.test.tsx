@@ -226,7 +226,8 @@ test("a plan's text is kept as written, and a long one is read without stalling"
   const many = { ...payload, branches: Array.from({ length: 30 }, () => ({ ...first, reason: "Довод. ".repeat(40) })) };
   expect(JSON.stringify(many).length).toBeGreaterThan(8000);
   expect(decodePlan(JSON.stringify(many)).branches).toHaveLength(30);
-  expect(taken("a".repeat(1 << 20))).toHaveLength(500);
+  // The card shows what will start: nothing of a long task is cut off.
+  expect(taken("a".repeat(1 << 20))).toHaveLength(1 << 20);
 });
 
 test("operator instructions are sent whole or the request is stopped, never silently shortened", async () => {

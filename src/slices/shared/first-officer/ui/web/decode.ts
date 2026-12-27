@@ -18,14 +18,14 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return Boolean(v && typeof v === "object" && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype);
 }
 
-// Whatever can be kept is taken: signs out of place are dropped, a long text is cut.
-function text(v: unknown, max: number, multiline = false) {
+// Whatever can be kept is taken, and whole: only signs out of place are dropped.
+function text(v: unknown, multiline = false) {
   if (typeof v !== "string") bad();
   let s = v.normalize("NFC").replace(hidden, "");
   if (!multiline) s = s.replace(/[\n\t]+/g, " ");
   s = s.trim();
   if (!s) bad();
-  return [...s].slice(0, max).join("").trim();
+  return s;
 }
 
 
@@ -91,22 +91,22 @@ export function decodePlan(raw: string): Plan {
   const plan: unknown = JSON.parse(raw);
   if (!isPlainObject(plan)) bad();
   return {
-    title: text(plan.title, 140),
-    result: text(plan.result, 700, true),
+    title: text(plan.title),
+    result: text(plan.result, true),
     branches: rows(plan.branches).map((branch) => ({
-      title: text(branch.title, 140),
-      reason: text(branch.reason, 360, true),
+      title: text(branch.title),
+      reason: text(branch.reason, true),
       tasks: rows(branch.tasks).map((task) => ({
-        title: text(task.title, 140),
-        detail: text(task.detail, 500, true),
-        role: text(task.role, 64),
-        ...(typeof task.criteria === "string" && task.criteria.trim() ? { criteria: text(task.criteria, 300, true) } : {}),
+        title: text(task.title),
+        detail: text(task.detail, true),
+        role: text(task.role),
+        ...(typeof task.criteria === "string" && task.criteria.trim() ? { criteria: text(task.criteria, true) } : {}),
       })),
     })),
     departments: (Array.isArray(plan.departments) ? plan.departments : [])
       .filter(isPlainObject)
       .filter((d) => typeof d.name === "string" && d.name.trim() && typeof d.purpose === "string" && d.purpose.trim())
-      .map((d) => ({ name: text(d.name, 80), purpose: text(d.purpose, 400, true) })),
+      .map((d) => ({ name: text(d.name), purpose: text(d.purpose, true) })),
   };
 }
 

@@ -12,6 +12,7 @@ export { chatAnswer } from "./chatAction";
 export { keepParticipants, meetingSession, type MeetingSession } from "./meeting";
 export { isStale, planConsent, refusalText, type ConsentPlan, type ConsentPorts } from "./consentPlan";
 export { consentWords } from "./words";
+export { Entry } from "./Entry";
 export { WorkChat, type WorkChatProps } from "./WorkChat";
 export { workChatCopy } from "./workChatCopy";
 export { refusalWords } from "./refusal";

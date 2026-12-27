@@ -277,7 +277,7 @@ export default function Bridge({
     const fresh = key && key !== delivered.current;
     delivered.current = key;
     if (!returned && (!fresh || mode === "chat" || guestContact)) return;
-    const field = hud.current?.querySelector<HTMLInputElement>("aside[data-mode] input");
+    const field = hud.current?.querySelector<HTMLTextAreaElement>("aside[data-mode] textarea");
     const busy = field?.value.trim() || field?.readOnly || field?.dataset.held;
     if (incoming && !busy) {
       choose(incoming.agentId);
@@ -497,7 +497,7 @@ export default function Bridge({
       // Keep the message composer inside the visible area above the touch keyboard.
       const viewport = window.visualViewport;
       const keyboard = viewport ? window.innerHeight - viewport.height - viewport.offsetTop : 0;
-      const focused = !!root.querySelector('input:not([type="range"]):focus');
+      const focused = !!root.querySelector('input:not([type="range"]):focus, textarea:focus');
       const short = window.innerHeight < (window.innerWidth < 560 ? 440 : 280);
       const typing = focused && (keyboard > 64 || short);
       root.toggleAttribute("data-keyboard", typing);

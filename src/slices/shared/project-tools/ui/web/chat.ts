@@ -610,7 +610,7 @@ export function useProjectToolChat({
       });
       const held = (tools: readonly ProjectTool[], id: string) =>
         tools.some((tool) => tool.versions.some((ver) => ver.requestId === id));
-      if (ids.every((id) => held(toolsRef.current, id))) return;
+      if (ids.every((id) => held(toolsRef.current, id) || unsaved.current.has(id))) return;
       const synced = await syncLatest().catch(() => undefined);
       if (synced) for (const id of ids) if (!held(synced.tools, id)) unsaved.current.add(id);
     },

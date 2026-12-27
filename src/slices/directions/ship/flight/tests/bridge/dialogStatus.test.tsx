@@ -72,6 +72,7 @@ test("who does not write to the agent reads the history and gets no message fiel
       }),
     );
   expect(dialog(true)).toContain("An answer of the agent.");
-  expect(dialog(true)).not.toMatch(/<form|<input/);
-  expect(dialog(false)).toContain("<input");
+  expect(dialog(true)).not.toMatch(/<form|<textarea/);
+  // A letter of several lines is read where it is written.
+  expect(dialog(false)).toContain("<textarea");
 });
