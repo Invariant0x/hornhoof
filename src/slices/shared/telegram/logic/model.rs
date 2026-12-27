@@ -293,6 +293,14 @@ impl State {
     pub fn set_nick(&mut self, member: &str, nick: Nick) {
         let same = self.nicks.get(member).is_some_and(|n| n.nick == nick.nick);
         if same && self.links.contains_key(member) {
+            if let Some(n) = self.nicks.get_mut(member) {
+                n.name = nick.name.clone();
+                n.owner = nick.owner;
+            }
+            if let Some(l) = self.links.get_mut(member) {
+                l.name = nick.name;
+                l.owner = nick.owner;
+            }
             return;
         }
         self.unlink(member);
@@ -352,8 +360,8 @@ impl State {
     }
 
     /// Another bot means other chats: links stay (they are people), the rest of the old bot is dropped, the
-    /// topics of the private chats with it (E1, R7).
-    pub fn set_bot(&mut self, id: i64, username: &str) {
+    /// topics of the private chats with it (E1, R7). Returns `true` when the bot changed.
+    pub fn set_bot(&mut self, id: i64, username: &str) -> bool {
         let same_bot = self.bot.as_ref().is_some_and(|b| b.id == id);
         if !same_bot {
             self.groups.clear();
@@ -361,6 +369,9 @@ impl State {
             self.awaiting.clear();
             self.outgoing.clear();
             self.replies.clear();
+            self.inflight.clear();
+            self.overflow.clear();
+            self.carried.clear();
             for link in self.links.values_mut() {
                 link.topics.clear();
                 link.heard.clear();
@@ -376,6 +387,7 @@ impl State {
             username: username.to_owned(),
             offset,
         });
+        !same_bot
     }
 
     /// Updates are kept together with the new offset, so the offset never runs past an unkept update (D-1).

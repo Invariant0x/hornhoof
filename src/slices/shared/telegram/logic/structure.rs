@@ -214,26 +214,37 @@ async fn turn_out(engine: &Engine, api: &dyn BotApi, bot_id: i64, links: &BTreeM
     }) else {
         return;
     };
+    let prev_still: BTreeSet<String> = engine
+        .still_in
+        .lock()
+        .map(|s| s.iter().cloned().collect())
+        .unwrap_or_default();
     let mut stay = Vec::new();
-    let mark = |member: &str, out: bool| {
+    let mark = |member: &str, out: bool, telegram_id: i64| {
         let _ = engine.change(|s| {
-            if let Some(l) = s.links.get_mut(member) {
+            if s.is_bot(bot_id)
+                && let Some(l) = s.links.get_mut(member)
+                && l.telegram_id == telegram_id
+            {
                 l.out = out;
             }
         });
     };
     for (member, link) in links {
         let Some(person) = engine.person(member) else {
+            if prev_still.contains(&link.name) {
+                stay.push(link.name.clone());
+            }
             continue;
         };
         if person.active {
             // Back in the project: leaving again takes them out again.
             if link.out {
-                mark(member, false);
+                mark(member, false, link.telegram_id);
             }
             continue;
         }
-        if link.owner || link.out || chats.is_empty() {
+        if person.owner || link.out || chats.is_empty() {
             continue;
         }
         // Broken off, the list of who is still in stays as it was.
@@ -243,18 +254,20 @@ async fn turn_out(engine: &Engine, api: &dyn BotApi, bot_id: i64, links: &BTreeM
         let (mut out, mut refused) = (true, false);
         for (chat, added_by) in &chats {
             if *added_by == Some(link.telegram_id) {
+                out = false;
+                refused = true;
                 continue;
             }
             if let Err(error) = remove(api, *chat, link.telegram_id).await {
                 out = false;
-                refused |= error.permanent();
+                refused |= error.permanent() || prev_still.contains(&link.name);
             }
         }
         if refused {
             stay.push(link.name.clone());
         }
         if out {
-            mark(member, true);
+            mark(member, true, link.telegram_id);
         }
     }
     if let Ok(mut still_in) = engine.still_in.lock() {
@@ -283,7 +296,10 @@ async fn common_chat(
     bot_id: i64,
     links: &BTreeMap<String, Link>,
 ) -> Result<(), &'static str> {
-    let (owner, mine) = links.iter().find(|(_, l)| l.owner).ok_or("not_linked")?;
+    let (owner, mine) = links
+        .iter()
+        .find(|(m, l)| engine.person(m).map_or(l.owner, |p| p.active && p.owner))
+        .ok_or("not_linked")?;
     let chat = supergroup(engine, api, bot_id, mine.telegram_id).await?;
     // A conversation has one place: a supergroup used before gets nothing more.
     engine
@@ -319,15 +335,16 @@ async fn common_chat(
             };
             let gone: Vec<String> = g
                 .topics
-                .iter()
-                .filter(|(c, t)| t.thread_id.is_none() && !listed.iter().any(|(l, _)| l == *c))
-                .map(|(c, _)| c.clone())
+                .keys()
+                .filter(|c| !listed.iter().any(|(l, _)| l == *c))
+                .cloned()
                 .collect();
             for conversation in gone {
                 g.topics.remove(&conversation);
                 g.blocked = None;
                 s.outgoing
                     .retain(|o| o.chat_id != chat_id || o.conversation != conversation);
+                s.carried.remove(&format!("{chat}/{conversation}"));
             }
         })
         .map_err(|_| "storage_unavailable")?;
@@ -416,6 +433,12 @@ impl Engine {
 
     /// What was said in the app in a person's own dialogue with an agent goes into the topic of that agent.
     pub(super) async fn personal_once(&self, company: &dyn super::engine::Company) {
+        if self.status() == "token_revoked" {
+            return;
+        }
+        let Some(token) = self.keep().token() else {
+            return;
+        };
         let Ok((Some(bot_id), links)) =
             self.read(|s| (s.bot.as_ref().map(|b| b.id), s.links.clone()))
         else {
@@ -431,12 +454,26 @@ impl Engine {
             let Some(person) = self.person(&member).filter(|p| p.active) else {
                 continue;
             };
+            let held = self
+                .read(|s| {
+                    s.outgoing
+                        .iter()
+                        .filter(|o| o.chat_id == link.telegram_id)
+                        .count()
+                })
+                .unwrap_or(usize::MAX);
+            if held >= 100 {
+                continue;
+            }
             for agent in &agents {
                 // The lines go into the topic of the agent: before it is made there is nowhere to put them.
                 let Some(thread) = link.topics.get(&agent.id).copied() else {
                     continue;
                 };
-                if !self.goes_on(bot_id) {
+                if self.may_reach(&member, &agent.id) != Some(true) {
+                    continue;
+                }
+                if !self.goes_on(bot_id) || !self.still_connected(&token) {
                     return;
                 }
                 let principal = principal(&member, &link.name, person.owner);
@@ -453,9 +490,13 @@ impl Engine {
                 }
                 let _ = self.change(|s| {
                     // Asked for a bot that was since disconnected or replaced: its topic is not this one's.
-                    let same_bot = self.keep().token().is_some() && s.is_bot(bot_id);
+                    let same_bot = self.still_connected(&token) && s.is_bot(bot_id);
                     let linked = s.links.get_mut(&member);
-                    let linked = linked.filter(|l| same_bot && l.telegram_id == link.telegram_id);
+                    let linked = linked.filter(|l| {
+                        same_bot
+                            && l.telegram_id == link.telegram_id
+                            && l.topics.get(&agent.id) == Some(&thread)
+                    });
                     let Some(l) = linked else {
                         return;
                     };

@@ -48,6 +48,8 @@ pub(crate) struct Engine {
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     paused: Arc<dyn Fn() -> bool + Send + Sync>,
     status: Mutex<&'static str>,
+    /// Held through bot connect/disconnect so two changes never interleave.
+    pub bot_change: tokio::sync::Mutex<()>,
     /// Held through a whole topics setup, Telegram calls included, so two of them never
     /// interleave (K8).
     pub setup: tokio::sync::Mutex<()>,
@@ -106,6 +108,7 @@ impl Engine {
             clock: parts.clock,
             paused: parts.paused,
             status: Mutex::new("idle"),
+            bot_change: tokio::sync::Mutex::new(()),
             setup: tokio::sync::Mutex::new(()),
             answered: Mutex::default(),
             paced: Mutex::default(),
@@ -147,6 +150,28 @@ impl Engine {
         }
     }
 
+    pub(super) fn reset_runtime(&self) {
+        self.set_status("idle");
+        self.brought.store(0, Ordering::Relaxed);
+        self.heard_at.store(0, Ordering::Relaxed);
+        self.typed_at.store(0, Ordering::Relaxed);
+        if let Ok(mut lacking) = self.lacking.lock() {
+            *lacking = None;
+        }
+        if let Ok(mut still_in) = self.still_in.lock() {
+            still_in.clear();
+        }
+        if let Ok(mut answered) = self.answered.lock() {
+            answered.clear();
+        }
+        if let Ok(mut at_work) = self.at_work.lock() {
+            at_work.clear();
+        }
+        if let Ok(mut paced) = self.paced.lock() {
+            paced.clear();
+        }
+    }
+
     pub fn read<T>(&self, f: impl FnOnce(&State) -> T) -> Result<T, ()> {
         self.state.read(f).map_err(|_| ())
     }
@@ -179,8 +204,12 @@ impl Engine {
 
     /// Whether `token` is still the bot's: what an earlier one was answered says nothing about the one put
     /// in since, of another bot or of the same.
-    fn still_connected(&self, token: &str) -> bool {
+    pub(super) fn still_connected(&self, token: &str) -> bool {
         self.keep.token().as_deref() == Some(token)
+    }
+
+    pub(super) fn may_reach(&self, member: &str, agent: &str) -> Option<bool> {
+        self.directory.may_reach(member, agent)
     }
 
     pub fn api_for(&self, token: &str) -> Arc<dyn BotApi> {
@@ -189,6 +218,21 @@ impl Engine {
 
     pub fn account(&self, member: &str) -> Option<Option<(String, bool)>> {
         self.directory.account(member)
+    }
+
+    /// Live owner flag from directory, falling back to the cached link flag if unavailable.
+    pub(super) fn is_owner(&self, member: &str, cached: bool) -> bool {
+        self.person(member).map_or(cached, |p| p.owner)
+    }
+
+    pub(super) fn active_owner(
+        &self,
+        links: &BTreeMap<String, Link>,
+    ) -> Option<(String, Link, Person)> {
+        links.iter().find_map(|(m, l)| {
+            let p = self.person(m).filter(|p| p.active && p.owner)?;
+            Some((m.clone(), l.clone(), p))
+        })
     }
 
     /// The person behind a link, by the server's records right now (M1).
@@ -275,7 +319,11 @@ impl Engine {
         };
         let _ = self.change(|s| {
             for to in std::mem::take(&mut s.overflow) {
-                self.notice(s, to, "", "too_many_messages");
+                let lang = s
+                    .member_by_telegram(to)
+                    .map(|(m, l)| self.persons_tongue(self.is_owner(m, l.owner), &l.lang))
+                    .unwrap_or_default();
+                self.notice(s, to, &lang, "too_many_messages");
             }
         });
         let company = company.as_ref();
@@ -296,16 +344,23 @@ impl Engine {
             return;
         }
         self.typed_at.store(now, Ordering::Relaxed);
-        let Some(api) = self.api() else {
+        let Some((token, api)) = self.keep.token().zip(self.api()) else {
             return;
         };
         let Ok(links) = self.read(|s| s.links.clone()) else {
             return;
         };
         let type_in = |chat: i64, thread: i64| {
-            let params = json!({"chat_id": chat, "message_thread_id": thread, "action": "typing"});
+            let mut params = json!({"chat_id": chat, "action": "typing"});
+            if let Some(t) = thread_param(chat, thread) {
+                params["message_thread_id"] = json!(t);
+            }
             let api = Arc::clone(&api);
+            let token = token.as_str();
             async move {
+                if (self.paused)() || !self.still_connected(token) {
+                    return;
+                }
                 let _ = api.call("sendChatAction", params).await;
             }
         };
@@ -354,18 +409,20 @@ impl Engine {
     fn greet(&self, s: &mut State, item: &Incoming) {
         let captain = s
             .member_by_telegram(item.from_id)
-            .is_some_and(|(_, l)| l.owner);
+            .is_some_and(|(m, l)| self.is_owner(m, l.owner));
         let lang = self.persons_tongue(captain, &item.lang);
         let choose = captain && s.groups.values().all(|g| g.topics.is_empty());
         let key = if choose { "greeting_group" } else { "greeting" };
-        self.say(s, item.chat_id, item.thread_id, &lang, key);
-        if choose && let Some(said) = s.outgoing.last_mut() {
+        if self.say(s, item.chat_id, item.thread_id, &lang, key)
+            && choose
+            && let Some(said) = s.outgoing.last_mut()
+        {
             said.button = linking::notice_text("choose_group", &lang, "Telegram");
         }
     }
 
     /// One line of the bot itself into a chat (a topic of it).
-    fn say(&self, s: &mut State, to: i64, thread: Option<i64>, lang: &str, key: &str) {
+    fn say(&self, s: &mut State, to: i64, thread: Option<i64>, lang: &str, key: &str) -> bool {
         let id = format!("n-{}-{}", to, self.now());
         let mut unique = id.clone();
         let mut n = 0;
@@ -380,11 +437,18 @@ impl Engine {
             thread_id: thread,
             text: linking::notice_text(key, lang, "Telegram"),
             ..Default::default()
-        });
+        })
     }
 
-    /// The text of the letter a message becomes, its files put into `thread` first. `None`: it waits.
-    async fn compose(&self, item: &Incoming, person: &Principal, thread: &str) -> Option<String> {
+    /// The text of the letter a message becomes, its files put into `thread` first.
+    /// `Ok(None)`: deferred to retry later; `Err(())`: failed to persist state.
+    async fn compose(
+        &self,
+        api: Arc<dyn BotApi>,
+        item: &Incoming,
+        person: &Principal,
+        thread: &str,
+    ) -> Result<Option<String>, ()> {
         let message = Message::new(
             "Telegram",
             &item.text,
@@ -392,7 +456,8 @@ impl Engine {
             &item.files,
             item.attempts,
         );
-        let get = |file: &File| download(self.api(), file.source.clone());
+        let mut save_failed = false;
+        let get = |file: &File| download(Some(Arc::clone(&api)), file.source.clone());
         let save = |brought: Brought| {
             let now = self.now();
             let kept = self.change(|s| {
@@ -401,15 +466,41 @@ impl Engine {
                     brought.keep(&mut i.files, &mut i.attempts, &mut i.next_at, now);
                 }
             });
+            if kept.is_err() {
+                save_failed = true;
+            }
             kept.is_ok()
         };
-        message
+        match message
             .letter(thread, person, &self.receive, get, save)
             .await
+        {
+            Some(text) => Ok(Some(text)),
+            None if save_failed => Err(()),
+            None => Ok(None),
+        }
+    }
+
+    fn finish_recheck(&self, item: &Incoming, now: u64, next: Step) -> bool {
+        let update = item.update_id;
+        let done = |s: &mut State| s.incoming.retain(|i| i.update_id != update);
+        match next {
+            Step::Refuse(key) => self
+                .change(|s| {
+                    self.notice(s, item.from_id, &item.lang, key);
+                    done(s);
+                })
+                .is_ok(),
+            Step::Drop | Step::Stranger => self.change(done).is_ok(),
+            _ => self.change(|s| postpone_incoming(s, update, now)).is_ok(),
+        }
     }
 
     /// Takes the next incoming message; `false` when nothing is ready.
     async fn incoming_once(&self, company: &dyn Company) -> bool {
+        let Some((token, api)) = self.keep.token().zip(self.api()) else {
+            return false;
+        };
         let now = self.now();
         let Ok(Some((item, bot_id))) = self.read(|s| {
             let at = s.next_incoming(now)?;
@@ -420,96 +511,133 @@ impl Engine {
         let update = item.update_id;
         let done = |s: &mut State| s.incoming.retain(|i| i.update_id != update);
         match self.route(&item) {
-            Step::Refuse(key) => {
-                let _ = self.change(|s| {
+            Step::Refuse(key) => self
+                .change(|s| {
                     self.notice(s, item.from_id, &item.lang, key);
                     done(s);
-                });
-            }
-            Step::Drop => {
-                let _ = self.change(done);
-            }
-            Step::Greet => {
-                let _ = self.change(|s| {
+                })
+                .is_ok(),
+            Step::Drop => self.change(done).is_ok(),
+            Step::Greet => self
+                .change(|s| {
                     self.greet(s, &item);
                     done(s);
-                });
-            }
+                })
+                .is_ok(),
             Step::Stranger => {
-                let first = self
-                    .answered
-                    .lock()
-                    .is_ok_and(|mut a| a.insert((item.chat_id, item.from_id)));
-                let _ = self.change(|s| {
-                    if first {
-                        self.say(s, item.chat_id, item.thread_id, &item.lang, "not_linked");
-                    }
-                    done(s);
-                });
+                let key = (item.chat_id, item.from_id);
+                let first = self.answered.lock().is_ok_and(|a| !a.contains(&key));
+                if self
+                    .change(|s| {
+                        if first {
+                            self.say(s, item.chat_id, item.thread_id, &item.lang, "not_linked");
+                        }
+                        done(s);
+                    })
+                    .is_err()
+                {
+                    return false;
+                }
+                if first && let Ok(mut a) = self.answered.lock() {
+                    a.insert(key);
+                }
+                true
             }
-            Step::Wait => {
-                let _ = self.change(|s| postpone_incoming(s, update, now));
-            }
+            Step::Wait => self.change(|s| postpone_incoming(s, update, now)).is_ok(),
             Step::Letter {
                 principal,
                 agent,
                 member,
             } => {
                 let thread = format!("direct:{}", agent.id);
-                let Some(text) = self.compose(&item, &principal, &thread).await else {
-                    return false;
+                let text = match self.compose(api, &item, &principal, &thread).await {
+                    Ok(Some(text)) => text,
+                    Ok(None) => return true,
+                    Err(()) => return false,
                 };
-                let id = request_id(bot_id, item.chat_id, update);
-                let body = json!({
-                    "id": id,
-                    "text": text,
-                    "sender": {"kind": "person", "id": member, "name": principal.name},
-                    "source": "telegram",
-                    "scope": format!("direct:{member}"),
-                    "binding": agent.binding,
-                });
-                let sub = format!("{}/send", agent.id);
-                let answer = company
-                    .ask(principal, INBOX, Method::POST, sub, Some(body))
-                    .await;
-                self.after_delivery(bot_id, &item, answer, |s| {
-                    let (chat, message) = (item.chat_id, item.message_id);
-                    s.remember(chat, message, &agent.id, item.thread_id, &item.text);
-                    s.awaiting.push(Awaiting {
-                        request_id: id.clone(),
-                        agent_id: agent.id.clone(),
-                        member_id: member.clone(),
-                        conversation: format!("direct:{}", agent.id),
-                        chat_id: item.chat_id,
-                        thread_id: item.thread_id,
-                        told: false,
-                    });
-                });
+                if (self.paused)()
+                    || !self.still_connected(&token)
+                    || self.read(|s| s.is_bot(bot_id)) != Ok(true)
+                {
+                    return false;
+                }
+                match self.route(&item) {
+                    Step::Letter {
+                        principal,
+                        agent: next_agent,
+                        member: next_member,
+                    } if next_member == member && next_agent.id == agent.id => {
+                        let id = request_id(bot_id, item.chat_id, update);
+                        let body = json!({
+                            "id": id,
+                            "text": text,
+                            "sender": {"kind": "person", "id": next_member, "name": principal.name},
+                            "source": "telegram",
+                            "scope": format!("direct:{next_member}"),
+                            "binding": next_agent.binding,
+                        });
+                        let sub = format!("{}/send", next_agent.id);
+                        let answer = company
+                            .ask(principal, INBOX, Method::POST, sub, Some(body))
+                            .await;
+                        self.after_delivery(bot_id, &item, answer, |s| {
+                            let (chat, message) = (item.chat_id, item.message_id);
+                            s.remember(chat, message, &next_agent.id, item.thread_id, &item.text);
+                            s.awaiting.push(Awaiting {
+                                request_id: id.clone(),
+                                agent_id: next_agent.id.clone(),
+                                member_id: next_member.clone(),
+                                conversation: format!("direct:{}", next_agent.id),
+                                chat_id: item.chat_id,
+                                thread_id: item.thread_id,
+                                told: false,
+                            });
+                        });
+                        true
+                    }
+                    other => self.finish_recheck(&item, now, other),
+                }
             }
             Step::Group {
                 principal,
                 department,
             } => {
                 let thread = format!("group:{department}");
-                let Some(text) = self.compose(&item, &principal, &thread).await else {
-                    return false;
+                let text = match self.compose(api, &item, &principal, &thread).await {
+                    Ok(Some(text)) => text,
+                    Ok(None) => return true,
+                    Err(()) => return false,
                 };
-                let body = json!({
-                    "text": text,
-                    "clientId": request_id(bot_id, item.chat_id, update),
-                    "via": "telegram",
-                });
-                let sub = format!("groups/{department}/messages");
-                let answer = company
-                    .ask(principal, INBOX, Method::POST, sub, Some(body))
-                    .await;
-                self.after_delivery(bot_id, &item, answer, |s| {
-                    let (chat, message) = (item.chat_id, item.message_id);
-                    s.remember(chat, message, "", item.thread_id, &item.text);
-                });
+                if (self.paused)()
+                    || !self.still_connected(&token)
+                    || self.read(|s| s.is_bot(bot_id)) != Ok(true)
+                {
+                    return false;
+                }
+                match self.route(&item) {
+                    Step::Group {
+                        principal,
+                        department: next_department,
+                    } if next_department == department => {
+                        let body = json!({
+                            "text": text,
+                            "clientId": request_id(bot_id, item.chat_id, update),
+                            "via": "telegram",
+                        });
+                        let sub = format!("groups/{next_department}/messages");
+                        let answer = company
+                            .ask(principal, INBOX, Method::POST, sub, Some(body))
+                            .await;
+                        self.after_delivery(bot_id, &item, answer, |s| {
+                            let (chat, message) = (item.chat_id, item.message_id);
+                            s.remember(chat, message, "", item.thread_id, &item.text);
+                        });
+                        true
+                    }
+                    other => self.finish_recheck(&item, now, other),
+                }
             }
         }
-        true
     }
 
     /// 2xx keeps the message, a refusal tells the sender; anything else waits for a retry.
@@ -645,7 +773,13 @@ impl Engine {
 
     /// New lines of each repeated group conversation go to its topic, except those that came from Telegram.
     async fn feed_once(&self, company: &dyn Company) {
-        let Ok(groups) = self.read(|s| s.groups.clone()) else {
+        let Some(token) = self.keep.token() else {
+            return;
+        };
+        let Ok(Some(bot_id)) = self.read(|s| s.bot.as_ref().map(|b| b.id)) else {
+            return;
+        };
+        let Ok((groups, links)) = self.read(|s| (s.groups.clone(), s.links.clone())) else {
             return;
         };
         let topics = groups.into_iter().flat_map(|(chat, group)| {
@@ -655,6 +789,10 @@ impl Engine {
         if let Ok(mut at_work) = self.at_work.lock() {
             at_work.clear();
         }
+        // The owner sees every conversation that has a topic.
+        let Some((member, link, person)) = self.active_owner(&links) else {
+            return;
+        };
         for (chat, conversation, topic) in topics {
             let Some(thread) = topic.thread_id else {
                 continue;
@@ -666,16 +804,9 @@ impl Engine {
             {
                 continue;
             }
-            let Ok(links) = self.read(|s| s.links.clone()) else {
+            if (self.paused)() || !self.still_connected(&token) {
                 return;
-            };
-            // The owner sees every conversation that has a topic.
-            let Some((member, link, person)) = links.into_iter().find_map(|(m, l)| {
-                let p = self.person(&m).filter(|p| p.active && p.owner)?;
-                Some((m, l, p))
-            }) else {
-                continue;
-            };
+            }
             let department = conversation.trim_start_matches("group:");
             let body = match &topic.after {
                 Some(after) => json!({"after": after, "limit": 50, "via": "telegram"}),
@@ -691,8 +822,13 @@ impl Engine {
                 relay::Page::Restart => {
                     // The cursor fell out of the history: start again from its end, as on binding.
                     let _ = self.change(|s| {
+                        if !self.still_connected(&token) || !s.is_bot(bot_id) {
+                            return;
+                        }
                         let g = s.groups.get_mut(&chat);
-                        if let Some(t) = g.and_then(|g| g.topics.get_mut(&conversation)) {
+                        if let Some(t) = g.and_then(|g| g.topics.get_mut(&conversation))
+                            && t.thread_id == Some(thread)
+                        {
                             relay::feed_restart(&mut t.after, &mut t.feed_started);
                         }
                     });
@@ -700,6 +836,9 @@ impl Engine {
                 }
                 relay::Page::Skip => continue,
             };
+            if (self.paused)() || !self.still_connected(&token) {
+                return;
+            }
             if feed["writing"].as_array().is_some_and(|w| !w.is_empty())
                 && let Ok(mut at_work) = self.at_work.lock()
             {
@@ -713,8 +852,14 @@ impl Engine {
             let cursor = feed["cursor"].as_str().map(str::to_owned);
             let lines: Vec<Value> = feed["messages"].as_array().cloned().unwrap_or_default();
             let _ = self.change(|s| {
+                if !self.still_connected(&token) || !s.is_bot(bot_id) {
+                    return;
+                }
                 let g = s.groups.get_mut(&chat);
-                let Some(t) = g.and_then(|g| g.topics.get_mut(&conversation)) else {
+                let Some(t) = g
+                    .and_then(|g| g.topics.get_mut(&conversation))
+                    .filter(|t| t.thread_id == Some(thread))
+                else {
                     return;
                 };
                 // A topic just made gets the last lines, once.
@@ -877,7 +1022,7 @@ impl Engine {
             if !item.button.is_empty() {
                 params["reply_markup"] = choose_group(&item.button);
             }
-            if let Some(t) = thread.filter(|t| item.chat_id > 0 || *t != GENERAL) {
+            if let Some(t) = thread.and_then(|t| thread_param(item.chat_id, t)) {
                 params["message_thread_id"] = json!(t);
             }
             // The part is marked in flight before it goes; a mark that cannot be kept sends nothing.
@@ -903,9 +1048,9 @@ impl Engine {
                         if let Some(m) = message_id {
                             let agent = item.agent_id.as_deref().unwrap_or_default();
                             s.remember(item.chat_id, m, agent, thread, piece);
-                            // Only the first part of a line starts with its author.
+                            // Every part of a signed line starts with its author.
                             if let Some(route) = s.replies.last_mut() {
-                                route.signed = at == 0 && item.bold > 0;
+                                route.signed = item.bold > 0;
                             }
                         }
                     });
@@ -1046,9 +1191,18 @@ impl Engine {
     /// captain's Telegram names, else English.
     pub(super) fn tongue(&self) -> String {
         let captains = || {
-            self.read(|s| s.links.values().find(|l| l.owner).map(|l| l.lang.clone()))
-                .ok()
-                .flatten()
+            let links = self
+                .read(|s| {
+                    s.links
+                        .iter()
+                        .map(|(m, l)| (m.clone(), l.owner, l.lang.clone()))
+                        .collect::<Vec<_>>()
+                })
+                .ok()?;
+            links
+                .into_iter()
+                .find(|(m, owner, _)| self.is_owner(m, *owner))
+                .map(|(_, _, lang)| lang)
         };
         self.directory
             .locale()
@@ -1240,7 +1394,8 @@ impl relay::Answers for Waiting<'_> {
                 a.told = true;
                 let link = s.links.get(&item.member_id).filter(|_| !known);
                 if let Some((owner, own)) = link.map(|l| (l.owner, l.lang.clone())) {
-                    let lang = self.engine.persons_tongue(owner, &own);
+                    let live = self.engine.is_owner(&item.member_id, owner);
+                    let lang = self.engine.persons_tongue(live, &own);
                     self.engine
                         .say(s, item.chat_id, item.thread_id, &lang, "limit");
                 }
@@ -1382,6 +1537,10 @@ fn incoming_of(update_id: i64, chat: &Value, from_id: i64, from: &Value) -> Inco
     }
 }
 
+fn thread_param(chat: i64, thread: i64) -> Option<i64> {
+    (chat > 0 || thread != GENERAL).then_some(thread)
+}
+
 /// What one update means to this slice. Anything else only moves the offset.
 pub(crate) fn parse_update(update: &Value, bot_id: i64) -> Option<Kept> {
     let update_id = update["update_id"].as_i64()?;
@@ -1394,7 +1553,8 @@ pub(crate) fn parse_update(update: &Value, bot_id: i64) -> Option<Kept> {
     };
     if let Some(shared) = update.pointer("/message/chat_shared") {
         // Chosen with the bot's button: whoever chose it put the bot there.
-        let chat = json!({"id": shared["chat_id"], "title": shared["title"]});
+        let chat_id = shared["chat_id"].as_i64()?;
+        let chat = json!({"id": chat_id, "title": shared["title"]});
         let by = update["message"]["from"]["id"].as_i64();
         what.push(group_of(&chat, true, by));
     } else if let Some(message) = update.get("message") {

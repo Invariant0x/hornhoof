@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Feature } from "@contract";
 import { Button, CutFrame, Field, MessengerCard, MessengerPanel, Notice, SecretForm, Loading, messengerError, messengerStyles } from "#controls";
 import { useResource } from "#api";
-import { client } from "./client";
+import { client, type Overview } from "./client";
 import { useTelegramText } from "./copy";
 import s from "./telegram.module.css";
 
@@ -18,12 +18,19 @@ function useTelegram(endpoint: string) {
   return useResource(client(endpoint), (api) => api.overview(), endpoint);
 }
 
-/** The «Telegram» field of a person's card: their own, or anyone's for the owner. The bot knows a person by it. */
-export function TelegramNick({ endpoint = ENDPOINT, member, paused = false }: TelegramProps & { member?: string }) {
+type NickFormProps = {
+  data: Overview;
+  error: string | null;
+  busy: boolean;
+  run: <T>(send: (a: ReturnType<typeof client>) => Promise<T>) => Promise<T | null>;
+  member?: string;
+  paused: boolean;
+  showError?: boolean;
+};
+
+function NickForm({ data, error, busy, run, member, paused, showError = true }: NickFormProps) {
   const t = useTelegramText();
-  const { data, error, busy, run } = useTelegram(endpoint);
   const [typed, setTyped] = useState<string>();
-  if (!data) return member ? null : <Loading text={t.loading} error={error && messengerError(t.errors, error)} />;
   const id = member ?? data.me;
   const mine = id === data.me;
   if (!mine && !data.admin) return null;
@@ -35,22 +42,38 @@ export function TelegramNick({ endpoint = ENDPOINT, member, paused = false }: Te
         className={s.nick}
         onSubmit={(event) => {
           event.preventDefault();
-          void run((a) => a.nick(id, typed ?? saved)).then((done) => done !== null && setTyped(undefined));
+          void run((a) => a.nick(id, typed ?? saved)).then((done) => {
+            if (done !== null) setTyped(undefined);
+          });
         }}
       >
-        <Field label="Telegram" placeholder="@nick" disabled={off} value={typed ?? (saved && `@${saved}`)} onChange={(event) => setTyped(event.currentTarget.value)} />
+        <Field
+          label="Telegram"
+          placeholder="@nick"
+          disabled={off}
+          value={typed ?? (saved && `@${saved}`)}
+          onChange={(event) => setTyped(event.currentTarget.value)}
+        />
         <Button type="submit" disabled={off || typed === undefined}>
           {t.save}
         </Button>
       </form>
-      {saved && data.bot && (
+      {saved && data.bot && data.status !== "token_revoked" && (
         <a href={`https://t.me/${data.bot.username}?start=ship`} target="_blank" rel="noopener noreferrer">
           {t.openBot}
         </a>
       )}
-      <Notice error>{messengerError(t.errors, error)}</Notice>
+      {showError && <Notice error>{messengerError(t.errors, error)}</Notice>}
     </CutFrame>
   );
+}
+
+/** The «Telegram» field of a person's card: their own, or anyone's for the owner. The bot knows a person by it. */
+export function TelegramNick({ endpoint = ENDPOINT, member, paused = false }: TelegramProps & { member?: string }) {
+  const t = useTelegramText();
+  const { data, error, busy, run } = useTelegram(endpoint);
+  if (!data) return member ? (error ? <Notice error>{messengerError(t.errors, error)}</Notice> : null) : <Loading text={t.loading} error={error && messengerError(t.errors, error)} />;
+  return <NickForm data={data} error={error} busy={busy} run={run} member={member} paused={paused} />;
 }
 
 /** The owner's setup: the bot, the move to Telegram and the linked people. */
@@ -58,19 +81,20 @@ function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean })
   const t = useTelegramText();
   const { data, error, busy, run } = useTelegram(endpoint);
   const admin = data?.admin;
-  if (!data) return null;
+  if (!data) return error ? <Notice error>{messengerError(t.errors, error)}</Notice> : null;
   if (!admin) return <p className={messengerStyles.muted}>{t.inSettings}</p>;
   const off = busy || paused;
   const bot = data.bot;
-  const made = !!bot && !admin.lacking && admin.groups.some((g) => g.topics > 0);
+  const activeBot = bot && data.status !== "token_revoked" ? bot : null;
+  const made = !!activeBot && !admin.lacking && admin.groups.some((g) => g.topics > 0);
   return (
     <MessengerCard
       service="Telegram"
       heading={t.bot}
       off={off}
       connected={
-        bot && data.status !== "token_revoked"
-          ? { line: `@${bot.username}`, disconnect: t.disconnect, onDisconnect: () => void run((a) => a.disconnect()) }
+        activeBot
+          ? { line: `@${activeBot.username}`, disconnect: t.disconnect, onDisconnect: () => void run((a) => a.disconnect()) }
           : null
       }
       connect={
@@ -82,23 +106,26 @@ function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean })
           onSubmit={(value) => void run((a) => a.connect(value))}
         />
       }
-      done={made ? { href: `https://t.me/${bot.username}`, open: t.open, line: null } : null}
+      done={made && activeBot ? { href: `https://t.me/${activeBot.username}`, open: t.open, line: null } : null}
       stuck={admin.stuck}
     >
-      {data.status !== "running" && data.status !== "idle" && <p className={messengerStyles.warn}>{messengerError(t.errors, data.status)}</p>}
-      {bot && admin.lacking && (
+      {bot && data.status !== "running" && data.status !== "idle" && (
+        <p className={messengerStyles.warn}>{messengerError(t.errors, data.status)}</p>
+      )}
+      {activeBot && admin.lacking && (
         <>
-          <TelegramNick endpoint={endpoint} paused={paused} />
+          <NickForm data={data} error={error} busy={busy} run={run} paused={paused} showError={false} />
           <p className={messengerStyles.warn}>{messengerError(t.errors, admin.lacking)}</p>
         </>
       )}
       <Notice error>{messengerError(t.errors, error)}</Notice>
-      {admin.stillInGroup.map((name) => (
-        <p key={name} className={messengerStyles.warn}>
-          {t.stillInGroup.replace("{name}", name)}
-        </p>
-      ))}
       {bot &&
+        admin.stillInGroup.map((name, i) => (
+          <p key={`${name}\0${i}`} className={messengerStyles.warn}>
+            {t.stillInGroup.replace("{name}", name)}
+          </p>
+        ))}
+      {activeBot &&
         admin.groups
           .filter((g) => g.blocked)
           .map((g) => (
@@ -120,6 +147,4 @@ export function ConnectPanel({ endpoint = ENDPOINT, paused = false }: TelegramPr
   );
 }
 
-export default function View(props: TelegramProps) {
-  return <ConnectPanel {...props} />;
-}
+export default ConnectPanel;

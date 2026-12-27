@@ -32,6 +32,7 @@ const admin = {
   people: {},
   groups: [],
   lacking: null,
+  stillInGroup: [],
   stuck: { incoming: 0, outgoing: 0 },
 };
 const unset = { status: "idle", bot: null };

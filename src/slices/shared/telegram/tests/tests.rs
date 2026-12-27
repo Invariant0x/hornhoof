@@ -3496,3 +3496,6 @@ async fn a_personal_topic_is_named_by_the_name_and_the_role() {
     );
     assert!(names.contains(&json!("Agent bo")), "{names:?}");
 }
+
+#[path = "audit.rs"]
+mod audit;

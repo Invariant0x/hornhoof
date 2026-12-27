@@ -195,20 +195,40 @@ async fn nick(
                 .map(|(m, _)| m.clone())
         })
         .map_err(|_| storage())?;
-    if let Some(holder) = &holder
-        && !matches!(engine.account(holder), Some(None))
-    {
-        return Err(coded(StatusCode::CONFLICT, "telegram_taken"));
+    if let Some(holder) = &holder {
+        match engine.account(holder) {
+            None => {
+                return Err(coded(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "membership_unavailable",
+                ));
+            }
+            Some(Some(_)) => return Err(coded(StatusCode::CONFLICT, "telegram_taken")),
+            Some(None) => {}
+        }
     }
-    engine
+    let saved = engine
         .change(|s| {
-            if let Some(holder) = &holder {
+            if !nick.is_empty()
+                && s.nicks.iter().any(|(m, n)| {
+                    n.nick == nick && *m != member && holder.as_deref() != Some(m.as_str())
+                })
+            {
+                return Err("telegram_taken");
+            }
+            if let Some(holder) = &holder
+                && s.nicks.get(holder).is_some_and(|n| n.nick == nick)
+            {
                 s.nicks.remove(holder);
                 s.unlink(holder);
             }
             s.set_nick(&member, model::Nick { nick, name, owner });
+            Ok(())
         })
         .map_err(|_| storage())?;
+    if saved == Err("telegram_taken") {
+        return Err(coded(StatusCode::CONFLICT, "telegram_taken"));
+    }
     engine.brought.store(0, Ordering::Relaxed);
     Ok(Json(json!({})))
 }
@@ -244,22 +264,31 @@ async fn connect(
     ) else {
         return Err(coded(StatusCode::BAD_REQUEST, "token_invalid"));
     };
+    let _bot = engine.bot_change.lock().await;
     api.call("deleteWebhook", json!({ "drop_pending_updates": false }))
         .await
         .map_err(|_| unreachable())?;
     let refused = coded(StatusCode::SERVICE_UNAVAILABLE, "no_private_storage");
-    token_with_state(&engine, Some(&token), refused, |s| s.set_bot(id, username))?;
-    engine.set_status("idle");
+    let replaced = token_with_state(&engine, Some(&token), refused, |s| s.set_bot(id, username))?;
+    if replaced {
+        engine.reset_runtime();
+    } else {
+        engine.set_status("idle");
+        engine.brought.store(0, Ordering::Relaxed);
+        if let Ok(mut lacking) = engine.lacking.lock() {
+            *lacking = None;
+        }
+    }
     Ok(Json(json!({ "bot": { "username": username } })))
 }
 
 /// [`relay::with_token`] on this slice's keeper and state.
-fn token_with_state(
+fn token_with_state<T>(
     engine: &Engine,
     token: Option<&str>,
     refused: Failure,
-    f: impl FnOnce(&mut model::State),
-) -> Result<(), Failure> {
+    f: impl FnOnce(&mut model::State) -> T,
+) -> Result<T, Failure> {
     let keep = engine.keep();
     let set = |token: Option<&str>| keep.set_token(token);
     let change = || engine.change(f).map_err(|_| storage());
@@ -271,6 +300,7 @@ async fn disconnect(
     access: Option<Extension<Access>>,
 ) -> Answer {
     captain(access)?;
+    let _bot = engine.bot_change.lock().await;
     // The bot, its groups and the topics stay: Telegram does not say them again when the same bot comes back.
     token_with_state(&engine, None, storage(), |s| {
         // What is said while the bot is away stays where it was said: each group begins at its end again,
@@ -287,7 +317,10 @@ async fn disconnect(
         s.awaiting.clear();
         s.outgoing.clear();
         s.replies.clear();
+        s.inflight.clear();
+        s.overflow.clear();
     })?;
+    engine.reset_runtime();
     Ok(Json(json!({ "bot": null })))
 }
 
