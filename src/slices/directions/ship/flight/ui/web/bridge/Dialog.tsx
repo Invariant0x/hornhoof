@@ -92,6 +92,7 @@ export function Dialog({
   change,
   notice,
   waitNote,
+  writing,
   reply,
   portrait,
   person,
@@ -113,6 +114,8 @@ export function Dialog({
   notice: string;
   /** Why a letter still on its way gets no answer. */
   waitNote?: string;
+  /** The agent is at a turn nobody typed here for, as the officer's first words. */
+  writing?: boolean;
   /** `told` takes what becomes of this letter. */
   reply: (message: string, told?: (r: Receipt) => void) => string | Promise<string>;
   portrait: string;
@@ -147,7 +150,7 @@ export function Dialog({
   const days = dayStarts(history);
   // A letter that cannot be answered now: why is said, and nobody is typing.
   const why = waiting || history.some((line) => line.receipt === "deferred") ? waitNote : undefined;
-  const typing = sending || (waiting > 0 && !why);
+  const typing = sending || ((writing || waiting > 0) && !why);
   const latest = useRef(messages);
   latest.current = messages;
   const alive = useRef(false);

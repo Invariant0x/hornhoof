@@ -6,7 +6,7 @@ use std::time::Instant;
 use super::api::{DECOR, service, service::Shared, ship};
 use app_core::{living, pause};
 
-const KEYS: [&str; 3] = ["shared/crew", "shared/assignments", DECOR];
+const KEYS: [&str; 4] = ["shared/crew", "shared/assignments", "shared/goals", DECOR];
 
 pub(super) fn start(_worker: app_platform::work::Dispatch) {
     let shared = service::shared();

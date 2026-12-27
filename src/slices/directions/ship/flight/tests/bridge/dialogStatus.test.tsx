@@ -76,3 +76,16 @@ test("who does not write to the agent reads the history and gets no message fiel
   // A letter of several lines is read where it is written.
   expect(dialog(false)).toContain("<textarea");
 });
+
+test("the officer at a turn nobody typed for is seen typing in the empty chat", () => {
+  const dialog = (writing: boolean) =>
+    renderToStaticMarkup(
+      createElement(Dialog, {
+        mode: "chat", change: () => undefined, notice: "", writing, reply: () => "", portrait: "/p.png",
+        person: { name: "Мира", role: "Координатор", subscription: "Claude", online: true }, floating: false, greeting: true,
+        messages: [], add: () => undefined,
+      }),
+    );
+  expect(dialog(true)).toContain("<i></i><i></i><i></i>");
+  expect(dialog(false)).not.toContain("<i></i><i></i><i></i>");
+});

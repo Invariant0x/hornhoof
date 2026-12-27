@@ -39,6 +39,9 @@ pub struct Context {
     pub layout: Vec<Placement>,
     pub catalog: Arc<Catalog>,
     pub alarm: Option<Alarm>,
+    /// The ship has no approved goal yet: the officer is asking the captain for it, and a moment of one's own
+    /// would ask it over again in the group.
+    pub aimless: bool,
     /// Words for the person: what could be built, what stands movable in a compartment.
     pub offers: String,
     /// The compartment the yard is building now.
@@ -61,6 +64,7 @@ impl Context {
             layout: vec![],
             catalog,
             alarm: None,
+            aimless: false,
             offers: String::new(),
             building: None,
             sailed_km: 0,

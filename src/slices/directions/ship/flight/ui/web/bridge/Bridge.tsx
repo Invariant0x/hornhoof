@@ -130,7 +130,7 @@ type Props = TeamSource & {
   onReadConversation?: (agentId: string, throughId: string) => void;
   /** This person does not write to that agent: the private chat has no message field. */
   closedTo?: (agentId: string) => boolean;
-  firstOfficer?: { id?: string; action?: ReactNode; reply?: (text: string, told?: Told) => Promise<string>; serial: number; revision?: string };
+  firstOfficer?: { id?: string; action?: ReactNode; reply?: (text: string, told?: Told) => Promise<string>; serial: number; revision?: string; busy?: boolean };
   /** Voice replies in the small chat: the host's components and the way to send a recording to one agent. */
   Body?: BridgeBody;
   voice?: BridgeVoice;
@@ -703,6 +703,7 @@ export default function Bridge({
             }}
             notice={initial}
             waitNote={waitNote?.(activeId)}
+            writing={activeId === leadId && firstOfficer?.busy}
             closed={closedTo?.(activeId)}
             reply={send}
             Body={Body}

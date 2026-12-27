@@ -12,7 +12,9 @@ use tokio::process::Command;
 use tokio::time::timeout;
 
 const DEFAULT_BIN: &str = "/usr/local/bin/codex";
-const CLI_TIMEOUT: Duration = Duration::from_secs(25);
+/// The first start of the program after an update reads all of it from disk: 25 seconds was too short for that on
+/// a loaded computer, and the sign-in answered that the provider is unavailable.
+const CLI_TIMEOUT: Duration = Duration::from_secs(90);
 
 const MSG_NOT_INSTALLED: &str = "Codex CLI is not installed";
 const MSG_PREPARE: &str = "Could not prepare the provider's folder";
