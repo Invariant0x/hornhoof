@@ -29,6 +29,10 @@ pub fn talk_line(locale: &str) -> String {
     )
 }
 
+/// Every turn gets this with the rules, a talk's and a task's: a program that sends a long command to the
+/// background would otherwise end the turn on "waiting".
+pub const ONE_ANSWER: &str = "Your answer is read once, when your turn ends: what a command or a timer of yours brings later reaches nobody, so stay in the turn until what you wait for has ended.";
+
 /// Where the server lays out the canon of new projects at its start; the rules below name it.
 pub const CANON_DIR: &str = "/tmp/hornhoof-canon";
 

@@ -6,7 +6,7 @@ use super::{
     profiles::Target,
     runtime::{self, Runtime},
 };
-use app_core::crew_words::{RULES, talk_line};
+use app_core::crew_words::{ONE_ANSWER, RULES, talk_line};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -93,7 +93,7 @@ fn unseen_history<'a>(history: &'a [(Role, String)], turn: &Turn) -> &'a [(Role,
 
 /// The rules a chat's prompt opens with: a client with a system place gets them there.
 fn rules(language: &str) -> String {
-    format!("{RULES}\n\n{}", talk_line(language))
+    format!("{RULES}\n\n{}\n{ONE_ANSWER}", talk_line(language))
 }
 
 fn build_prompt(history: &[(Role, String)], message: &str, language: &str) -> String {
@@ -647,6 +647,7 @@ mod tests {
         assert!(prompt.ends_with("User: привет\nAssistant:"));
         assert!(!prompt.contains("JSON"));
         assert!(prompt.contains("Write to people and to each other in Russian,"));
+        assert!(prompt.contains(ONE_ANSWER));
         // A language the screen does not offer yet is named by its code.
         assert!(build_prompt(&[], "Hello", "zh").contains("in zh,"));
         // Explicit separate plan request from first-officer passes through intact.

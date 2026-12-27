@@ -1309,8 +1309,7 @@ fn names(crew: &Value, ids: &[String], but: &str) -> String {
 fn acts(crew: &Value) -> String {
     let chosen = crew["locale"].as_str().filter(|l| !l.is_empty());
     let chosen = chosen.map_or(String::new(), |l| format!(" (the captain's: {l})"));
-    let acts = "Your answer ends the turn: nothing you write after it reaches anyone, not even when a command you left running ends.
-To say something to the captain from any turn: {\"action\":\"captain\",\"text\":\"…\"}.
+    let acts = "To say something to the captain from any turn: {\"action\":\"captain\",\"text\":\"…\"}.
 To write to anybody privately, a colleague or a person: {\"action\":\"direct\",\"to\":\"name, several names or @all\",\"text\":\"…\"}; a colleague's answer comes back to you, a person writes when they do.
 What only a person can do goes on the board as their task: {\"action\":\"tasks\",\"add\":[{\"title\":\"…\",\"detail\":\"…\",\"ownerIds\":[\"the person's name\"]}]}, and their word that it is done closes it: {\"action\":\"tasks\",\"change\":[{\"id\":\"id from peopleTasks\",\"status\":\"done\"}]}; both go beside your words.
 When the captain tells you to take an agent off the crew: {\"action\":\"dismiss\",\"member\":\"name\"}. It is done at once on their word to you in their private talk with you, nowhere else: no vote, no confirmation.
