@@ -334,6 +334,7 @@ fn main() {
     let mut operations = String::new();
     let mut facts = String::new();
     let mut resource_checks = String::new();
+    let mut binary_tests = String::new();
     for Slice {
         id,
         root: dir,
@@ -345,6 +346,11 @@ fn main() {
         println!("cargo:rerun-if-changed={}", dir.display());
         let api = logic.join("api.rs").canonicalize().unwrap();
         let module = id.replace('/', "_in_").replace('-', "_dash_");
+        let test = dir.join("tests/binary.rs");
+        if test.is_file() {
+            let test = test.canonicalize().unwrap();
+            binary_tests.push_str(&format!("#[path = {test:?}] mod {module};\n"));
+        }
         let mut extra = String::new();
         let mut combine = String::new();
         let mut part = |file: &str| {
@@ -408,6 +414,8 @@ fn main() {
         "macro_rules! generated_for {{ () => {{ {:?} }}; }}\n",
         env::var("CARGO_MANIFEST_DIR").expect("Cargo manifest directory")
     ));
-    let output = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("routes.rs");
-    fs::write(output, code).unwrap();
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    fs::write(out.join("routes.rs"), code).unwrap();
+    // `tests/slices.rs` is made of this.
+    fs::write(out.join("binary_tests.rs"), binary_tests).unwrap();
 }
