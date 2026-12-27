@@ -121,6 +121,29 @@ let done = await answer("1");
 assert.deepEqual([done.code, done.out.toString().trim(), done.err.toString().trim()], [3, "out", "err"]);
 passed("a run has its output, its errors apart and its exit code");
 
+// The command reaches PowerShell whole and runs as written, though the line for UTF-8 goes before it.
+if (windows) {
+  const ran = async (command) => {
+    helper.say({ t: "run", id: "w", command });
+    const end = await answer("w");
+    return [end.code, end.out.toString().replaceAll("\r\n", "\n").trim(), end.err.toString().trim()];
+  };
+  const says = async (what, command, out) => {
+    const [code, said, errors] = await ran(command);
+    assert.deepEqual([code, said], [0, out], `${what}: ${errors}`);
+  };
+  await says("Cyrillic", "'Привет, ёж'; cmd /c echo ok", "Привет, ёж\nok");
+  await says("param", "param($x = 'p')\n\"got $x\"", "got p");
+  await says("using", "using namespace System.Text\n[StringBuilder]::new('built').ToString()", "built");
+  await says("text as written", "$a = 'q\"u''o `b \\'\n$a; \"$($a.Length) `$a \\\"\"\" # end", "q\"u'o `b \\\n10 $a \\\"");
+  await says("nothing of ours is left", "[string]$env:HORNHOOF_COMMAND + '.'", ".");
+  for (const [command, code] of [["cmd /c exit 5", 1], ["cmd /c exit 5; 'on'", 0], ["throw 'no'", 1], ["Get-Item nowhere-at-all", 1], ["'a' # exit", 0], ["exit 7", 7]]) {
+    assert.equal((await ran(command))[0], code, command);
+  }
+  await says("a long command", `'${"a".repeat(32_700)}'.Length`, "32700");
+  passed("PowerShell runs the command as written and says how it ended");
+}
+
 const long = 5_000_000;
 helper.say({ t: "run", id: "2", command: windows ? `[Console]::Out.Write('a' * ${long})` : `head -c ${long} /dev/zero | tr '\\0' a` });
 done = await answer("2");
