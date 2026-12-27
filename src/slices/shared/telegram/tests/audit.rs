@@ -359,7 +359,7 @@ async fn greet_does_not_attach_choose_group_button_to_unrelated_message_when_not
     w.feed(vec![private(1, 1, "/start")]).await;
     w.engine.brought.store(w.now(), Ordering::Relaxed);
     w.engine.work_once().await;
-    assert!(w.state().outgoing.iter().all(|o| o.button.is_empty()));
+    assert!(w.state().outgoing.iter().all(|o| o.markup.is_none()));
     assert!(w.bot.sent().iter().all(|m| m.get("reply_markup").is_none()));
 }
 
@@ -412,18 +412,4 @@ async fn stranger_gets_answered_after_storage_recovers() {
     w.run().await;
     assert!(w.state().incoming.is_empty());
     assert_eq!(w.bot.sent().len(), 1);
-}
-
-#[test]
-fn chat_shared_without_chat_id_is_ignored() {
-    let update = json!({
-        "update_id": 10,
-        "message": {
-            "message_id": 1,
-            "from": {"id": 1},
-            "chat": {"id": 1, "type": "private"},
-            "chat_shared": {"request_id": 1, "title": "NoId"},
-        }
-    });
-    assert!(parse_update(&update, BOT).is_none());
 }

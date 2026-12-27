@@ -107,6 +107,9 @@ pub(crate) struct Group {
     /// The Telegram id of who put the bot into the group.
     #[serde(default)]
     pub added_by: Option<i64>,
+    /// The Telegram id of the captain who has been asked whether this group is theirs.
+    #[serde(default)]
+    pub asked: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -175,9 +178,9 @@ pub(crate) struct Outgoing {
     /// The id of the conversation's file this item is; the text is then its caption.
     #[serde(default)]
     pub file: Option<String>,
-    /// The words of a button under the text that lets the person choose the ship's group.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub button: String,
+    /// The button under the text, as Telegram takes it (`reply_markup`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markup: Option<serde_json::Value>,
     /// Pieces of a long text already sent, so a retry goes on where it stopped.
     #[serde(default)]
     pub sent_parts: usize,

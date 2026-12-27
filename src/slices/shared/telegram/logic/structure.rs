@@ -184,6 +184,7 @@ pub(super) async fn bring(engine: &Engine) -> Result<(), &'static str> {
         .map_err(|_| "storage_unavailable")?;
     let bot_id = bot_id.ok_or("no_bot")?;
     turn_out(engine, api.as_ref(), bot_id, &links).await;
+    engine.ask_about_groups(&links);
     let common = common_chat(engine, api.as_ref(), bot_id, &links).await;
     // A private chat needs no group: its topics are made whatever the group lacks.
     if !links.is_empty() && engine.goes_on(bot_id) {

@@ -309,6 +309,6 @@ pub(crate) fn updates_params(offset: i64, timeout: u64) -> Value {
     json!({
         "offset": offset,
         "timeout": timeout,
-        "allowed_updates": ["message", "message_reaction", "my_chat_member"],
+        "allowed_updates": ["message", "message_reaction", "my_chat_member", "callback_query"],
     })
 }
