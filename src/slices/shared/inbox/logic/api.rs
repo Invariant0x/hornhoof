@@ -2776,10 +2776,15 @@ async fn settle_complete(
     }
     let mut text = said["text"].as_str().unwrap_or(text);
     let mut unread = said["refused"].as_str().filter(|_| !member);
-    // A yes counts for the plan the captain has seen, as this answer leaves it.
+    // The plan the captain's yes starts.
     let mut start = None;
     // What the agent is told when what they asked did not happen.
     let mut idle = None;
+    // The plan of this answer is started already: it is told once more, not to be started again.
+    let again = said["plan"].as_str().is_some_and(|plan| {
+        let mut told = doc.meta.values().filter(|m| m.scope == scope);
+        told.any(|m| m.plan_started && m.plan.as_deref() == Some(plan))
+    });
     if said["go"] == true {
         // A plan finished after the captain's words is one they have not seen.
         let said_at = leased
@@ -2787,30 +2792,27 @@ async fn settle_complete(
             .filter_map(|id| doc.meta.get(id)?.received_ms)
             .max()
             .unwrap_or(u64::MAX);
-        let changed = said["plan"].as_str();
-        match (read::plan_open(state, &doc, scope, said_at).await?, changed) {
-            // The server starts it, told like a hire until it is done: no page need be open. A plan this
-            // answer changes by the captain's yes is the one, kept with this answer's letter.
-            (Some(Some((shown, plan))), _) => {
-                let id = match changed {
-                    Some(_) => leased.iter().max().cloned().unwrap_or(shown),
-                    None => shown,
-                };
-                let plan = changed.map_or(plan, str::to_owned);
+        // The plan of this very answer goes before the one shown last: the captain may agree with a wish, or have
+        // said to go straight on.
+        let open = match said["plan"].as_str() {
+            Some(_) if again => Some(None),
+            Some(plan) => Some(leased.iter().max().map(|id| (id.clone(), plan.to_owned()))),
+            None => read::plan_open(state, &doc, scope, said_at).await?,
+        };
+        match open {
+            // The server starts it, told like a hire until it is done: no page need be open.
+            Some(Some((id, plan))) => {
                 start = Some(json!({
                     "do": "approve", "requestId": format!("approve-{id}"), "id": id, "plan": plan,
                 }));
             }
             // A second yes: the officer's words stay, they are true.
-            (Some(None), None) => {
+            Some(None) => {
                 idle = Some("Your yes started nothing new: the plan shown last is started already. Do not show it again.".to_owned());
             }
-            (None, None) => {
+            None => {
                 text = said["unshown"].as_str().unwrap_or(text);
                 unread = Some("no plan is shown yet, show it");
-            }
-            (_, Some(_)) => {
-                idle = Some("Your yes started nothing: the captain had not seen the plan of that answer. It waits on its card for their yes; tell them so.".to_owned());
             }
         }
     }
@@ -2941,6 +2943,8 @@ async fn settle_complete(
     for id in lease.letter_ids.iter().chain(&concluded) {
         if let Some(meta) = doc.meta.get_mut(id) {
             meta.plan = said["plan"].as_str().map(str::to_owned);
+            // An older letter answered once more without a plan keeps its mark; a new plan on it is open.
+            meta.plan_started = again || (meta.plan_started && meta.plan.is_none());
         }
     }
     let captain = scope.strip_prefix("direct:").and_then(|person| {
@@ -2956,10 +2960,11 @@ async fn settle_complete(
     }
     // A new start takes the place of one that could not pass: both must not be carried out later. Its plan is
     // marked started by the same write that owes the start.
-    if let Some(id) = start.as_ref().and_then(|start| start["id"].as_str()) {
+    if let Some(plan) = start.as_ref().and_then(|start| start["plan"].as_str()) {
         doc.answers_owed.retain(|owed| owed["do"] != "approve");
-        if let Some(meta) = doc.meta.get_mut(id) {
-            meta.plan_started = true;
+        // One turn may have answered several letters: the plan stands with each.
+        for meta in doc.meta.values_mut().filter(|m| m.scope == scope) {
+            meta.plan_started |= meta.plan.as_deref() == Some(plan);
         }
     }
     doc.answers_owed.extend(start.clone());
@@ -3407,7 +3412,7 @@ async fn letter_by_request(
                 .any(|m| m.batch_id == meta.batch_id && m.source == meta.source);
         if !answered_later {
             let locale = (state.seats)().and_then(|crew| crew.locale);
-            let whole = read::with_plan(text, meta.shown_plan(), locale.as_deref());
+            let whole = read::with_plan(text, Some(meta), locale.as_deref());
             out["responseText"] = json!(whole);
         }
     }

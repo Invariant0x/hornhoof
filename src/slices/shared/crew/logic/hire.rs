@@ -498,7 +498,7 @@ fn said(
         spoken
     } else if !hires.is_empty() {
         hires.join("\n")
-    } else if yes && plan.is_none() {
+    } else if yes {
         word(start, locale, &[])
     } else if lost || board.is_some() {
         // The mailbox tells it, once it is known what was written.

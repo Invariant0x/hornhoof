@@ -80,8 +80,7 @@ async fn recent(
         turn.text = shortened(&turn.text).to_owned();
         if turn.role == "assistant" {
             let meta = doc.meta.get(&turn.letter_id);
-            let plan = meta.and_then(LetterMeta::shown_plan);
-            turn.text = with_plan(&turn.text, plan, locale.as_deref());
+            turn.text = with_plan(&turn.text, meta, locale.as_deref());
         }
     }
     let mut size = 0;
@@ -98,7 +97,8 @@ async fn recent(
 
 /// An answer as a messenger gets it: under the words the plan in short, its goal, its sub-goals with their
 /// number of tasks and its roles, so nobody says yes to what they have not seen; the whole stands on the card.
-pub(super) fn with_plan(text: &str, plan: Option<&String>, locale: Option<&str>) -> String {
+pub(super) fn with_plan(text: &str, meta: Option<&LetterMeta>, locale: Option<&str>) -> String {
+    let plan = meta.and_then(LetterMeta::shown_plan);
     let Some(plan) = plan.and_then(|block| serde_json::from_str::<Value>(block).ok()) else {
         return text.to_owned();
     };
@@ -129,7 +129,9 @@ pub(super) fn with_plan(text: &str, plan: Option<&String>, locale: Option<&str>)
     if !roles.is_empty() {
         parts.push(word("Roles: {}", &[&roles.join(", ")]));
     }
-    parts.push(word("To start, answer yes.", &[]));
+    if meta.is_some_and(|meta| !meta.plan_started) {
+        parts.push(word("To start, answer yes.", &[]));
+    }
     parts.retain(|part| !part.is_empty());
     parts.join("\n")
 }

@@ -861,7 +861,10 @@ pub(in super::super) fn split(
                     post.tell(doc, &said, room, own && sender == "captain", colleague);
                 }
                 post.conclusion = held.then(|| said.clone());
-                shown.push(said);
+                // Another person who asked reads what was said to them.
+                if !own || sender == "captain" || words_before.is_empty() {
+                    shown.push(said);
+                }
             }
         }
         if shares {
