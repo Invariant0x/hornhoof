@@ -940,7 +940,7 @@ pub(super) fn prepare_antigravity_home(home: &Dir, rel: &Path) -> Result<(), Str
 
 /// Marks the profile's config as set up for the interactive TUI: onboarding done and this
 /// `folder` trusted, so no dialog stands between the TUI and the first paste.
-/// Other keys of the file are kept. Verified on real Claude Code: no.
+/// Other keys of the file are kept. Verified on real Claude Code: 2.1.358, 27 Dec, yes.
 /// No client asks an agent whether it trusts the folder it works in: its own or a task's copy.
 ///
 /// `home` is the home's held folder and `rel` its name there. `folder` is the CLI's working folder by
@@ -1319,14 +1319,35 @@ impl NativeLane {
         }
         // What a line that ended by itself left unpacked.
         drop_unpacked(&lane.own);
-        terminal::start(lane.as_ref(), COLS, ROWS)
-            .await
-            .map_err(|_| lane.cli.says(Said::Missing))?;
-        if !lane.wait_ready().await {
+        if let Err(error) = lane.come_up().await {
             lane.stop().await;
-            return Err(lane.cli.says(Said::Missing));
+            return Err(error);
         }
         Ok(lane)
+    }
+
+    /// Starts the CLI and waits until it is ready or waits for its owner. Another Claude process of the profile can
+    /// write its older read of .claude.json over our mark: the folder is ours, so a trust dialog means the mark was
+    /// lost. It is written again and the CLI started once more; asked a second time, it is the owner's. No key is
+    /// pressed.
+    async fn come_up(&self) -> Result<(), String> {
+        let mut lost_mark = self.cli == Cli::Claude;
+        loop {
+            terminal::start(self, COLS, ROWS)
+                .await
+                .map_err(|_| self.cli.says(Said::Missing))?;
+            if !self.wait_ready().await {
+                return Err(self.cli.says(Said::Missing));
+            }
+            if !(lost_mark && super::consent::seen(self, "claude", false).await == Some("trust")) {
+                return Ok(());
+            }
+            lost_mark = false;
+            if !terminal::kill_server(self).await {
+                return Err(OLD_TMUX.into());
+            }
+            prepare_claude_config(&self.home_dir, &self.home_rel, &self.cwd())?;
+        }
     }
 
     /// The TUI takes input once its first screen is drawn and stops changing. Pasting earlier

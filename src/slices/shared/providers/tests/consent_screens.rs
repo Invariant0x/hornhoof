@@ -136,6 +136,12 @@ const REAL: &[(&str, &str, &str)] = &[
         "trust",
         " Quick safety check: Is this a project you created or one you trust? (Like your own code, a\n well-known open source project, or work from your team).\n",
     ),
+    // Claude Code 2.1.358 live, 27 Dec
+    (
+        "claude",
+        "trust",
+        " Trust this folder?\n Files here can run code without asking\n > No, exit\n   Yes, I trust this folder\n",
+    ),
     // the same binary: "Select login method:"
     ("claude", "login", " Select login method:\n"),
     // Claude Code 2.1.341 live in a clean HOME with the config the lane writes: no dialog, the input line and
