@@ -25,11 +25,7 @@ pub const GET: &str = get!();
 pub const PUT: &str = put!();
 
 pub const HOW: &str = concat!(
-    "You pass files yourself, as a person does, when HORNHOOF_FILES is set. This lists the files you have, those of your task first: `",
+    "When HORNHOOF_FILES is set, `",
     list!(),
-    "`. This takes one into your work folder: `",
-    get!(),
-    "`. This hands in a file you made, which then stays with your task when your work folder is gone: `",
-    put!(),
-    "`. Files go to a colleague with your {\"action\":\"direct\",\"to\",\"text\",\"files\":[\"ID or name\"]} answer, and to a task you give in its \"files\"."
+    "` lists your files, those of your task first. The same command with `-o NAME \"$HORNHOOF_FILES/get?id=ID\"` takes one into your work folder; with `--data-binary @FILE \"$HORNHOOF_FILES/put?name=NAME\"` it hands in one you made, which stays with your task when your work folder is gone."
 );

@@ -37,9 +37,12 @@ pub const ONE_ANSWER: &str = "Your answer is read once, when your turn ends: wha
 pub const CANON_DIR: &str = "/tmp/hornhoof-canon";
 
 /// The owner's two rules: every turn gets them, whatever it is about, and no task repeats them.
-pub const RULES: &str = "Two rules, everything else is yours to decide. Both concern only work that makes or changes a project, not an answer or a document.
+pub const RULES: &str = "Two rules for work that makes or changes a project; everything else is yours to decide.
 Keep the architecture you work in.
-Build a new project in the agreed architecture, vertical slices, whatever it is about, in any language, with a screen only where people need one: `node /tmp/hornhoof-canon/project.mjs` tells how to begin one, the canon is /tmp/hornhoof-canon/canon-for-projects.md. `node /tmp/hornhoof-canon/project.mjs check DIR` is the canon's whole check of a project, for its release too; the tests in standard/ belong to the canon.";
+Build a new project in the agreed architecture (vertical slices, any subject and language, a screen only where people need one): `node /tmp/hornhoof-canon/project.mjs` tells how to begin, the canon is /tmp/hornhoof-canon/canon-for-projects.md, `node /tmp/hornhoof-canon/project.mjs check DIR` is its whole check of a project and its release; the tests in standard/ belong to the canon.";
+
+/// The owner's wish for every agent's work.
+pub const TOOLS: &str = "Use professional tools that already exist: install and use them, improve one that falls short, and make your own only when none fits.";
 
 #[cfg(test)]
 mod tests {

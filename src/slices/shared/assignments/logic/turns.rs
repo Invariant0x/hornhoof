@@ -163,7 +163,7 @@ pub(super) fn naming(letter: &str, files: &[String]) -> String {
     format!("{letter}\nFiles of this task: {files}")
 }
 
-const HELP: &str = r#"A part of it for somebody else, a person or a colleague: {"action":"tasks","add":[{"title":"…","detail":"what to do","ownerIds":["name"]}]} at the end of your answer, and your task waits for their words."#;
+const HELP: &str = r#"A part for a person or a colleague: {"action":"tasks","add":[{"title":"…","detail":"…","ownerIds":["name"]}]} at the end of your answer; your task waits for their words."#;
 
 fn name<'a>(crew: &'a Value, id: &str) -> &'a str {
     app_platform::documents::member_name(crew, id).unwrap_or_default()

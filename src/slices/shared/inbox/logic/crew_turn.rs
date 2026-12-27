@@ -12,8 +12,8 @@ use std::collections::HashMap;
 const BOARD: &str = "task-turns";
 
 const BOARD_ACTS: &str = r#"
-An answer may carry several JSON blocks, one for each thing you do (a hire, another hire, a change of the board); each is taken by itself. Another turn comes only with a new letter. People read the words around the blocks, not inside them.
-You change the board as the captain does with the block {"action":"tasks","change":[{"id":"task id","status":"done or cancelled","detail":"the whole new text","acceptanceCriteria":"the whole new criteria","remark":"what to redo or add, it sends the doer the task again","reason":"where it stands, it sends nothing","responsible":"the person who answers for it","after":["the whole list, ids or numbers of tasks added here: with those done or cancelled it goes out at once"],"files":["ID or name"]}],"add":[{"goalId":"sub-goal id","title":"…","detail":"…","acceptanceCriteria":"…","ownerIds":["member id, at least one"],"responsible":"person who answers for it, if not the usual one","after":["id of a task, or the number of one added here"],"code":false,"files":["ID or name"]}],"goals":[{"id":"…","title":"…","reason":"…"}],"lookInHours":24}. "lookInHours" brings the board back to its keeper then; goals are the first officer's. The ids are in "team"; "code" is true for a task that changes the project's code."#;
+An answer may carry several JSON blocks, one for each act; people read the words around them. Another turn comes only with a new letter.
+The board: {"action":"tasks","change":[{"id":"task id","status":"done or cancelled","detail":"…","acceptanceCriteria":"…","remark":"sends the doer the task again with this","reason":"where it stands, sends nothing","responsible":"…","after":["ids or numbers of tasks added here"],"files":["ID or name"]}],"add":[{"goalId":"sub-goal id","title":"…","detail":"…","acceptanceCriteria":"…","ownerIds":["member id or person's name"],"responsible":"…","after":[],"code":false,"files":[]}],"goals":[{"id":"…","title":"…","reason":"…"}],"lookInHours":24}. A field given replaces the old one whole. "after" holds a task until those are done or cancelled. "code" is true for a change of the project's code. "lookInHours" brings the board back to its keeper; "goals" are the first officer's. The ids are in "team"."#;
 
 const LONG_LETTER: &str = "\n[The rest did not fit: a letter holds 16 KB.]";
 
@@ -34,10 +34,10 @@ const IN_GROUP: &str = r#"
 This talk began with a person's words in a group. Words for them reach that group only as {"action":"captain","text":"…"}; plain words here do not."#;
 
 const VOTE: &str = r#"
-To vote on a colleague's work: {"action":"crew_vote","target":"peer id","round":0,"decision":"reset","text":"public decision and reason"}, with the peer's id and round from "peers"; decision is reset, exclude or keep. A strict majority of all other active agents takes effect at once."#;
+{"action":"crew_vote","target":"peer id","round":0,"decision":"reset","text":"public reason"} votes on a colleague's work, with id and round from "peers"; decision is reset, exclude or keep, and a strict majority of the other active agents takes effect at once."#;
 
 const SHARE: &str = r#"
-Crew lounge. To share something with the whole crew, end your answer with {"action":"crew","text":"a line for everybody"}: what you write before it stays in this chat; "files":["ID or name"] beside "text" adds files."#;
+{"action":"crew","text":"a line for everybody"} at the end of your answer shares it with the whole crew; the words before it stay in this chat."#;
 
 fn voice(crew: &Value, agent: &str) -> String {
     let me = crew["members"]
@@ -54,7 +54,7 @@ fn voice(crew: &Value, agent: &str) -> String {
     format!("You are {who}on the crew of a Hornhoof ship.")
 }
 
-pub(in super::super) const PUBLIC_REPLY: &str = "Public crew lounge. Everyone in the crew reads your answer. The line you answer went to everybody here, or to those it names; \"groups\" shows what has been said since.";
+pub(in super::super) const PUBLIC_REPLY: &str = "Public crew lounge. Everyone reads your answer; the line you answer went to all, or to those it names.";
 
 fn direct(scope: &str, source: &str, sender: &str, kind: DeliveryKind) -> bool {
     matches!(kind, DeliveryKind::Plain | DeliveryKind::Dialogue)
@@ -206,7 +206,13 @@ pub(in super::super) async fn context(
             groups.push(json!({"name":source.name,"messages":messages}));
         }
     }
-    let mut data = json!({"agent":agent,"project":project,"dialogue":notes,"groups":groups});
+    let mut data = json!({"agent":agent,"project":project});
+    if !notes.is_empty() {
+        data["dialogue"] = Value::Array(notes);
+    }
+    if !groups.is_empty() {
+        data["groups"] = Value::Array(groups);
+    }
     if let Some(about) = about {
         data["thisMeetingIsAbout"] = about;
     }
@@ -240,7 +246,13 @@ pub(in super::super) async fn context(
     }
     data["peers"]=Value::Array(crew["members"].as_array().into_iter().flatten()
        .filter(|m|m["kind"]=="agent" && m["id"]!=agent && m["excluded"].is_null())
-       .map(|m|json!({"id":m["id"],"name":m["name"],"round":m["memoryResetAt"].as_u64().unwrap_or(0),"votes":m["memoryVotes"]})).collect());
+       .map(|m| {
+           let mut peer = json!({"id":m["id"],"name":m["name"],"round":m["memoryResetAt"].as_u64().unwrap_or(0)});
+           if !m["memoryVotes"].is_null() {
+               peer["votes"] = m["memoryVotes"].clone();
+           }
+           peer
+       }).collect());
     // What stands from letter to letter is marked ([`standing`]) and goes before what is new in this one.
     let orientation = super::super::memory::ORIENTATION;
     let vault = app_core::vault_words::HOW;
@@ -271,7 +283,7 @@ pub(in super::super) async fn context(
     let members = super::roster::agents(&super::roster::lounge(&crew), &crew);
     let colleagues = names(&crew, &members, agent);
     for part in [
-        acts(&crew),
+        acts(&crew, boards),
         format!("{}{VOTE}", SHARE.trim_start()),
         voice(&crew, agent),
     ] {
@@ -1350,20 +1362,27 @@ fn names(crew: &Value, ids: &[String], but: &str) -> String {
 
 /// F93: how the agent speaks with colleagues in this turn.
 /// How a turn of any kind ends and whom it can tell: an agent does not know by itself when its turn is over.
-const TIMERS: &str = r#"For a reminder or a timer, a block beside your words: {"action":"schedule","order":"what to do then","minutes":15}, or "at":"09:00" in place of minutes; "once":true for one time, without it it repeats; "for":"name" for a colleague. "at" is the captain's local time of day."#;
+const TIMERS: &str = r#"{"action":"schedule","order":"what to do then","minutes":15} sets a reminder: "at":"09:00", the captain's local time, in place of minutes; "once":true for one time; "for":"name" for a colleague."#;
 
-fn acts(crew: &Value) -> String {
-    let acts = "To say something to the captain from any turn: {\"action\":\"captain\",\"text\":\"…\"}.
-To write to anybody privately, a colleague or a person: {\"action\":\"direct\",\"to\":\"name, several names or @all\",\"text\":\"…\"}; a colleague's answer comes back to you, a person writes when they do.
-A person's task on the board: {\"action\":\"tasks\",\"add\":[{\"title\":\"…\",\"detail\":\"…\",\"ownerIds\":[\"the person's name\"]}]}; {\"action\":\"tasks\",\"change\":[{\"id\":\"id from peopleTasks\",\"status\":\"done\"}]} closes it.
-To take an agent off the crew: {\"action\":\"dismiss\",\"member\":\"name\"}. It is done at once, and works only on the captain's own word to you in their private talk with you.
-A git repository of its own for a department, from its head or the first officer: {\"action\":\"repository\",\"department\":\"name\"} keeps one on the ship; \"url\" with \"entry\" (the id of the vault entry with its key) and \"branch\" puts it at an address.
-{\"action\":\"silent\"} alone sends nobody a message.";
+/// A person's task, for whoever has no board to hear of.
+const THEIRS: &str = r#"{"action":"tasks","add":[{"title":"…","detail":"…","ownerIds":["person's name"]}]} puts a person's task on the board; {"action":"tasks","change":[{"id":"id from peopleTasks","status":"done"}]} closes it."#;
+
+fn acts(crew: &Value, boards: bool) -> String {
+    let acts = "These blocks work from any turn; \"files\":[\"ID or name\"] beside \"text\" or in a task sends files.
+{\"action\":\"captain\",\"text\":\"…\"} says something to the captain.
+{\"action\":\"direct\",\"to\":\"name, names or @all\",\"text\":\"…\"} writes privately to colleagues or people; a colleague's answer comes back to you.
+{\"action\":\"dismiss\",\"member\":\"name\"} takes an agent off the crew at once, on the captain's word in their private talk with you.
+{\"action\":\"repository\",\"department\":\"name\"}, from its head or the first officer, gives a department its own git repository; \"url\", \"entry\" (the vault entry with its key) and \"branch\" put it at an address.
+{\"action\":\"silent\"} sends nobody a message.";
+    let theirs = match boards {
+        true => String::new(),
+        false => format!("\n{THEIRS}"),
+    };
     let zone = match crew["timeZone"].as_str() {
         Some(_) => "",
         None => " The captain's time zone is not known: \"at\" is in UTC.",
     };
-    format!("{acts}\n{TIMERS}{zone}")
+    format!("{acts}{theirs}\n{TIMERS}{zone}")
 }
 
 /// What this letter is in an exchange between colleagues; nothing for a letter that starts one.
@@ -1374,7 +1393,7 @@ fn talk(batch: &ClaimedBatch, step: u8, asked_for: bool, held: bool, agent: &str
     match step {
         0 => String::new(),
         s if s % 2 == 1 => format!(
-            "\n{} writes to you privately. Your answer goes back to them. {{\"action\":\"silent\"}} sends nothing back. A file reaches them with {{\"action\":\"direct\",\"to\":\"name\",\"text\":\"…\",\"files\":[\"ID or name\"]}}.",
+            "\n{} writes to you privately. Your answer goes back to them.",
             first.sender.name
         ),
         _ => {

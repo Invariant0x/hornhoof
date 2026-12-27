@@ -77,5 +77,5 @@ test("the texts for models do not grow", () => {
     for (const [, raw, text = raw!] of code.matchAll(/r#"([\s\S]*?)"#|"((?:[^"\\]|\\.)*)"/g))
       if (unseen.find(([at]) => at.test(file) || at.test(`${file}: ${text}`))?.[1] === "what an agent is told") told.push(text!);
   }
-  expect(told.join(" ").split(/\\n|\s+/).filter(Boolean).length).toBeLessThanOrEqual(10323);
+  expect(told.join(" ").split(/\\n|\s+/).filter(Boolean).length).toBeLessThanOrEqual(8724);
 });
