@@ -11,7 +11,7 @@ import Settings, { config, normalise, startingSettings, UpdateWindow } from "../
 import { useExecution } from "./execution";
 import { useQuietStatus } from "../../platform/web/ui/status";
 import { words } from "./words";
-import Crew, { queueNewMembers, agentPrompt, skillIds, skillLibraryOptions, PROVIDER_NAMES, providerId, activeAccount, confirmSubscription, galleryCast, localizeTeam, leaders, FirstConnection, savedTeam, saveTeam, inLanguage, profileChanged, startingCrew, chatGate, renameCaptain, captainOf, connectedAgent, localMachine, namesById, officer, OFFICER_ID, reachable, keepHidden, firstAgentId, officerOf, dismissedIds, goneIds, rosterOf, namedCrew, buildHostContacts, useExclusion, capWait, groupOf, joinedByAccount } from "../../slices/shared/crew/ui/web";
+import Crew, { queueNewMembers, agentPrompt, skillIds, skillLibraryOptions, PROVIDER_NAMES, providerId, activeAccount, confirmSubscription, galleryCast, localizeTeam, leaders, FirstConnection, savedTeam, saveTeam, inLanguage, profileChanged, startingCrew, chatGate, renameCaptain, captainOf, connectedAgent, namesById, officer, OFFICER_ID, reachable, keepHidden, firstAgentId, officerOf, dismissedIds, goneIds, rosterOf, namedCrew, buildHostContacts, useExclusion, capWait, groupOf, joinedByAccount } from "../../slices/shared/crew/ui/web";
 import { fetchDepartments, type Department } from "../../slices/shared/departments/ui/web";
 import ProjectTools, {
   ProjectToolProposalDialog,
@@ -76,7 +76,7 @@ import type { ConsentPlan, PendingConsent } from "../../slices/shared/team-log/u
 import { ActionConsent } from "./ActionConsent";
 import { useCentreGroups } from "./centreGroups";
 import { useCommsHost, useHostInbox } from "./delivery";
-import { bridgeVoice, voiceTo } from "./bridgeVoice";
+import { bridgeBody, bridgeVoice, voiceTo } from "./bridgeVoice";
 import { loadChatOf } from "./officerChat";
 import { MemberTools } from "./MemberTools";
 import { teamDepartmentsOf, teamDirectoryOf } from "./teamMap";
@@ -230,11 +230,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const [workOpened, mountChat] = useState(false);
   // F76: a chat once shown stays mounted under the terminal and other screens, so its typed text survives.
   if (panel === "chat" && !workOpened) mountChat(true);
-  function workConversation(id?: string) {
-    closeMeeting();
-    selectWorkId(id);
-    setPanels(["chat"]);
-  }
   const [meeting, setMeeting] = useState<MeetingSession>();
   const [meetingIds, setMeetingIds] = useState<readonly string[]>([]);
   // Success is a quiet status kept apart from errors; it clears itself and on navigation.
@@ -527,8 +522,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   hiringTeam.current = directory;
   function openMeeting(ids?: readonly string[], options?: Omit<MeetingSession, "initialIds">) {
     if (!canLink) return;
+    address.connect.open(undefined);
     setPanels(["chat"]);
-    mountChat(true);
     yard.toggle(false);
     setMeeting(
       meetingSession(directory, ids, options, activeAccount, (guests) =>
@@ -651,6 +646,11 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     const crew = hiringTeam.current;
     const linked = confirmSubscription(withNewcomer(crew, pending), pending.account, profileId, language, pending.target, gone);
     if (endsFirstRun(pending, linked.bind, canLink)) return finish(queueNewMembers(crew, linked.directory), linked.bind);
+    // Nothing is written during a pause: the sign-in's window stays, and says so.
+    if (paused) {
+      inform(t.paused);
+      return false;
+    }
     const written = updateTeam(linked.directory);
     if (open()) {
       setPending(undefined);
@@ -1024,6 +1024,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     officerId: mira?.id,
     officerGone: seat === "gone",
     sanitizeProjectToolReply: readReply,
+    checkModules: projectToolChat.checkSaved,
     open: openOfficerTurn,
     queue: applyQueue,
     held,
@@ -1109,16 +1110,18 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     const moduleTurn = Boolean(canUseProjectTools && projectToolChat.isModuleRequest(body));
     const toolsPrompt = waits
       ? ""
-      : moduleTurn
-        ? projectToolChat.promptBlock
-        : confirmedTitle(purpose, confirmed)
-          ? joinPrompts(
-              meetingToolPrompt(directory, uid),
-              scheduleToolPrompt(),
-              canUseProjectTools ? projectToolChat.initiativePromptBlock : "",
-              isOfficer ? goalContinuationRule(directory) : "",
-            )
-          : "";
+      : confirmedTitle(purpose, confirmed)
+        ? joinPrompts(
+            meetingToolPrompt(directory, uid),
+            scheduleToolPrompt(),
+            moduleTurn
+              ? projectToolChat.promptBlock
+              : canUseProjectTools
+                ? projectToolChat.initiativePromptBlock
+                : "",
+            isOfficer ? goalContinuationRule(directory) : "",
+          )
+        : "";
     const send = (instructions: string, taken: () => void) =>
       deliverDirect({
         id: reqId,
@@ -1277,6 +1280,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         useElapsedSeconds={clock.useSeconds}
         canPause={inFlight && clock.canControl}
         meetingIds={meetingIds}
+        Body={server?.session.user ? bridgeBody : undefined}
         voice={canLink && server?.session.user ? bridgeVoice : undefined}
         sendVoice={voiceTo({ officerId: mira?.id, officerReply, reply: comms.reply })}
         onProfile={(id) => {
@@ -1570,7 +1574,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                 goal={confirmedTitle(purpose, confirmed)}
                 subgoals={purpose.subgoals}
                 past={purpose.past}
-                onTalk={workConversation}
+                onTalk={(id) => {
+                  openAgentChat(id);
+                  setPanels(["chat"]);
+                }}
                 onSendToPhone={server?.session.user ? openTaskPhone : undefined}
                 onGoal={
                   owner
@@ -1627,7 +1634,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                   machinePanel={
                     server?.session.user ? (
                       <Machines
-                        local={localMachine(directory)}
                         ensureAddress={ensureAddress}
                         installerOrigin={import.meta.env.VITE_HORNHOOF_KIT_ORIGIN}
                         onChange={install}

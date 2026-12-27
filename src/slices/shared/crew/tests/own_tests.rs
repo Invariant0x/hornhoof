@@ -111,4 +111,18 @@ fn a_hire_that_waits_on_a_subscription_taken_away_is_unfit() {
     };
     assert_eq!(unfit(&old), [false, false]);
     assert_eq!(unfit(&crew()), [true, false]);
+
+    // Signed in anew, the subscription takes its hire along; another's hire stays as it was.
+    let mut anew = old.clone();
+    for row in anew["subscriptions"].as_array_mut().unwrap() {
+        row["profileId"] = json!("anew");
+    }
+    let next = own(
+        &old,
+        &anew,
+        &vasya(),
+        &[(PC.to_owned(), "Tower".to_owned())],
+    );
+    assert_eq!(next["hiring"][0]["profileId"], "anew");
+    assert!(next["hiring"][1].get("profileId").is_none());
 }

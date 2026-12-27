@@ -1,4 +1,4 @@
-import type { BridgeVoice, BridgeVoiceSend, Receipt } from "@contract";
+import type { BridgeBody, BridgeVoice, BridgeVoiceSend, Receipt } from "@contract";
 import { api } from "#api";
 import { LIFE_ENDPOINT } from "../../../../routines/ui/web";
 import type { WorldSnapshot } from "../../../../routines/contract/world";
@@ -132,6 +132,7 @@ type Props = TeamSource & {
   closedTo?: (agentId: string) => boolean;
   firstOfficer?: { id?: string; action?: ReactNode; reply?: (text: string, told?: Told) => Promise<string>; serial: number; revision?: string };
   /** Voice replies in the small chat: the host's components and the way to send a recording to one agent. */
+  Body?: BridgeBody;
   voice?: BridgeVoice;
   sendVoice?: BridgeVoiceSend;
   connectSubscription?: () => void;
@@ -177,6 +178,7 @@ export default function Bridge({
   agentReply,
   closedTo,
   firstOfficer,
+  Body,
   voice,
   sendVoice,
   loadConversation,
@@ -703,9 +705,11 @@ export default function Bridge({
             waitNote={waitNote?.(activeId)}
             closed={closedTo?.(activeId)}
             reply={send}
+            Body={Body}
+            agentId={activeId}
             voice={
               voice && sendVoice
-                ? { ...voice, agentId: activeId, send: (file, told) => sendVoice(activeId, file, logs, told) }
+                ? { ...voice, send: (file, told) => sendVoice(activeId, file, logs, told) }
                 : undefined
             }
             portrait={portrait}

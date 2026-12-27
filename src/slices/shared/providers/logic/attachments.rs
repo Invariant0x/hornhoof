@@ -793,10 +793,10 @@ pub(super) mod tests {
         }
         let middle = format!("до\n[[hh-file:{A}:5:image/png:фото.png]]\nпосле");
         assert_eq!(materialize(never, &w, "mira", &middle), middle);
-        // At most four trailing lines, the first that does not parse ends the block.
+        // Every trailing line counts, the first that does not parse ends the block.
         let line = format!("[[hh-file:{A}:5:image/png:a.png]]");
         let five = [line.as_str(); 5].join("\n");
-        assert_eq!(trailing(&five).1.len(), 4);
+        assert_eq!(trailing(&five), ("", vec![line.as_str(); 5]));
         let broken = format!("{line}\n[[hh-file:nope]]\n{line}");
         assert_eq!(trailing(&broken).1.len(), 1);
     }

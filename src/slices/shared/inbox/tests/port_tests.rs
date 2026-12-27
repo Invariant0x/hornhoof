@@ -180,6 +180,50 @@ async fn a_sender_takes_back_only_its_own_waiting_letter_and_may_send_it_again()
     assert_eq!(again["state"], "waiting", "{again}");
 }
 
+/// The claimed letter of mira goes back to its box, its turn begun or not.
+async fn fail(fx: &TestFixture, why: Value) {
+    let (_, body) = fx.claim("mira", binding_a(), "tab").await;
+    let mut lost = why;
+    lost["claimId"] = body["batch"]["claimId"].clone();
+    let access = Some(super::tests::owner_access());
+    let post = axum::http::Method::POST;
+    let (status, body) = fx.call(post, "/mira/fail", access, Some(lost)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn a_letter_is_taken_back_also_while_its_agent_waits_for_a_sign_in() {
+    let fx = fixture("port-withdraw-login");
+    let letter = json!({ "agent": "mira", "id": "a", "text": "Do it" });
+    op(&fx, "task-turns", "send", letter).await.unwrap();
+    let why = json!({ "ambiguous": false, "reasonCode": "owner_action_login" });
+    fail(&fx, why).await;
+    let doc = fx.state.load_doc("mira").await.unwrap();
+    assert!(doc.waiting_owner_action.is_some());
+    let back = json!({ "agent": "mira", "ids": ["a"] });
+    assert_eq!(
+        op(&fx, "task-turns", "withdraw", back).await,
+        Ok(json!({ "withdrawn": 1 }))
+    );
+}
+
+#[tokio::test]
+async fn a_letter_gets_new_words_until_its_turn_may_have_begun() {
+    let fx = fixture("port-words");
+    let send = async |text: &str| {
+        let task = json!({ "id": "t-1", "turn": "work" });
+        let letter = json!({ "agent": "mira", "id": "a", "text": text, "task": task });
+        op(&fx, "task-turns", "send", letter).await.unwrap();
+        let doc = fx.state.load_doc("mira").await.unwrap();
+        let letters = doc.load_mailbox().unwrap().chronological_letters();
+        letters[0].text.clone()
+    };
+    assert_eq!(send("One").await, "One");
+    assert_eq!(send("Two").await, "Two");
+    fail(&fx, json!({ "ambiguous": true })).await;
+    assert_eq!(send("Three").await, "Two");
+}
+
 #[tokio::test]
 async fn a_note_lies_once_in_the_lounge_and_wakes_nobody() {
     let fx = fixture("port-note");

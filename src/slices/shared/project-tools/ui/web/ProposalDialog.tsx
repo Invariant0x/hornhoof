@@ -91,7 +91,7 @@ export function ProjectToolProposalDialog({
       <div className={s.row}>
         {!hideRetry && (
           <Button type="button" disabled={busy || paused} onClick={onRetryTrial}>
-            {t.retryTrialBtn}
+            {ver.lastTrial || proposal.error ? t.retryTrialBtn : t.trialBtn}
           </Button>
         )}
         <Button

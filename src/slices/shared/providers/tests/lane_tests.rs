@@ -89,6 +89,8 @@ while True:
         body, tail = rest.split(b"\x1b[201~", 1)
         buf = tail.split(b"\r", 1)[1]
         prompt = body.decode()
+        if "NOT TAKEN" in prompt:
+            continue
         count += 1
         open(home + "/requests", "w").write(str(count))
         with open(home + "/prompts.jsonl", "a") as f:
@@ -824,6 +826,24 @@ async fn a_final_stop_that_no_text_follows_fails_after_a_bounded_wait() {
         "gave up too soon: {:?}",
         began.elapsed()
     );
+}
+
+/// A letter the CLI took no notice of may still be taken later: the line ends, so that the next letter does not
+/// go after it.
+#[tokio::test]
+#[ignore = "waits the three minutes out"]
+async fn a_line_whose_cli_took_no_letter_ends() {
+    let rig = Rig::new("not-taken");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    assert_eq!(
+        lane.ask("NOT TAKEN").await,
+        Err(Cli::Claude.says(Said::Failed))
+    );
+    assert!(!terminal::session_alive(lane.as_ref()).await);
+    let (_, fresh) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    assert!(fresh);
+    lanes.revoke_profile(&rig.target.id).await;
 }
 
 #[tokio::test]

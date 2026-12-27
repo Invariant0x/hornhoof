@@ -714,3 +714,16 @@ fn an_idle_department_is_asked_of_its_head_once_while_another_works() {
     busy["items"][0]["status"] = json!("done");
     assert!(asked(&busy, json!("qa")).is_empty());
 }
+
+#[test]
+fn the_longest_letter_with_many_files_fits_the_mailbox() {
+    let mut long = task("t-1", "dev", "pending");
+    long["detail"] = json!("я".repeat(8_000));
+    let letters = listed(&board(vec![long]));
+    let text = letters[0]["text"].as_str().unwrap();
+    let files: Vec<String> = (0..60).map(|n| format!("Снимок экрана {n}.png")).collect();
+    let whole = naming(text, &files);
+    assert!(whole.len() <= 16 * 1024, "{}", whole.len());
+    assert!(whole.contains("Снимок экрана 0.png"));
+    assert!(naming("Do it", &files[..1]).ends_with("this task: Снимок экрана 0.png"));
+}

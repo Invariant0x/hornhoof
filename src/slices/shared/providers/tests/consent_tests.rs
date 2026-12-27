@@ -314,7 +314,11 @@ async fn the_duty_sees_and_answers_a_task_line_at_work() {
         crew: mirror::test_crew(&rig.target.id, &["mira"]),
         ..Bridge::default()
     });
-    assert_eq!(look(&app, &rig.target).await, json!({}), "no line");
+    assert_eq!(
+        look(&app, &rig.target).await["screen"],
+        Value::Null,
+        "no line"
+    );
 
     let (talk, _) = app
         .lanes

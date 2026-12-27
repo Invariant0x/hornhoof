@@ -153,8 +153,6 @@ impl Error {
     const REPLY_TOO_LARGE: Self = Self(StatusCode::PAYLOAD_TOO_LARGE, "reply-too-large");
     /// What the host publishes of the door is wrong (an address, a port or a filter that is not one): the door is not chosen.
     const HOST_DOOR: Self = Self(StatusCode::SERVICE_UNAVAILABLE, "host-door");
-    /// The answer to output, which nothing reads.
-    const NO_OUTPUT: Self = Self(StatusCode::SERVICE_UNAVAILABLE, "output-not-connected");
     const TIMEOUT: Self = Self(StatusCode::GATEWAY_TIMEOUT, "timeout");
     fn provider(status: u16) -> Self {
         Self(
@@ -818,11 +816,6 @@ impl Directory {
                 self.update(|book| book.fleet.reply(&crew, from, order, status, data))?;
                 self.report_finished();
                 Ok((200, json!({"ok": true})))
-            }
-            Command::Output { r#box, data } => {
-                let crew = crew()?;
-                self.read(|book| book.fleet.output(&crew, from, r#box, data))??;
-                Err(Error::NO_OUTPUT)
             }
             Command::Model {
                 r#box,

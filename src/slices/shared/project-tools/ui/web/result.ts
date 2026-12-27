@@ -12,12 +12,6 @@ export type FormattedModuleOutput = {
   truncated: boolean;
 };
 
-function isRichShape(raw: unknown): boolean {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
-  const obj = raw as Record<string, unknown>;
-  return typeof obj.summary === "string" || Array.isArray(obj.rows);
-}
-
 /** `value` comes from the server's JSON, so it always has a text. */
 function jsonPreview(value: unknown): string {
   const serialized = JSON.stringify(value, null, 2);
@@ -31,7 +25,7 @@ export function formatModuleOutput(report: TrialReport): FormattedModuleOutput {
     label: String(r.label),
     value: String(r.value),
   }));
-  const showRaw = report.rawOutput !== undefined && (rows.length === 0 || !isRichShape(report.rawOutput));
+  const showRaw = report.rawOutput !== undefined && rows.length === 0;
   const rawJson = showRaw ? jsonPreview(report.rawOutput) : undefined;
   const truncated =
     Boolean(report.truncated) || report.rows.length > MAX_DISPLAY_ROWS || Boolean(rawJson?.endsWith("\n…"));

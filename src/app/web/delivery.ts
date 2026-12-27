@@ -38,7 +38,7 @@ export function useHostInbox({ parseMeetingTurnReply, ...params }: Params & { di
 const ownMedia = { upload: uploadMedia, remove: removeMedia, url: mediaUrl, delivery: mediaDelivery, link: fileLink, maxBytes: MAX_MEDIA_BYTES };
 // The files of the project are the captain's to take.
 const media = { ...ownMedia, files: listFiles, take: takeFile };
-const memberMedia: typeof ownMedia & Partial<Pick<typeof media, "files" | "take">> = ownMedia;
+export const memberMedia: typeof ownMedia & Partial<Pick<typeof media, "files" | "take">> = ownMedia;
 
 type Log = Array<{ who: "me" | "mira"; body: string }>;
 type Thread = Readonly<{ kind: "direct" | "group"; id: string }>;

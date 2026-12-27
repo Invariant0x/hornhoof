@@ -35,9 +35,9 @@ export type BridgeVoice = Readonly<{
         yet): the chat must not take `Record` away then. False again when it is sent or thrown away, or it goes. */
     onHold?: (held: boolean) => void;
   }>;
-  /** One line of the chat: its text, and the files its letter carries (a recording plays in place). */
-  Body: import("react").ComponentType<{ body: string; agentId: string }>;
 }>;
+/** One line of the small bridge chat: its text, and the files its letter carries (a recording plays in place). */
+export type BridgeBody = import("react").ComponentType<{ body: string; agentId: string }>;
 /** Sends a recording to this agent as one reply, with the dialog so far as history. `body` is what the letter carried
     (shown in the log), `answer` the reply. A refusal with `saved: true` carries that `body` when the host knows it. */
 export type BridgeVoiceSend = (
@@ -212,7 +212,6 @@ export type MachineResources = {
 };
 export type Machine = { id: string; name: string; platform: string; online: boolean; ownerId?: string };
 export type MachinesProps = Partial<Feature> & {
-  local?: Machine;
   onChange?: (remotes: Machine[]) => void;
 };
 export type HireRequest = {

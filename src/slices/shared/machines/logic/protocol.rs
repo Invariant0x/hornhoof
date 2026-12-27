@@ -188,10 +188,6 @@ pub enum Command {
         status: String,
         data: Value,
     },
-    Output {
-        r#box: String,
-        data: String,
-    },
     /// The machine asks the model for the call `box` names (the id of its session), with its token. What
     /// is asked, as the line of the machine made it, comes in parts under the id `ask`: base64, in order from offset 0, at most `UP_CHUNK` bytes
     /// each, `done` with the last one, which is answered with the first piece of the answer.
@@ -277,7 +273,6 @@ impl Command {
             Self::Hello { .. } => "hello",
             Self::Poll { .. } => "poll",
             Self::Reply { .. } => "reply",
-            Self::Output { .. } => "output",
             Self::Model { .. } => "model",
             Self::Vault { .. } => "vault",
             Self::Access { .. } => "access",

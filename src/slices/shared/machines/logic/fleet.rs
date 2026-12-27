@@ -978,17 +978,6 @@ impl Fleet {
         self.fill_call(order, status, data.clone());
         Ok(())
     }
-    /// Nothing on a machine has output to send: refused.
-    pub fn output(
-        &self,
-        _crew: &CrewSnapshot,
-        machine: &str,
-        _box_id: &str,
-        _data: &str,
-    ) -> Result<()> {
-        self.live(machine)?;
-        Err(Error::DENIED)
-    }
     /// May this machine ask the model with this id and token, and for which agent: the session of a call it was given (its agent must still be the
     /// machine's own, and the machine online), with the token of it. The profile is never one the machine names:
     /// the work slice finds it by the agent in this server's crew.

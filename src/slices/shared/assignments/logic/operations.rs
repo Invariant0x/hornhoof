@@ -12,6 +12,7 @@ use app_core::access::Principal;
 use app_platform::{
     documents,
     operations::{OperationError, text},
+    ports::incoming::named,
 };
 use serde_json::{Value, json};
 use tasks::Held;
@@ -120,7 +121,10 @@ fn due(input: &Value) -> Result<Value, OperationError> {
 
 /// The letter of a task with the names of its files: the one who works on it takes them with its files command.
 fn with_files(mut letter: Value) -> Value {
-    let Some(task) = letter["taskId"].as_str() else {
+    let Some(task) = letter["taskId"]
+        .as_str()
+        .filter(|_| letter["send"] != "never")
+    else {
         return letter;
     };
     let input = json!({ "thread": format!("meeting:task/{task}") });
@@ -136,8 +140,7 @@ fn with_files(mut letter: Value) -> Value {
         .and_then(|told| serde_json::from_value(told["names"].clone()).ok())
         .unwrap_or_default();
     if let (false, Some(text)) = (names.is_empty(), letter["text"].as_str()) {
-        let text = format!("{text}\nFiles of this task: {}", names.join(", "));
-        letter["text"] = json!(text);
+        letter["text"] = json!(turns::naming(text, &names));
     }
     letter
 }
@@ -147,13 +150,15 @@ fn told(input: &Value) -> Result<Value, OperationError> {
     let task = text(&input["taskId"], "taskId")?;
     let agent = text(&input["agent"], "agent")?;
     let id = text(&input["id"], "id")?;
+    // Neither the board nor the branch opens a file of the answer: it is named there.
+    let answer = named(input["answer"].as_str().unwrap_or_default());
     let end = match input["end"].as_str() {
         Some("started") => turns::End::Started,
         Some("answered") => turns::End::Answered(
-            text(&input["answer"], "answer")?,
+            text(&input["answer"], "answer").map(|_| answer.as_str())?,
             Some(&input["handIn"]).filter(|h| h.is_object()),
         ),
-        Some("late") => turns::End::Late(input["answer"].as_str()),
+        Some("late") => turns::End::Late(input["answer"].as_str().map(|_| answer.as_str())),
         Some("told") => turns::End::Told,
         // `turns_lost`: the mailbox has had its three tries. Any other `why`: the turn did not start.
         Some("gone") => match input["why"].as_str().filter(|why| *why != "turns_lost") {
@@ -183,7 +188,7 @@ fn told(input: &Value) -> Result<Value, OperationError> {
     });
     // The answer and the files go onto the task's branch first. What passes by itself is asked again; a
     // result the repository will not take stops the task and is told.
-    if answered && let Some(why) = keep_result(task, &input["answer"])? {
+    if answered && let Some(why) = keep_result(task, &json!(answer))? {
         return Ok(write(&owner, |old| {
             turns::turn(old, task, agent, id, end, now).map(|next| turns::unkept(next, task, &why))
         }));

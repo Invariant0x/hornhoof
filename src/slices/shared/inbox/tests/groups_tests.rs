@@ -1649,6 +1649,31 @@ async fn words_to_the_captain_go_where_the_person_asked() {
     );
 }
 
+/// A file sent to the captain without a word goes under its name: nobody loses it.
+#[tokio::test]
+async fn a_file_to_the_captain_goes_without_words_too() {
+    let h = Harness::custom("file-alone", |s| {
+        s.with_groups(Sources::fixed(vec![ops()], crew()))
+            .with_media(|_, _, _| {
+                let id = "0123456789abcdef0123456789abcdef";
+                Ok(json!({ "id": id, "size": 5, "type": "image/png", "name": "a.png" }))
+            })
+    });
+    h.say("anna", "@Mira the picture, please", "c-1").await;
+    h.mail("mira", "group:dept-1", 1).await;
+    h.answer("mira", r#"{"action":"captain","files":["a.png"]}"#)
+        .await;
+    let mut group = String::new();
+    for _ in 0..500 {
+        group = h.history("anna").await["messages"].to_string();
+        if group.contains("hh-file") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(group.contains("a.png\\n[[hh-file:"), "{group}");
+}
+
 /// A private question is answered in private with its files, whatever is written in a group meanwhile.
 #[tokio::test]
 async fn a_private_answer_stays_private_and_keeps_its_files() {

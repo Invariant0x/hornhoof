@@ -240,6 +240,8 @@ test("hierarchy prevents cycles and supports optional absence of supervisor with
   expect(canReportTo({ members, subscriptions: [], machines: [] }, "lead", "spec")).toBe(false);
   expect(canReportTo({ members, subscriptions: [], machines: [] }, "spec", "captain")).toBe(false);
   expect(canReportTo({ members, subscriptions: [], machines: [] }, "spec", "mira")).toBe(true);
+  const left = members.map((m) => (m.id === "lead" ? { ...m, excluded: { at: 1, by: "captain" } } : m));
+  expect(canReportTo({ members: left, subscriptions: [], machines: [] }, "new", "lead")).toBe(false);
   expect(canReportTo({ members, subscriptions: [], machines: [] }, "spec", "lead")).toBe(true);
 
   const sub: Connection = {

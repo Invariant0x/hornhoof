@@ -308,6 +308,8 @@ pub(super) fn output_to_trial_report(
             }
         }
     }
+    // The output itself is shown only where it gave no rows.
+    let raw_output = rows.is_empty().then_some(output);
     Ok(TrialReport {
         passed: true,
         checked_at: now,
@@ -315,6 +317,6 @@ pub(super) fn output_to_trial_report(
         rows,
         used_sources,
         truncated,
-        raw_output: Some(output),
+        raw_output,
     })
 }

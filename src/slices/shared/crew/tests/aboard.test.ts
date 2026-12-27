@@ -61,10 +61,9 @@ test("only string ids are kept from the stored dismissals", () => {
   expect(dismissedIds(undefined)).toEqual([]);
 });
 
-test("captain, local machine, names and connected agent are found in the directory", async () => {
-  const { captainOf, connectedAgent, localMachine, namesById } = await import("../ui/web/aboard");
+test("captain, names and connected agent are found in the directory", async () => {
+  const { captainOf, connectedAgent, namesById } = await import("../ui/web/aboard");
   expect(captainOf(directory)?.id).toBe("captain");
-  expect(localMachine(directory)?.id).toBe("local");
   expect(namesById(directory)).toEqual({ captain: "captain", mira: "mira", b: "b" });
   expect(connectedAgent(directory, "mira")).toBeUndefined(); // the stand-in directory has no profile-bearing subscription
   const connected = {

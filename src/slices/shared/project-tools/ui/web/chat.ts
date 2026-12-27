@@ -500,7 +500,8 @@ export type UseProjectToolChatOptions = {
 
 const messageOf = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 
-/** Store the model's module as a draft of its target and try it on the project's data. */
+/** Store the model's module as a draft of its target. One the captain asked for is tried at once on the project's data;
+ * the officer's own waits for the button: its code may send that data out. */
 async function draftAndTry(
   proposal: ProjectToolProposal,
   target: Extract<ProjectToolTargetResult, { ok: true }>,
@@ -515,10 +516,12 @@ async function draftAndTry(
       : await createProjectTool(expected, { name, kind, ...fields });
   const version = tool.versions[tool.versions.length - 1]!.version;
   let trialError: string | undefined;
-  try {
-    ({ tool, revision } = await runToolTrial(tool.id, version, revision, snapshot));
-  } catch (err) {
-    trialError = messageOf(err, failed);
+  if (initiator === "captain") {
+    try {
+      ({ tool, revision } = await runToolTrial(tool.id, version, revision, snapshot));
+    } catch (err) {
+      trialError = messageOf(err, failed);
+    }
   }
   return { tool, revision, version, trialError };
 }
@@ -538,6 +541,8 @@ export function useProjectToolChat({
   const [running, setRunning] = useState(0);
   const busy = running > 0;
   const seenRequests = useRef(new Map<string, string>());
+  /** Modules of read replies that the server was asked about and does not hold. */
+  const unsaved = useRef(new Set<string>());
   const revisionRef = useRef(0);
   const toolsRef = useRef<ProjectTool[]>([]);
   toolsRef.current = tools;
@@ -586,10 +591,30 @@ export function useProjectToolChat({
       return besideWords(
         raw,
         storedOutcome(toolsRef.current, parsed.requestId, t, language) ??
-          fillTemplate(t.proposalChat, { name: parsed.proposal.name }),
+          seenRequests.current.get(parsed.requestId) ??
+          (unsaved.current.has(parsed.requestId)
+            ? t.proposalUnsaved
+            : fillTemplate(t.proposalChat, { name: parsed.proposal.name })),
       );
     },
     [t, language],
+  );
+
+  /** Before a chat is shown: whether the modules its replies speak of are there. Unread, nothing is claimed. */
+  const checkSaved = useCallback(
+    async (replies: readonly string[]) => {
+      if (!enabled || !owner) return;
+      const ids = replies.flatMap((raw) => {
+        const parsed = parseProjectToolAction(raw);
+        return parsed.matched && parsed.ok ? [parsed.requestId] : [];
+      });
+      const held = (tools: readonly ProjectTool[], id: string) =>
+        tools.some((tool) => tool.versions.some((ver) => ver.requestId === id));
+      if (ids.every((id) => held(toolsRef.current, id))) return;
+      const synced = await syncLatest().catch(() => undefined);
+      if (synced) for (const id of ids) if (!held(synced.tools, id)) unsaved.current.add(id);
+    },
+    [enabled, owner, syncLatest],
   );
 
   const takeReply = useCallback(
@@ -642,7 +667,10 @@ export function useProjectToolChat({
             ? "failed"
             : "awaiting_confirmation";
         const trial = tool.versions.find((item) => item.version === version)?.lastTrial ?? tried?.lastTrial;
-        const text = formatProjectToolOutcome({ kind, name: tool.name, version, trial, trialError }, t, language);
+        const text =
+          trial || trialError
+            ? formatProjectToolOutcome({ kind, name: tool.name, version, trial, trialError }, t, language)
+            : fillTemplate(t.proposalChat, { name: tool.name });
         seenRequests.current.set(parsed.requestId, text);
         setPending(activate ? null : { tool, version, initiator, answer: text, error: trialError });
         return { handled: true, text };
@@ -730,6 +758,7 @@ export function useProjectToolChat({
     initiativePromptBlock,
     isModuleRequest,
     sanitizeAssistantMessage,
+    checkSaved,
     handleAssistantReply,
     retryTrial,
     activatePending,

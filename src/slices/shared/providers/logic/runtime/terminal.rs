@@ -1085,15 +1085,24 @@ fn open_fds() -> usize {
     super::resources().open_fds().unwrap_or(0)
 }
 
-/// Whether the lane's tmux session exists.
-/// Gone only when tmux says so: one that did not answer in 5 s (a starved machine) has said nothing, and the
+/// Whether tmux itself says no: one that did not answer in 5 s (a starved machine) has said nothing, and the
 /// next look asks again.
-pub(in super::super) async fn session_alive(t: &dyn PaneTarget) -> bool {
+async fn denies(t: &dyn PaneTarget, args: &[&str]) -> bool {
     let Ok(mut c) = tmux(t) else {
-        return false;
+        return true;
     };
-    c.args(["has-session", "-t", NAME]);
-    !matches!(timeout(Duration::from_secs(5), c.status()).await, Ok(Ok(st)) if !st.success())
+    c.args(args);
+    match timeout(Duration::from_secs(5), c.status()).await {
+        Ok(Ok(status)) => !status.success(),
+        // Its folder is gone: no later look finds more.
+        Ok(Err(error)) => error.kind() == std::io::ErrorKind::NotFound,
+        Err(_) => false,
+    }
+}
+
+/// Whether the lane's tmux session exists.
+pub(in super::super) async fn session_alive(t: &dyn PaneTarget) -> bool {
+    !denies(t, &["has-session", "-t", NAME]).await
 }
 
 /// [`session_alive`] for a caller that cannot wait.
@@ -1117,7 +1126,7 @@ pub(in super::super) async fn kill_server(t: &dyn PaneTarget) -> bool {
     }
     let deadline = StdInstant::now() + Duration::from_secs(2);
     loop {
-        if run(t, &["list-sessions"], None).await.is_none() {
+        if denies(t, &["list-sessions"]).await {
             return true;
         }
         if StdInstant::now() >= deadline {

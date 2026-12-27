@@ -59,6 +59,10 @@ test("signing out is asked first, with the address the link goes to and «Cancel
     expect(asked(false)).not.toContain(opened);
     expect(asked(true)).toContain(opened);
   }
+  const refused = renderToStaticMarkup(
+    <LeaveWindow email="mira@example.test" here={false} busy={false} refusal="Couldn’t sign out." onCancel={nothing} onConfirm={nothing} />,
+  );
+  expect(refused).toContain("Couldn’t sign out.");
 });
 test("leaving is offered to nobody on a ship that cannot send the way back", () => {
   expect([mayLeave(guest), mayLeave({ ...guest, external: true }), mayLeave({ ...guest, mailReady: true })]).toEqual([false, false, true]);

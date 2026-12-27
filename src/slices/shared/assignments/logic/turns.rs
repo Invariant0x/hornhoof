@@ -109,6 +109,7 @@ pub(super) fn named<'a>(
 /// Room of a work letter in the mailbox, with a little left for the names of its files; and of one result
 /// it follows.
 const LETTER: usize = 15_000;
+const FILES: usize = 1_300;
 const BEFORE: usize = 1_500;
 /// A result given back to its agent: what follows it in the letter stays whole.
 const PREVIOUS: usize = 6_000;
@@ -125,6 +126,12 @@ fn shortened(text: &str, room: usize) -> String {
         end -= 1;
     }
     format!("{}… (the rest is on the board)", &text[..end])
+}
+
+/// A work letter with the names of its task's files, within what the mailbox takes (16 KiB).
+pub(super) fn naming(letter: &str, files: &[String]) -> String {
+    let files = shortened(&files.join(", "), FILES);
+    format!("{letter}\nFiles of this task: {files}")
 }
 
 const HELP: &str = r#"If somebody else has to do a part of it, a person or a colleague, end your answer with {"action":"tasks","add":[{"title":"…","detail":"what to do","ownerIds":["name"]}]}: your task waits for it and goes on with their words."#;

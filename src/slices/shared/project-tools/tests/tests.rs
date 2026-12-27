@@ -1960,7 +1960,7 @@ async fn rich_and_arbitrary_json_outputs_and_legacy_manifest_compatibility() {
     assert_eq!(rich.summary, "All green");
     assert_eq!(rich.rows[0].label, "Score");
     assert_eq!(rich.rows[0].value, "98");
-    assert!(rich.raw_output.is_some());
+    assert!(rich.raw_output.is_none(), "its rows are what is shown");
 
     let arbitrary =
         module::output_to_trial_report(json!([1, 2, 3]), vec!["results".into()], 101).unwrap();
