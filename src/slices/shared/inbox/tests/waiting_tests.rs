@@ -143,7 +143,7 @@ async fn a_letter_taken_before_a_restart_is_delivered_after_it() {
     fx.send_plain("mira", "a", "One", binding_a()).await;
     take(&fx, binding_a()).await;
     stub(&mut fx, vec![said("not_sent")]);
-    fx.advance(DEFAULT_LEASE_TTL_MS);
+    fx.advance(LEASE_TTL_MS);
 
     assert_eq!(take(&fx, binding_a()).await, Value::Null);
     assert_eq!(by_request(&fx, "a").await["deliveryState"], "pending");

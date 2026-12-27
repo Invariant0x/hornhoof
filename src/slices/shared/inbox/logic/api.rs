@@ -59,13 +59,10 @@ const MAX_REASON_LEN: usize = 300;
 /// The private instruction stored until delivery.
 const MAX_INSTRUCTION_BYTES: usize = 32 * 1024;
 /// The term of a tab's lease. The server's carries one only for an older version to read.
-const DEFAULT_LEASE_TTL_MS: u64 = 290_000;
-const MIN_LEASE_TTL_MS: u64 = 1_000;
-const MAX_LEASE_TTL_MS: u64 = 300_000;
+const LEASE_TTL_MS: u64 = 290_000;
 const DEFAULT_PAGE_LIMIT: usize = 20;
 const MAX_PAGE_LIMIT: usize = 200;
-/// The most letter text of one request. The platform takes 16 000 characters with the instructions and the
-/// context of the agent counted in.
+/// The most letter text of one request.
 const MAX_BATCH_CHARS: usize = 4_000;
 /// The most letters of one request.
 const MAX_BATCH_LETTERS: usize = 32;
@@ -1120,16 +1117,10 @@ impl MailboxFile {
     /// Confirms the leased letters with the answer: the agent receipt and the stored text together.
     fn settle_lease(
         &mut self,
-        claim_id: &str,
+        lease: &ActiveLease,
         text: &str,
         now: u64,
-    ) -> Result<(Mailbox, ActiveLease), Failure> {
-        let Some(lease) = self.held(claim_id).cloned() else {
-            return Err(fail(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "No claim to confirm",
-            ));
-        };
+    ) -> Result<Mailbox, Failure> {
         let mut mailbox = self.load_mailbox()?;
         let changed = mailbox.mark_checked(&lease.letter_ids).map_err(|_| {
             fail(
@@ -1155,9 +1146,9 @@ impl MailboxFile {
                 m.error_code = None;
             }
         }
-        self.drop_lease(claim_id);
+        self.drop_lease(&lease.claim_id);
         self.waiting_owner_action = None;
-        Ok((mailbox, lease))
+        Ok(mailbox)
     }
 
     fn transition_expired_lease(&mut self, now: u64, epoch: u64) -> bool {
@@ -1502,8 +1493,6 @@ struct ClaimBody {
     binding: Binding,
     #[serde(default)]
     holder: Option<String>,
-    #[serde(default)]
-    ttl_ms: Option<u64>,
     #[serde(default)]
     prefer_server: bool,
 }
@@ -1936,13 +1925,12 @@ async fn claim(
     Json(body): Json<ClaimBody>,
 ) -> Result<Json<Value>, Failure> {
     let holder = body.holder.as_deref().unwrap_or("tab");
-    let ttl_ms = body.ttl_ms.unwrap_or(DEFAULT_LEASE_TTL_MS);
     let mode = if body.prefer_server {
         ClaimMode::PreferServer
     } else {
         ClaimMode::Client
     };
-    match claim_inner(&state, &recipient, body.binding, holder, ttl_ms, mode).await? {
+    match claim_inner(&state, &recipient, body.binding, holder, mode).await? {
         None => Ok(Json(json!({
             "claimed": false,
             "status": "open",
@@ -2003,27 +1991,18 @@ fn hold_unheard(
 ) -> bool {
     let me = app_platform::documents::crew_principal(recipient, recipient);
     let scope = |l: &Letter| doc.meta.get(&l.id).map(|m| m.scope.as_str());
-    let unheard: Vec<String> = pending
-        .iter()
-        .filter(|l| {
-            let source = l.source.as_deref().unwrap_or_default();
-            let scope = scope(l).unwrap_or_default();
-            attachments::unheard(state.media, &me, recipient, source, scope, &l.text)
-        })
-        .map(|l| l.id.clone())
-        .collect();
-    if unheard.is_empty() {
-        return false;
-    }
+    let before = pending.len();
     let mut waiting = Vec::new();
     pending.retain(|letter| {
-        let scope = scope(letter);
-        if unheard.contains(&letter.id) {
-            waiting.push(scope);
+        let of = scope(letter);
+        let source = letter.source.as_deref().unwrap_or_default();
+        let named = of.unwrap_or_default();
+        if attachments::unheard(state.media, &me, recipient, source, named, &letter.text) {
+            waiting.push(of);
         }
-        !waiting.contains(&scope)
+        !waiting.contains(&of)
     });
-    true
+    pending.len() != before
 }
 
 /// The head's batch as it was first given: the head, and the letters that went with it.
@@ -2048,18 +2027,12 @@ fn select_claim_batch(
     pending_letters: Vec<Letter>,
     binding: &Binding,
     whose: &dyn Fn(&mailbox::Party) -> Option<String>,
-) -> Result<Option<(Vec<Letter>, String)>, Failure> {
-    let Some(head) = pending_letters.first() else {
-        return Ok(None);
-    };
-    let head_meta = doc.meta.get(&head.id);
-    let head_binding = head_meta.map(|m| m.binding.clone()).unwrap_or(Binding {
-        subscription_id: String::new(),
-        profile_id: None,
-        machine_id: None,
-    });
+) -> Result<(Vec<Letter>, String), Failure> {
+    let head = &pending_letters[0];
+    let head_meta = &doc.meta[&head.id];
+    let head_binding = &head_meta.binding;
     // No machine and "local" are one machine; the lease keeps what the claimer says.
-    if !off_tab_worker::bindings_match(&head_binding, binding) {
+    if !off_tab_worker::bindings_match(head_binding, binding) {
         return Err(fail_code(
             StatusCode::CONFLICT,
             "binding_mismatch",
@@ -2067,17 +2040,15 @@ fn select_claim_batch(
             json!({ "expected": head_binding, "actual": binding }),
         ));
     }
-    let head_scope = head_meta
-        .map(|m| m.scope.clone())
-        .unwrap_or_else(|| format!("direct:{}", head.sender.id));
+    let head_scope = head_meta.scope.clone();
     // A letter of the board is answered by itself: one answer cannot serve two.
-    let head_is_plain = head_meta.is_none_or(LetterMeta::is_plain)
-        && work_task(head).is_none()
-        && head.sender.id != "task-turns";
+    let head_is_plain =
+        head_meta.is_plain() && work_task(head).is_none() && head.sender.id != "task-turns";
     // A turn that may have begun is given again as it was: the same letters, no others.
-    if let Some(meta) = head_meta.filter(|m| m.retry.begun()) {
-        let chosen = batch_of(doc, &pending_letters, &head.id, meta.batch_id.as_deref());
-        return Ok(Some((chosen.cloned().collect(), head_scope)));
+    if head_meta.retry.begun() {
+        let batch = head_meta.batch_id.as_deref();
+        let chosen = batch_of(doc, &pending_letters, &head.id, batch);
+        return Ok((chosen.cloned().collect(), head_scope));
     }
     // A plain letter takes every other waiting one of its conversation with it, whoever wrote it but for the
     // first officer, whose answer is one person's word; any other letter goes alone.
@@ -2095,11 +2066,11 @@ fn select_claim_batch(
                 && m.is_plain()
                 && !m.retry.begun()
                 && line_of(&letter) == head_line
-                && off_tab_worker::bindings_match(&m.binding, &head_binding)
+                && off_tab_worker::bindings_match(&m.binding, head_binding)
                 && m.scope == head_scope
                 && whose(&letter.sender) == whose(&head_sender)
                 // Answers to different letters of the board never go together.
-                && m.origin.as_ref() == head_meta.and_then(|h| h.origin.as_ref())
+                && m.origin == head_meta.origin
         });
         if !same {
             continue;
@@ -2111,7 +2082,7 @@ fn select_claim_batch(
         }
         chosen.push(letter);
     }
-    Ok(Some((chosen, head_scope)))
+    Ok((chosen, head_scope))
 }
 
 /// The line a letter is taken on.
@@ -2137,7 +2108,6 @@ async fn claim_inner(
     recipient: &str,
     binding: Binding,
     holder: &str,
-    ttl_ms: u64,
     mode: ClaimMode,
 ) -> Result<Option<ClaimedBatch>, Failure> {
     if !valid_agent_id(recipient) {
@@ -2161,7 +2131,6 @@ async fn claim_inner(
         ClaimMode::Worker(of) => Some(of),
         _ => None,
     };
-    let ttl_ms = ttl_ms.clamp(MIN_LEASE_TTL_MS, MAX_LEASE_TTL_MS);
 
     state.refuse_excluded(recipient)?;
     let _guard = state.locks.lock(recipient).await?;
@@ -2211,12 +2180,7 @@ async fn claim_inner(
     loop {
         doc.clear_waits(pause_epoch, &binding);
         let mailbox = doc.load_mailbox()?;
-        let mut pending_letters = mailbox.pull_where(|id| !doc.waits(id, now)).map_err(|_| {
-            fail(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Could not get the letter queue",
-            )
-        })?;
+        let mut pending_letters = mailbox.pull_where(|id| !doc.waits(id, now));
         // A letter only a tab can deliver keeps its place and stands in nobody's way.
         // Each line takes its own letters, and only when it is free.
         let mut free = Seat::ALL.map(|of| doc.place(of).is_none());
@@ -2248,7 +2212,8 @@ async fn claim_inner(
             if pending_letters.is_empty()
                 && !mailbox
                     .pull_where(|_| true)
-                    .is_ok_and(|all| all.iter().any(|l| line_of(l) == seat && own(l)))
+                    .iter()
+                    .any(|l| line_of(l) == seat && own(l))
             {
                 state.off_tab.observe_seat(recipient, seat, false);
             }
@@ -2309,7 +2274,7 @@ async fn claim_inner(
         if meta.retry.check || meta.retry.lost {
             let batch = meta.batch_id.as_deref();
             // From the whole box: an older version gave letters of both lines as one turn.
-            let all = mailbox.pull_where(|_| true).unwrap_or_default();
+            let all = mailbox.pull_where(|_| true);
             let ids: Vec<String> = batch_of(&doc, &all, &head.id, batch)
                 .map(|l| l.id.clone())
                 .collect();
@@ -2391,13 +2356,9 @@ async fn claim_inner(
                 }
             }
         }
-        let Some((chosen, head_scope)) =
-            select_claim_batch(&doc, pending_letters, &given, &|from| {
-                asker(crew.as_ref(), from).filter(|_| officer)
-            })?
-        else {
-            return Ok(None);
-        };
+        let (chosen, head_scope) = select_claim_batch(&doc, pending_letters, &given, &|from| {
+            asker(crew.as_ref(), from).filter(|_| officer)
+        })?;
         let batch = record_claim(
             &mut doc,
             chosen,
@@ -2405,7 +2366,6 @@ async fn claim_inner(
             head_scope,
             holder,
             now,
-            ttl_ms,
             pause_epoch,
             state.started_ms,
         )?;
@@ -2422,12 +2382,11 @@ fn record_claim(
     scope: String,
     holder: String,
     now: u64,
-    ttl_ms: u64,
     pause_epoch: u64,
     started_ms: u64,
 ) -> Result<ClaimedBatch, Failure> {
     let claim_id = new_claim_id()?;
-    let expires_at_ms = now.saturating_add(ttl_ms);
+    let expires_at_ms = now.saturating_add(LEASE_TTL_MS);
     let task = chosen.first().and_then(work_task).map(str::to_owned);
     let line = chosen.first().map_or(Seat::Talk, line_of);
     let letter_ids: Vec<String> = chosen.iter().map(|l| l.id.clone()).collect();
@@ -2667,29 +2626,31 @@ async fn settle_complete(
     text: &str,
     now: u64,
 ) -> Result<Value, Failure> {
+    let lease = require_lease(&doc, claim_id)?;
+    let leased = &lease.letter_ids;
     // The turn itself is over, its letters and tasks are not yet out: the server does not leave between.
     let settling = app_platform::activity::turn();
     // What a person decided aboard leaves the answer here, whoever reads it next.
     let (mut words, acts) = aboard::take(text);
     // Every letter of the batch: one that is not the captain's own word takes the mark from the whole answer.
-    let owners = doc.held(claim_id).is_some_and(|l| {
-        let mut ids = l.letter_ids.iter();
-        ids.all(|id| doc.meta.get(id).is_some_and(|m| m.owners_word))
-    });
+    let owners = leased
+        .iter()
+        .all(|id| doc.meta.get(id).is_some_and(|m| m.owners_word));
+    let say = |english: &str, values: &[&str]| {
+        let locale = (state.seats)().and_then(|crew| crew.locale);
+        said_from(
+            port::SAID,
+            english,
+            locale.as_deref().unwrap_or_default(),
+            values,
+        )
+    };
+    let no_words = || say("No words.", &[]);
     // An agent is taken off the crew on that word alone, at once: no vote, no second word.
     let (rest, leaving) = aboard::dismissals(&words);
     let mut not_dismissed = Vec::new();
     if !leaving.is_empty() {
         words = rest;
-        let locale = (state.seats)().and_then(|crew| crew.locale);
-        let say = |english: &str, values: &[&str]| {
-            said_from(
-                port::SAID,
-                english,
-                locale.as_deref().unwrap_or_default(),
-                values,
-            )
-        };
         // What did not happen is said whatever the answer says, before its words: its blocks stay at its end.
         let silent = words.is_empty();
         let mut lines = Vec::new();
@@ -2725,28 +2686,17 @@ async fn settle_complete(
     }
     // A work turn's result is read from its words; with none the board would take the reply for a lost one.
     let work = doc.work.as_ref().is_some_and(|l| l.claim_id == claim_id);
-    let no_words = || {
-        let locale = (state.seats)().and_then(|crew| crew.locale);
-        said_from(
-            port::SAID,
-            "No words.",
-            locale.as_deref().unwrap_or_default(),
-            &[],
-        )
-    };
     if words.is_empty() && work {
         words = no_words();
     }
     let text = words.as_str();
-    let held = doc.held(claim_id);
-    let leased = held.map_or(&[][..], |l| &l.letter_ids);
-    let scope = held.map_or("", |l| l.scope.as_str()).to_owned();
+    let scope = lease.scope.as_str();
     // A member's own talk changes the board's tasks and never its goals; their word to the officer hires on their
     // own subscription alone.
     let letters = doc.load_mailbox()?.chronological_letters();
     let member = letters
         .iter()
-        .any(|l| leased.contains(&l.id) && members_talk(&scope, &l.sender));
+        .any(|l| leased.contains(&l.id) && members_talk(scope, &l.sender));
     let officer = state.officer().as_deref() == Some(recipient);
     let crew = (state.seats)();
     let asker = letters
@@ -2811,10 +2761,7 @@ async fn settle_complete(
             .max()
             .unwrap_or(u64::MAX);
         let changed = said["plan"].as_str();
-        match (
-            read::plan_open(state, &doc, &scope, said_at).await?,
-            changed,
-        ) {
+        match (read::plan_open(state, &doc, scope, said_at).await?, changed) {
             // The server starts it, told like a hire until it is done: no page need be open. A plan this
             // answer changes by the captain's yes is the one, kept with this answer's letter.
             (Some(Some((shown, plan))), _) => {
@@ -2934,10 +2881,10 @@ async fn settle_complete(
     let mut post = groups::turn::split(&doc, leased, told.as_deref().unwrap_or(text), &people);
     if let Some(post) = post.as_mut() {
         post.reach(state, recipient).await;
-        post.attach(state.media, recipient, &scope);
+        post.attach(state.media, recipient, scope);
     }
     let text = post.as_ref().map_or(text, |p| p.reply.trim());
-    let (mailbox, lease) = doc.settle_lease(claim_id, text, now)?;
+    let mailbox = doc.settle_lease(&lease, text, now)?;
     doc.remember(&mailbox, &lease, text, now);
     doc.answers_owed.extend(owed);
     // Lost only if the box cannot take it: the turn itself stands.
@@ -3174,32 +3121,6 @@ fn close(
     Ok(())
 }
 
-fn load_page_selection(
-    doc: &MailboxFile,
-    mailbox: &Mailbox,
-    queue: bool,
-    before: &str,
-    limit: usize,
-    now: u64,
-    only: Option<&str>,
-) -> Result<mailbox::Page, u16> {
-    if queue {
-        mailbox.page_where(before, limit, |id| {
-            doc.within(id, only)
-                && doc.meta.get(id).is_none_or(|m| {
-                    matches!(
-                        doc.shown_state(id, m, now),
-                        DeliveryState::Pending | DeliveryState::Claimed
-                    )
-                })
-        })
-    } else if only.is_some() {
-        mailbox.page_where(before, limit, |id| doc.within(id, only))
-    } else {
-        mailbox.page(before, limit)
-    }
-}
-
 async fn page(
     State(state): State<InboxState>,
     Extension(access): Extension<Access>,
@@ -3239,18 +3160,19 @@ async fn page(
         .collect();
     mailbox.remove(&moments);
     let now = state.now();
-    let mailbox_page = load_page_selection(&doc, &mailbox, query.queue, before, limit, now, only)
-        .map_err(|code| {
-        let (st, msg) = if code == 400 {
-            (StatusCode::BAD_REQUEST, "Invalid cursor or limit")
-        } else {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Could not load the mailbox page",
-            )
-        };
-        fail(st, msg)
-    })?;
+    let shown = |id: &str| {
+        doc.within(id, only)
+            && (!query.queue
+                || doc.meta.get(id).is_none_or(|m| {
+                    matches!(
+                        doc.shown_state(id, m, now),
+                        DeliveryState::Pending | DeliveryState::Claimed
+                    )
+                }))
+    };
+    let mailbox_page = mailbox
+        .page_where(before, limit, shown)
+        .map_err(|_| fail(StatusCode::BAD_REQUEST, "Invalid cursor or limit"))?;
     let (status, active_lease) = doc.effective_status(now);
     let pending_count = doc.counts_at(mailbox_page.total, now, only);
     let letters: Vec<EnrichedLetter> = mailbox_page

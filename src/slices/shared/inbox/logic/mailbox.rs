@@ -244,6 +244,7 @@ impl Mailbox {
     }
 
     /// Up to `limit` letters, newest first, older than the letter id `before` ("" = from the newest).
+    #[cfg(test)]
     pub fn page(&self, before: &str, limit: usize) -> Result<Page, u16> {
         self.page_where(before, limit, |_| true)
     }
@@ -283,18 +284,17 @@ impl Mailbox {
 
     /// The letters without an agent ack, the oldest first. Pulling consumes nothing.
     #[cfg(test)]
-    pub fn pull(&self) -> Result<Vec<Letter>, u16> {
+    pub fn pull(&self) -> Vec<Letter> {
         self.pull_where(|_| true)
     }
 
     /// The pending letters the caller still delivers, the oldest first.
-    pub fn pull_where(&self, keep: impl Fn(&str) -> bool) -> Result<Vec<Letter>, u16> {
-        Ok(self
-            .rows
+    pub fn pull_where(&self, keep: impl Fn(&str) -> bool) -> Vec<Letter> {
+        self.rows
             .iter()
             .filter(|r| r.state == "pending" && keep(&r.letter.id))
             .map(|r| r.letter.clone())
-            .collect())
+            .collect()
     }
 
     /// Returns true if the letter exists in the mailbox and has not received an agent ack.
@@ -462,19 +462,19 @@ mod tests {
         let mut b = Mailbox::default();
         let first = b.send("a", "one", owner()).unwrap().0;
         let second = b.send("b", "two", owner()).unwrap().0;
-        let got = b.pull().unwrap();
+        let got = b.pull();
         assert_eq!(
             got.iter().map(|l| l.id.clone()).collect::<Vec<_>>(),
             vec![first.id.clone(), second.id.clone()]
         );
-        assert_eq!(b.pull().unwrap().len(), 2);
+        assert_eq!(b.pull().len(), 2);
         b.mark_checked(std::slice::from_ref(&first.id)).unwrap();
-        let got = b.pull().unwrap();
+        let got = b.pull();
         assert!(got.len() == 1 && got[0].id == second.id);
         for i in 0..20 {
             b.send(&"r".repeat(i + 3), "m", owner()).unwrap();
         }
-        assert_eq!(b.pull().unwrap().len(), 21);
+        assert_eq!(b.pull().len(), 21);
     }
 
     #[test]
@@ -483,7 +483,7 @@ mod tests {
         let l = b.send("a", "one", owner()).unwrap().0;
         b.mark_checked(std::slice::from_ref(&l.id)).unwrap();
         assert!(!b.page("", 5).unwrap().letters[0].unread);
-        assert!(b.pull().unwrap().is_empty());
+        assert!(b.pull().is_empty());
     }
 
     #[test]
@@ -502,7 +502,7 @@ mod tests {
             404
         );
         assert!(c.page("", 5).unwrap().letters[0].unread);
-        assert_eq!(c.pull().unwrap().len(), 1, "a refused mark changed state");
+        assert_eq!(c.pull().len(), 1, "a refused mark changed state");
     }
 
     #[test]
@@ -514,14 +514,10 @@ mod tests {
         let st = b.into_state();
         let mut b = Mailbox::load(Some(&st)).unwrap();
         assert_eq!(b.page("", 10).unwrap().total, 2);
-        let got = b.pull().unwrap();
+        let got = b.pull();
         assert!(got.len() == 1 && got[0].text == "two");
         b.mark_checked(std::slice::from_ref(&a.id)).unwrap();
-        assert_eq!(
-            b.pull().unwrap().len(),
-            1,
-            "repeated ack must change nothing"
-        );
+        assert_eq!(b.pull().len(), 1, "repeated ack must change nothing");
         let (again, created) = b.send("a", "one", owner()).unwrap();
         assert!(
             !created && again.id == a.id,
@@ -553,7 +549,7 @@ mod tests {
             {"Request": "b", "Letter": {"id": "l2", "text": "read"}}
         ]);
         let b = Mailbox::load(Some(&st)).unwrap();
-        let got = b.pull().unwrap();
+        let got = b.pull();
         assert!(got.len() == 1 && got[0].id == "l1");
     }
 
@@ -561,14 +557,8 @@ mod tests {
     fn corrupt_state_is_a_server_error_and_empty_state_loads() {
         assert_eq!(Mailbox::load(Some(&json!({"x": 1}))).unwrap_err(), 500);
         assert_eq!(Mailbox::load(Some(&json!("bad"))).unwrap_err(), 500);
-        assert!(Mailbox::load(None).unwrap().pull().unwrap().is_empty());
-        assert!(
-            Mailbox::load(Some(&Value::Null))
-                .unwrap()
-                .pull()
-                .unwrap()
-                .is_empty()
-        );
+        assert!(Mailbox::load(None).unwrap().pull().is_empty());
+        assert!(Mailbox::load(Some(&Value::Null)).unwrap().pull().is_empty());
     }
 
     #[test]
@@ -592,7 +582,7 @@ mod tests {
             b.abandon(&[a.id.clone(), "missing".into()]).unwrap_err(),
             404
         );
-        assert_eq!(b.pull().unwrap().len(), 2);
+        assert_eq!(b.pull().len(), 2);
 
         assert!(b.abandon(std::slice::from_ref(&a.id)).unwrap());
         assert!(!b.abandon(std::slice::from_ref(&a.id)).unwrap());
@@ -604,7 +594,7 @@ mod tests {
         // Reload preserves abandoned state and keeps other pending intact
         let st = b.into_state();
         let mut reloaded = Mailbox::load(Some(&st)).unwrap();
-        let pulled = reloaded.pull().unwrap();
+        let pulled = reloaded.pull();
         assert_eq!(pulled.len(), 1);
         assert_eq!(pulled[0].id, other.id);
 

@@ -78,9 +78,7 @@ type StoredBox = {
   waitingReasonCode?: string;
 };
 
-const DEFAULT_LEASE_TTL_MS = 290_000;
-const MIN_LEASE_TTL_MS = 1_000;
-const MAX_LEASE_TTL_MS = 300_000;
+const LEASE_TTL_MS = 290_000;
 
 function isPlainLetter(letter: InboxLetter): boolean {
   return (
@@ -242,10 +240,6 @@ export function fakeInbox(worker?: (text: string) => string) {
       }
       const chosen = [head];
       const claimId = `claim-${++seq}`;
-      const ttlMs = Math.min(
-        MAX_LEASE_TTL_MS,
-        Math.max(MIN_LEASE_TTL_MS, Number(body.ttlMs ?? DEFAULT_LEASE_TTL_MS)),
-      );
       for (const l of chosen) {
         l.deliveryState = "claimed";
         l.attempts += 1;
@@ -257,7 +251,7 @@ export function fakeInbox(worker?: (text: string) => string) {
         binding: head.binding,
         scope: head.scope,
         claimedAtMs: Date.now(),
-        expiresAtMs: Date.now() + ttlMs,
+        expiresAtMs: Date.now() + LEASE_TTL_MS,
       };
       return jsonRes(200, {
         claimed: true,
