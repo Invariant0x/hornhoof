@@ -90,7 +90,7 @@ use app_core::{
 use axum::{
     Json, Router,
     body::Body,
-    extract::{Request, State},
+    extract::{RawQuery, Request, State},
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -741,7 +741,17 @@ fn rate_profile(headers: &HeaderMap) -> Option<&str> {
     (fields.next().is_none() && profiles::safe_id(id)).then_some(id)
 }
 
-async fn rates_read(State(state): State<Shared>, headers: HeaderMap) -> Response {
+/// `?behind`: the page asks with nobody at the figures.
+fn looked(query: Option<&str>) -> bool {
+    query != Some("behind")
+}
+
+async fn rates_read(
+    State(state): State<Shared>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    let looked = looked(query.as_deref());
     let Some(requested) = rate_profile(&headers) else {
         return fail(StatusCode::BAD_REQUEST, "Invalid profile");
     };
@@ -766,11 +776,17 @@ async fn rates_read(State(state): State<Shared>, headers: HeaderMap) -> Response
     if let Some(stored) = state.limits.stored(requested) {
         let stored = threshold::told(&state.limits, requested, stored);
         let (state, id) = (state.clone(), requested.to_owned());
-        tokio::spawn(async move { state.limits.of(&id, &target, &state.runtime).await });
+        tokio::spawn(async move {
+            let limits = &state.limits;
+            limits.from(&id, &target, &state.runtime, looked).await
+        });
         return Json(stored).into_response();
     }
     // One CLI read per profile at a time, kept for a while, two profiles at once at most (limits_cache).
-    let read = state.limits.of(requested, &target, &state.runtime).await;
+    let limits = &state.limits;
+    let read = limits
+        .from(requested, &target, &state.runtime, looked)
+        .await;
     Json(threshold::told(&state.limits, requested, read)).into_response()
 }
 

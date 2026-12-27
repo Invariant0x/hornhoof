@@ -99,10 +99,16 @@ pub(super) fn named<'a>(
         !excluded.contains(id) && (m["kind"] == "human" || aboard(crew, id, excluded).is_some())
     };
     let is = |m: &&Value, key: &str| m[key].as_str().is_some_and(|s| s.to_lowercase() == word);
-    rows(crew, "members")
-        .filter(can)
+    // A hire on its way is given tasks already, as a plan's newcomers are.
+    let coming = || {
+        rows(crew, "hiring")
+            .filter(|q| q["unfit"] != true)
+            .map(|q| &q["person"])
+    };
+    let all = || rows(crew, "members").filter(can).chain(coming());
+    all()
         .find(|m| is(m, "id"))
-        .or_else(|| rows(crew, "members").filter(can).find(|m| is(m, "name")))?["id"]
+        .or_else(|| all().find(|m| is(m, "name")))?["id"]
         .as_str()
 }
 

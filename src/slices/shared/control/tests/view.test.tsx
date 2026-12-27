@@ -661,7 +661,7 @@ describe("localized pause confirmation modal", () => {
       <PauseDialog open busy={false} error={null} onCancel={() => {}} onConfirm={() => {}} />,
     );
     expect(en).toContain("<dialog");
-    expect(en).toContain("Pause all company work?");
+    expect(en).toContain("Pause all work on the ship?");
     expect(en).toContain("Cancel");
     expect(en).toContain("Pause work");
 
@@ -670,7 +670,7 @@ describe("localized pause confirmation modal", () => {
         <PauseDialog open busy error="conflict" onCancel={() => {}} onConfirm={() => {}} />
       </LocaleProvider>,
     );
-    expect(ru).toContain("Приостановить работу всей компании?");
+    expect(ru).toContain("Приостановить всю работу на корабле?");
     expect(ru).toContain("Отмена");
     expect(ru).toContain("Остановка…");
     expect(ru).toContain('role="alert"');
@@ -680,7 +680,7 @@ describe("localized pause confirmation modal", () => {
         <PauseDialog open busy={false} error="connection" onCancel={() => {}} onConfirm={() => {}} />
       </LocaleProvider>,
     );
-    expect(pt).toContain("Pausar todo o trabalho da empresa?");
+    expect(pt).toContain("Pausar todo o trabalho da nave?");
     expect(pt).toContain("Cancelar");
     expect(pt).toContain("Pausar trabalho");
     expect(pt).toContain('role="alert"');

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { useUsage, withNoTelemetry } from "../ui/web/usage";
 
 type Slot = { value?: unknown; deps?: unknown[]; cleanup?: () => void };
-type Asked = { profile: string; signal: AbortSignal; answer: (value: unknown) => void; fail: (code?: string) => void };
+type Asked = { url: string; profile: string; signal: AbortSignal; answer: (value: unknown) => void; fail: (code?: string) => void };
 
 const hooks = vi.hoisted(() => ({ slots: [] as Slot[], at: 0, queued: [] as (() => void)[], dirty: false }));
 const asked = vi.hoisted(() => [] as Asked[]);
@@ -46,11 +46,11 @@ vi.mock("#api", () => ({
     setTimeout(() => term.abort(), ms);
     return AbortSignal.any([signal, term.signal]);
   },
-  api: (_url: string, init: { headers: Record<string, string>; signal: AbortSignal }) =>
+  api: (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) =>
     new Promise((answer, reject) => {
       const profile = init.headers["X-Hornhoof-Profile"]!;
       init.signal.addEventListener("abort", () => reject({}));
-      asked.push({ profile, signal: init.signal, answer, fail: (code) => reject({ code }) });
+      asked.push({ url, profile, signal: init.signal, answer, fail: (code) => reject({ code }) });
     }),
 }));
 
@@ -74,12 +74,12 @@ const rates = (ahead: number, percent = 40, minutes = 300) => ({
 });
 
 /** Renders until nothing is left to do, as React would, and gives what the roster gets. */
-async function show(directory: Directory, enabled = true) {
+async function show(directory: Directory, enabled = true, all = true) {
   let shown: Directory;
   do {
     hooks.dirty = false;
     hooks.at = 0;
-    shown = useUsage(directory, enabled, () => "/api/shared/providers");
+    shown = useUsage(directory, enabled, () => "/api/shared/providers", all);
     for (const run of hooks.queued.splice(0)) run();
     await vi.advanceTimersByTimeAsync(0);
   } while (hooks.dirty);
@@ -100,6 +100,12 @@ afterEach(() => {
 
 const loading = { state: "loading", percent: undefined };
 const nothing = { state: undefined, percent: undefined };
+
+test("with nobody at the figures only a subscription with a threshold is read", async () => {
+  await show(team(account("a"), { ...account("b"), cap: 80 }, { ...account("c"), cap: 100 }), true, false);
+  expect(asked).toHaveLength(1);
+  expect(asked[0]!.url).toBe("/api/shared/providers/rates?behind");
+});
 
 test("a busy profile scan keeps the loader and resumes its read before the normal refresh", async () => {
   const one = team(account("a"));

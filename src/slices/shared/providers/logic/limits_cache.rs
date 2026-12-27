@@ -240,18 +240,20 @@ impl LimitsCache {
         *held = Some(((self.clock)() + CLAUDE_TTL, value));
     }
 
-    /// The limits of `target` (pinned to `profile`) from its provider CLI, through this cache, for the list
-    /// somebody looks at.
-    pub(super) async fn of(&self, profile: &str, target: &Target, runtime: &Runtime) -> Value {
-        self.from(profile, target, runtime, true).await
-    }
-
-    /// [`Self::of`] with nobody looking: a question only where no figure stands.
+    /// [`Self::from`] with nobody looking.
     pub(super) async fn behind(&self, profile: &str, target: &Target, runtime: &Runtime) -> Value {
         self.from(profile, target, runtime, false).await
     }
 
-    async fn from(&self, profile: &str, target: &Target, runtime: &Runtime, looked: bool) -> Value {
+    /// The limits of `target` (pinned to `profile`) from its provider CLI, through this cache. `looked`: somebody
+    /// is at the figures; else a question is put only where no figure stands.
+    pub(super) async fn from(
+        &self,
+        profile: &str,
+        target: &Target,
+        runtime: &Runtime,
+        looked: bool,
+    ) -> Value {
         let life = |value: &Value| {
             let spared = value["available"] == true
                 || matches!(value["status"].as_str(), Some("limited" | "no_usage"));

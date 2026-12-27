@@ -25,7 +25,7 @@ async fn models(state: &Shared) -> (StatusCode, Value) {
 }
 
 async fn rates(state: &Shared) -> (StatusCode, Value) {
-    answer(rates_read(State(state.clone()), pinned()).await).await
+    answer(rates_read(State(state.clone()), RawQuery(None), pinned()).await).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -79,4 +79,10 @@ async fn a_change_under_way_is_busy_with_a_code_and_the_next_read_gets_its_answe
         change_state(&state).is_some(),
         "a read left the state taken"
     );
+}
+
+#[test]
+fn only_a_page_with_nobody_at_the_figures_reads_behind() {
+    assert!(!looked(Some("behind")));
+    assert!(looked(None));
 }

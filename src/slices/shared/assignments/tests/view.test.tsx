@@ -273,7 +273,7 @@ test("staff without a subscription remain assignable and filterable without unlo
     "ag",
   ]);
   expect(availableAgents(assigned!, index)).toEqual([]);
-  const runHtml = renderToStaticMarkup(<TaskRun item={assigned!} index={index} run={async () => true} />);
+  const runHtml = renderToStaticMarkup(<TaskRun item={{ ...assigned!, status: "pending" }} index={index} run={async () => true} />);
   expect(runHtml).toContain("connect an assigned agent");
 });
 
@@ -736,4 +736,31 @@ test("someone put out of the crew is offered for no task, and can be taken off t
   };
   expect(card(["a"])).toBe(0);
   expect(card(["g"])).toBeGreaterThan(0);
+});
+
+test("a task an agent is at offers no run by hand; queued or waiting for review it does", () => {
+  const items: WorkItem[] = [{ ...task, id: "t1", status: "pending", ownerIds: ["b"] }];
+  const card = (item: WorkItem) =>
+    renderToStaticMarkup(<TaskRun item={item} index={directoryIndex(linked, items)} run={async () => true} />);
+  const output = { text: "Report ready", agentId: "b", at: 1 };
+  expect(card(items[0]!)).toContain("Run with");
+  expect(card({ ...items[0]!, status: "active" })).not.toContain("Run with");
+  expect(card({ ...items[0]!, status: "active" })).not.toContain("connect an assigned agent");
+  expect(card({ ...items[0]!, status: "active", output, remark: "Again" })).not.toContain("Run again with");
+  expect(card({ ...items[0]!, status: "active", output })).toContain("Run again with");
+});
+
+test("an open task says why its agent cannot be asked; a finished one and a reason of its own do not", () => {
+  const card = (row: Partial<WorkItem>) =>
+    renderToStaticMarkup(
+      <View
+        directory={linked}
+        items={[{ ...task, status: "pending", ownerIds: ["b"], ...row }]}
+        onChange={() => {}}
+        waiting={() => "Threshold reached"}
+      />,
+    );
+  expect(card({})).toContain("Threshold reached");
+  expect(card({ reason: "Own reason" })).not.toContain("Threshold reached");
+  expect(card({ status: "done" })).not.toContain("Threshold reached");
 });

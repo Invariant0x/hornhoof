@@ -167,7 +167,7 @@ describe("schedules view", () => {
       </LocaleProvider>,
     );
     expect(ruHtml).toContain("Расписание");
-    expect(ruHtml).toContain("Работа компании на паузе");
+    expect(ruHtml).toContain("Работа на корабле на паузе");
     expect(ruHtml).toContain("Привязать к текущему профилю");
     expect(ruHtml).toContain("Письмо ждёт в ящике");
     expect(ruHtml).toContain("America/Sao_Paulo");

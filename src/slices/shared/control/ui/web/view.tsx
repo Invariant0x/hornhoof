@@ -56,7 +56,7 @@ type ControlCopy = {
 
 const copy: Copy<ControlCopy> = {
   en: {
-    title: "Pause all company work?",
+    title: "Pause all work on the ship?",
     body: "The clock and cancellable requests stop. New tasks and timers wait until you resume.",
     cancel: "Cancel",
     confirm: "Pause work",
@@ -75,10 +75,10 @@ const copy: Copy<ControlCopy> = {
     statusRunning: "Running",
     pauseAction: "Pause",
     resumeAction: "Resume",
-    clockLabel: "Company clock",
+    clockLabel: "Ship clock",
   },
   ru: {
-    title: "Приостановить работу всей компании?",
+    title: "Приостановить всю работу на корабле?",
     body: "Остановятся часы и запросы, которые можно отменить. Новые задачи и таймеры не запустятся, пока не продолжите.",
     cancel: "Отмена",
     confirm: "Остановить работу",
@@ -97,10 +97,10 @@ const copy: Copy<ControlCopy> = {
     statusRunning: "В работе",
     pauseAction: "Остановить",
     resumeAction: "Продолжить",
-    clockLabel: "Время компании",
+    clockLabel: "Время корабля",
   },
   "pt-BR": {
-    title: "Pausar todo o trabalho da empresa?",
+    title: "Pausar todo o trabalho da nave?",
     body: "O relógio e as solicitações canceláveis param. Novas tarefas e timers só depois de retomar.",
     cancel: "Cancelar",
     confirm: "Pausar trabalho",
@@ -119,7 +119,7 @@ const copy: Copy<ControlCopy> = {
     statusRunning: "Em andamento",
     pauseAction: "Pausar",
     resumeAction: "Retomar",
-    clockLabel: "Relógio da empresa",
+    clockLabel: "Relógio da nave",
   },
 };
 

@@ -4,7 +4,7 @@ import { Button, Notice, Field, Select, Markdown } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import type { WorkItem } from "@contract";
 import { copy } from "./copy";
-import { availableAgents, type Index } from "./model";
+import { availableAgents, type Index, agentsTurn } from "./model";
 import s from "./tracker.module.css";
 
 export type Execution = {
@@ -84,7 +84,9 @@ export default function TaskRun({
   const running = runningTask === item.id;
   const disabled = !!runningTask || paused;
   const date = output && new Date(output.at);
-  const ready = run && (item.status === "active" || item.status === "pending");
+  // An agent is at it: nothing to run by hand.
+  const atWork = item.status === "active" && agentsTurn(item);
+  const ready = run && (item.status === "active" || item.status === "pending") && !atWork;
   const hasAgent = item.ownerIds.some((id) => index.people.get(id)?.kind === "agent");
   const hasText = !!output && output.text.trim().length > 0;
   const html = output ? wholeHtmlDocument(output.text) : null;

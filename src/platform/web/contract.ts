@@ -353,6 +353,8 @@ export type WorkItem = {
   output?: { text: string; agentId: string; at: number };
   /** Only for the current result of a development task. Absent for existing tasks and ordinary messages. */
   handIn?: HandIn;
+  /** What the result was returned with; gone with the next one. */
+  remark?: string;
   title: string;
   detail: string;
   ownerIds: string[];

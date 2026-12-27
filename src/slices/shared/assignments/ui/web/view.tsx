@@ -91,18 +91,23 @@ function useLocalToday() {
   }, []);
   return today;
 }
+/** Why a task stands, in the reader's words: its own reason, else why its agent cannot be asked. */
+const causeOf = (item: WorkItem, index: Index | undefined, language: Parameters<typeof say>[1]) =>
+  item.reason ? say(item.reason, language) : index?.waits(item);
 function TaskTitle({ row, today, index }: { row: Row; today: string; index?: Index }) {
   const t = useCopy(copy);
   const { language } = useLocale();
   const from = row.item.handoff && row.item.status === "handed-off" ? row.item.handoff.from : undefined;
   const { item, no } = row;
+  const closed = item.status === "done" || item.status === "cancelled";
+  const cause = closed ? undefined : causeOf(item, index, language);
   return (
     <span className={s.titles}>
       <span className={s.title}>{item.title}</span>
-      {item.reason && item.status !== "done" && item.status !== "cancelled" ? (
+      {cause ? (
         <span className={s.issue}>
           {item.status === "blocked" && <AlertTriangle />}
-          {say(item.reason, language)}
+          {cause}
         </span>
       ) : (
         item.detail && <span className={s.note}>{item.detail}</span>
@@ -496,6 +501,7 @@ export function Panel({
   const statusOptions = allowedStatuses(draft ? undefined : item, owner);
   // The captain, or whoever answers for the task, names another and accepts its result.
   const answers = responsible(item, index);
+  const cause = causeOf(item, index, language);
   const theirs = owner || (!!viewer && viewer === answers);
   const canAccept = canAcceptTask(item, { owner: theirs, locked: assignOnly, draft, canWrite });
   const [words, setWords] = useState("");
@@ -748,13 +754,13 @@ export function Panel({
               )}
               <h2>{item.title}</h2>
               <TaskMeta item={item} today={today} index={index} />
-              {item.reason && (
+              {cause && (
                 <div className={s.cause}>
                   <b>
                     {item.status === "blocked" && <AlertTriangle />}
                     {t.reason}
                   </b>
-                  {say(item.reason, language)}
+                  {cause}
                 </div>
               )}
               <h4>{t.assignees}</h4>
@@ -869,7 +875,10 @@ export default function View({
   retryHandIn,
   openId,
   onOpen,
+  waiting,
 }: AssignmentsProps & {
+  /** Why an agent cannot be asked now, in the host's words. */
+  waiting?: (agentId: string) => string | undefined;
   /** The task of the address: its card is open; `onOpen` tells the address which card the user opens. */
   openId?: string;
   onOpen?: (id: string | undefined) => void;
@@ -891,7 +900,7 @@ export default function View({
   useEffect(() => select((now) => (now?.id === openId ? now : openId ? { id: openId } : null)), [openId]);
   useEffect(() => onOpen?.(selected?.draft ? undefined : selected?.id), [selected?.id, selected?.draft]);
   const chosen = selected?.draft ?? items.find((t) => t.id === selected?.id);
-  const index = directoryIndex(directory, items);
+  const index = directoryIndex(directory, items, waiting);
   // The goals and their graph show the whole board: no filters, no strip of the goal, no button of a new task.
   const whole = mode === "goals" || mode === "graph";
   const gone = pastOf(past);
