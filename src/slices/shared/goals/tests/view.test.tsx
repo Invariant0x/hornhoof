@@ -1,0 +1,234 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { LocaleProvider } from "#locale";
+import { expect, test } from "vitest";
+import {
+  boardInstructions,
+  decodeBoard,
+  emptyBoard,
+  normaliseBoard,
+  type Board,
+  type Block,
+} from "../ui/web/display";
+import { boardReply } from "../ui/web/proposal";
+import { summary, reading, hasActivity, type Goal } from "../ui/web/model";
+import Goals from "../ui/web/view";
+import Overview from "../ui/web/Overview";
+
+const project: Goal = {
+  title: "Выпустить сайт",
+  members: [
+    { id: "a", name: "Ира", kind: "human" },
+    { id: "b", name: "Луч", kind: "agent" },
+  ],
+  tasks: [
+    { id: "one", title: "Макет", detail: "", ownerIds: ["a"], status: "done" },
+    { id: "two", title: "Вёрстка", detail: "", ownerIds: ["a", "b"], status: "active" },
+    {
+      id: "three",
+      title: "Контент",
+      detail: "",
+      ownerIds: ["b"],
+      status: "active",
+      output: { agentId: "b", at: 1_800_000_000_000, text: "<script>draft</script>" },
+    },
+    {
+      id: "four",
+      title: "Печать",
+      detail: "",
+      ownerIds: ["b"],
+      status: "blocked",
+      reason: "Нет доступа",
+    },
+  ],
+};
+const tasks: Block = { id: "steps", kind: "progress", source: "tasks", title: "Принятые поручения" };
+const board: Board = {
+  v: 2,
+  label: "Запуск",
+  glyph: "flag",
+  primary: "steps",
+  blocks: [
+    tasks,
+    { id: "issues", kind: "list", source: "blocked", title: "Нужна помощь" },
+    { id: "drafts", kind: "list", source: "results", title: "На проверку" },
+  ],
+};
+
+const decode = (spec: unknown) =>
+  decodeBoard(JSON.stringify({ answer: "Review these blocks.", board: spec }));
+
+test("counts completed work, concurrent owners, output and the actual blocking reason", () => {
+  const data = summary(project);
+  expect(data.groups.active).toHaveLength(2);
+  expect(data.owners.get("a")).toHaveLength(2);
+  expect(data.owners.get("b")).toHaveLength(3);
+  expect(data.groups.blocked[0]?.reason).toBe("Нет доступа");
+  expect(data.results).toHaveLength(1);
+  expect(reading(tasks, data)).toEqual({ value: 1, target: 4 });
+  expect(reading(tasks, summary({ ...project, tasks: [] }))).toBeUndefined();
+  // The done tasks that have left the board are still counted.
+  const older = summary({ ...project, past: { "": 2, launch: 5 } });
+  expect(reading(tasks, older)).toEqual({ value: 8, target: 11 });
+  expect(reading({ ...tasks, kind: "metric", source: "done" }, older)).toEqual({ value: 8 });
+});
+
+test("a handed-off task is unfinished, shown under its own label and is not evidence of started work", () => {
+  const handed = {
+    id: "h",
+    title: "Печать",
+    detail: "",
+    ownerIds: [],
+    status: "handed-off" as const,
+    handoff: { from: "b", to: "a", at: 1, letter: "handoff:b:h" },
+  };
+  const onlyHanded = { ...project, facts: undefined, tasks: [handed] };
+  expect(summary(onlyHanded).groups["handed-off"]).toHaveLength(1);
+  expect(hasActivity(onlyHanded)).toBe(false);
+  const data = summary({ ...project, tasks: [...project.tasks, handed] });
+  expect(reading(tasks, data)).toEqual({ value: 1, target: 5 });
+});
+
+test("progress needs an actual target and measurements can be zero or exceed a target", () => {
+  const progress: Block = { ...tasks, source: "fact", fact: "orders" };
+  const fact = { id: "orders", label: "Заказы", value: 125, target: 100, unit: "шт." };
+  expect(reading(progress, summary(project))).toBeUndefined();
+  expect(reading(progress, summary({ ...project, facts: [fact] }))).toMatchObject({
+    value: 125,
+    target: 100,
+    unit: "шт.",
+    label: "Заказы",
+  });
+  expect(reading(progress, summary({ ...project, facts: [{ ...fact, target: 0 }] }))).toBeUndefined();
+  expect(
+    reading({ ...progress, kind: "metric" }, summary({ ...project, facts: [{ ...fact, value: 0 }] }))
+      ?.value,
+  ).toBe(0);
+  expect(reading(progress, summary({ ...project, facts: [{ ...fact, value: NaN }] }))).toBeUndefined();
+});
+
+test("cancelled work neither opens the overview nor skews active and done work", () => {
+  const cancelled = {
+    id: "void",
+    title: "Отмена",
+    detail: "",
+    ownerIds: ["a"],
+    status: "cancelled" as const,
+    output: { agentId: "a", at: 1_800_000_000_000, text: "старый черновик" },
+  };
+  const lone: Goal = { title: "Выпустить сайт", tasks: [cancelled] };
+  expect(hasActivity(lone)).toBe(false);
+  expect(renderToStaticMarkup(<Overview goal={lone} board={board} />)).toBe("");
+  const mixed: Goal = { ...project, tasks: [project.tasks[0]!, project.tasks[1]!, cancelled] };
+  const data = summary(mixed);
+  expect(hasActivity(mixed)).toBe(true);
+  expect(data.tasks).toHaveLength(2);
+  expect(Object.values(data.groups).flat()).toHaveLength(2);
+  expect(data.results).toHaveLength(0);
+  expect(data.owners.get("a")).toHaveLength(2);
+  expect(reading(tasks, data)).toEqual({ value: 1, target: 2 });
+  expect(renderToStaticMarkup(<Overview goal={mixed} board={board} />)).not.toContain("старый черновик");
+});
+
+test("a goal without a task target has no implied completion ratio", () => {
+  const simple: Board = {
+    ...board,
+    primary: "active",
+    blocks: [{ id: "active", kind: "metric", source: "active", title: "Текущие задачи" }],
+  };
+  const html = renderToStaticMarkup(<Goals goal={project} board={simple} />);
+  expect(html).toContain("Текущие задачи");
+  expect(html).not.toContain("%");
+  expect(html).not.toContain("1 / 4");
+});
+
+test("only an approved live schema displays work; pending-only and legacy layouts stay empty", () => {
+  const idle = { ...project, tasks: [{ ...project.tasks[0]!, status: "pending" as const }] };
+  const v1 = normaliseBoard({ v: 1, label: "Old", glyph: "target", blocks: ["done"] });
+  expect(v1).toEqual(emptyBoard());
+  expect(hasActivity(idle)).toBe(false);
+  expect(hasActivity(project)).toBe(true);
+  expect(hasActivity({ ...project, title: "" })).toBe(false);
+  expect(renderToStaticMarkup(<Overview goal={idle} board={board} />)).toBe("");
+  expect(renderToStaticMarkup(<Overview goal={project} board={v1} />)).toBe("");
+  const html = renderToStaticMarkup(<Overview goal={project} board={board} />);
+  expect(html).toContain("Нет доступа");
+  expect(html).toContain("&lt;script&gt;draft&lt;/script&gt;");
+  expect(html).not.toContain("<script>");
+  expect(html).not.toContain("Вёрстка");
+  expect(html).toContain("1 / 4");
+});
+
+test("a proposed board has no arbitrary data, markup, or ambiguous primary", () => {
+  expect(decode(board).board).toEqual(board);
+  expect(boardInstructions()).toContain("plain text");
+  for (const invalid of [
+    { ...board, label: "<title>" },
+    { ...board, glyph: "foreign" },
+    { ...board, primary: "issues" },
+    { ...board, primary: "unknown" },
+    { ...board, blocks: [tasks, tasks] },
+    { ...board, blocks: [{ ...tasks, value: 123 }] },
+    { ...board, blocks: [{ ...tasks, source: "fact" }] },
+    { ...board, blocks: [{ ...tasks, source: "active" }] },
+    { ...board, blocks: [{ ...tasks, source: "__proto__" }] },
+  ]) {
+    expect(normaliseBoard(invalid)).toEqual(emptyBoard());
+    expect(() => decode(invalid)).toThrow();
+  }
+  expect(() => decodeBoard("Change something")).toThrow();
+});
+
+test("a saved reply with a board shows its words, not its JSON", () => {
+  expect(boardReply(JSON.stringify({ answer: "Смотрите сводку.", board }), "bad")).toEqual({ text: "Смотрите сводку.", board });
+  expect(boardReply('{"answer":"x","board":{"v":3}}', "bad")).toEqual({ text: "bad" });
+  expect(boardReply("Обычный ответ", "bad")).toEqual({ text: "Обычный ответ" });
+});
+
+test("a model proposal may leave optional text empty and name its primary block by kind", () => {
+  const raw = {
+    ...board,
+    primary: "progress",
+    blocks: [
+      { ...tasks, description: "", caption: "", fact: "" },
+      { id: "issues", kind: "list", source: "blocked", title: "Нужна помощь", caption: "" },
+    ],
+  };
+  const decoded = decode(raw).board;
+  expect(decoded.primary).toBe("steps");
+  expect(decoded.blocks).toEqual([
+    tasks,
+    { id: "issues", kind: "list", source: "blocked", title: "Нужна помощь" },
+  ]);
+  expect(normaliseBoard(raw)).toEqual(emptyBoard());
+});
+
+test("model tidying guesses nothing: unknown keys, empty facts, ambiguity and title lookups still fail", () => {
+  for (const invalid of [
+    { ...board, blocks: [{ ...tasks, value: 1, description: "" }] },
+    { ...board, blocks: [{ ...tasks, source: "fact", fact: "" }] },
+    { ...board, primary: "progress", blocks: [tasks, { ...tasks, id: "more" }] },
+    { ...board, primary: "metric" },
+    { ...board, primary: "Принятые поручения" },
+    { ...board, blocks: [{ ...tasks, title: "" }] },
+  ]) {
+    expect(() => decode(invalid)).toThrow();
+  }
+});
+
+test("localized idle display has one discussion action, no menu or fictitious progress", () => {
+  for (const [language, label] of [
+    ["en", "Defining the goal…"],
+    ["ru", "Определяем цель…"],
+    ["pt-BR", "Definindo a meta…"],
+  ] as const) {
+    const html = renderToStaticMarkup(
+      <LocaleProvider initial={language}>
+        <Goals paused onDiscuss={() => {}} />
+      </LocaleProvider>,
+    );
+    expect(html).toContain(label);
+    expect(html).toContain('data-paused="true"');
+    expect(html.match(/<button/g)).toHaveLength(1);
+    expect(html).not.toMatch(/Goals|<progress|dialog/);
+  }
+});

@@ -1,0 +1,11 @@
+{
+  "id": "shared/goals",
+  "screen": true,
+  "title": "Goal summary",
+  "acceptance": [
+    "While there is no goal, the on-board display types «Определяем цель…». Pause and reduced animation leave the text still. Clicking opens the discussion.",
+    "Without started work and an accepted schema the big screen is empty. After a goal is set the display shows its name; after the summary is approved the chosen main metric may appear.",
+    "The summary uses only assignments, statuses, subgoals, performers, saved results and passed numeric facts. Schema fields do not replace current values.",
+    "The owner can change the summary. Old documents are read without restoring obsolete blocks. An invalid schema does not replace the accepted one."
+  ]
+}
