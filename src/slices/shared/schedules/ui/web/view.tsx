@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import type { Feature } from "@contract";
 import { Badge, Button, CutFrame, Field, Notice, Select, Loading } from "#controls";
 import { useCopy, useLocale, type Copy, type Language } from "#locale";
 import { keepSame, left, pollVisible, randomId } from "#api";
@@ -15,7 +16,7 @@ import {
 import { browserZone } from "./action";
 import styles from "./schedules.module.css";
 
-export type SchedulesProps = {
+export type SchedulesProps = Partial<Feature> & {
   memberId?: string;
   paused?: boolean;
   initialData?: SchedulesSnapshot;

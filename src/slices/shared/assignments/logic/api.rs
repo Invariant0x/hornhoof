@@ -1,5 +1,6 @@
-use axum::Router;
+use axum::{Router, http::StatusCode, routing::get};
 
 pub(super) fn router() -> Router {
-    Router::new()
+    // A slice with a screen answers at its root.
+    Router::new().route("/", get(async || StatusCode::NO_CONTENT))
 }

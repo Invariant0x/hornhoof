@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { Feature } from "@contract";
 import { Button, Notice, Loading, clockTime } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import type { InboxController, InboxLetter, InboxPage } from "./delivery";
@@ -6,7 +7,7 @@ import { split } from "../../../team-log/ui/web";
 import { inboxCopy, type InboxCopy } from "./locale";
 import styles from "./view.module.css";
 
-export type InboxProps = { recipientId: string; inbox?: InboxController };
+export type InboxProps = Partial<Feature> & { recipientId?: string; inbox?: InboxController };
 
 const PAGE_LIMIT = 20;
 
@@ -45,7 +46,7 @@ export function waitingWords(body: string) {
 }
 
 export default function InboxView({
-  recipientId,
+  recipientId = "",
   inbox,
 }: InboxProps) {
   const copy = useCopy(inboxCopy);
@@ -57,7 +58,7 @@ export default function InboxView({
 
   const load = useCallback(
     async (before?: string) => {
-      if (!inbox) return;
+      if (!inbox || !recipientId) return;
       const serial = ++request.current;
       setLoading(true);
       setError(null);

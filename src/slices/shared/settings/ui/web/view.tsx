@@ -1,3 +1,4 @@
+import type { Feature } from "@contract";
 import { api } from "#api";
 import { BrandMark, Button, CopyButton, Field, LanguageMenu, Notice, Loading, Switch } from "#controls";
 import { useCopy, useLocale } from "#locale";
@@ -28,7 +29,7 @@ import {
 } from "./model";
 import s from "./settings.module.css";
 
-type Props = {
+type Props = Partial<Feature> & {
   externalLink?: ReactNode;
   accountEmail?: ReactNode;
   /** The person's own messenger accounts, from the slices that keep them. */
