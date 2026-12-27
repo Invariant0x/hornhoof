@@ -264,6 +264,9 @@ async fn a_turn_compiles_the_selected_skills_of_the_crew_as_they_are_now() {
 async fn a_background_turn_is_told_its_start_once() {
     let _guard = pause_test_guard().await;
     install_catalog();
+    if !compilers(&["shared/crew"]) {
+        return;
+    }
     let tmp = TempStore::new();
     tmp.write_crew(sample_crew(true));
     let (router, captured) = capture();
