@@ -1,0 +1,37 @@
+[package]
+name = "app-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+app-core = { path = "../../platform/core" }
+app-platform = { path = "../../platform/server" }
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "io-util", "process", "time", "sync", "fs"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs", "set-header"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+ring = "0.17.14"
+rand_core = { version = "0.6", features = ["getrandom"] }
+base64 = "0.22"
+sha2 = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+chrono = { version = "0.4.42", default-features = false, features = ["std", "clock"] }
+chrono-tz = "0.10.4"
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+
+[dev-dependencies]
+app-platform = { path = "../../platform/server", features = ["test-support"] }
+# Certificates of the public address's own tests.
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+# The paused clock of the slice tests.
+tokio = { version = "1", features = ["test-util"] }
+
+[build-dependencies]
+app-core = { path = "../../platform/core" }
+serde_json = "1"

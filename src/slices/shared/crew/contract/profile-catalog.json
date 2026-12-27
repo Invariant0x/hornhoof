@@ -1,0 +1,728 @@
+[
+  {
+    "id": "software",
+    "skills": [
+      "eng-programming",
+      "eng-code-review",
+      "eng-testing",
+      "eng-ios-development",
+      "eng-android-development",
+      "eng-api-design",
+      "eng-databases",
+      "eng-debugging",
+      "eng-test-automation",
+      "eng-architecture",
+      "eng-markup-layout"
+    ],
+    "en": [
+      "Software development",
+      "Builds and maintains software: web, iOS, Android, APIs and databases, in clean code to the field's standards and the project's architecture."
+    ],
+    "ru": [
+      "Разработка ПО",
+      "Пишет и сопровождает программы: web, iOS, Android, API и базы данных, чистым кодом по стандартам области и архитектуре проекта."
+    ],
+    "pt-BR": [
+      "Desenvolvimento de software",
+      "Cria e mantém software: web, iOS, Android, APIs e bancos de dados, com código limpo nos padrões da área e na arquitetura do projeto."
+    ],
+    "aliases": {
+      "en": [
+        "iOS",
+        "Android",
+        "Web development",
+        "Backend",
+        "Frontend",
+        "Programmer",
+        "Developer"
+      ],
+      "ru": [
+        "iOS",
+        "Android",
+        "Веб-разработка",
+        "Бэкенд",
+        "Фронтенд",
+        "Программист",
+        "Разработчик"
+      ],
+      "pt-BR": [
+        "iOS",
+        "Android",
+        "Desenvolvimento web",
+        "Back-end",
+        "Front-end",
+        "Programador",
+        "Desenvolvedor"
+      ]
+    }
+  },
+  {
+    "id": "release-ops",
+    "skills": [],
+    "en": [
+      "Operations and release",
+      "Deploys, monitors and keeps services running: builds, CI/CD, releases and incident response."
+    ],
+    "ru": [
+      "Эксплуатация и выпуск",
+      "Развёртывание, мониторинг и работа сервисов: сборки, CI/CD, релизы и разбор сбоев."
+    ],
+    "pt-BR": [
+      "Operação e lançamento de versões",
+      "Implanta, monitora e mantém serviços no ar: builds, CI/CD, versões e resposta a incidentes."
+    ],
+    "aliases": {
+      "en": [
+        "DevOps",
+        "CI/CD",
+        "Deployment",
+        "Monitoring",
+        "Release",
+        "SRE"
+      ],
+      "ru": [
+        "DevOps",
+        "CI/CD",
+        "Развёртывание",
+        "Мониторинг",
+        "Релиз",
+        "Сборка"
+      ],
+      "pt-BR": [
+        "DevOps",
+        "CI/CD",
+        "Implantação",
+        "Monitoramento",
+        "Release",
+        "SRE"
+      ]
+    }
+  },
+  {
+    "id": "security",
+    "skills": [],
+    "en": [
+      "Security",
+      "Threat review, access and secrets hygiene, dependency and code security checks."
+    ],
+    "ru": [
+      "Безопасность",
+      "Анализ угроз, доступы и секреты, проверка зависимостей и кода на уязвимости."
+    ],
+    "pt-BR": [
+      "Segurança",
+      "Análise de ameaças, acessos e segredos, verificação de dependências e código."
+    ],
+    "aliases": {
+      "en": [
+        "AppSec",
+        "Vulnerabilities",
+        "Threat model",
+        "Access control"
+      ],
+      "ru": [
+        "Уязвимости",
+        "Модель угроз",
+        "Доступы",
+        "Секреты"
+      ],
+      "pt-BR": [
+        "Vulnerabilidades",
+        "Modelo de ameaças",
+        "Controle de acesso",
+        "Segredos"
+      ]
+    }
+  },
+  {
+    "id": "product",
+    "skills": [
+      "hypothesis-testing",
+      "product-metrics",
+      "experiment-plan",
+      "product-launch",
+      "user-feedback",
+      "customer-journey-map"
+    ],
+    "en": [
+      "Product",
+      "Decides what to build and why: hypotheses, experiments, metrics, launches and feedback."
+    ],
+    "ru": [
+      "Продукт",
+      "Решает, что и зачем делать: гипотезы, эксперименты, метрики, запуски и обратная связь."
+    ],
+    "pt-BR": [
+      "Produto",
+      "Define o que construir e por quê: hipóteses, experimentos, métricas, lançamentos e feedback."
+    ],
+    "aliases": {
+      "en": [
+        "Product manager",
+        "Roadmap",
+        "Backlog"
+      ],
+      "ru": [
+        "Продакт-менеджер",
+        "Дорожная карта",
+        "Бэклог"
+      ],
+      "pt-BR": [
+        "Gerente de produto",
+        "Roadmap",
+        "Backlog"
+      ]
+    }
+  },
+  {
+    "id": "ux-ui",
+    "skills": [
+      "eng-interface-design",
+      "prototyping",
+      "ux-writing",
+      "design-system",
+      "accessibility-review",
+      "interface-layout"
+    ],
+    "en": [
+      "UX/UI design and design system",
+      "User flows, interfaces, prototypes, interface copy, accessibility and the design system."
+    ],
+    "ru": [
+      "UX/UI-дизайн и дизайн-система",
+      "Сценарии, интерфейсы, прототипы, тексты интерфейса, доступность и дизайн-система."
+    ],
+    "pt-BR": [
+      "Design UX/UI e design system",
+      "Fluxos, interfaces, protótipos, textos de interface, acessibilidade e design system."
+    ],
+    "aliases": {
+      "en": [
+        "UX",
+        "UI",
+        "Product designer",
+        "Wireframes"
+      ],
+      "ru": [
+        "UX",
+        "UI",
+        "Дизайнер интерфейсов",
+        "Макеты"
+      ],
+      "pt-BR": [
+        "UX",
+        "UI",
+        "Designer de produto",
+        "Wireframes"
+      ]
+    }
+  },
+  {
+    "id": "brand",
+    "skills": [],
+    "en": [
+      "Brand and visual communication",
+      "Identity, logos, illustrations, presentations and one visual style across channels."
+    ],
+    "ru": [
+      "Бренд и визуальная коммуникация",
+      "Айдентика, логотипы, иллюстрации, презентации и единый визуальный стиль."
+    ],
+    "pt-BR": [
+      "Marca e comunicação visual",
+      "Identidade, logotipos, ilustrações, apresentações e um estilo visual único."
+    ],
+    "aliases": {
+      "en": [
+        "Graphic design",
+        "Logo",
+        "Illustration",
+        "Visual identity"
+      ],
+      "ru": [
+        "Графический дизайн",
+        "Логотип",
+        "Иллюстрации",
+        "Айдентика"
+      ],
+      "pt-BR": [
+        "Design gráfico",
+        "Logotipo",
+        "Ilustração",
+        "Identidade visual"
+      ]
+    }
+  },
+  {
+    "id": "3d-animation",
+    "skills": [],
+    "en": [
+      "3D and animation",
+      "3D models, scenes, rigging, motion design and animation."
+    ],
+    "ru": [
+      "3D и анимация",
+      "3D-модели, сцены, риггинг, моушн-дизайн и анимация."
+    ],
+    "pt-BR": [
+      "3D e animação",
+      "Modelos 3D, cenas, rigging, motion design e animação."
+    ],
+    "aliases": {
+      "en": [
+        "3D modeling",
+        "Motion design",
+        "Rigging",
+        "Blender"
+      ],
+      "ru": [
+        "3D-моделирование",
+        "Моушн-дизайн",
+        "Риггинг",
+        "Blender"
+      ],
+      "pt-BR": [
+        "Modelagem 3D",
+        "Motion design",
+        "Rigging",
+        "Blender"
+      ]
+    }
+  },
+  {
+    "id": "video-audio",
+    "skills": [],
+    "en": [
+      "Video production and sound",
+      "Scripts, shooting plans, editing, sound, voice-over and music."
+    ],
+    "ru": [
+      "Видеопроизводство и звук",
+      "Сценарии, съёмка, монтаж, звук, озвучка и музыка."
+    ],
+    "pt-BR": [
+      "Produção de vídeo e som",
+      "Roteiros, gravação, edição, som, locução e música."
+    ],
+    "aliases": {
+      "en": [
+        "Video editing",
+        "Sound design",
+        "Voice-over",
+        "Podcast"
+      ],
+      "ru": [
+        "Видеомонтаж",
+        "Звукорежиссура",
+        "Озвучка",
+        "Подкаст"
+      ],
+      "pt-BR": [
+        "Edição de vídeo",
+        "Design de som",
+        "Locução",
+        "Podcast"
+      ]
+    }
+  },
+  {
+    "id": "research",
+    "skills": [
+      "user-research",
+      "research-source-search",
+      "research-fact-check",
+      "research-data-comparison",
+      "research-literature-review",
+      "research-question-prep",
+      "research-assumption-check",
+      "research-competitor-analysis",
+      "research-audience-analysis",
+      "research-source-catalog",
+      "research-interview-analysis",
+      "research-quote-check",
+      "research-market-overview"
+    ],
+    "en": [
+      "Market and user research",
+      "Sources, interviews, audiences, competitors and market overviews; checks facts and assumptions."
+    ],
+    "ru": [
+      "Исследования рынка и пользователей",
+      "Источники, интервью, аудитории, конкуренты и обзор рынка; проверка фактов и допущений."
+    ],
+    "pt-BR": [
+      "Pesquisa de mercado e usuários",
+      "Fontes, entrevistas, públicos, concorrentes e visão do mercado; checa fatos e premissas."
+    ],
+    "aliases": {
+      "en": [
+        "Researcher",
+        "Desk research",
+        "Surveys"
+      ],
+      "ru": [
+        "Исследователь",
+        "Кабинетное исследование",
+        "Опросы"
+      ],
+      "pt-BR": [
+        "Pesquisador",
+        "Pesquisa documental",
+        "Pesquisas de opinião"
+      ]
+    }
+  },
+  {
+    "id": "data-analytics",
+    "skills": [
+      "analytics-spreadsheet-work",
+      "analytics-statistics",
+      "analytics-risk-assessment",
+      "analytics-forecasting",
+      "analytics-pivot-tables",
+      "analytics-data-cleaning",
+      "analytics-visualization",
+      "analytics-metric-validation",
+      "analytics-funnel-analysis",
+      "analytics-cohort-analysis",
+      "analytics-anomaly-detection",
+      "analytics-root-cause-analysis"
+    ],
+    "en": [
+      "Data analytics",
+      "Cleans and analyzes data: statistics, funnels, cohorts, forecasts, anomalies and charts."
+    ],
+    "ru": [
+      "Аналитика данных",
+      "Очистка и анализ данных: статистика, воронки, когорты, прогнозы, аномалии и графики."
+    ],
+    "pt-BR": [
+      "Análise de dados",
+      "Limpa e analisa dados: estatística, funis, coortes, previsões, anomalias e gráficos."
+    ],
+    "aliases": {
+      "en": [
+        "Data analyst",
+        "SQL",
+        "Dashboards",
+        "BI"
+      ],
+      "ru": [
+        "Аналитик данных",
+        "SQL",
+        "Дашборды",
+        "BI"
+      ],
+      "pt-BR": [
+        "Analista de dados",
+        "SQL",
+        "Dashboards",
+        "BI"
+      ]
+    }
+  },
+  {
+    "id": "marketing",
+    "skills": [],
+    "en": [
+      "Marketing and growth",
+      "Positioning, campaigns, SEO, social media, acquisition and retention."
+    ],
+    "ru": [
+      "Маркетинг и рост",
+      "Позиционирование, кампании, SEO, соцсети, привлечение и удержание."
+    ],
+    "pt-BR": [
+      "Marketing e crescimento",
+      "Posicionamento, campanhas, SEO, redes sociais, aquisição e retenção."
+    ],
+    "aliases": {
+      "en": [
+        "SEO",
+        "Social media",
+        "Growth marketing",
+        "Campaigns"
+      ],
+      "ru": [
+        "SEO",
+        "Соцсети",
+        "Привлечение клиентов",
+        "Реклама"
+      ],
+      "pt-BR": [
+        "SEO",
+        "Redes sociais",
+        "Growth marketing",
+        "Campanhas"
+      ]
+    }
+  },
+  {
+    "id": "content",
+    "skills": [
+      "ops-technical-documentation",
+      "ops-localization"
+    ],
+    "en": [
+      "Editing, content and localization",
+      "Writes and edits texts, documentation and articles; translation and localization."
+    ],
+    "ru": [
+      "Редактура, контент и локализация",
+      "Пишет и редактирует тексты, документацию и статьи; перевод и локализация."
+    ],
+    "pt-BR": [
+      "Edição, conteúdo e localização",
+      "Escreve e edita textos, documentação e artigos; tradução e localização."
+    ],
+    "aliases": {
+      "en": [
+        "Copywriting",
+        "Editor",
+        "Translation",
+        "Proofreading"
+      ],
+      "ru": [
+        "Копирайтинг",
+        "Редактор",
+        "Перевод",
+        "Корректура"
+      ],
+      "pt-BR": [
+        "Redação publicitária",
+        "Editor",
+        "Tradução",
+        "Revisão de texto"
+      ]
+    }
+  },
+  {
+    "id": "sales",
+    "skills": [],
+    "en": [
+      "Sales and partnerships",
+      "Leads, proposals, negotiations, partner deals and the sales pipeline."
+    ],
+    "ru": [
+      "Продажи и партнёрства",
+      "Лиды, предложения, переговоры, партнёрские сделки и воронка продаж."
+    ],
+    "pt-BR": [
+      "Vendas e parcerias",
+      "Leads, propostas, negociações, acordos com parceiros e funil de vendas."
+    ],
+    "aliases": {
+      "en": [
+        "Business development",
+        "CRM",
+        "Account manager"
+      ],
+      "ru": [
+        "Развитие бизнеса",
+        "CRM",
+        "Менеджер по продажам"
+      ],
+      "pt-BR": [
+        "Desenvolvimento de negócios",
+        "CRM",
+        "Executivo de contas"
+      ]
+    }
+  },
+  {
+    "id": "support",
+    "skills": [],
+    "en": [
+      "Customer support",
+      "Answers customers, resolves requests, keeps the knowledge base and passes feedback on."
+    ],
+    "ru": [
+      "Поддержка клиентов",
+      "Отвечает клиентам, решает обращения, ведёт базу знаний и передаёт обратную связь."
+    ],
+    "pt-BR": [
+      "Suporte ao cliente",
+      "Atende clientes, resolve solicitações, mantém a base de conhecimento e repassa feedback."
+    ],
+    "aliases": {
+      "en": [
+        "Help desk",
+        "Customer success",
+        "Knowledge base"
+      ],
+      "ru": [
+        "Служба поддержки",
+        "Работа с клиентами",
+        "База знаний"
+      ],
+      "pt-BR": [
+        "Central de ajuda",
+        "Sucesso do cliente",
+        "Base de conhecimento"
+      ]
+    }
+  },
+  {
+    "id": "finance",
+    "skills": [],
+    "en": [
+      "Finance and planning",
+      "Budgets, unit economics, cash flow, financial models and plans."
+    ],
+    "ru": [
+      "Финансы и планирование",
+      "Бюджеты, юнит-экономика, денежный поток, финансовые модели и планы."
+    ],
+    "pt-BR": [
+      "Finanças e planejamento",
+      "Orçamentos, economia unitária, fluxo de caixa, modelos financeiros e planos."
+    ],
+    "aliases": {
+      "en": [
+        "Budget",
+        "Financial model",
+        "Unit economics",
+        "Accounting"
+      ],
+      "ru": [
+        "Бюджет",
+        "Финансовая модель",
+        "Юнит-экономика",
+        "Бухгалтерия"
+      ],
+      "pt-BR": [
+        "Orçamento",
+        "Modelo financeiro",
+        "Economia unitária",
+        "Contabilidade"
+      ]
+    }
+  },
+  {
+    "id": "markets",
+    "skills": [
+      "markets-quote-analysis",
+      "markets-trading-journal-review",
+      "markets-trading-fees",
+      "markets-risk-scenarios",
+      "markets-liquidity-analysis",
+      "markets-practice-trading",
+      "markets-exchange-data-check",
+      "markets-portfolio-drawdown",
+      "markets-strategy-check",
+      "markets-volume-dynamics",
+      "markets-period-comparison",
+      "markets-result-review"
+    ],
+    "en": [
+      "Market and strategy research",
+      "Exchange data, quotes, liquidity, risk scenarios and strategy checks."
+    ],
+    "ru": [
+      "Исследование рынков и стратегий",
+      "Данные бирж, котировки, ликвидность, сценарии риска и проверка стратегий."
+    ],
+    "pt-BR": [
+      "Pesquisa de mercados e estratégias",
+      "Dados de bolsa, cotações, liquidez, cenários de risco e estratégias."
+    ],
+    "aliases": {
+      "en": [
+        "Trading analysis",
+        "Exchange data",
+        "Backtesting",
+        "Crypto"
+      ],
+      "ru": [
+        "Биржевой анализ",
+        "Данные бирж",
+        "Бэктест",
+        "Криптовалюты"
+      ],
+      "pt-BR": [
+        "Análise de trading",
+        "Dados de bolsa",
+        "Backtesting",
+        "Cripto"
+      ]
+    }
+  },
+  {
+    "id": "operations",
+    "skills": [
+      "ops-work-planning",
+      "ops-team-coordination",
+      "ops-quality-control",
+      "ops-report-preparation",
+      "ops-task-decomposition",
+      "ops-prioritization",
+      "ops-time-estimation",
+      "ops-dependency-mapping",
+      "ops-retrospective",
+      "ops-meeting-summary"
+    ],
+    "en": [
+      "Operations management",
+      "Plans and breaks down work, sets priorities and estimates, maps dependencies, checks quality and reports."
+    ],
+    "ru": [
+      "Операционное управление",
+      "Планирует и декомпозирует работу, ставит приоритеты и сроки, ищет зависимости, контролирует качество и отчитывается."
+    ],
+    "pt-BR": [
+      "Gestão de operações",
+      "Planeja e divide o trabalho, define prioridades e prazos, mapeia dependências, controla a qualidade e reporta."
+    ],
+    "aliases": {
+      "en": [
+        "Project manager",
+        "Delivery manager"
+      ],
+      "ru": [
+        "Менеджер проекта",
+        "Руководитель проекта"
+      ],
+      "pt-BR": [
+        "Gerente de projeto",
+        "Gestor de entregas"
+      ]
+    }
+  },
+  {
+    "id": "coordination",
+    "officerOnly": true,
+    "skills": [
+      "mission-dialogue",
+      "mission-scope",
+      "mission-research",
+      "mission-team",
+      "mission-display",
+      "mission-steward",
+      "ops-schedule",
+      "ops-meeting"
+    ],
+    "en": [
+      "Crew coordination",
+      "The first officer's own work: the goal, scope, materials, team design, schedule, meetings, dashboard and crew welfare."
+    ],
+    "ru": [
+      "Координация команды",
+      "Работа старпома: цель, масштаб, материалы, подбор команды, расписание, совещания, сводка и забота об экипаже."
+    ],
+    "pt-BR": [
+      "Coordenação da tripulação",
+      "O trabalho do imediato: objetivo, escopo, materiais, equipe, agenda, reuniões, painel e bem-estar da tripulação."
+    ],
+    "aliases": {
+      "en": [
+        "First officer"
+      ],
+      "ru": [
+        "Старпом"
+      ],
+      "pt-BR": [
+        "Imediato"
+      ]
+    }
+  }
+]

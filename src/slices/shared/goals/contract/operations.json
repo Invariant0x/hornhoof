@@ -1,0 +1,16 @@
+{
+  "approved": {
+    "callers": ["shared/plan-start"],
+    "caller": "the start of an approved plan, its last step",
+    "input": { "title": "the goal", "result": "what it gives" },
+    "output": { "outcome": "refused when it cannot be written, then status and message" },
+    "rule": "the goal is confirmed with this title and result, the ship keeps its name; a goal marked `failed` is written anew without the mark, also with the same words; a repeat writes nothing"
+  },
+  "failed": {
+    "callers": ["shared/inbox"],
+    "caller": "the mailbox, when the first officer's answer to the captain's own word declares the goal failed",
+    "input": {},
+    "output": { "outcome": "refused when it cannot be written, then status and message" },
+    "rule": "the confirmed goal is marked `failed` with its title and the time; marked already, nothing is written; with no confirmed goal it is refused"
+  }
+}

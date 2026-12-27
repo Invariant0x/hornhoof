@@ -1,0 +1,272 @@
+[
+  {
+    "id": "software",
+    "ru": {
+      "request": "После перезагрузки теряется открытый диалог. Исправь в вебе и на Android.",
+      "negative": "Подбери шрифт для айдентики"
+    },
+    "en": {
+      "request": "The open dialog is lost after a reload. Fix it on the web and on Android.",
+      "negative": "Pick a font for the brand identity"
+    },
+    "pt-BR": {
+      "request": "Depois de recarregar, o diálogo aberto se perde. Corrija na web e no Android.",
+      "negative": "Escolha uma fonte para a identidade visual"
+    }
+  },
+  {
+    "id": "release-ops",
+    "ru": {
+      "request": "Подготовь безопасное обновление одной установки с откатом.",
+      "negative": "Сравни цены конкурентов"
+    },
+    "en": {
+      "request": "Prepare a safe update of one installation with a rollback.",
+      "negative": "Compare competitors' prices"
+    },
+    "pt-BR": {
+      "request": "Prepare uma atualização segura de uma instalação com rollback.",
+      "negative": "Compare os preços dos concorrentes"
+    }
+  },
+  {
+    "id": "security",
+    "ru": {
+      "request": "Проверь, что после исключения сотрудник теряет доступ к проекту.",
+      "negative": "Добавь фильтр по цвету"
+    },
+    "en": {
+      "request": "Check that a removed member loses access to the project.",
+      "negative": "Add a color filter"
+    },
+    "pt-BR": {
+      "request": "Verifique se um membro excluído perde o acesso ao projeto.",
+      "negative": "Adicione um filtro por cor"
+    }
+  },
+  {
+    "id": "product",
+    "ru": {
+      "request": "Сократи время от регистрации до первого поручения.",
+      "negative": "Исправь ошибку SQL"
+    },
+    "en": {
+      "request": "Shorten the time from sign-up to the first assignment.",
+      "negative": "Fix the SQL error"
+    },
+    "pt-BR": {
+      "request": "Reduza o tempo entre o cadastro e a primeira tarefa.",
+      "negative": "Corrija o erro de SQL"
+    }
+  },
+  {
+    "id": "ux-ui",
+    "ru": {
+      "request": "Умести кнопки мостика на телефоне и сохрани понятную навигацию.",
+      "negative": "Пересчитай удержание пользователей"
+    },
+    "en": {
+      "request": "Fit the bridge buttons on a phone and keep the navigation clear.",
+      "negative": "Recalculate user retention"
+    },
+    "pt-BR": {
+      "request": "Faça os botões da ponte caberem no celular e mantenha a navegação clara.",
+      "negative": "Recalcule a retenção de usuários"
+    }
+  },
+  {
+    "id": "brand",
+    "ru": {
+      "request": "Собери единый стиль сайта и мобильного приложения из наших макетов.",
+      "negative": "Напиши миграцию БД"
+    },
+    "en": {
+      "request": "Build one style for the website and the mobile app from our mockups.",
+      "negative": "Write a database migration"
+    },
+    "pt-BR": {
+      "request": "Monte um estilo único para o site e o app a partir dos nossos layouts.",
+      "negative": "Escreva uma migração do banco de dados"
+    }
+  },
+  {
+    "id": "3d-animation",
+    "ru": {
+      "request": "Согласуй сцепление шлюзов при повороте модуля и убери рывки камеры.",
+      "negative": "Составь расписание продаж"
+    },
+    "en": {
+      "request": "Align the airlock coupling when the module turns and remove the camera jerks.",
+      "negative": "Draw up a sales schedule"
+    },
+    "pt-BR": {
+      "request": "Ajuste o acoplamento das eclusas quando o módulo gira e elimine os trancos da câmera.",
+      "negative": "Monte um cronograma de vendas"
+    }
+  },
+  {
+    "id": "video-audio",
+    "ru": {
+      "request": "Собери из записи 30-секундную демонстрацию с субтитрами.",
+      "negative": "Исследуй рынок студий"
+    },
+    "en": {
+      "request": "Cut a 30-second demo with subtitles from the recording.",
+      "negative": "Research the market of studios"
+    },
+    "pt-BR": {
+      "request": "Monte uma demonstração de 30 segundos com legendas a partir da gravação.",
+      "negative": "Pesquise o mercado de estúdios"
+    }
+  },
+  {
+    "id": "research",
+    "ru": {
+      "request": "Сравни три сервиса по отзывам целевой аудитории и ценам.",
+      "negative": "Проверь торговую стратегию"
+    },
+    "en": {
+      "request": "Compare three services by target-audience reviews and prices.",
+      "negative": "Check a trading strategy"
+    },
+    "pt-BR": {
+      "request": "Compare três serviços pelas avaliações do público-alvo e pelos preços.",
+      "negative": "Verifique uma estratégia de trading"
+    }
+  },
+  {
+    "id": "data-analytics",
+    "ru": {
+      "request": "Почему у мобильных пользователей изменилась конверсия за неделю?",
+      "negative": "Напиши письмо партнёру"
+    },
+    "en": {
+      "request": "Why did the conversion of mobile users change over the week?",
+      "negative": "Write a letter to a partner"
+    },
+    "pt-BR": {
+      "request": "Por que a conversão dos usuários móveis mudou na semana?",
+      "negative": "Escreva uma carta para um parceiro"
+    }
+  },
+  {
+    "id": "marketing",
+    "ru": {
+      "request": "Подготовь привлечение первых 100 команд и тест двух объявлений.",
+      "negative": "Обнови драйвер видеокарты"
+    },
+    "en": {
+      "request": "Prepare the acquisition of the first 100 teams and a test of two ads.",
+      "negative": "Update the graphics card driver"
+    },
+    "pt-BR": {
+      "request": "Prepare a aquisição das primeiras 100 equipes e um teste de dois anúncios.",
+      "negative": "Atualize o driver da placa de vídeo"
+    }
+  },
+  {
+    "id": "content",
+    "ru": {
+      "request": "Адаптируй подсказки приложения для Бразилии.",
+      "negative": "Назначь руководителя отдела"
+    },
+    "en": {
+      "request": "Adapt the app's hints for Brazil.",
+      "negative": "Appoint a department head"
+    },
+    "pt-BR": {
+      "request": "Adapte as dicas do app para o Brasil.",
+      "negative": "Nomeie um chefe de departamento"
+    }
+  },
+  {
+    "id": "sales",
+    "ru": {
+      "request": "Подготовь предложение интегратору по итогам встречи.",
+      "negative": "Смонтируй ролик для сайта"
+    },
+    "en": {
+      "request": "Prepare an offer to the integrator after the meeting.",
+      "negative": "Edit a video clip for the website"
+    },
+    "pt-BR": {
+      "request": "Prepare uma proposta para o integrador depois da reunião.",
+      "negative": "Edite um vídeo para o site"
+    }
+  },
+  {
+    "id": "support",
+    "ru": {
+      "request": "Пользователь не видит оплаченную подписку, помоги разобраться.",
+      "negative": "Спроектируй логотип"
+    },
+    "en": {
+      "request": "A user can't see the subscription they paid for, help sort it out.",
+      "negative": "Design a logo"
+    },
+    "pt-BR": {
+      "request": "Um usuário não vê a assinatura que pagou, ajude a resolver.",
+      "negative": "Crie um logotipo"
+    }
+  },
+  {
+    "id": "finance",
+    "ru": {
+      "request": "Сравни смету команды для двух вариантов подписок.",
+      "negative": "Разработай алгоритм рендеринга"
+    },
+    "en": {
+      "request": "Compare the team's cost estimate for two subscription options.",
+      "negative": "Develop a rendering algorithm"
+    },
+    "pt-BR": {
+      "request": "Compare a estimativa de custo da equipe para duas opções de assinatura.",
+      "negative": "Desenvolva um algoritmo de renderização"
+    }
+  },
+  {
+    "id": "markets",
+    "ru": {
+      "request": "Сравни две гипотезы на истории котировок с учётом комиссий.",
+      "negative": "Собери отзывы о конкурентах"
+    },
+    "en": {
+      "request": "Compare two hypotheses on the quote history, taking fees into account.",
+      "negative": "Collect reviews of competitors"
+    },
+    "pt-BR": {
+      "request": "Compare duas hipóteses no histórico de cotações, considerando as taxas.",
+      "negative": "Reúna avaliações sobre os concorrentes"
+    }
+  },
+  {
+    "id": "operations",
+    "ru": {
+      "request": "Найди, какие поручения задерживают выпуск и кому нужна помощь.",
+      "negative": "Создай звуковую дорожку"
+    },
+    "en": {
+      "request": "Find which assignments are holding up the release and who needs help.",
+      "negative": "Create a soundtrack"
+    },
+    "pt-BR": {
+      "request": "Descubra quais tarefas estão atrasando o lançamento e quem precisa de ajuda.",
+      "negative": "Crie uma trilha sonora"
+    }
+  },
+  {
+    "id": "coordination",
+    "ru": {
+      "request": "Нужны два разработчика и дизайнер, один разработчик на локальной модели.",
+      "negative": "Переведи текст кнопки"
+    },
+    "en": {
+      "request": "We need two developers and a designer, one developer on a local model.",
+      "negative": "Translate the button text"
+    },
+    "pt-BR": {
+      "request": "Precisamos de dois desenvolvedores e um designer, um desenvolvedor em modelo local.",
+      "negative": "Traduza o texto do botão"
+    }
+  }
+]
