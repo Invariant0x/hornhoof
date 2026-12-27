@@ -254,7 +254,7 @@ fn without_rules(prompt: String, language: &str) -> String {
 /// message), and what stands beside it.
 pub(super) fn fleet_prompts(body: &Value) -> Result<(String, String), String> {
     let (history, message) = parse(body)?;
-    let language = body["language"].as_str().unwrap_or("en");
+    let language = body["language"].as_str().unwrap_or_default();
     let standing = standing_of(&message, language);
     let message = app_core::standing::sift(&message, |_| false);
     let prompt = without_rules(build_prompt(&history, &message, language), language);
@@ -347,7 +347,7 @@ pub(super) async fn reply(
         Some(_) => lane::Cli::for_task(&target.kind),
         None => lane::Cli::of(&target.kind),
     };
-    let language = body["language"].as_str().unwrap_or("en").to_owned();
+    let language = body["language"].as_str().unwrap_or_default().to_owned();
     let standing = standing_of(&message, &language);
     // Turns before this one are counted before their program tidies its old journals away.
     super::tokens::later(&target.home, &target.kind);
@@ -374,7 +374,7 @@ pub(super) async fn reply(
             context,
             &with_room(&message),
             files.display.as_deref(),
-            body["language"].as_str().unwrap_or("en"),
+            body["language"].as_str().unwrap_or_default(),
         );
         let model = Setting::from_model(body["model"].as_str());
         let effort = Setting::from_effort(body["effort"].as_str());

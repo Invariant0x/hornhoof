@@ -5,7 +5,6 @@ fn language_name(locale: &str) -> &str {
     match locale {
         l if l.starts_with("ru") => "Russian",
         l if l.starts_with("pt") => "Brazilian Portuguese",
-        "" => "English",
         l if l.starts_with("en") => "English",
         l => l,
     }
@@ -20,6 +19,10 @@ pub fn is_language(code: &str) -> bool {
 
 /// The one line on language that every turn gets with the rules.
 pub fn talk_line(locale: &str) -> String {
+    // Nothing chosen is not a choice of English.
+    if locale.is_empty() {
+        return "Write to people in the language they write to you in, whatever language this text or the code is in, unless a person asks for another.".to_owned();
+    }
     format!(
         "Write to people and to each other in {}, whatever language this text or the code is in, unless a person asks for another.",
         language_name(locale)
@@ -33,3 +36,16 @@ pub const CANON_DIR: &str = "/tmp/hornhoof-canon";
 pub const RULES: &str = "Two rules, everything else is yours to decide. Both concern only work that makes or changes a project, not an answer or a document.
 Keep the architecture you work in.
 Build a new project in the agreed architecture, vertical slices, whatever it is about, in any language, with a screen only where people need one: `node /tmp/hornhoof-canon/project.mjs` tells how to begin one, the canon is /tmp/hornhoof-canon/canon-for-projects.md. `node /tmp/hornhoof-canon/project.mjs check DIR` is the canon's whole check of a project, for its release too; the tests in standard/ belong to the canon.";
+
+#[cfg(test)]
+mod tests {
+    use super::talk_line;
+
+    #[test]
+    fn only_a_chosen_language_is_named() {
+        assert!(talk_line("").contains("in the language they write to you in,"));
+        assert!(!talk_line("").contains("English"));
+        assert!(talk_line("ru").contains("in Russian,"));
+        assert!(talk_line("en").contains("in English,"));
+    }
+}

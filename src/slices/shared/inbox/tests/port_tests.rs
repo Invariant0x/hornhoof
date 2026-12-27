@@ -517,10 +517,7 @@ async fn a_person_aboard_decides_in_any_turn_and_in_a_moment_of_their_own() {
     let context = batch["crewContext"].as_str().unwrap();
     assert!(context.contains("How one acts aboard.") && context.contains("By the window."));
     // Every turn says in whose language a person is written to.
-    assert!(
-        context.contains("in that person's language (the captain's: en)"),
-        "{context}"
-    );
+    assert!(context.contains("in that person's language."), "{context}");
     complete(&fx, &batch, act).await;
     assert_eq!(decided(), once);
     let page = fx.page("mira", "").await;

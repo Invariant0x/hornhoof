@@ -1307,7 +1307,8 @@ fn names(crew: &Value, ids: &[String], but: &str) -> String {
 /// F93: how the agent speaks with colleagues in this turn.
 /// How a turn of any kind ends and whom it can tell: an agent does not know by itself when its turn is over.
 fn acts(crew: &Value) -> String {
-    let language = crew["locale"].as_str().unwrap_or("en");
+    let chosen = crew["locale"].as_str().filter(|l| !l.is_empty());
+    let chosen = chosen.map_or(String::new(), |l| format!(" (the captain's: {l})"));
     let acts = "Your answer ends the turn: nothing you write after it reaches anyone, not even when a command you left running ends.
 To say something to the captain from any turn: {\"action\":\"captain\",\"text\":\"…\"}.
 To write to anybody privately, a colleague or a person: {\"action\":\"direct\",\"to\":\"name, several names or @all\",\"text\":\"…\"}; a colleague's answer comes back to you, a person writes when they do.
@@ -1316,7 +1317,7 @@ When the captain tells you to take an agent off the crew: {\"action\":\"dismiss\
 The head of a department, or the first officer, may give it a git repository of its own: {\"action\":\"repository\",\"department\":\"name\"} keeps one on the ship; \"url\" with \"entry\" (the id of the vault entry with its key) and \"branch\" puts it at an address.
 Where nothing needs saying (a reaction, a thanks, a line others have answered), answer with only {\"action\":\"silent\"} and nobody gets a message.";
     format!(
-        "{acts}\nWords for a person, a task's title and detail included, are in that person's language (the captain's: {language})."
+        "{acts}\nWords for a person, a task's title and detail included, are in that person's language{chosen}."
     )
 }
 
