@@ -2007,6 +2007,20 @@ async fn words_to_the_captain_do_not_stop_at_a_member() {
         to_anna.contains("Good day") && !to_anna.contains("Her remarks"),
         "{to_anna}"
     );
+    // Nor when the words to her stand in a block of their own.
+    let direct = json!({ "action": "direct", "to": "anna", "text": "Your page is ready" });
+    let crew = json!({ "action": "crew", "reply": "Your page is ready" });
+    for (id, block) in [("a-3", direct), ("a-4", crew)] {
+        h.write("mira", "anna", id).await;
+        let answer = format!("{{\"action\":\"captain\",\"text\":\"Her pay\"}}\n{block}");
+        h.answer("mira", &answer).await;
+        assert!(h.said_to("mira", "captain").await.contains("Her pay"));
+        let to_anna = h.said_to("mira", "anna").await;
+        assert!(
+            to_anna.contains("Your page is ready") && !to_anna.contains("Her pay"),
+            "{to_anna}"
+        );
+    }
     let task = json!({ "id": "t-1", "turn": "work" });
     let letter = json!({ "agent": "mira", "id": "w-1", "text": "Do it", "task": task });
     let tasks = app_platform::documents::crew_principal("task-turns", "Tasks");

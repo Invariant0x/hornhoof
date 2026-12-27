@@ -880,7 +880,10 @@ pub(in super::super) fn split(
                 }
                 post.conclusion = held.then(|| said.clone());
                 // Another person who asked reads what was said to them.
-                if !own || sender == "captain" || words_before.is_empty() {
+                let answered = !words_before.is_empty()
+                    || reply.is_some()
+                    || questions.iter().any(|(to, ..)| asked(to));
+                if !own || sender == "captain" || !answered {
                     shown.push(said);
                 }
             }
