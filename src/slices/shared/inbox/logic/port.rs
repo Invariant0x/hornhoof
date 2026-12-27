@@ -458,7 +458,19 @@ fn answer(doc: &MailboxFile, sender: &str, request: &str, now: u64) -> Value {
                 ("handIn", None),
             ],
         ),
-        _ => ("waiting", [("text", None), ("handIn", None)]),
+        _ => (
+            "waiting",
+            [
+                (
+                    "reason",
+                    meta.error_code
+                        .clone()
+                        .filter(|why| off_tab_worker::COPY_WAITS.contains(&why.as_str()))
+                        .map(Value::from),
+                ),
+                ("handIn", None),
+            ],
+        ),
     };
     let mut out = json!({ "state": word });
     for (key, value) in said {

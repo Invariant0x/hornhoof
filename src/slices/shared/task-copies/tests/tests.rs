@@ -496,6 +496,22 @@ fn a_base_with_a_lock_ending_segment_is_not_a_plain_branch() {
 }
 
 #[test]
+fn an_address_on_this_computer_that_the_repository_takes_reaches_git_here_too() {
+    let w = World::new("plain-http");
+    let mut target = w.target("t1");
+    // Nobody listens there: git must try, and say why it could not, not that it may not.
+    target.url = "http://127.0.0.1:1/acme/shop.git".into();
+    assert!(app_platform::git_address::parse(&target.url).is_some());
+    let refusal = w.place.prepare(&target).unwrap_err();
+    assert_eq!(refusal.code, "fetch_failed", "{}", refusal.message);
+    assert!(
+        !refusal.message.contains("not allowed"),
+        "{}",
+        refusal.message
+    );
+}
+
+#[test]
 fn paths_come_only_from_checked_ids_inside_the_root_and_hooks_never_run() {
     let w = World::new("paths");
     let mut bad = w.target("../escape");

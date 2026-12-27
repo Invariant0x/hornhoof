@@ -77,10 +77,14 @@ fn a_task_held_by_hand_names_its_letter_to_be_taken_off() {
             std::slice::from_ref(&letter)
         );
     }
-    // Closed with its result: its letter was answered, there is nothing to take off.
+    // Closed with a result, and a letter about it may still wait for its copy: it is named too.
     let mut accepted = task("a", "dev", "done");
     accepted["output"] = json!({"agentId": "dev", "text": "Report", "at": 77});
-    assert!(held(&board(vec![accepted]), &crew(), &BTreeSet::new()).is_empty());
+    accepted["remark"] = json!("Once more");
+    let closed = board(vec![accepted]);
+    let named = held(&closed, &crew(), &BTreeSet::new());
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0]["id"], work_id(&closed["items"][0]));
 }
 
 #[test]
@@ -762,4 +766,28 @@ fn the_longest_letter_with_many_files_fits_the_mailbox() {
     assert!(whole.len() <= 16 * 1024, "{}", whole.len());
     assert!(whole.contains("Снимок экрана 0.png"));
     assert!(naming("Do it", &files[..1]).ends_with("this task: Снимок экрана 0.png"));
+}
+
+#[test]
+fn whoever_keeps_the_board_hears_that_nobody_else_knows_of_a_stopped_task() {
+    let mut stopped = task("t-1", "dev", "blocked");
+    stopped["reason"] = json!(no_copy("invalid_url"));
+    let told = listed(&board(vec![stopped]));
+    let text = told[0]["text"].as_str().unwrap();
+    assert!(text.contains("is not an https address"), "{text}");
+    assert!(text.contains("Nobody else has been told"), "{text}");
+    assert!(text.contains("\"action\":\"captain\""), "{text}");
+}
+
+#[test]
+fn a_letter_that_waits_for_its_copy_says_so_on_the_card_until_answered() {
+    let start = board(vec![task("t-1", "dev", "active")]);
+    let id = first_id(&start);
+    let why = no_copy("storage");
+    let waiting = turn(&start, "t-1", "dev", &id, End::Waits(why), 7).unwrap();
+    assert_eq!(waiting["items"][0]["reason"], why);
+    assert_eq!(waiting["items"][0]["status"], "active");
+    assert!(turn(&waiting, "t-1", "dev", &id, End::Waits(why), 8).is_none());
+    let done = turn(&waiting, "t-1", "dev", &id, End::Answered("Done", None), 9).unwrap();
+    assert!(done["items"][0]["reason"].is_null());
 }

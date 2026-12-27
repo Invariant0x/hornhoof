@@ -160,6 +160,7 @@ fn told(input: &Value) -> Result<Value, OperationError> {
         ),
         Some("late") => turns::End::Late(input["answer"].as_str().map(|_| answer.as_str())),
         Some("told") => turns::End::Told,
+        Some("waits") => turns::End::Waits(turns::no_copy(text(&input["why"], "why")?)),
         // `turns_lost`: the mailbox has had its three tries. Any other `why`: the turn did not start.
         Some("gone") => match input["why"].as_str().filter(|why| *why != "turns_lost") {
             Some(why) => turns::End::NoCopy(turns::no_copy(why)),

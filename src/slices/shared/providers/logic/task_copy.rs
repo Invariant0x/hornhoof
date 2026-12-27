@@ -84,7 +84,7 @@ pub(super) fn answer_of(agent: &str, task: &str, answer: &Value) -> Result<Ready
 
 fn reason_of(reason: &Value) -> &'static str {
     // The refusals of path_of and open_copy.
-    const KNOWN: [&str; 13] = [
+    const KNOWN: [&str; 14] = [
         "forbidden",
         "no_task",
         "no_copy",
@@ -96,6 +96,7 @@ fn reason_of(reason: &Value) -> &'static str {
         "copy_not_found",
         "copy_branch",
         "copy_silent",
+        "invalid_url",
         "too_large",
         "busy",
     ];

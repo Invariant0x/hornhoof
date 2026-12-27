@@ -38,7 +38,11 @@ const BASE_MOVED: &str = "Another task was merged into main before your push, so
 const BRANCH_MOVED: &str = "The ship's branch of your task holds commits that yours do not continue, so yours were not taken; your copy keeps them. If you rewrote your own commits, run `git fetch origin` and `git push --force-with-lease origin HEAD`. If a colleague pushed there, run `git pull --no-rebase origin task-";
 const UNKEPT: &str = "The result was not written to the repository";
 /// Why a task's copy was not prepared (`path_of`), in words for the card.
-const NO_COPY: [(&str, &str); 5] = [
+const NO_COPY: [(&str, &str); 6] = [
+    (
+        "invalid_url",
+        "The repository address is not an https address",
+    ),
     ("copy_key", "The key does not fit the repository"),
     ("copy_not_found", "Repository not found"),
     ("copy_branch", "There is no such branch"),
@@ -57,6 +61,15 @@ const OLD: [&str; 18] = [
     "A chave não abre o repositório", "Repositório não encontrado", "Esse ramo não existe",
     "O repositório não responde", "O repositório da nave passa", "A cópia de trabalho da tarefa",
 ];
+
+/// Whether `why` says that the task's copy cannot be had.
+fn for_want_of_copy(why: &str) -> bool {
+    NO_COPY
+        .iter()
+        .map(|(_, words)| *words)
+        .chain([UNREADY])
+        .any(|words| why == words)
+}
 
 /// Whether the turns themselves stopped a task with `why`, and not a person.
 fn stopped_by_turns(why: &str) -> bool {
@@ -410,13 +423,14 @@ fn events(
             continue;
         };
         if let Some(why) = task["reason"].as_str().filter(|why| stopped_by_turns(why))
-            && status == Some("blocked")
+            && (status == Some("blocked") || open(task) && for_want_of_copy(why))
         {
             let count = tries(task) + 100 * returns(task);
             let title = task["title"].as_str().unwrap_or_default();
             events.push((
                 letter_id(id, "stop", over(task), count),
-                format!("The task \"{title}\" ({id}) is waiting. {why}."),
+                // The ship stopped it itself: whoever keeps the board is the only one who knows.
+                format!("The task \"{title}\" ({id}) is waiting. {why}. Nobody else has been told, neither the officer nor the captain. To tell the captain: {{\"action\":\"captain\",\"text\":\"…\"}}"),
             ));
         }
         for late in lates(task) {
@@ -609,7 +623,6 @@ pub(super) fn held(board: &Value, crew: &Value, excluded: &BTreeSet<String>) -> 
                 .filter_map(Value::as_str)
                 .filter(|id| worker_is(task, id, crew, excluded))
                 .map(|agent| work_letter(board, task, agent, None))
-                .filter(|letter| task["status"] != "done" || letter["send"] == "free")
         })
         .map(|letter| json!({ "agent": letter["agent"], "id": letter["id"] }))
         .collect()
@@ -708,6 +721,8 @@ pub(super) enum End<'a> {
     Asked(&'a [Value], Option<&'a str>),
     /// The letter of somebody taken off the task: what they answered, if anything came.
     Late(Option<&'a str>),
+    /// The letter waits for the task's copy, and why in words for the card.
+    Waits(&'a str),
     /// The person `agent` has the word that the task is theirs: not to be told again.
     Told,
     /// The mailbox gave it up: three turns failed, or the owner took it out.
@@ -836,7 +851,15 @@ pub(super) fn turn(
     if !theirs || work_letter(board, row, agent, None)["id"] != id {
         return None;
     }
+    // An answer came: the copy was had.
+    if matches!(end, End::Answered(..) | End::Asked(..))
+        && row["reason"].as_str().is_some_and(for_want_of_copy)
+    {
+        row.as_object_mut()?.remove("reason");
+    }
     match end {
+        End::Waits(why) if row["reason"] == why => return None,
+        End::Waits(why) => row["reason"] = json!(why),
         End::Started if row["status"] == "pending" => row["status"] = json!("active"),
         End::Started => return None,
         End::Asked(added, note) => {

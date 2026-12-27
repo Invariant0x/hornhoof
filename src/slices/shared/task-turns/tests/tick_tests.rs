@@ -154,6 +154,14 @@ fn nothing_is_sent_while_the_company_is_paused_or_the_agent_has_a_waiting_letter
 }
 
 #[test]
+fn a_letter_that_waits_for_its_copy_holds_back_no_other_of_its_agent() {
+    let ship = Ship::of(vec![letter("a", "dev", "free"), letter("b", "dev", "free")]);
+    ship.stands("a", json!({ "state": "waiting", "reason": "storage" }));
+    tick(&ship, false);
+    assert_eq!(ship.sent_ids(), ["b"]);
+}
+
+#[test]
 fn an_answer_a_lost_reply_and_a_given_up_letter_are_told_to_the_board() {
     let ship = Ship::of(vec![
         letter("a", "dev", "free"),

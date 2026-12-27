@@ -64,7 +64,7 @@
       "taskId": "the task",
       "agent": "the agent of the letter",
       "id": "the letter's number as `due` gave it",
-      "end": "started | answered | gone | late (of an agent taken off the task: kept for the keeper, never a result) | told (`agent` is the person who has the word: not told again)",
+      "end": "started | answered | gone | late (of an agent taken off the task: kept for the keeper, never a result) | waits (with `why`: the letter waits for the task's copy, the card says it) | told (`agent` is the person who has the word: not told again)",
       "why": "optional with gone: the code of why the turn did not start",
       "answer": "with answered: the reply",
       "handIn": "optional with answered: how the work was handed into the task's branch"

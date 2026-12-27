@@ -296,6 +296,61 @@ async fn a_turn_on_a_task_goes_alone_and_is_given_up_after_three_lost_turns() {
     );
 }
 
+/// With no copy of the repository the task's letter waits, told why; once the copy is had it goes out, once.
+#[tokio::test]
+async fn a_task_letter_waits_for_its_copy_and_goes_out_once() {
+    let mut fx = fixture("port-copy");
+    let task = json!({ "id": "t-1", "turn": "work" });
+    let letter = json!({ "agent": "mira", "id": "w-1", "text": "Do it", "task": task });
+    op(&fx, "task-turns", "send", letter).await.unwrap();
+    let had = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let copy = had.clone();
+    let runner = super::off_tab_tests::MockRunner::new(&[("mira", binding_a())], move |_, text| {
+        let had = text != "Do it" || copy.load(std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move {
+            match had {
+                true => Ok("Done".to_owned()),
+                false => Err(DeliveryError::Refused("storage".into())),
+            }
+        })
+    });
+    let asked = json!({ "agent": "mira", "requestIds": ["w-1"] });
+    for _ in 0..5 {
+        super::off_tab_tests::run_tick(&fx, runner.clone()).await;
+        let told = op(&fx, "task-turns", "answer", asked.clone()).await;
+        let waiting = json!({ "answers": [{ "state": "waiting", "reason": "storage" }] });
+        assert_eq!(told, Ok(waiting));
+        fx.advance(60_000);
+        fx.restart();
+    }
+    // The waiting letter holds up neither other work nor a person.
+    super::off_tab_tests::run_tick(&fx, runner.clone()).await;
+    let other = json!({ "id": "t-2", "turn": "work" });
+    let letter = json!({ "agent": "mira", "id": "w-2", "text": "Other", "task": other });
+    op(&fx, "task-turns", "send", letter).await.unwrap();
+    let person = fx
+        .send_plain("mira", "m-1", "Where are you?", binding_a())
+        .await;
+    super::off_tab_tests::run_tick(&fx, runner.clone()).await;
+    let talk = fx.letter("mira", &person).await;
+    assert_eq!(talk["deliveryState"], "completed", "{talk}");
+    let asked_other = json!({ "agent": "mira", "requestIds": ["w-2"] });
+    let told = op(&fx, "task-turns", "answer", asked_other).await.unwrap();
+    assert_eq!(told["answers"][0]["state"], "completed", "{told}");
+    had.store(true, std::sync::atomic::Ordering::SeqCst);
+    fx.advance(60_000);
+    fx.restart();
+    let before = runner.count();
+    for _ in 0..3 {
+        super::off_tab_tests::run_tick(&fx, runner.clone()).await;
+        fx.advance(60_000);
+        fx.restart();
+    }
+    assert_eq!(runner.count(), before + 1);
+    let told = op(&fx, "task-turns", "answer", asked).await.unwrap();
+    assert_eq!(told["answers"][0]["state"], "completed", "{told}");
+}
+
 /// A task's turn that says why it did not start gives the letter up with that code; a busy agent is waited for
 /// without count, and a letter of no task waits whatever is said.
 #[tokio::test]
@@ -304,7 +359,7 @@ async fn a_task_turn_that_says_why_it_did_not_start_is_no_busy_agent() {
     let busy = DeliveryError::Status(axum::http::StatusCode::CONFLICT);
     let task = json!({ "id": "t-1", "turn": "work" });
     for (answer, of_task, given_up) in [
-        (refused("copy_key"), true, Some("copy_key")),
+        (refused("unsafe_path"), true, Some("unsafe_path")),
         (refused("no_criteria"), true, Some("no_criteria")),
         (busy, true, None),
         (refused("attachments_unsupported"), false, None),
