@@ -89,3 +89,18 @@ test("a letter that was not saved leaves the log and goes back to the field", as
   expect(l.lines().map((x) => x.body)).toEqual(["earlier"]);
   expect(restore).toHaveBeenCalledWith("hello", refusalWords(undefined));
 });
+
+test("an answer the history already brought while the call was open is not written a second time", async () => {
+  let lines: Transcript = [];
+  let reading = 0;
+  const reread = vi.fn();
+  const port = { transcript: () => lines, add: (next: Transcript) => void (lines = next), alive: () => true, reading: () => reading, reread };
+  let answer!: (text: string) => void;
+  const sent = sendText("join them", () => new Promise<string>((resolve) => (answer = resolve)), { ...port, restore: () => undefined });
+  lines = [{ who: "me", body: "join them", id: "1" }, { who: "mira", body: "done", id: "2" }];
+  reading += 1;
+  answer("done");
+  await sent;
+  expect(lines.filter((line) => line.who === "mira")).toHaveLength(1);
+  expect(reread).toHaveBeenCalledOnce();
+});

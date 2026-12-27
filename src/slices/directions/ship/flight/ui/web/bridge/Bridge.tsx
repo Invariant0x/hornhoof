@@ -722,6 +722,8 @@ export default function Bridge({
             portrait={portrait}
             messages={logs}
             add={conversation.add}
+            reading={conversation.reading}
+            reread={conversation.reread}
             preview={conversation.preview}
             signal={motion && !paused && !activePage && (incoming?.agentId === activeId
               ? incoming.unread : activeId === leadId && !flightStarted)}
