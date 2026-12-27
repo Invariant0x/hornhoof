@@ -1086,8 +1086,14 @@ fn open_fds() -> usize {
 }
 
 /// Whether the lane's tmux session exists.
+/// Gone only when tmux says so: one that did not answer in 5 s (a starved machine) has said nothing, and the
+/// next look asks again.
 pub(in super::super) async fn session_alive(t: &dyn PaneTarget) -> bool {
-    run(t, &["has-session", "-t", NAME], None).await.is_some()
+    let Ok(mut c) = tmux(t) else {
+        return false;
+    };
+    c.args(["has-session", "-t", NAME]);
+    !matches!(timeout(Duration::from_secs(5), c.status()).await, Ok(Ok(st)) if !st.success())
 }
 
 /// [`session_alive`] for a caller that cannot wait.

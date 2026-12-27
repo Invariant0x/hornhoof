@@ -1181,6 +1181,37 @@ async fn a_turn_cut_at_its_enter_leaves_the_next_one_a_clean_line() {
     lanes.revoke_profile(&rig.target.id).await;
 }
 
+/// A tmux too slow to answer has not said that the session is gone: the turn and the line go on.
+#[tokio::test]
+async fn a_tmux_that_does_not_answer_is_not_a_line_that_ended() {
+    const MARK: &str = "HORNHOOF_SLOW_TMUX_CHILD";
+    const HANG: &str = "HORNHOOF_SLOW_TMUX_PATH";
+    if std::env::var_os(MARK).is_none() {
+        let dir = super::super::staging::Scratch::temporary().unwrap();
+        let hang = dir.0.join("hang");
+        let script = "#!/bin/sh\ncase \"$*\" in *has-session*) [ -f '@HANG@' ] && exec sleep 30 ;; esac\nexec @TMUX@ \"$@\"\n"
+            .replace("@HANG@", &hang.to_string_lossy());
+        let tmux = tmux_script(&dir.0, &script);
+        alone_with(
+            MARK,
+            &[
+                (HANG, hang.as_os_str()),
+                ("HORNHOOF_TMUX_BIN", tmux.as_os_str()),
+            ],
+        );
+        return;
+    }
+    let hang = PathBuf::from(std::env::var_os(HANG).unwrap());
+    let rig = Rig::new("slow-tmux");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    fs::write(&hang, "").unwrap();
+    assert!(lane.alive().await, "no answer was read as no session");
+    fs::remove_file(&hang).unwrap();
+    assert_eq!(lane.ask("первое").await, Ok("ответ #1: первое".into()));
+    lanes.revoke_profile(&rig.target.id).await;
+}
+
 /// The window changes its size while the letter is pasted into an open menu: the menu drawn anew is not the paste.
 #[tokio::test]
 async fn a_window_resized_during_a_paste_sends_no_enter_into_a_menu() {
@@ -5621,6 +5652,22 @@ async fn a_long_turn_left_behind_does_not_leave_the_line_busy() {
     assert!(abandoned.is_err());
     let answer = lane.ask("второе").await.unwrap();
     assert_eq!(answer, "ответ #2: второе");
+    lanes.revoke_profile(&rig.target.id).await;
+}
+
+/// A turn left behind that is never written and draws nothing does not hold the next letters for ever.
+#[tokio::test]
+async fn a_hung_line_is_ended_and_the_next_letter_gets_a_fresh_one() {
+    let rig = Rig::new("hung-line");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    let abandoned =
+        tokio::time::timeout(Duration::from_millis(900), lane.ask("HANGS первое")).await;
+    assert!(abandoned.is_err());
+    assert_eq!(lane.ask("второе").await, Err(BUSY.into()));
+    let (fresh, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    assert!(!Arc::ptr_eq(&lane, &fresh));
+    fresh.ask("третье").await.unwrap();
     lanes.revoke_profile(&rig.target.id).await;
 }
 
