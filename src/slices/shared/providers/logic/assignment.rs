@@ -120,7 +120,7 @@ pub(crate) fn claude_listed() -> Vec<Value> {
             let (first, rest) = id.split_at(1);
             serde_json::json!({"id": format!("claude-{id}"),
                 "name": format!("Claude {}{rest}", first.to_uppercase()),
-                "efforts": &CLAUDE_EFFORTS[..4], "default": *id == "opus"})
+                "efforts": app_core::EFFORTS, "default": *id == "opus"})
         })
         .collect()
 }

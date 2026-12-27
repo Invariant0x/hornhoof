@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
+use app_core::EFFORTS;
 use serde_json::{Value, json};
 
-const EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 const MAX: usize = 60;
 
 pub(super) fn native_slug(s: &str) -> bool {

@@ -1,5 +1,8 @@
 //! Common contracts independent of transport, game and persistence.
 
+/// The reasoning levels a person may choose for an agent, from the lowest.
+pub const EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
+
 /// The reasoning level of the first officer's role: the server that sends a turn to another computer
 /// names it in the order, as the slice that runs turns does at home.
 pub const OFFICER_EFFORT: &str = "xhigh";

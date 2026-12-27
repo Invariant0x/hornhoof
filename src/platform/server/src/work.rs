@@ -402,43 +402,34 @@ impl Dispatch {
                     return Err(DeliveryError::Interrupted);
                 }
                 if !status.is_success() {
-                    if status == StatusCode::CONFLICT
-                        && let Some(kind) = parse_owner_action(&bytes)
-                    {
+                    let said = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
+                    let coded = |code: &str| said["code"] == code;
+                    let conflict = status == StatusCode::CONFLICT;
+                    if conflict && said["error"] == "owner_action_required" {
                         guard.finish(State::Waiting);
-                        return Err(DeliveryError::OwnerAction(kind));
+                        return Err(DeliveryError::OwnerAction(owner_action(&said)));
                     }
-                    if status == StatusCode::CONFLICT && coded(&bytes, "busy") {
+                    if conflict && coded("busy") {
                         guard.finish(State::Cancelled);
                         return Err(DeliveryError::Busy);
                     }
                     // The ship's log keeps what was said of the failure; the letter itself keeps only a code.
-                    let said = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
-                    let said: String = said["error"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .chars()
-                        .take(200)
-                        .collect();
-                    eprintln!("turn of {} failed: {status} {said}", bound.worker.id);
+                    let words = said["error"].as_str().unwrap_or_default();
+                    let words: String = words.chars().take(200).collect();
+                    eprintln!("turn of {} failed: {status} {words}", bound.worker.id);
                     guard.finish(state_for_error(status, remote_machine));
-                    if status == StatusCode::CONFLICT && coded(&bytes, "outcome_unknown") {
+                    if conflict && coded("outcome_unknown") {
                         return Err(DeliveryError::Lost);
                     }
-                    if status == StatusCode::CONFLICT
-                        && let Some(why) = parse_refusal(&bytes)
-                    {
+                    if conflict && let Some(why) = refusal(&said) {
                         return Err(DeliveryError::Refused(why));
                     }
-                    if status == StatusCode::SERVICE_UNAVAILABLE && coded(&bytes, "machine-offline")
-                    {
+                    let unavailable = status == StatusCode::SERVICE_UNAVAILABLE;
+                    if unavailable && coded("machine-offline") {
                         return Err(DeliveryError::Away);
                     }
                     // Only an explicit refusal before model execution is safe to repeat: a pause that cut nothing.
-                    if status == StatusCode::SERVICE_UNAVAILABLE
-                        && !serde_json::from_slice::<Value>(&bytes)
-                            .is_ok_and(|v| v["code"] == pause::REFUSED_CODE && v["started"] != true)
-                    {
+                    if unavailable && (!coded(pause::REFUSED_CODE) || said["started"] == true) {
                         return Err(DeliveryError::Interrupted);
                     }
                     return Err(DeliveryError::Status(status));
@@ -447,10 +438,6 @@ impl Dispatch {
                     guard.finish(State::Failure);
                     return Err(DeliveryError::Status(StatusCode::BAD_GATEWAY));
                 };
-                if pause::paused_since(generation) {
-                    guard.finish(State::Cancelled);
-                    return Err(DeliveryError::Interrupted);
-                }
                 guard.finish(State::Finished);
                 Ok(reply)
             }
@@ -710,27 +697,15 @@ fn parse_chat_reply(bytes: &[u8]) -> Option<TaskReply> {
     Some(TaskReply { text, hand_in })
 }
 
-fn parse_owner_action(bytes: &[u8]) -> Option<Option<String>> {
-    let parsed = serde_json::from_slice::<Value>(bytes).ok()?;
-    if parsed.get("error").and_then(Value::as_str) != Some("owner_action_required") {
-        return None;
-    }
-    let kind = parsed
-        .get("kind")
-        .and_then(Value::as_str)
-        .filter(|k| matches!(*k, "trust" | "login" | "terms" | "other"))
-        .map(str::to_owned);
-    Some(kind)
+/// What the owner has to do, when it is one of the known things.
+fn owner_action(said: &Value) -> Option<String> {
+    let kind = said["kind"].as_str()?;
+    matches!(kind, "trust" | "login" | "terms" | "other").then(|| kind.to_owned())
 }
 
-fn parse_refusal(bytes: &[u8]) -> Option<String> {
-    let parsed = serde_json::from_slice::<Value>(bytes).ok()?;
-    let why = parsed.get("reason").and_then(Value::as_str)?;
+fn refusal(said: &Value) -> Option<String> {
+    let why = said["reason"].as_str()?;
     app_core::protocol::valid_refusal_code(why).then(|| why.to_owned())
-}
-
-fn coded(bytes: &[u8], code: &str) -> bool {
-    serde_json::from_slice::<Value>(bytes).is_ok_and(|v| v["code"] == code)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -946,7 +921,7 @@ fn effort_of(value: Option<&Value>) -> Option<String> {
     value
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| matches!(*s, "auto" | "low" | "medium" | "high" | "xhigh"))
+        .filter(|s| *s == "auto" || app_core::EFFORTS.contains(s))
         .map(str::to_owned)
 }
 

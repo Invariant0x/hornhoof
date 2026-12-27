@@ -2067,7 +2067,7 @@ fn validate_chat(value: &Value) -> Result<Value, &'static str> {
     if let Some(effort) = object.get("effort") {
         match effort.as_str() {
             Some("auto") => (),
-            Some("low" | "medium" | "high" | "xhigh") => input["effort"] = effort.clone(),
+            Some(level) if app_core::EFFORTS.contains(&level) => input["effort"] = effort.clone(),
             _ => return Err("Check the reasoning effort"),
         }
     }
