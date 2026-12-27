@@ -221,6 +221,9 @@
   font:
     var(--ui-regular) var(--ui-size-large)/var(--ui-leading-text) var(--ui-font);
 }
+.screen > [role="status"] {
+  margin-bottom: var(--ui-space-10);
+}
 .content {
   width: 100%;
   max-width: 1660px;

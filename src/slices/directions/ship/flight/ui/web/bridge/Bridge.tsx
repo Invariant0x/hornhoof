@@ -5,8 +5,8 @@ import type { WorldSnapshot } from "../../../../routines/contract/world";
 import { ListChecks, MessageSquare, Orbit, Users, SquareTerminal, X, Plus } from "lucide-react";
 import { tr } from "./labels";
 import { setFlightStatus } from "./pilot/departure";
-import { BrandMark, Button, CutFrame, MemberSettingsIcon, Count } from "#controls";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { BrandMark, Button, CutFrame, MemberSettingsIcon, Count, ScreenStrip } from "#controls";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { clampZoom, mountOrbit, startingCamera, type Yard, type CameraPreset, type CrewFactory, type Sailor } from "./orbit";
 import HullPicker, { linkedCount, type Navigation } from "./HullPicker";
 import { isHumanContact, type Contact, type Transcript } from "./communications";
@@ -226,6 +226,7 @@ export default function Bridge({
   const setCount = yard.change;
   const [selected, choose] = useState<string>();
   const [mapOpen, showMap] = useState(false);
+  const strip = useContext(ScreenStrip);
   const mapVisible = mapOpen && !!teamDirectory && !activePage && !yard.open && !yard.selection;
   useLayoutEffect(() => {
     if (!mapVisible) showMap(false);
@@ -586,6 +587,8 @@ export default function Bridge({
       <Dock yard={yard} paused={paused} />
       <div ref={canvas} className={styles.scenery} />
       <div className={styles.vignette} />
+      {/* A screen over the bridge shows the line in a row of its own. */}
+      {strip && !activePage && !mapVisible && <div className={styles.strip}>{strip}</div>}
       {wreck && (
         <p className={styles.wreck} role="status">
           {wreck.line}

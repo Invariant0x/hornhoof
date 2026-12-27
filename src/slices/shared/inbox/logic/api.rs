@@ -1135,8 +1135,12 @@ impl MailboxFile {
             if let Some(m) = self.meta.get_mut(lid) {
                 m.delivery_state = DeliveryState::Completed;
                 m.instruction = None;
-                // Judged once, with the answer: a suggestion in JSON is not public talk.
-                if m.public == Some(true) && looks_like_model_json(text.trim()) {
+                // Judged once, with the answer: a suggestion in JSON is not public talk. A command is: the
+                // chat reads it out in words.
+                if m.public == Some(true)
+                    && looks_like_model_json(text.trim())
+                    && command_of(text).is_none()
+                {
                     m.public = Some(false);
                 }
                 m.response_text = Some(text.to_owned());

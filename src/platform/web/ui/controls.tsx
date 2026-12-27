@@ -1,5 +1,5 @@
 export { default as dialogStyles } from "./dialog.module.css";
-export { Window } from "./Window";
+export { ScreenStrip, Window } from "./Window";
 export { Typing } from "./Typing";
 export { useViewState } from "./viewState";
 export { useViewActions } from "./viewActions";
@@ -183,6 +183,15 @@ export function LostNotice({ text }: { text: string }) {
   return (
     <CutFrame as="div" className={styles.lost} role="alert">
       <LostLinkIcon />
+      {text}
+    </CutFrame>
+  );
+}
+
+/** Work that waits for the captain: a warning, not a failure. */
+export function HeldNotice({ text }: { text: string }) {
+  return (
+    <CutFrame as="div" className={styles.held} role="status">
       {text}
     </CutFrame>
   );
