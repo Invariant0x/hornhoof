@@ -3,7 +3,7 @@
 
 use app_core::storage_pressure::bytes_over_ok;
 
-use super::MaintenanceInfo;
+use super::StorageHeadroom;
 
 /// What is short when the last check left more used than the level allows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,7 +14,7 @@ pub enum Full {
     Computer { free: u64 },
 }
 
-pub(super) fn short_of(info: &MaintenanceInfo) -> Full {
+pub(super) fn short_of(info: &StorageHeadroom) -> Full {
     match info.physical_free_bytes {
         Some(free) if within_share(info) => Full::Computer { free },
         _ => Full::Share {
@@ -24,7 +24,7 @@ pub(super) fn short_of(info: &MaintenanceInfo) -> Full {
     }
 }
 
-fn within_share(info: &MaintenanceInfo) -> bool {
+fn within_share(info: &StorageHeadroom) -> bool {
     bytes_over_ok(info.quota_bytes, info.total_used_bytes) == 0
 }
 
@@ -33,7 +33,7 @@ fn within_share(info: &MaintenanceInfo) -> bool {
 const COMPUTER_LOW: u64 = 1 << 30;
 
 /// Of `left` bytes still to free, how many are worth fetching again for.
-pub(super) fn worth_fetching_again(info: &MaintenanceInfo, left: u64) -> u64 {
+pub(super) fn worth_fetching_again(info: &StorageHeadroom, left: u64) -> u64 {
     match info.physical_free_bytes {
         Some(free) if within_share(info) => left.min(COMPUTER_LOW.saturating_sub(free)),
         _ => left,
@@ -50,8 +50,8 @@ mod tests {
         let gib = 1 << 30;
         let none = std::env::temp_dir().join("hh-full-none");
         let base = super::super::Store::new(none, 10 * gib);
-        let base = base.maintenance_info().unwrap();
-        let disk = |used: u64, free: u64| MaintenanceInfo {
+        let base = base.headroom().unwrap();
+        let disk = |used: u64, free: u64| StorageHeadroom {
             total_used_bytes: used,
             physical_free_bytes: Some(free),
             incomplete: false,

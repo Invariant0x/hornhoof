@@ -4,10 +4,10 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, ErrorKind};
-use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
 
-use super::retention::{InodeId, measure_dir_usage, measure_private_usage};
+use super::usage::{self, inode_id};
 
 /// Default minimum reserve kept for one atomic replacement write in headroom
 /// calculations (4 MiB on production quotas, scaled down for tiny quotas).
@@ -41,17 +41,12 @@ impl MeasuredTotals {
     }
 }
 
+#[derive(Default)]
 pub(super) struct RootCoordinator {
     state: Mutex<AccountingState>,
 }
 
 impl RootCoordinator {
-    fn new() -> Self {
-        Self {
-            state: Mutex::new(AccountingState::default()),
-        }
-    }
-
     pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, AccountingState> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
@@ -62,15 +57,20 @@ impl RootCoordinator {
         data_dir: &Path,
         private_dir: Option<&Path>,
     ) -> io::Result<MeasuredTotals> {
-        let walked = measure_dir_usage(data_dir)?;
-        let (private_bytes, private_partial) = match private_dir {
-            None => (0, false),
-            Some(path) => measure_private(data_dir, path, &walked.seen_inodes),
+        let mut seen = HashSet::new();
+        let data_bytes = usage::measure(data_dir, &mut seen, None)?;
+        // Inside the data folder it is counted already; around it, that folder is left out.
+        let private = match private_dir {
+            Some(path) if path.is_symlink() || !paths_overlap_within(data_dir, path) => {
+                let data = fs::symlink_metadata(data_dir).ok();
+                usage::measure(path, &mut seen, data.map(|meta| inode_id(&meta)))
+            }
+            _ => Ok(0),
         };
         let totals = MeasuredTotals {
-            data_bytes: walked.bytes,
-            private_bytes,
-            incomplete: private_partial,
+            data_bytes,
+            incomplete: private.is_err(),
+            private_bytes: private.unwrap_or(0),
         };
         self.lock().last = Some((private_dir.map(normalize_root_key), totals));
         Ok(totals)
@@ -90,171 +90,19 @@ impl RootCoordinator {
     }
 }
 
-/// The private folder's bytes, and whether that count is partial.
-fn measure_private(
-    data_dir: &Path,
-    priv_path: &Path,
-    seen_inodes: &HashSet<InodeId>,
-) -> (u64, bool) {
-    if fs::symlink_metadata(priv_path).is_ok_and(|m| m.file_type().is_symlink()) {
-        return (0, true);
-    }
-    if paths_overlap_within(data_dir, priv_path) {
-        return (0, false);
-    }
-    let walked = measure_private_usage(priv_path, Some(seen_inodes), Some(data_dir));
-    (walked.bytes, walked.unreadable)
-}
-
-/// Upper bound for idle coordinator entries retained in `REGISTRY` after
-/// dead/deleted roots are evicted, preventing unbounded memory growth across
-/// ephemeral or rotated storage roots while keeping active roots warm.
-const MAX_IDLE_COORDINATORS: usize = 64;
-
-static REGISTRY: OnceLock<Mutex<HashMap<PathBuf, Arc<RootCoordinator>>>> = OnceLock::new();
-
-fn prune_registry(
-    registry: &Mutex<HashMap<PathBuf, Arc<RootCoordinator>>>,
-    key: PathBuf,
-) -> Arc<RootCoordinator> {
-    // Snapshot idle candidate paths without holding the global mutex during filesystem I/O.
-    let idle_candidates: Vec<PathBuf> = {
-        let map = registry.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = map.get(&key) {
-            return Arc::clone(existing);
-        }
-        map.iter()
-            .filter(|(_, coord)| Arc::strong_count(coord) == 1)
-            .map(|(path, _)| path.clone())
-            .collect()
-    };
-
-    let deleted: Vec<PathBuf> = idle_candidates
-        .into_iter()
-        .filter(|path| !path.exists())
-        .collect();
-
-    let mut map = registry.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(existing) = map.get(&key) {
-        return Arc::clone(existing);
-    }
-    for path in deleted {
-        if map.get(&path).is_some_and(|c| Arc::strong_count(c) == 1) {
-            map.remove(&path);
-        }
-    }
-    // Cap only idle entries; active roots currently held by callers are never evicted.
-    let idle_count = map.values().filter(|c| Arc::strong_count(c) == 1).count();
-    if idle_count > MAX_IDLE_COORDINATORS {
-        let mut excess = idle_count - MAX_IDLE_COORDINATORS;
-        map.retain(|_, coord| {
-            if excess > 0 && Arc::strong_count(coord) == 1 {
-                excess -= 1;
-                false
-            } else {
-                true
-            }
-        });
-    }
-    let coord = Arc::new(RootCoordinator::new());
-    map.insert(key, Arc::clone(&coord));
-    coord
-}
-
+/// One for a root, whoever opened it and by whatever path: a server has a few of them.
 pub(super) fn coordinator_for(dir: &Path) -> Arc<RootCoordinator> {
+    static ROOTS: LazyLock<Mutex<HashMap<PathBuf, Arc<RootCoordinator>>>> =
+        LazyLock::new(Mutex::default);
     let key = normalize_root_key(dir);
-    let registry = REGISTRY.get_or_init(|| Mutex::new(HashMap::new()));
-    {
-        let map = registry.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = map.get(&key) {
-            return Arc::clone(existing);
-        }
-    }
-    prune_registry(registry, key)
+    let mut roots = ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+    Arc::clone(roots.entry(key).or_default())
 }
 
-#[cfg(test)]
-pub(super) fn registry_count_under(prefix: &Path) -> usize {
-    let norm = normalize_root_key(prefix);
-    let registry = REGISTRY.get_or_init(|| Mutex::new(HashMap::new()));
-    let map = registry.lock().unwrap_or_else(|e| e.into_inner());
-    map.keys().filter(|k| k.starts_with(&norm)).count()
-}
-
-/// Canonicalizes the deepest existing ancestor so independent `Store` handles
-/// (created before or after `dir` exists, or via symlinked OS temp prefixes
-/// like `/var` -> `/private/var`) share the exact same coordinator lock.
+/// The same for every path to one folder, through a link too, and whether it is there yet or not.
 pub(super) fn normalize_root_key(path: &Path) -> PathBuf {
-    let abs = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map(|cwd| cwd.join(path))
-            .unwrap_or_else(|_| path.to_path_buf())
-    };
-    if let Ok(canon) = fs::canonicalize(&abs) {
-        return canon;
-    }
-    // Resolve the deepest existing prefix before lexical cleaning so paths like
-    // `symlink/../newdir` follow OS symlink resolution instead of popping the
-    // symlink lexically.
-    {
-        let mut tail = Vec::new();
-        let mut cursor = abs.as_path();
-        loop {
-            match fs::canonicalize(cursor) {
-                Ok(mut base) => {
-                    for comp in tail.into_iter().rev() {
-                        base.push(comp);
-                    }
-                    return lexical_clean(&base);
-                }
-                Err(_) => match (cursor.file_name(), cursor.parent()) {
-                    (Some(name), Some(parent)) if parent != cursor => {
-                        tail.push(name.to_os_string());
-                        cursor = parent;
-                    }
-                    _ => break,
-                },
-            }
-        }
-    }
-    let cleaned = lexical_clean(&abs);
-    let mut tail = Vec::new();
-    let mut cursor = cleaned.as_path();
-    loop {
-        match fs::canonicalize(cursor) {
-            Ok(mut base) => {
-                for comp in tail.into_iter().rev() {
-                    base.push(comp);
-                }
-                return base;
-            }
-            Err(_) => {
-                if let Some(name) = cursor.file_name() {
-                    tail.push(name.to_os_string());
-                }
-                match cursor.parent() {
-                    Some(parent) if parent != cursor => cursor = parent,
-                    _ => return cleaned,
-                }
-            }
-        }
-    }
-}
-
-fn lexical_clean(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    crate::system::canonicalize_existing_prefix(&path)
 }
 
 /// Returns true if `candidate` is the same directory as `root` or strictly
@@ -266,15 +114,8 @@ fn paths_overlap_within(root: &Path, candidate: &Path) -> bool {
 }
 
 pub(super) fn is_space_error(err: &io::Error) -> bool {
-    if err.kind() == ErrorKind::StorageFull {
-        return true;
-    }
-    #[cfg(unix)]
-    {
-        // ENOSPC = 28 (Linux/macOS), EDQUOT = 122 (Linux) / 69 (macOS).
-        if matches!(err.raw_os_error(), Some(28 | 122 | 69)) {
-            return true;
-        }
-    }
-    false
+    matches!(
+        err.kind(),
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded
+    )
 }

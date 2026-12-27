@@ -176,7 +176,6 @@ fn directory_in_place_of_file_is_rejected() {
     ));
 }
 
-#[cfg(unix)]
 #[test]
 fn symlinks_are_rejected() {
     use std::os::unix::fs::symlink;
@@ -341,40 +340,6 @@ fn partial_write_and_enospc_preserve_existing_data_and_clean_tmp() {
     assert_eq!(kept, Some(json!({"name": "Целый"})));
 }
 
-#[test]
-fn enospc_triggers_pressure_cleanup_and_retries_once() {
-    let tmp = TempDir::new("enospc-retry");
-    let root = tmp.path().join("data");
-    write_aged(
-        &root.join("state/.old.json.tmp-77-1"),
-        &[b't'; 256],
-        Duration::from_secs(3600),
-    );
-    let store = Store::new(root.clone(), 4096);
-
-    let mut attempts = 0usize;
-    store
-        .write_json_with_writer(
-            "state/ship.json",
-            &json!({"name": "После очистки"}),
-            |tmp_path, target, data| {
-                attempts += 1;
-                if attempts == 1 {
-                    return Err(io::Error::new(ErrorKind::StorageFull, "simulated ENOSPC"));
-                }
-                write_atomic(tmp_path, target, data)
-            },
-        )
-        .unwrap();
-
-    assert_eq!(attempts, 2);
-    assert!(!root.join("state/.old.json.tmp-77-1").exists());
-    assert_eq!(
-        store.read_json::<Value>("state/ship.json").unwrap(),
-        Some(json!({"name": "После очистки"}))
-    );
-}
-
 // ---------------------------------------------------------------------------
 // Concurrency across independent Store handles
 // ---------------------------------------------------------------------------
@@ -467,16 +432,14 @@ fn private_dir_actual_space_counts_against_quota_and_is_never_purged() {
         .unwrap();
     assert_eq!(store.used_bytes().unwrap(), 260);
 
-    // Explicit maintenance must never delete anything inside private_dir.
-    let report = store.run_maintenance().unwrap();
-    assert_eq!(report.freed_bytes, 0);
+    // The check past the threshold must never delete anything of these inside private_dir.
+    assert_eq!(store.check().unwrap().1, 0);
     assert!(private.join(secret_name).is_file());
     assert!(private.join(private_temp).is_file());
     assert!(private.join(private_cache).is_file());
 
-    // Maintenance info accounts for private space without leaking any filename.
-    let info = store.maintenance_info().unwrap();
-    assert!(info.private_dir_configured);
+    // The measure accounts for private space without leaking any filename.
+    let info = store.headroom().unwrap();
     assert!(!info.incomplete);
     assert_eq!(info.private_used_bytes, 200);
     assert_eq!(info.data_used_bytes, 60);
@@ -495,7 +458,7 @@ fn private_dir_overlapping_data_dir_is_not_double_counted() {
     fs::write(nested_private.join("identity.pem"), vec![b'k'; 100]).unwrap();
 
     let store = Store::new(data.clone(), 500).with_private_dir(nested_private);
-    let info = store.maintenance_info().unwrap();
+    let info = store.headroom().unwrap();
     assert_eq!(info.data_used_bytes, 100);
     assert_eq!(info.private_used_bytes, 0);
     assert_eq!(info.total_used_bytes, 100);
@@ -551,7 +514,6 @@ fn quota_env_parsing_defaults_and_bounds() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn unreadable_private_dir_zeroes_headroom_without_purging() {
     use std::os::unix::fs::symlink;
@@ -574,7 +536,6 @@ fn unreadable_private_dir_zeroes_headroom_without_purging() {
 
 /// One folder nobody can read (an agent's test suite leaves such a thing in its clone) or nested past the
 /// walk's depth is skipped: the rest is counted and the ship keeps writing.
-#[cfg(unix)]
 #[test]
 fn a_folder_that_cannot_be_measured_stops_no_write() {
     use std::os::unix::fs::PermissionsExt;
@@ -636,46 +597,6 @@ fn a_big_file_is_not_reserved_twice() {
 }
 
 #[test]
-fn configured_from_defaults_and_private_dir() {
-    let tmp = TempDir::new("configured-from");
-    let data = tmp.path().join("data");
-    let priv_dir = tmp.path().join("priv");
-    fs::create_dir_all(&priv_dir).unwrap();
-    fs::write(priv_dir.join("k.bin"), vec![1u8; 42]).unwrap();
-
-    let store = Store::configured_from(data, DEFAULT_QUOTA_BYTES, Some(priv_dir));
-    assert_eq!(DEFAULT_QUOTA_BYTES, 20 * 1024 * 1024 * 1024);
-    assert_eq!(store.used_bytes().unwrap(), 42);
-}
-
-// ---------------------------------------------------------------------------
-// Pressure cleanup, allowlist, age gating, and strict safety exclusions
-// ---------------------------------------------------------------------------
-
-#[test]
-fn the_check_takes_stale_temps_past_the_quota() {
-    let tmp = TempDir::new("pressure-cleanup");
-    let root = tmp.path().join("data");
-
-    write_aged(
-        &root.join("state/.old.json.tmp-42-9"),
-        &[b't'; 100],
-        Duration::from_secs(3600),
-    );
-    // Total stale expendable bytes = 100; quota = 200.
-    // What is written past the quota is kept; the monitor's check takes the leftovers away.
-    let store = Store::new(root.clone(), 200);
-    store
-        .write_json("state/ship.json", &string_of_json_len(120))
-        .unwrap();
-    store.check().unwrap();
-
-    let info = store.maintenance_info().unwrap();
-    assert!(!root.join("state/.old.json.tmp-42-9").exists());
-    assert_eq!(info.total_used_bytes, 120);
-}
-
-#[test]
 fn physical_free_space_only_lowers_headroom() {
     use super::coord::MeasuredTotals;
     assert_eq!(super::cap_by_physical(1000, 100, None), 1000);
@@ -697,7 +618,7 @@ fn physical_free_space_only_lowers_headroom() {
 }
 
 // ---------------------------------------------------------------------------
-// Headroom before running a provider & maintenance diagnostics
+// Headroom before running a provider
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -718,7 +639,7 @@ fn headroom_reserves_space_for_atomic_write() {
     assert!(h.can_fit(600));
     assert!(!h.can_fit(601));
 
-    // Add 350 bytes of stale cache -> available drops to 250 bytes.
+    // Add 350 bytes of a cache -> available drops to 250 bytes.
     write_aged(
         &root.join("cache/old-artifact.bin"),
         &[b'c'; 350],
@@ -727,65 +648,23 @@ fn headroom_reserves_space_for_atomic_write() {
     assert_eq!(store.headroom().unwrap().available_bytes, 250);
 }
 
-#[test]
-fn maintenance_info_reports_stats() {
-    let tmp = TempDir::new("maint-info");
-    let root = tmp.path().join("data");
-    let store = Store::new(root.clone(), 10_000);
-    store
-        .write_json("state/ship.json", &json!({"name": "Киль"}))
-        .unwrap();
-
-    let info = store.maintenance_info().unwrap();
-    assert_eq!(info.quota_bytes, 10_000);
-    assert!(!info.private_dir_configured);
-    assert!(info.available_headroom_bytes > 0);
-}
-
 // ---------------------------------------------------------------------------
-// Consistency regression tests: restart collisions, ENOSPC retry,
-// shared roots, hardlinks, nested private dirs, concurrent compaction, safety
+// Consistency regression tests: restart collisions, shared roots, hardlinks,
+// nested private dirs, concurrent checks
 // ---------------------------------------------------------------------------
 
 #[test]
-fn restart_temp_collision_retries_without_deleting_preexisting_staging_file() {
+fn a_write_whose_temporary_name_is_taken_leaves_that_file_alone() {
     let tmp = TempDir::new("tmp-collision");
-    let root = tmp.path().join("data");
-    let store = Store::new(root.clone(), 4096);
-    store
-        .write_json("state/ship.json", &json!({"name": "Прежний"}))
-        .unwrap();
-
-    let staging_bytes = b"{\"staging\":\"active\"}";
-    let mut collided_path: Option<PathBuf> = None;
-    let mut attempts = 0usize;
-    store
-        .write_json_with_writer(
-            "state/ship.json",
-            &json!({"name": "Обновлённый"}),
-            |tmp_path, target, data| {
-                attempts += 1;
-                if collided_path.is_none() {
-                    fs::write(tmp_path, staging_bytes)?;
-                    collided_path = Some(tmp_path.to_path_buf());
-                }
-                write_atomic(tmp_path, target, data)
-            },
-        )
-        .unwrap();
-
-    assert_eq!(attempts, 2);
-    let collided = collided_path.expect("collision path recorded");
-    assert_eq!(fs::read(&collided).unwrap(), staging_bytes);
-    assert_eq!(
-        store.read_json::<Value>("state/ship.json").unwrap(),
-        Some(json!({"name": "Обновлённый"}))
-    );
-    let ship_len = fs::metadata(root.join("state/ship.json")).unwrap().len();
-    assert_eq!(
-        store.used_bytes().unwrap(),
-        staging_bytes.len() as u64 + ship_len
-    );
+    let store = Store::new(tmp.path().join("data"), 4096);
+    let mut taken = PathBuf::new();
+    let wrote = store.write_json_with_writer("state/ship.json", &json!(1), |tmp, target, data| {
+        fs::write(tmp, b"of another write")?;
+        taken = tmp.to_path_buf();
+        write_atomic(tmp, target, data)
+    });
+    assert!(matches!(wrote, Err(StoreError::Io(e)) if e.kind() == ErrorKind::AlreadyExists));
+    assert_eq!(fs::read(taken).unwrap(), b"of another write");
 }
 
 #[test]
@@ -805,7 +684,7 @@ fn data_dir_nested_inside_private_dir_is_never_double_counted() {
         .write_json("state/b.json", &string_of_json_len(80))
         .unwrap();
 
-    let info = priv_handle.maintenance_info().unwrap();
+    let info = priv_handle.headroom().unwrap();
     assert_eq!(info.data_used_bytes, 170);
     assert_eq!(info.private_used_bytes, 120);
     assert_eq!(info.total_used_bytes, 290);
@@ -816,15 +695,15 @@ fn data_dir_nested_inside_private_dir_is_never_double_counted() {
         let sym_priv = tmp.path().join("sym-priv");
         symlink(&data, &sym_priv).unwrap();
         let sym_store = Store::new(data.clone(), quota).with_private_dir(sym_priv);
-        let sym_info = sym_store.maintenance_info().unwrap();
+        let sym_info = sym_store.headroom().unwrap();
         assert!(sym_info.incomplete);
         assert_eq!(sym_info.private_used_bytes, 0);
     }
 }
 
 #[test]
-fn concurrent_updates_compaction_and_restart_preserve_accounting_and_last_good_data() {
-    let tmp = TempDir::new("concurrent-compact-restart");
+fn concurrent_updates_checks_and_restart_preserve_accounting_and_last_good_data() {
+    let tmp = TempDir::new("concurrent-check-restart");
     let root = tmp.path().join("data");
     let quota = 4096;
     let init = Store::new(root.clone(), quota);
@@ -857,7 +736,7 @@ fn concurrent_updates_compaction_and_restart_preserve_accounting_and_last_good_d
             let store = Store::new(dir, quota);
             b.wait();
             for _ in 0..10 {
-                store.run_maintenance().unwrap();
+                store.check().unwrap();
             }
         }));
     }
@@ -899,9 +778,8 @@ fn concurrent_updates_compaction_and_restart_preserve_accounting_and_last_good_d
     restarted
         .write_json("state/project.json", &json!({"rev": 26, "ok": true}))
         .unwrap();
-    // The monitor's check, run at the start and every minute, takes the stale leftover.
-    restarted.check().unwrap();
 
+    // The write took what a killed one had left of its name.
     assert!(!root.join("state/.project.json.tmp-999-1").exists());
     assert!(root.join("state/.ship.json.tmp-999-2").is_file());
     assert_eq!(
@@ -920,124 +798,6 @@ fn concurrent_updates_compaction_and_restart_preserve_accounting_and_last_good_d
     );
 }
 
-#[test]
-fn i3_quota_pressure_safe_cleanup_preserves_tasks_and_allows_continuation() {
-    let tmp = TempDir::new("i3-recovery");
-    let data = tmp.path().join("data");
-    let priv_dir = tmp.path().join("private");
-    fs::create_dir_all(&data).unwrap();
-    fs::create_dir_all(&priv_dir).unwrap();
-
-    // Persist an existing project task + private vault record inside a tight 4 KiB quota.
-    let store = Store::new(data.clone(), 4096).with_private_dir(priv_dir.clone());
-    let initial_tasks = json!({
-        "records": {
-            "shared/assignments": {
-                "revision": 1,
-                "value": { "items": [{ "id": "t1", "title": "Keep across quota pressure", "status": "pending" }] }
-            }
-        }
-    });
-    store
-        .write_json("state/project.json", &initial_tasks)
-        .unwrap();
-    fs::write(priv_dir.join("vault.json"), b"{\"secret\":\"keep\"}").unwrap();
-
-    // Fill quota past critical (>=95%) with stale leftover temps.
-    let very_old = Duration::from_secs(60 * 60 * 24 * 15);
-    write_aged(
-        &data.join("state/.a.json.tmp-99999-2"),
-        &[b'x'; 2800],
-        very_old,
-    );
-    write_aged(
-        &data.join("state/.b.json.tmp-99999-3"),
-        &[b'y'; 800],
-        very_old,
-    );
-    write_aged(
-        &data.join("state/.project.json.tmp-99999-1"),
-        &[b't'; 300],
-        very_old,
-    );
-
-    // Reopen fresh handle to verify accounting and pressure signal.
-    let reopened = Store::new(data.clone(), 4096).with_private_dir(priv_dir.clone());
-    let before = reopened.pressure().unwrap();
-    assert!(
-        before.level == super::pressure::LEVEL_WARNING
-            || before.level == super::pressure::LEVEL_CRITICAL,
-        "expected warning/critical pressure, got {:?}",
-        before
-    );
-
-    // Safe maintenance frees the leftovers while keeping state/project.json and private/ intact.
-    let report = reopened.run_maintenance().unwrap();
-    assert!(
-        report.freed_bytes >= 3900,
-        "expected >=3900 freed, got {}",
-        report.freed_bytes
-    );
-    assert!(!data.join("state/.a.json.tmp-99999-2").exists());
-    assert!(!data.join("state/.b.json.tmp-99999-3").exists());
-    assert!(!data.join("state/.project.json.tmp-99999-1").exists());
-    assert!(data.join("state/project.json").is_file());
-    assert_eq!(
-        reopened.pressure().unwrap().level,
-        super::pressure::LEVEL_OK
-    );
-    assert_eq!(
-        fs::read(priv_dir.join("vault.json")).unwrap(),
-        b"{\"secret\":\"keep\"}"
-    );
-
-    // Continuation: saving a second task succeeds cleanly after safe cleanup.
-    let updated_tasks = json!({
-        "records": {
-            "shared/assignments": {
-                "revision": 2,
-                "value": {
-                    "items": [
-                        { "id": "t1", "title": "Keep across quota pressure", "status": "pending" },
-                        { "id": "t2", "title": "Saved after safe cleanup", "status": "pending" }
-                    ]
-                }
-            }
-        }
-    });
-    reopened
-        .write_json("state/project.json", &updated_tasks)
-        .unwrap();
-
-    let reread = Store::new(data, 4096).with_private_dir(priv_dir);
-    let survived: Value = reread.read_json("state/project.json").unwrap().unwrap();
-    assert_eq!(survived, updated_tasks);
-}
-
-#[test]
-fn coordinator_registry_evicts_deleted_roots_without_unbounded_growth() {
-    let base = TempDir::new("coord-evict");
-    // Touch 90 ephemeral storage roots and delete each one immediately.
-    for i in 0..90u32 {
-        let root = base.path().join(format!("ephemeral-{i}"));
-        let store = Store::new(root.clone(), 16 * 1024);
-        store
-            .write_json("state/probe.json", &json!({ "i": i }))
-            .unwrap();
-        fs::remove_dir_all(&root).unwrap();
-    }
-    // Trigger one more coordinator lookup so deleted idle entries are pruned.
-    let live = base.path().join("live-root");
-    let store = Store::new(live.clone(), 16 * 1024);
-    store
-        .write_json("state/probe.json", &json!({ "ok": true }))
-        .unwrap();
-
-    // Only the single live root should remain under `base`; all 90 deleted roots were reclaimed.
-    assert_eq!(super::coord::registry_count_under(base.path()), 1);
-}
-
-#[cfg(unix)]
 #[test]
 fn hardlink_between_data_and_private_is_counted_once() {
     let base = TempDir::new("hardlink");
@@ -1258,302 +1018,18 @@ fn slice_store_rejects_data_root_subdirectories_and_overlapping_private_roots() 
 }
 
 #[test]
-fn i3_1_fair_budget_prevents_starvation_across_root_dirs() {
-    let policy = RetentionPolicy::default();
-    let old_temp = Duration::from_secs(3600);
-    let now = SystemTime::now();
-
-    // Case 3: 250 files in aaa-bulk/ and zzz-bulk/ must not starve state/ or inbox/.
-    let t3 = TempDir::new("i3-1-bulk-bloat");
-    let d3 = t3.path().join("data");
-    for dir in ["aaa-bulk", "zzz-bulk"] {
-        for i in 0..250u32 {
-            let p = d3.join(format!("{dir}/blob-{i}.dat"));
-            fs::create_dir_all(p.parent().unwrap()).unwrap();
-            fs::write(&p, b"bulk").unwrap();
-        }
-    }
-    write_aged(&d3.join("state/.project.json.tmp-333-1"), b"tmp", old_temp);
-    write_aged(&d3.join("inbox/.agent.json.tmp-333-2"), b"tmp", old_temp);
-    let r3 =
-        super::retention::run_controlled_cleanup_with_cap(&d3, None, &policy, now, 200).unwrap();
-    assert!(r3.scan_truncated);
-    assert!(!d3.join("state/.project.json.tmp-333-1").exists());
-    assert!(!d3.join("inbox/.agent.json.tmp-333-2").exists());
-}
-
-#[test]
-fn maintenance_of_a_full_quota_takes_the_oldest_leftovers_and_keeps_the_rest() {
-    let tmp = TempDir::new("i3-recovery-maintain");
-    let data = tmp.path().join("data");
-    let priv_dir = tmp.path().join("private");
-    fs::create_dir_all(&priv_dir).unwrap();
-    let store = Store::new(data.clone(), 4096).with_private_dir(priv_dir.clone());
-    store
-        .write_json("state/project.json", &string_of_json_len(150))
-        .unwrap();
-    fs::write(priv_dir.join("vault.json"), b"secret").unwrap();
-    let leftovers = [
-        "state/.project.json.tmp-99999-1",
-        "state/.b.json.tmp-99999-2",
-        "state/.a.json.tmp-99999-3",
-    ];
-    write_aged(&data.join(leftovers[0]), &[b't'; 300], DAY * 40);
-    write_aged(&data.join(leftovers[1]), &[b'y'; 800], DAY * 30);
-    write_aged(&data.join(leftovers[2]), &[b'x'; 2800], DAY * 15);
-
-    let (after, _) = store.check().unwrap();
-    assert_eq!(kept(&data, &leftovers), [false, false, true]);
-    assert_eq!(after.freed_bytes, 1100);
-    assert_eq!(after.level, super::pressure::LEVEL_OK);
-    assert!(data.join("state/project.json").is_file());
-    assert!(priv_dir.join("vault.json").is_file());
-}
-
-#[test]
-fn maintenance_takes_the_older_crash_leftover_only_and_keeps_the_queue() {
-    let tmp = TempDir::new("i3-2-queue-maintain");
-    let data = tmp.path().join("data");
-    let store = Store::new(data.clone(), 4096);
-    let inbox = store.for_slice("shared/inbox").unwrap();
-    let queue = json!({ "pending": [{ "id": "msg-1", "task": "keep-queue-intact" }] });
-    inbox.write_json("inbox/agent-1.json", &queue).unwrap();
-    let leftovers = [
-        "inbox/.agent-1.json.tmp-777-1",
-        "team-log/.entry-1.json.tmp-777-2",
-    ];
-    let hour = DAY / 24;
-    write_aged(&data.join(leftovers[0]), &[b'q'; 1800], hour);
-    write_aged(&data.join(leftovers[1]), &[b'l'; 1800], hour * 3);
-    // A temp still in flight.
-    let spared = ["inbox/.agent-2.json.tmp-777-99"];
-    write_aged(&data.join(spared[0]), b"in-flight", Duration::ZERO);
-
-    let (after, _) = store.check().unwrap();
-    assert_eq!(kept(&data, &leftovers), [true, false]);
-    assert_eq!(after.freed_bytes, 1800);
-    assert_eq!(after.level, super::pressure::LEVEL_OK);
-    assert_eq!(kept(&data, &spared), [true]);
-    assert_eq!(
-        inbox.read_json::<Value>("inbox/agent-1.json").unwrap(),
-        Some(queue)
-    );
-}
-
-#[test]
-fn i3_2_inbox_and_team_log_stale_temp_cleanup_preserves_queue_and_recovers() {
-    let tmp = TempDir::new("i3-2-queue-recovery");
-    let data = tmp.path().join("data");
-    let priv_dir = tmp.path().join("private");
-    fs::create_dir_all(&data).unwrap();
-    fs::create_dir_all(&priv_dir).unwrap();
-
-    const QUOTA: u64 = 4096;
-    let store = Store::new(data.clone(), QUOTA).with_private_dir(priv_dir.clone());
-    let inbox = store.for_slice("shared/inbox").unwrap();
-    let team_log = store.for_slice("shared/team-log").unwrap();
-
-    let queue_v1 = json!({
-        "pending": [{ "id": "msg-1", "task": "keep-queue-intact" }]
-    });
-    let log_v1 = json!({ "entry": "event-1" });
-    let tasks = json!({ "items": [{ "id": "t1", "status": "open" }] });
-    let schedules = json!({ "jobs": [{ "id": "s1", "enabled": true }] });
-
-    inbox.write_json("inbox/agent-1.json", &queue_v1).unwrap();
-    team_log
-        .write_json("team-log/entry-1.json", &log_v1)
-        .unwrap();
-    store.write_json("state/project.json", &tasks).unwrap();
-    store
-        .write_json("state/schedules.json", &schedules)
-        .unwrap();
-    fs::write(priv_dir.join("vault.json"), br#"{"secret":"keep"}"#).unwrap();
-
-    // Simulate failed partial write (ENOSPC) -> must not corrupt queue or leave live temp behind.
-    let err = store
-        .write_json_with_writer(
-            "inbox/agent-1.json",
-            &json!({ "corrupt": true }),
-            |tmp, _dest, _| {
-                fs::write(tmp, br#"{"partial":"#)?;
-                Err(io::Error::new(
-                    io::ErrorKind::StorageFull,
-                    "simulated ENOSPC",
-                ))
-            },
-        )
-        .unwrap_err();
-    assert!(matches!(err, StoreError::Quota), "got {err:?}");
-    assert!(
-        fs::read_dir(data.join("inbox"))
-            .unwrap()
-            .filter_map(Result::ok)
-            .all(|e| !e.file_name().to_string_lossy().contains(".tmp-")),
-        "failed ENOSPC write must not leave .tmp-* files in inbox/"
-    );
-    assert_eq!(
-        inbox.read_json::<Value>("inbox/agent-1.json").unwrap(),
-        Some(queue_v1.clone())
-    );
-
-    // Seed aged crash leftovers + fresh in-flight temp..
-    let old_temp = Duration::from_secs(3600);
-    let pid = std::process::id();
-    let fresh_inbox_tmp = data
-        .join("inbox")
-        .join(format!(".agent-2.json.tmp-{pid}-99"));
-    write_aged(
-        &data.join("inbox/.agent-1.json.tmp-777-1"),
-        &[b'q'; 1700],
-        old_temp,
-    );
-    write_aged(
-        &data.join("team-log/.entry-1.json.tmp-777-2"),
-        &[b'l'; 1700],
-        old_temp,
-    );
-    fs::write(&fresh_inbox_tmp, b"in-flight").unwrap();
-
-    let before = store.pressure().unwrap();
-    assert!(
-        before.level == super::pressure::LEVEL_WARNING
-            || before.level == super::pressure::LEVEL_CRITICAL,
-        "expected pressure warning/critical, got {before:?}"
-    );
-    let report = store.run_maintenance().unwrap();
-    assert!(report.freed_bytes >= 3400, "freed={}", report.freed_bytes);
-    assert!(!data.join("inbox/.agent-1.json.tmp-777-1").exists());
-    assert!(!data.join("team-log/.entry-1.json.tmp-777-2").exists());
-    // Protected records and the fresh temp must survive.
-    assert!(fresh_inbox_tmp.is_file());
-    assert_eq!(
-        inbox.read_json::<Value>("inbox/agent-1.json").unwrap(),
-        Some(queue_v1)
-    );
-    assert_eq!(
-        team_log
-            .read_json::<Value>("team-log/entry-1.json")
-            .unwrap(),
-        Some(log_v1)
-    );
-    assert_eq!(
-        store.read_json::<Value>("state/project.json").unwrap(),
-        Some(tasks)
-    );
-    assert_eq!(
-        store.read_json::<Value>("state/schedules.json").unwrap(),
-        Some(schedules)
-    );
-    assert_eq!(
-        fs::read(priv_dir.join("vault.json")).unwrap(),
-        br#"{"secret":"keep"}"#
-    );
-
-    // Subsequent queue write succeeds and survives reopen.
-    let queue_v2 = json!({
-        "pending": [
-            { "id": "msg-1", "task": "keep-queue-intact" },
-            { "id": "msg-2", "task": "saved-after-cleanup" }
-        ]
-    });
-    inbox.write_json("inbox/agent-1.json", &queue_v2).unwrap();
-    let reopened = Store::new(data.clone(), QUOTA).with_private_dir(priv_dir);
-    let reopened_inbox = reopened.for_slice("shared/inbox").unwrap();
-    assert_eq!(
-        reopened_inbox
-            .read_json::<Value>("inbox/agent-1.json")
-            .unwrap(),
-        Some(queue_v2.clone())
-    );
-}
-
-// ---------------------------------------------------------------------------
-// Cleanup under pressure: the oldest files first, and only as many as needed
-// ---------------------------------------------------------------------------
-
-const DAY: Duration = Duration::from_secs(86400);
-
-/// Which of the files are still there.
-fn kept(root: &Path, files: &[&str]) -> Vec<bool> {
-    files.iter().map(|rel| root.join(rel).exists()).collect()
-}
-
-#[test]
-fn maintenance_stops_as_soon_as_the_level_is_ok() {
-    let tmp = TempDir::new("oldest-maintain");
-    let root = tmp.path().join("data");
-    let store = Store::new(root.clone(), 1000);
-    for n in 0..6 {
-        store
-            .write_json(&format!("state/doc-{n}.json"), &string_of_json_len(100))
-            .unwrap();
-    }
-    let files = ["a/.one.tmp-1-1", "b/.two.tmp-1-2", "c/.three.tmp-1-3"];
-    for (rel, age) in files.iter().zip([10, 30, 20]) {
-        write_aged(&root.join(rel), &[b'c'; 90], DAY * age);
-    }
-    // 870 of 1000: a little over the warning threshold, one file of 90 takes it below.
-    let (after, _) = store.check().unwrap();
-    assert_eq!(kept(&root, &files), [true, false, true]);
-    assert_eq!(after.freed_bytes, 90);
-    assert_eq!(after.level, super::pressure::LEVEL_OK);
-}
-
-#[cfg(unix)]
-#[test]
-fn a_file_that_cannot_be_removed_frees_nothing_and_the_next_oldest_goes() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let tmp = TempDir::new("oldest-locked");
-    let root = tmp.path().join("data");
-    let files = ["a/.one.tmp-1-1", "b/.two.tmp-1-2", "c/.three.tmp-1-3"];
-    for (rel, age) in files.iter().zip([30, 20, 10]) {
-        write_aged(&root.join(rel), &[b'c'; 100], DAY * age);
-    }
-    let locked = root.join("a");
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
-    let report = Store::new(root.clone(), 400).cleanup_until(Some(90));
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
-    assert_eq!(report.unwrap().freed_bytes, 100);
-    assert_eq!(kept(&root, &files), [true, false, true]);
-}
-
-#[test]
-fn a_full_cleanup_leaves_what_is_inside_a_git_folder() {
-    let tmp = TempDir::new("git-tree");
-    let root = tmp.path().join("data");
-    // The same name, old enough both times: one is an agent's file in a working copy.
-    let files = [
-        "task-copies/git/copies/t1/.draft.md.tmp-4242-1",
-        "task-copies/.draft.md.tmp-4242-1",
-    ];
-    for rel in files {
-        write_aged(&root.join(rel), b"draft", DAY);
-    }
-    let report = Store::new(root.clone(), 1024 * 1024)
-        .run_maintenance()
-        .unwrap();
-    assert_eq!(kept(&root, &files), [true, false]);
-    assert_eq!(report.removed_temp_files, 1);
-}
-
-#[test]
 fn a_write_passes_while_the_walk_goes_on() {
     let tmp = TempDir::new("walk-write");
     let store = Store::new(tmp.path().join("data"), 1 << 20);
     store.write_json("state/a.json", &json!(1)).unwrap();
     let other = store.clone();
     let (done, wrote) = std::sync::mpsc::channel();
-    super::retention::TEST_ON_WALK.set(Some(Box::new(move || {
+    super::usage::TEST_ON_WALK.set(Some(Box::new(move || {
         thread::spawn(move || done.send(other.write_json("state/b.json", &json!(2)).is_ok()));
         assert_eq!(wrote.recv_timeout(Duration::from_secs(5)), Ok(true));
     })));
     store.used_bytes().unwrap();
-    assert!(
-        super::retention::TEST_ON_WALK.take().is_none(),
-        "the walk ran"
-    );
+    assert!(super::usage::TEST_ON_WALK.take().is_none(), "the walk ran");
 }
 
 #[test]
@@ -1568,16 +1044,13 @@ fn the_disk_alone_holds_back_a_launch() {
 fn room_asked_for_and_not_had_is_reported_until_it_is_there() {
     let tmp = TempDir::new("short-of-room");
     let store = Store::new(tmp.path().join("data"), 1 << 20);
-    // What was asked for stays with the root's coordinator. Another test's new store drops an idle one whose
-    // folder is not there, as here; a server holds its folder from the start.
-    let _held = crate::storage::coord::coordinator_for(store.data_dir());
     store.used_bytes().unwrap();
     assert!(store.storage_shortfall().is_none());
     // Told from the last measure: whoever holds a record meanwhile does not wait for a walk of the disk.
-    super::retention::TEST_ON_WALK.set(Some(Box::new(|| ())));
+    super::usage::TEST_ON_WALK.set(Some(Box::new(|| ())));
     store.short_of_room(100, Some("Task t2 waits".into()));
     let (needed, room, waits) = store.storage_shortfall().expect("reported");
-    assert!(super::retention::TEST_ON_WALK.take().is_some(), "no walk");
+    assert!(super::usage::TEST_ON_WALK.take().is_some(), "no walk");
     assert_eq!(needed, room.available_bytes + 100);
     assert_eq!(waits.as_deref(), Some("Task t2 waits"));
 }
@@ -1602,14 +1075,13 @@ fn a_shortage_is_told_without_a_walk_and_is_gone_after_the_cleanup() {
     let tmp = TempDir::new("shortage-cleaned");
     let data = tmp.path().join("data");
     let hour = Duration::from_secs(3600);
-    write_aged(&data.join("state/.a.json.tmp-1-1"), &[0u8; 150], hour);
+    write_aged(&data.join("shared/.cache/a"), &[0u8; 150], hour);
     let store = Store::new(data.clone(), 100);
-    let _held = crate::storage::coord::coordinator_for(&data);
     assert!(store.storage_shortfall().is_none(), "nothing is walked yet");
     store.used_bytes().unwrap();
-    super::retention::TEST_ON_WALK.set(Some(Box::new(|| ())));
+    super::usage::TEST_ON_WALK.set(Some(Box::new(|| ())));
     assert!(store.storage_shortfall().is_some());
-    assert!(super::retention::TEST_ON_WALK.take().is_some(), "no walk");
+    assert!(super::usage::TEST_ON_WALK.take().is_some(), "no walk");
     store.check().unwrap();
     assert!(store.storage_shortfall().is_none());
 }
@@ -1620,7 +1092,6 @@ fn a_write_or_removal_takes_the_temporary_files_a_killed_process_left_for_that_n
     let root = tmp.path().to_path_buf();
     let store = Store::new(root.clone(), 1 << 20);
     let hour = Duration::from_secs(3600);
-    // `secrets/` is a folder no retention pass enters.
     let left = root.join("secrets/.token.json.tmp-7-3");
     let others = [
         ("secrets/.token.json.tmp-7-4", Duration::ZERO),
@@ -1632,13 +1103,17 @@ fn a_write_or_removal_takes_the_temporary_files_a_killed_process_left_for_that_n
     for (name, age) in others {
         write_aged(&root.join(name), b"kept", age);
     }
-    store.run_maintenance().unwrap();
     store.write_json("secrets/token.json", &json!(1)).unwrap();
     assert!(!left.exists(), "a write of the name takes it");
 
     write_aged(&left, b"old secret", hour);
     assert!(store.remove_file("secrets/token.json").unwrap());
     assert!(!left.exists(), "a removal of the name takes it");
+
+    // Killed in the very first write: the file itself never was.
+    write_aged(&left, b"old secret", hour);
+    assert!(!store.remove_file("secrets/token.json").unwrap());
+    assert!(!left.exists(), "so does one that finds no file");
 
     for (name, _) in others {
         assert!(root.join(name).exists(), "{name}");

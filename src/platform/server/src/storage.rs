@@ -1,6 +1,6 @@
 //! Native Rust storage layer with folder confinement, process-wide write
-//! serialization, quota accounting, private-volume space accounting,
-//! headroom checks, and controlled retention cleanup.
+//! serialization, quota accounting, private-volume space accounting and
+//! headroom checks.
 //!
 //! # Precise limitation
 //!
@@ -16,17 +16,13 @@ mod coord;
 mod full;
 mod lock;
 mod pressure;
-mod retention;
 mod room;
 pub mod seal;
+mod usage;
 pub(crate) use blobs::FileStamp;
 pub use full::Full;
 pub use lock::StoreLock;
 pub use pressure::{OverLimit, over_limit, start_pressure_monitor};
-#[cfg(test)]
-mod drain;
-#[cfg(test)]
-mod load_tests;
 #[cfg(test)]
 mod tests;
 
@@ -34,50 +30,39 @@ use std::cell::RefCell;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
+use std::os::fd::AsFd;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[cfg(unix)]
-use std::os::fd::AsFd;
-#[cfg(unix)]
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-
 use app_core::FeatureId;
+use rustix::fs::{Mode, OFlags};
+use rustix::io::Errno;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use coord::{MeasuredTotals, coordinator_for, is_space_error};
-pub(crate) use retention::store_temp_target;
-pub use retention::{CleanupReport, RetentionPolicy};
-use retention::{MAX_WALK_ENTRIES, run_bounded_cleanup};
 pub use room::CACHE_TAG;
 
-static TMP_COUNTER: OnceLock<AtomicU64> = OnceLock::new();
 thread_local! {
     static ACTIVE_STORE: RefCell<Option<Store>> = const { RefCell::new(None) };
 }
 
 const MAX_COMPONENT_LEN: usize = 255;
 const MAX_DEPTH: usize = 16;
-const READ_RETRY_LIMIT: usize = 16;
-const TMP_COLLISION_RETRY_LIMIT: usize = 64;
 const RESERVED_TOP_DIRS: &[&str] = &["state", "runtime", "cache", "diagnostics", "logs", "tmp"];
 const PLATFORM_STATE_STEMS: &[&str] = &["project", "installation", "owner-link"];
 
-fn tmp_counter() -> &'static AtomicU64 {
-    TMP_COUNTER.get_or_init(|| {
-        let seed = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| (d.as_nanos() as u64) & 0x00FF_FFFF_FFFF_FFFF)
-            .unwrap_or(0);
-        AtomicU64::new(seed)
-    })
-}
-
+/// Counts from the time of the start: a process ID repeats in a container, and the name must not.
 fn next_tmp_counter() -> u64 {
-    tmp_counter().fetch_add(1, Ordering::Relaxed)
+    static COUNTER: OnceLock<AtomicU64> = OnceLock::new();
+    let counter = COUNTER.get_or_init(|| {
+        let seed = SystemTime::now().duration_since(UNIX_EPOCH);
+        AtomicU64::new(seed.map_or(0, |d| d.as_nanos() as u64 & 0x00FF_FFFF_FFFF_FFFF))
+    });
+    counter.fetch_add(1, Ordering::Relaxed)
 }
 
 /// Default logical quota (20 GiB) when `APP_DATA_QUOTA_BYTES` is unset.
@@ -164,15 +149,19 @@ impl From<io::Error> for StoreError {
     }
 }
 
-/// Snapshot of remaining storage headroom before starting a provider or write.
+/// What is used and what is free, by one walk of the folders. No file names or paths.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageHeadroom {
     pub quota_bytes: u64,
     pub data_used_bytes: u64,
     pub private_used_bytes: u64,
+    /// The count is partial: see `MeasuredTotals::incomplete`.
+    pub incomplete: bool,
     pub total_used_bytes: u64,
     pub atomic_write_reserve_bytes: u64,
     pub available_bytes: u64,
+    /// What the disk itself can still take, whoever filled it; `None` when it cannot be read.
+    pub physical_free_bytes: Option<u64>,
 }
 
 impl StorageHeadroom {
@@ -196,28 +185,13 @@ impl StorageHeadroom {
             quota_bytes,
             data_used_bytes: totals.data_bytes,
             private_used_bytes: totals.private_bytes,
+            incomplete: totals.incomplete,
             total_used_bytes,
             atomic_write_reserve_bytes,
             available_bytes,
+            physical_free_bytes: physical_free,
         }
     }
-}
-
-/// Non-sensitive storage status summary for maintenance and diagnostics.
-/// Never includes file names or paths from `HORNHOOF_PRIVATE_DIR`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MaintenanceInfo {
-    pub quota_bytes: u64,
-    pub data_used_bytes: u64,
-    pub private_used_bytes: u64,
-    pub private_dir_configured: bool,
-    /// The count is partial: see `MeasuredTotals::incomplete`.
-    pub incomplete: bool,
-    pub total_used_bytes: u64,
-    pub atomic_write_reserve_bytes: u64,
-    pub available_headroom_bytes: u64,
-    /// What the disk itself can still take, whoever filled it; `None` when it cannot be read.
-    pub physical_free_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -256,17 +230,11 @@ impl Store {
         let dir = non_empty_env_path("APP_DATA_DIR")
             .unwrap_or_else(|| PathBuf::from("target/local-data"));
         let raw_quota = std::env::var_os("APP_DATA_QUOTA_BYTES");
-        let quota = parse_quota(raw_quota.as_deref().map(|v| v.to_str().unwrap_or("?")))?;
-        let private_dir = non_empty_env_path("HORNHOOF_PRIVATE_DIR");
-        Ok(Self::configured_from(dir, quota, private_dir))
-    }
-
-    fn configured_from(dir: PathBuf, quota_bytes: u64, private_dir: Option<PathBuf>) -> Self {
-        Store {
+        Ok(Store {
             dir,
-            quota_bytes,
-            private_dir,
-        }
+            quota_bytes: parse_quota(raw_quota.as_deref().map(|v| v.to_str().unwrap_or("?")))?,
+            private_dir: non_empty_env_path("HORNHOOF_PRIVATE_DIR"),
+        })
     }
 
     pub fn new(dir: PathBuf, quota_bytes: u64) -> Self {
@@ -286,21 +254,7 @@ impl Store {
     /// caller must keep the returned `File` alive for the server lifetime.
     pub fn claim_server(&self) -> io::Result<File> {
         self.ensure_root()?;
-        let file = File::open(&self.dir)?;
-        #[cfg(unix)]
-        {
-            let opened = file.metadata()?;
-            let path_meta = fs::symlink_metadata(&self.dir)?;
-            if path_meta.file_type().is_symlink()
-                || opened.dev() != path_meta.dev()
-                || opened.ino() != path_meta.ino()
-            {
-                return Err(io::Error::new(
-                    ErrorKind::PermissionDenied,
-                    "The storage folder is unavailable: symbolic links are not allowed",
-                ));
-            }
-        }
+        let file = open_itself(&self.dir)?;
         match file.try_lock() {
             Ok(()) => Ok(file),
             Err(fs::TryLockError::WouldBlock) => Err(io::Error::new(
@@ -332,9 +286,8 @@ impl Store {
             .is_none_or(|free| free >= required_bytes)
     }
 
-    /// Measures current headroom under the logical quota after reserving room
-    /// for one atomic replacement write.
-    pub fn headroom(&self) -> io::Result<StorageHeadroom> {
+    /// Measures now, with room for one atomic replacement write set aside.
+    fn headroom(&self) -> io::Result<StorageHeadroom> {
         let coord = coordinator_for(&self.dir);
         let totals = coord.measure(&self.dir, self.private_dir.as_deref())?;
         Ok(self.headroom_of(totals))
@@ -384,52 +337,12 @@ impl Store {
         (over > 0).then(|| (room.available_bytes.saturating_add(over), room, None))
     }
 
-    /// Runs one controlled retention pass strictly inside `self.dir` (stale
-    /// `Store` temp files).
-    #[cfg(test)]
-    pub fn run_maintenance(&self) -> io::Result<CleanupReport> {
-        self.cleanup_until(None)
-    }
-
-    /// One retention pass that stops once `need` bytes are free; `None` removes all that may go.
-    fn cleanup_until(&self, need: Option<u64>) -> io::Result<CleanupReport> {
-        let coord = coordinator_for(&self.dir);
-        let _state = coord.lock();
-        run_bounded_cleanup(
-            &self.dir,
-            self.private_dir.as_deref(),
-            &RetentionPolicy::default(),
-            SystemTime::now(),
-            MAX_WALK_ENTRIES,
-            need,
-        )
-    }
-
-    /// Returns maintenance and quota diagnostics without exposing any file
-    /// names or contents from `HORNHOOF_PRIVATE_DIR`.
-    pub fn maintenance_info(&self) -> io::Result<MaintenanceInfo> {
-        let coord = coordinator_for(&self.dir);
-        let totals = coord.measure(&self.dir, self.private_dir.as_deref())?;
-        let free = self.physical_free();
-        let room = StorageHeadroom::from_totals(self.quota_bytes, totals, free);
-        Ok(MaintenanceInfo {
-            quota_bytes: self.quota_bytes,
-            data_used_bytes: totals.data_bytes,
-            private_used_bytes: totals.private_bytes,
-            private_dir_configured: self.private_dir.is_some(),
-            incomplete: totals.incomplete,
-            total_used_bytes: room.total_used_bytes,
-            atomic_write_reserve_bytes: room.atomic_write_reserve_bytes,
-            available_headroom_bytes: room.available_bytes,
-            physical_free_bytes: free,
-        })
-    }
-
     pub(crate) fn read_json<T: DeserializeOwned>(&self, rel: &str) -> io::Result<Option<T>> {
-        let parts = validate_rel(rel)?;
-        let Some(data) = self.read_confined_bytes(rel, &parts)? else {
+        let Some(mut file) = self.open_confined(rel)? else {
             return Ok(None);
         };
+        let mut data = Vec::new();
+        file.read_to_end(&mut data)?;
         serde_json::from_slice(&data).map(Some).map_err(|e| {
             io::Error::new(
                 ErrorKind::InvalidData,
@@ -492,12 +405,8 @@ impl Store {
         parent.ensure_root().map_err(StoreError::Io)?;
         let store = Store::new(target, quota_bytes);
         store.ensure_root().map_err(StoreError::Io)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&store.dir, fs::Permissions::from_mode(0o700))
-                .map_err(StoreError::Io)?;
-        }
+        fs::set_permissions(&store.dir, fs::Permissions::from_mode(0o700))
+            .map_err(StoreError::Io)?;
         Ok(SliceStore {
             store,
             owner: owner_id,
@@ -537,7 +446,7 @@ impl Store {
     ) -> Result<(), StoreError>
     where
         T: Serialize,
-        F: FnMut(&Path, &Path, &[u8]) -> io::Result<()>,
+        F: FnOnce(&Path, &Path, &[u8]) -> io::Result<()>,
     {
         validate_rel(rel)?;
         let data = serde_json::to_vec_pretty(value).map_err(|e| {
@@ -555,188 +464,65 @@ impl Store {
         &self,
         rel: &str,
         data: &[u8],
-        mut writer: F,
+        writer: F,
     ) -> Result<(), StoreError>
     where
-        F: FnMut(&Path, &Path, &[u8]) -> io::Result<()>,
+        F: FnOnce(&Path, &Path, &[u8]) -> io::Result<()>,
     {
         let parts = validate_rel(rel)?;
-        let new_len = data.len() as u64;
-
         let coord = coordinator_for(&self.dir);
         let mut state = coord.lock();
 
-        self.check_root_if_present()?;
-
         self.ensure_root()?;
-        let mut parent = self.ensure_parents(rel, &parts)?;
+        let parent = self.ensure_parents(rel, &parts)?;
         let name = &parts[parts.len() - 1];
-        let mut target = parent.join(name);
+        let target = parent.join(name);
         inspect_target(rel, &target)?;
         remove_left_of(&parent, name);
 
-        let mut retried_after_enospc = false;
-        let mut collision_retries = 0usize;
-        loop {
-            let counter = next_tmp_counter();
-            let tmp = parent.join(format!(".{name}.tmp-{}-{counter}", std::process::id()));
-            match writer(&tmp, &target, data) {
-                Ok(()) => {
-                    sync_dir(&parent);
-                    return Ok(());
-                }
-                Err(err) => {
-                    if err.kind() == ErrorKind::AlreadyExists
-                        && collision_retries < TMP_COLLISION_RETRY_LIMIT
-                    {
-                        collision_retries += 1;
-                        continue;
-                    }
-                    if err.kind() != ErrorKind::AlreadyExists {
-                        let _ = fs::remove_file(&tmp);
-                    }
-                    if is_space_error(&err) {
-                        if !retried_after_enospc {
-                            retried_after_enospc = true;
-                            // The disk is full by more than anyone measured.
-                            let report = run_bounded_cleanup(
-                                &self.dir,
-                                self.private_dir.as_deref(),
-                                &RetentionPolicy::default(),
-                                SystemTime::now(),
-                                MAX_WALK_ENTRIES,
-                                None,
-                            )?;
-                            if report.removed_any() {
-                                self.ensure_root()?;
-                                parent = self.ensure_parents(rel, &parts)?;
-                                target = parent.join(name);
-                                inspect_target(rel, &target)?;
-                                continue;
-                            }
-                        }
-                        state.pending_bytes = new_len;
-                        state.waits = None;
-                        return Err(StoreError::Quota);
-                    }
-                    return Err(StoreError::Io(err));
-                }
-            }
+        let (pid, counter) = (std::process::id(), next_tmp_counter());
+        let tmp = parent.join(format!(".{name}.tmp-{pid}-{counter}"));
+        let Err(err) = writer(&tmp, &target, data) else {
+            sync_dir(&parent);
+            return Ok(());
+        };
+        // One that was there before is not of this write.
+        if err.kind() != ErrorKind::AlreadyExists {
+            let _ = fs::remove_file(&tmp);
         }
+        if is_space_error(&err) {
+            state.pending_bytes = data.len() as u64;
+            state.waits = None;
+        }
+        Err(err.into())
     }
 
-    fn read_confined_bytes(&self, rel: &str, parts: &[String]) -> io::Result<Option<Vec<u8>>> {
-        let Some(mut file) = self.open_confined(rel, parts)? else {
+    /// Opens the regular file at `rel` inside the root: no symlink on the way, and none at its end.
+    fn open_confined(&self, rel: &str) -> io::Result<Option<File>> {
+        let Some(path) = self.resolve_existing(rel, &validate_rel(rel)?)? else {
             return Ok(None);
         };
-        let len = file.metadata()?.len();
-        let mut buf = Vec::with_capacity(len.min(1024 * 1024) as usize);
-        file.read_to_end(&mut buf)?;
-        Ok(Some(buf))
-    }
-
-    /// Opens the regular file at `rel` inside the root: no symlink on the way, and the file
-    /// opened is the one that was checked.
-    fn open_confined(&self, rel: &str, parts: &[String]) -> io::Result<Option<File>> {
-        for _ in 0..READ_RETRY_LIMIT {
-            let path = match self.resolve_existing(rel, parts)? {
-                Some(p) => p,
-                None => return Ok(None),
-            };
-            let meta = match fs::symlink_metadata(&path) {
-                Ok(m) => {
-                    if m.file_type().is_symlink() {
-                        return Err(symlink_error(rel));
-                    }
-                    if !m.is_file() {
-                        return Err(io::Error::other(format!("Path '{rel}' is not a data file")));
-                    }
-                    m
-                }
-                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-                Err(e) => return Err(e),
-            };
-
-            let file = match File::open(&path) {
-                Ok(f) => f,
-                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-                Err(e) => return Err(e),
-            };
-
-            let opened = file.metadata()?;
-            if !opened.is_file() {
-                return Err(io::Error::other(format!("Path '{rel}' is not a data file")));
-            }
-
-            #[cfg(unix)]
-            if opened.dev() != meta.dev() || opened.ino() != meta.ino() {
-                // Either an atomic rename replaced the file concurrently or a
-                // symlink was swapped in; re-check before accepting or retrying.
-                match fs::symlink_metadata(&path) {
-                    Ok(latest) if latest.file_type().is_symlink() => {
-                        return Err(symlink_error(rel));
-                    }
-                    Ok(latest)
-                        if latest.is_file()
-                            && latest.dev() == opened.dev()
-                            && latest.ino() == opened.ino() => {}
-                    Ok(_) => continue,
-                    Err(e) if e.kind() == ErrorKind::NotFound => continue,
-                    Err(e) => return Err(e),
-                }
-            }
-
-            return Ok(Some(file));
+        let file = match open_itself(&path) {
+            Err(Errno::NOENT) => return Ok(None),
+            Err(Errno::LOOP) => return Err(symlink_error(rel)),
+            opened => opened?,
+        };
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::other(format!("Path '{rel}' is not a data file")));
         }
-
-        Err(io::Error::new(
-            ErrorKind::Interrupted,
-            format!("Data file '{rel}' changed while being read, try again"),
-        ))
-    }
-
-    fn check_root_if_present(&self) -> io::Result<()> {
-        match fs::symlink_metadata(&self.dir) {
-            Ok(m) if m.file_type().is_symlink() => Err(io::Error::new(
-                ErrorKind::PermissionDenied,
-                "The storage folder is unavailable: symbolic links are not allowed",
-            )),
-            Ok(m) if !m.is_dir() => Err(io::Error::other(
-                "The storage folder is unavailable: the path is not a folder",
-            )),
-            Ok(_) => Ok(()),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e),
-        }
+        Ok(Some(file))
     }
 
     fn ensure_root(&self) -> io::Result<()> {
-        self.check_root_if_present()?;
-        fs::create_dir_all(&self.dir)?;
-        let m = fs::symlink_metadata(&self.dir)?;
-        if m.file_type().is_symlink() {
-            return Err(io::Error::new(
-                ErrorKind::PermissionDenied,
-                "The storage folder is unavailable: symbolic links are not allowed",
-            ));
+        if fs::symlink_metadata(&self.dir).is_err() {
+            fs::create_dir_all(&self.dir)?;
         }
-        if !m.is_dir() {
-            return Err(io::Error::other(
-                "The storage folder is unavailable: the path is not a folder",
-            ));
-        }
-        Ok(())
+        check_root(&fs::symlink_metadata(&self.dir)?)
     }
 
     fn resolve_existing(&self, rel: &str, parts: &[String]) -> io::Result<Option<PathBuf>> {
         match fs::symlink_metadata(&self.dir) {
-            Ok(m) if m.file_type().is_symlink() => return Err(symlink_error(rel)),
-            Ok(m) if m.is_dir() => {}
-            Ok(_) => {
-                return Err(io::Error::other(
-                    "The storage folder is unavailable: the path is not a folder",
-                ));
-            }
+            Ok(m) => check_root(&m)?,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e),
         }
@@ -759,24 +545,19 @@ impl Store {
         let mut path = self.dir.clone();
         for part in &parts[..parts.len() - 1] {
             path.push(part);
-            match fs::symlink_metadata(&path) {
-                Ok(m) if m.file_type().is_symlink() => return Err(symlink_error(rel)),
-                Ok(m) if m.is_dir() => {}
-                Ok(_) => return Err(not_dir_error(rel)),
-                Err(e) if e.kind() == ErrorKind::NotFound => match fs::create_dir(&path) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                        let m = fs::symlink_metadata(&path)?;
-                        if m.file_type().is_symlink() {
-                            return Err(symlink_error(rel));
-                        }
-                        if !m.is_dir() {
-                            return Err(not_dir_error(rel));
-                        }
-                    }
-                    Err(e) => return Err(e),
-                },
-                Err(e) => return Err(e),
+            match fs::create_dir(&path) {
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+                made => {
+                    made?;
+                    continue;
+                }
+            }
+            let there = fs::symlink_metadata(&path)?;
+            if there.is_symlink() {
+                return Err(symlink_error(rel));
+            }
+            if !there.is_dir() {
+                return Err(not_dir_error(rel));
             }
         }
         Ok(path)
@@ -785,7 +566,7 @@ impl Store {
 
 impl Store {
     /// Smallest physical free space among the data and private volumes, or
-    /// `None` when no volume could be read (unsupported FS, non-Unix).
+    /// `None` when no volume could be read (unsupported FS).
     /// Taking the minimum is safe when both paths share one volume.
     fn physical_free(&self) -> Option<u64> {
         [Some(self.dir.as_path()), self.private_dir.as_deref()]
@@ -804,7 +585,6 @@ impl Store {
 /// by the disk alone, and a folder made earlier takes a write though `root` does not.
 #[cfg(any(test, feature = "test-support"))]
 pub fn disk_takes(root: &Path, takes: bool) {
-    use std::os::unix::fs::PermissionsExt;
     let state = root.join("state");
     fs::create_dir_all(&state).expect("the folder of the records");
     let mode = fs::Permissions::from_mode(if takes { 0o700 } else { 0o500 });
@@ -1012,7 +792,6 @@ fn cap_by_physical(logical: u64, reserve: u64, physical_free: Option<u64>) -> u6
 }
 
 /// Usable space for an unprivileged writer, at the kernel's allocation granularity.
-#[cfg(unix)]
 pub(crate) fn volume_available(st: &rustix::fs::StatVfs) -> u64 {
     let unit = if st.f_frsize == 0 {
         st.f_bsize
@@ -1024,13 +803,12 @@ pub(crate) fn volume_available(st: &rustix::fs::StatVfs) -> u64 {
 
 /// Bytes available to unprivileged writers on the volume holding `path`, read
 /// from the nearest existing ancestor. Read-only; any other failure is skipped.
-#[cfg(unix)]
 fn physical_free_bytes(path: &Path) -> Option<u64> {
     let mut cur = coord::normalize_root_key(path);
     loop {
         match rustix::fs::statvfs(cur.as_path()) {
             Ok(st) => return Some(volume_available(&st)),
-            Err(rustix::io::Errno::NOENT | rustix::io::Errno::NOTDIR) => {
+            Err(Errno::NOENT | Errno::NOTDIR) => {
                 if !cur.pop() {
                     return None;
                 }
@@ -1038,11 +816,6 @@ fn physical_free_bytes(path: &Path) -> Option<u64> {
             Err(_) => return None,
         }
     }
-}
-
-#[cfg(not(unix))]
-fn physical_free_bytes(_path: &Path) -> Option<u64> {
-    None
 }
 
 /// Unset or blank means the default; otherwise an integer in `1..=MAX_QUOTA_BYTES`.
@@ -1122,6 +895,28 @@ fn validate_rel(rel: &str) -> io::Result<Vec<String>> {
     Ok(parts)
 }
 
+/// The folder of a store is a folder itself, never a link to one.
+fn check_root(meta: &fs::Metadata) -> io::Result<()> {
+    if meta.is_symlink() {
+        return Err(io::Error::new(
+            ErrorKind::PermissionDenied,
+            "The storage folder is unavailable: symbolic links are not allowed",
+        ));
+    }
+    if !meta.is_dir() {
+        return Err(io::Error::other(
+            "The storage folder is unavailable: the path is not a folder",
+        ));
+    }
+    Ok(())
+}
+
+/// Opens what lies at `path` itself, never what a link there leads to, and waits for no other end of a pipe.
+fn open_itself(path: &Path) -> Result<File, Errno> {
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    rustix::fs::open(path, flags, Mode::empty()).map(File::from)
+}
+
 fn symlink_error(rel: &str) -> io::Error {
     io::Error::new(
         ErrorKind::PermissionDenied,
@@ -1150,36 +945,21 @@ fn inspect_target(rel: &str, target: &Path) -> Result<(), StoreError> {
 
 /// [`remove_left`](crate::resources::remove_left) for a folder whose way the store has checked.
 fn remove_left_of(folder: &Path, name: &str) {
-    #[cfg(unix)]
     if let Ok(folder) = File::open(folder) {
         crate::resources::remove_left(folder.as_fd(), name.as_ref());
     }
 }
 
 fn write_atomic(tmp: &Path, target: &Path, data: &[u8]) -> io::Result<()> {
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    opts.mode(0o600);
-    let mut f = opts.open(tmp)?;
-    let result = (|| -> io::Result<()> {
-        f.write_all(data)?;
-        f.sync_all()?;
-        drop(f);
-        fs::rename(tmp, target)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(tmp);
-    }
-    result
+    let mut new = OpenOptions::new();
+    let mut file = new.write(true).create_new(true).mode(0o600).open(tmp)?;
+    file.write_all(data)?;
+    file.sync_all()?;
+    fs::rename(tmp, target)
 }
 
-#[cfg(unix)]
 fn sync_dir(dir: &Path) {
     if let Ok(d) = fs::File::open(dir) {
         let _ = d.sync_all();
     }
 }
-
-#[cfg(not(unix))]
-fn sync_dir(_dir: &Path) {}

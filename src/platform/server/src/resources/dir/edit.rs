@@ -2,7 +2,6 @@
 
 use super::{Dir, Kind, Stat, mode_of};
 use crate::resources::{denied, errno, unique};
-use crate::storage::store_temp_target;
 use rustix::fs::{self as sys, AtFlags, Mode, OFlags, RawMode};
 use std::{
     ffi::OsStr,
@@ -19,29 +18,31 @@ use std::{
 /// How long a temporary file lies untouched before its writer is taken for dead: a process killed between the
 /// write and the rename leaves the file behind, a private one too. The process ID in the name does not tell, it
 /// repeats in a container, and a second process may be writing now.
-pub(crate) const STALE_TEMP_AGE: Duration = Duration::from_secs(10 * 60);
+const STALE_TEMP_AGE: Duration = Duration::from_secs(10 * 60);
 
 /// The part of a name that goes into the name of its temporary file.
 fn stem(name: &str) -> String {
     name.chars().take(24).collect()
 }
 
-/// Whether `file` is a temporary file of a write of `name`: of a `Store`, `.<start of name>.<pid>.<n>.<nanos>.tmp`
-/// of a [`Dir`], `.<name>.<pid>.<n>.tmp` of the system store of earlier versions.
+/// Whether `file` is a temporary file of a write of `name`: `.<name>.tmp-<pid>-<n>` of a `Store`,
+/// `.<start of name>.<pid>.<n>.<nanos>.tmp` of a [`Dir`], `.<name>.<pid>.<n>.tmp` of the system store of earlier
+/// versions.
 fn is_left_of(file: &str, name: &str) -> bool {
-    let dotted = |stem: &str, count: usize| {
-        let numbers = file.strip_prefix('.').and_then(|rest| {
-            rest.strip_prefix(stem)?
-                .strip_prefix('.')?
-                .strip_suffix(".tmp")
-        });
-        numbers.is_some_and(|numbers| {
-            let mut parts = numbers.split('.');
+    let after = |stem: &str| {
+        let rest = file.strip_prefix('.')?.strip_prefix(stem)?;
+        rest.strip_prefix('.')
+    };
+    let numbers = |text: Option<&str>, between: char, count: usize| {
+        text.is_some_and(|text| {
+            let mut parts = text.split(between);
             parts.clone().count() == count
                 && parts.all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
         })
     };
-    store_temp_target(file) == Some(name) || dotted(name, 2) || dotted(&stem(name), 3)
+    let dotted = |stem: &str| after(stem).and_then(|rest| rest.strip_suffix(".tmp"));
+    let store = after(name).and_then(|rest| rest.strip_prefix("tmp-"));
+    numbers(store, '-', 2) || numbers(dotted(name), '.', 2) || numbers(dotted(&stem(name)), '.', 3)
 }
 
 /// Removes what killed processes left of writes of `name` in this folder, and nothing else. Every write and

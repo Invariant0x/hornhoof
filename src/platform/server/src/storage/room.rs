@@ -1,5 +1,5 @@
-//! Room at the limit of space, after the stale temporary files: what can be fetched or built again and no
-//! process stands in goes, the longest untouched first, until enough is free. Never a folder of work.
+//! Room at the limit of space: what can be fetched or built again and no process stands in goes, the longest
+//! untouched first, until enough is free. Never a folder of work.
 
 use std::fs;
 use std::io::Read;
@@ -62,7 +62,6 @@ pub(super) fn make(roots: &[&Path], need: u64) -> u64 {
 /// `/tmp` of a ship is a place of its own, in memory, with the disk's threshold. Outside a container it is the
 /// machine's, and not ours to clear.
 pub(super) fn tmp() {
-    #[cfg(unix)]
     if Path::new("/.dockerenv").exists()
         && let Ok(at) = rustix::fs::statvfs("/tmp")
     {

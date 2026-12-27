@@ -6,8 +6,6 @@
 //! record, a platform file or another slice's data.
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
-
-#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 
 use super::{
@@ -20,29 +18,21 @@ use super::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FileStamp {
     len: u64,
-    #[cfg(unix)]
     file: (u64, u64),
-    #[cfg(unix)]
     times: (i64, i64, i64, i64),
-    #[cfg(not(unix))]
-    modified: Option<std::time::SystemTime>,
 }
 
 impl FileStamp {
     pub(crate) fn of(meta: &fs::Metadata) -> Self {
         Self {
             len: meta.len(),
-            #[cfg(unix)]
             file: (meta.dev(), meta.ino()),
-            #[cfg(unix)]
             times: (
                 meta.mtime(),
                 meta.mtime_nsec(),
                 meta.ctime(),
                 meta.ctime_nsec(),
             ),
-            #[cfg(not(unix))]
-            modified: meta.modified().ok(),
         }
     }
 }
@@ -55,8 +45,7 @@ impl Store {
 
     /// The regular file at `rel` and its length, opened without following a symlink.
     pub(crate) fn open_file(&self, rel: &str) -> io::Result<Option<(File, u64)>> {
-        let parts = validate_rel(rel)?;
-        let Some(file) = self.open_confined(rel, &parts)? else {
+        let Some(file) = self.open_confined(rel)? else {
             return Ok(None);
         };
         let len = file.metadata()?.len();
@@ -71,6 +60,8 @@ impl Store {
         let Some(path) = self.resolve_existing(rel, &parts)? else {
             return Ok(false);
         };
+        let folder = path.parent().unwrap_or(&self.dir);
+        remove_left_of(folder, &parts[parts.len() - 1]);
         match fs::symlink_metadata(&path) {
             Ok(m) if m.file_type().is_symlink() => return Err(symlink_error(rel).into()),
             Ok(m) if !m.is_file() => {
@@ -87,10 +78,7 @@ impl Store {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e.into()),
         }
-        if let (Some(parent), Some(name)) = (path.parent(), parts.last()) {
-            remove_left_of(parent, name);
-            sync_dir(parent);
-        }
+        sync_dir(folder);
         Ok(true)
     }
 }
@@ -162,7 +150,6 @@ impl SliceStore {
             }
         }
         // The folder read must be the folder checked: a link swapped in meanwhile is refused.
-        #[cfg(unix)]
         match fs::symlink_metadata(&path) {
             Ok(after)
                 if after.is_dir() && after.dev() == before.dev() && after.ino() == before.ino() => {
@@ -174,8 +161,6 @@ impl SliceStore {
                 ));
             }
         }
-        #[cfg(not(unix))]
-        let _ = before;
         found.sort();
         Ok(found)
     }
@@ -308,7 +293,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_symlinked_blob_is_neither_read_nor_removed_through() {
         let t = tmp("link");
@@ -389,7 +373,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_link_is_neither_listed_nor_listed_through() {
         let t = tmp("list-link");
