@@ -353,6 +353,11 @@ pub(super) fn team(crew: &Value, tasks: &Value, waits: &HashMap<String, String>)
             if let Some(named) = name(&t["responsibleId"]) {
                 row["responsible"] = named;
             }
+            // Changed by a person in the card: the words whole, a cut one would lose a point again.
+            if t["edited"] == true {
+                row["detail"] = t["detail"].clone();
+                row["acceptanceCriteria"] = t["acceptanceCriteria"].clone();
+            }
             if t["after"].as_array().is_some_and(|after| !after.is_empty()) {
                 row["after"] = t["after"].clone();
             }

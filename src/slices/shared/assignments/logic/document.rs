@@ -37,6 +37,9 @@ struct Task {
     /// F102: the people told that the task is theirs. Server's own.
     #[serde(default, rename = "told")]
     _told: Option<Vec<String>>,
+    /// A person wrote what the task asks, or part of it (see [`mark_edit`]). Server's own.
+    #[serde(default, rename = "edited")]
+    _edited: Option<bool>,
     status: String,
     priority: Option<String>,
     due_on: Option<String>,
@@ -400,22 +403,34 @@ fn drop_reason(was: &Value, row: &mut Value) {
     }
 }
 
+/// The words of a task that say what it asks.
+const ASKS: [&str; 2] = ["detail", "acceptanceCriteria"];
+
+fn rewritten(was: &Value, row: &Value) -> bool {
+    let said = |of: &Value, key: &str| of[key].as_str().unwrap_or("").trim().to_owned();
+    ASKS.iter().any(|key| said(was, key) != said(row, key))
+}
+
+/// Agents write a task's words from the talk, and words from the card are not in it: a task a person wrote or
+/// rewrote is marked for good, and the officer is always shown its words as they stand.
+fn mark_edit(was: &Value, row: &mut Value, person: bool) {
+    if person && rewritten(was, row) {
+        row["edited"] = true.into();
+    }
+}
+
 /// What a task asks was rewritten, in the card or by the officer, under a doer who has begun it: the words
 /// added to a task take it to them once.
 fn tell_rewritten(was: &Value, row: &mut Value) {
     let begun = was["status"] == "active" && row["status"] == "active" && was["output"].is_null();
-    let said = |of: &Value, key: &str| of[key].as_str().unwrap_or("").trim().to_owned();
-    let rewritten = ["detail", "acceptanceCriteria"]
-        .iter()
-        .any(|key| said(was, key) != said(row, key));
-    if begun && rewritten && row["remark"] == was["remark"] {
+    if begun && rewritten(was, row) && row["remark"] == was["remark"] {
         row["remark"] = "The text or the criteria of the task have changed: they are below.".into();
         super::operations::count_return(row);
     }
 }
 
 /// F102: a row that changed says when; one that did not keeps what it said.
-fn stamp_changes(old: &Value, value: &mut Value) {
+fn stamp_changes(old: &Value, value: &mut Value, person: bool) {
     let now = now_ms().max(1);
     let bare = |row: &Value| {
         let mut row = row.clone();
@@ -431,6 +446,7 @@ fn stamp_changes(old: &Value, value: &mut Value) {
         note_left(was, row);
         drop_reason(was, row);
         tell_rewritten(was, row);
+        mark_edit(was, row, person);
         let same = bare(was) == bare(row);
         let Some(fields) = row.as_object_mut() else {
             continue;
@@ -477,7 +493,7 @@ fn save_with(
             let Some(fields) = row.as_object_mut() else {
                 continue;
             };
-            for key in ["tries", "helped", "left", "late", "told"] {
+            for key in ["tries", "helped", "left", "late", "told", "edited"] {
                 match was.get(key) {
                     Some(kept) => drop(fields.insert(key.to_owned(), kept.clone())),
                     None => drop(fields.remove(key)),
@@ -485,7 +501,8 @@ fn save_with(
             }
         }
     }
-    stamp_changes(old, &mut value);
+    let person = actor.id != TICK_ACTOR && app_platform::documents::crew_actor(actor).is_none();
+    stamp_changes(old, &mut value, person);
     let record: Record = serde_json::from_value(value.clone())
         .map_err(|_| "Check the list of tasks and subgoals")?;
     let previous = outputs(old);
@@ -874,6 +891,8 @@ mod tests {
         let stamped = saved["items"][0]["output"]["at"].as_u64().unwrap();
         assert_ne!(stamped, 1700000000001u64);
         expected["output"]["at"] = json!(stamped);
+        // A person's words of a new task are marked, see `mark_edit`.
+        expected["edited"] = json!(true);
         assert_eq!(saved["items"][0], expected);
         // `action` is a client-only field of the contract: the server never stores it.
         let mut with_action = stored;
@@ -1390,6 +1409,50 @@ mod tests {
         json!({"scope":"site","items":[{
             "id":"t1","title":"Fix","detail":"","ownerIds":["a"],"status":"pending","repository":repository
         }]})
+    }
+
+    #[test]
+    fn a_persons_words_are_marked_and_stay_so_when_an_agent_rewrites() {
+        let tick = Principal {
+            id: TICK_ACTOR.into(),
+            ..user(true)
+        };
+        let stored = |actor: &Principal, old: &Value, key: &str, words: Value| {
+            let mut next = old.clone();
+            next["items"][0][key] = words;
+            save(actor, old, next).unwrap().value
+        };
+        let old = project();
+        // Who does it and by when are no words of the task.
+        let dated = stored(&user(true), &old, "dueOn", json!("2030-01-01"));
+        assert!(dated["items"][0].get("edited").is_none());
+        let edited = stored(&user(true), &dated, "acceptanceCriteria", json!("Seventh"));
+        assert_eq!(edited["items"][0]["edited"], true);
+        // The mark is the server's own: a page that drops it changes nothing.
+        let mut dropped = edited.clone();
+        dropped["items"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("edited");
+        let kept = save(&user(true), &edited, dropped).unwrap().value;
+        assert_eq!(kept["items"][0]["edited"], true);
+        let again = stored(&tick, &kept, "detail", json!("All of it, and the seventh"));
+        assert_eq!(again["items"][0]["edited"], true);
+        // A task a person starts with words of their own, and one with a name only.
+        let mut new = again.clone();
+        for (id, detail) in [("worded", "Both halves"), ("named", "")] {
+            let mut row = task();
+            row["id"] = json!(id);
+            row["goalId"] = json!("launch");
+            row["detail"] = json!(detail);
+            new["items"].as_array_mut().unwrap().push(row);
+        }
+        let added = save(&user(true), &again, new.clone()).unwrap().value;
+        assert_eq!(added["items"][1]["edited"], true);
+        assert!(added["items"][2].get("edited").is_none());
+        // The tasks of an approved plan come from an agent.
+        let planned = save(&tick, &again, new).unwrap().value;
+        assert!(planned["items"][1].get("edited").is_none());
     }
 
     #[test]
