@@ -9,10 +9,11 @@ use std::{
 
 use app_core::living;
 use app_platform::storage::{SliceStore, Store};
+use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use super::{
-    Failure,
+    Failure, failure,
     model::{
         self, Alarm, Catalog, Context, Effect, Placement, State, Undo, character, decision,
         moments, old, scene, snapshot, steps,
@@ -292,11 +293,21 @@ impl Service {
 
 /// Makes the calls of one tick; the world is not locked while another slice works.
 pub fn dispatch(shared: &Shared, effects: Vec<Effect>) {
+    dispatch_unless(shared, effects, app_core::pause::is_paused);
+}
+
+/// The calls of a tick take a while on a busy ship, and a pause may come between them: each letter of a
+/// moment looks again, or it would wait out the pause and be a paid turn at resume.
+pub fn dispatch_unless(shared: &Shared, effects: Vec<Effect>, paused: impl Fn() -> bool) {
     for effect in effects {
         let Ok(calls) = shared.lock().map(|s| Arc::clone(&s.calls)) else {
             return;
         };
-        let answer = ship::call(&calls, &effect);
+        let answer = match effect {
+            // Not put, as one that could not be: they are asked later.
+            Effect::Send { .. } if paused() => Err(failure(StatusCode::LOCKED, "Paused")),
+            _ => ship::call(&calls, &effect),
+        };
         if let Ok(mut service) = shared.lock() {
             service.settled(&effect, answer);
             service.save();

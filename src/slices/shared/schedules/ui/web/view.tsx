@@ -48,6 +48,8 @@ type Dict = {
   lastRun: string;
   everyMinutes: (m: number) => string;
   dailyAt: (at: string, tz: string) => string;
+  onceIn: (m: number) => string;
+  onceAt: (at: string, tz: string) => string;
   hold: Record<HoldReason, string>;
   letter: Record<LetterState, string>;
   loadFailed: string;
@@ -79,6 +81,8 @@ const COPY: Copy<Dict> = {
     lastRun: "Last",
     everyMinutes: (m) => (m === 1 ? "Every 1 minute" : `Every ${m} minutes`),
     dailyAt: (at, tz) => `Daily ${at} (${tz})`,
+    onceIn: (m) => `Once, in ${m} min`,
+    onceAt: (at, tz) => `Once at ${at} (${tz})`,
     hold: {
       profile_changed: "The profile changed; the timer is stopped.",
       agent_excluded: "Stopped: the agent was removed from the team.",
@@ -117,6 +121,8 @@ const COPY: Copy<Dict> = {
     lastRun: "Последний",
     everyMinutes: (m) => (m === 1 ? "Каждую 1 минуту" : `Каждые ${m} мин`),
     dailyAt: (at, tz) => `Ежедневно в ${at} (${tz})`,
+    onceIn: (m) => `Один раз, через ${m} мин`,
+    onceAt: (at, tz) => `Один раз в ${at} (${tz})`,
     hold: {
       profile_changed: "Профиль изменился, таймер остановлен.",
       agent_excluded: "Остановлено: сотрудник исключён из команды.",
@@ -155,6 +161,8 @@ const COPY: Copy<Dict> = {
     lastRun: "Último",
     everyMinutes: (m) => (m === 1 ? "A cada 1 minuto" : `A cada ${m} minutos`),
     dailyAt: (at, tz) => `Diário às ${at} (${tz})`,
+    onceIn: (m) => `Uma vez, em ${m} min`,
+    onceAt: (at, tz) => `Uma vez às ${at} (${tz})`,
     hold: {
       profile_changed: "O perfil mudou; o timer foi parado.",
       agent_excluded: "Parado: o agente saiu da equipe.",
@@ -192,8 +200,8 @@ export function requestForForm(
 }
 
 function scheduleHeading(plan: SchedulePlan, t: Dict): string {
-  if (plan.minutes !== undefined) return t.everyMinutes(plan.minutes);
-  if (plan.at && plan.timeZone) return t.dailyAt(plan.at, plan.timeZone);
+  if (plan.minutes !== undefined) return (plan.once ? t.onceIn : t.everyMinutes)(plan.minutes);
+  if (plan.at && plan.timeZone) return (plan.once ? t.onceAt : t.dailyAt)(plan.at, plan.timeZone);
   return t.title;
 }
 

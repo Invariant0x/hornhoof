@@ -17,6 +17,8 @@ type ConsentCopy = {
   cadence: string;
   everyMinutes: (m: number) => string;
   dailyAt: (at: string, tz: string) => string;
+  onceIn: (m: number) => string;
+  onceAt: (at: string, tz: string) => string;
   order: string;
   message: string;
   gatherHint: string;
@@ -40,6 +42,8 @@ const copy: Copy<ConsentCopy> = {
     cadence: "Cadence",
     everyMinutes: (m) => (m === 1 ? "Every 1 minute" : `Every ${m} minutes`),
     dailyAt: (at, tz) => `Daily at ${at} (${tz})`,
+    onceIn: (m) => `Once, in ${m} min`,
+    onceAt: (at, tz) => `Once at ${at} (${tz})`,
     order: "Instruction",
     message: "Message",
     gatherHint: "Open a team meeting with the selected crew members.",
@@ -61,6 +65,8 @@ const copy: Copy<ConsentCopy> = {
     cadence: "Периодичность",
     everyMinutes: (m) => (m === 1 ? "Каждую 1 минуту" : `Каждые ${m} мин`),
     dailyAt: (at, tz) => `Ежедневно в ${at} (${tz})`,
+    onceIn: (m) => `Один раз, через ${m} мин`,
+    onceAt: (at, tz) => `Один раз в ${at} (${tz})`,
     order: "Поручение",
     message: "Сообщение",
     gatherHint: "Открыть совещание с выбранными сотрудниками.",
@@ -82,6 +88,8 @@ const copy: Copy<ConsentCopy> = {
     cadence: "Frequência",
     everyMinutes: (m) => (m === 1 ? "A cada 1 minuto" : `A cada ${m} minutos`),
     dailyAt: (at, tz) => `Diário às ${at} (${tz})`,
+    onceIn: (m) => `Uma vez, em ${m} min`,
+    onceAt: (at, tz) => `Uma vez às ${at} (${tz})`,
     order: "Instrução",
     message: "Mensagem",
     gatherHint: "Abrir uma reunião de equipe com os membros selecionados.",
@@ -142,8 +150,8 @@ export function ConsentDialog({
               {t.cadence}:{" "}
               <strong>
                 {proposal.minutes !== undefined
-                  ? t.everyMinutes(proposal.minutes)
-                  : t.dailyAt(proposal.at ?? "", proposal.timeZone ?? "UTC")}
+                  ? (proposal.once ? t.onceIn : t.everyMinutes)(proposal.minutes)
+                  : (proposal.once ? t.onceAt : t.dailyAt)(proposal.at ?? "", proposal.timeZone ?? "UTC")}
               </strong>
             </p>
             <p className={dialogStyles.consentLabel}>{t.order}</p>

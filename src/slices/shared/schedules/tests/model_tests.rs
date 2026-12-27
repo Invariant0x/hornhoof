@@ -21,6 +21,7 @@ fn store_with(minutes: u32) -> (SchedulesStore, Plan) {
         at: None,
         time_zone: None,
         created_by_actor: None,
+        once: false,
     };
     let plan = create_task_plan(&mut store, &staff(), input, T0).unwrap().0;
     (store, plan)

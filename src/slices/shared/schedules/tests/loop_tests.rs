@@ -244,6 +244,8 @@ async fn a_file_of_the_delivery_engine_opens_and_the_schedules_go_on() {
     h.runtime.tick().await;
     assert_eq!(h.mail.sent().len(), 1);
     assert_eq!(h.mail.sent()[0].2, "Order of sched-1");
+    // A plan written before "once" repeats.
+    assert!(h.plan(0).enabled && !h.plan(0).once);
 }
 
 /// A plan as the delivery engine wrote it, with a run it still had in the air.
@@ -256,4 +258,62 @@ fn old_plan(id: &str, schedule: Value, hold: Value, outcome: Value) -> Value {
         "inProgress": { "runId": "run-4", "startedAtMs": T0, "slotDueAtMs": T0, "pauseEpoch": 2 },
         "createdByActor": null
     })
+}
+
+async fn create_once(h: &Harness) {
+    let body = json!({ "agentId": "dev-1", "order": "Ping", "minutes": 5, "once": true });
+    let (status, _, plan) = send(h.router(), "POST", "/", owner(), Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(plan["once"], true);
+}
+
+fn once_letter() -> [(String, String, String); 1] {
+    let slot = T0 + 5 * MIN;
+    [(
+        "dev-1".to_owned(),
+        format!("sched-1-{slot}"),
+        "Ping".to_owned(),
+    )]
+}
+
+#[tokio::test]
+async fn a_one_time_schedule_runs_once_and_is_gone() {
+    let h = Harness::new("once", T0, dev());
+    create_once(&h).await;
+    h.clock.set(T0 + 5 * MIN);
+    h.runtime.tick().await;
+    assert_eq!(h.mail.sent(), once_letter());
+    assert_eq!(listed(&h).await["plans"], json!([]));
+
+    let restarted = h.reopen(T0 + 60 * MIN, dev());
+    restarted.runtime.tick().await;
+    assert!(restarted.mail.sent().is_empty());
+}
+
+#[tokio::test]
+async fn a_one_time_letter_not_made_is_put_under_the_same_number_after_a_restart() {
+    let h = Harness::new("once-refused", T0, dev());
+    create_once(&h).await;
+    h.mail.refuse();
+    h.clock.set(T0 + 5 * MIN);
+    h.runtime.tick().await;
+
+    // The mailbox makes no second letter of a number it has, so a repeat is safe.
+    let restarted = h.reopen(T0 + 60 * MIN, dev());
+    restarted.runtime.tick().await;
+    assert_eq!(restarted.mail.sent(), once_letter());
+    assert_eq!(listed(&restarted).await["plans"], json!([]));
+}
+
+#[tokio::test]
+async fn a_one_time_schedule_that_fell_into_a_pause_runs_after_it() {
+    let h = Harness::new("once-pause", T0, dev());
+    create_once(&h).await;
+    h.pause.pause();
+    h.clock.set(T0 + 30 * MIN);
+    h.runtime.tick().await;
+    assert!(h.mail.sent().is_empty());
+    h.pause.resume(T0 + 30 * MIN);
+    h.runtime.tick().await;
+    assert_eq!(h.mail.sent(), once_letter());
 }

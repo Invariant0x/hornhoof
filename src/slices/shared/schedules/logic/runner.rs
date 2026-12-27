@@ -215,8 +215,20 @@ impl Runtime {
             // A pause that came after the slot was written sends nothing either.
             if self.pause.is_paused() || !mailbox.send(&agent, &id, &text) {
                 self.forget_letter(&id);
+            } else {
+                self.drop_once(&id);
             }
         }
+    }
+
+    /// A one-time plan goes with its letter.
+    fn drop_once(&self, id: &str) {
+        let _ = self.with_store(|data| {
+            let before = data.plans.len();
+            data.plans
+                .retain(|p| !p.once || format!("{}-{}", p.id, p.next_due_at_ms) != id);
+            Ok::<_, ()>(((), data.plans.len() != before))
+        });
     }
 
     fn forget_letter(&self, id: &str) {
@@ -266,7 +278,8 @@ fn take(
     let slot = plan.next_due_at_ms;
     let (late, next) = match evaluate_due(plan, now_ms) {
         DueCheck::NotDue => return false,
-        DueCheck::Late => (true, next_slot_from(&plan.schedule, slot, now_ms)),
+        // A one-time plan that is late still runs: nothing of it is made up.
+        DueCheck::Late => (!plan.once, next_slot_from(&plan.schedule, slot, now_ms)),
         DueCheck::Due => (false, next_slot_after(&plan.schedule, slot, now_ms)),
     };
     let Ok(next) = next else {
@@ -278,6 +291,15 @@ fn take(
         plan.hold_reason = Some(HoldReason::ProfileChanged);
         plan.updated_at_ms = now_ms;
         return true;
+    }
+    // A one-time plan stands as it is until its letter is made. A repeat, a restart between included, has
+    // the same number, so it makes no second letter.
+    if plan.once {
+        if worker.is_some() {
+            let id = format!("{}-{slot}", plan.id);
+            due.push((plan.agent_id.clone(), id, plan.order.clone()));
+        }
+        return false;
     }
     plan.next_due_at_ms = next;
     plan.updated_at_ms = now_ms;

@@ -14,6 +14,7 @@ export type SchedulePlan = {
   minutes?: number;
   at?: string;
   timeZone?: string;
+  once?: boolean;
   enabled: boolean;
   workerConnected: boolean;
   profileChanged: boolean;
@@ -47,6 +48,7 @@ export type ScheduleIntentParams = {
   minutes?: number;
   at?: string;
   timeZone?: string;
+  once?: boolean;
 };
 
 export type UpdateScheduleParams = {
@@ -69,6 +71,7 @@ function parsePlan(raw: unknown): SchedulePlan {
     minutes: fields.optionalNumber(raw.minutes, "minutes"),
     at: fields.optionalText(raw.at, "at", MAY_BE_EMPTY),
     timeZone: fields.optionalText(raw.timeZone, "timeZone", MAY_BE_EMPTY),
+    once: raw.once === true,
     enabled: Boolean(raw.enabled),
     workerConnected: Boolean(raw.workerConnected),
     profileChanged: Boolean(raw.profileChanged),

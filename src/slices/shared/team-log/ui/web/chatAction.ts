@@ -27,7 +27,7 @@ export type ChatPorts = {
   parseSchedule: (raw: string) =>
     | { matched: false }
     | { matched: true; ok: false }
-    | { matched: true; ok: true; order: string; minutes?: number; at?: string; timeZone?: string; for?: string };
+    | { matched: true; ok: true; order: string; minutes?: number; at?: string; timeZone?: string; once?: true; for?: string };
 };
 
 export type ScheduleProposal = {
@@ -41,6 +41,7 @@ export type ScheduleProposal = {
   minutes?: number;
   at?: string;
   timeZone?: string;
+  once?: true;
 };
 
 export type PendingConsent =
@@ -115,6 +116,7 @@ function readChatAction(
         minutes: schedule.minutes,
         at: schedule.at,
         timeZone: schedule.timeZone,
+        once: schedule.once,
       },
     };
   }
