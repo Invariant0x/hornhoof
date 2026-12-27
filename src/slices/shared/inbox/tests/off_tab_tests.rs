@@ -413,7 +413,9 @@ async fn lounge_and_direct_mail_use_the_same_worker_and_separate_contexts() {
     assert_eq!(runner.count(), 2);
     assert!(runner.rec()[0].1.is_empty());
     assert_eq!(runner.rec()[0].2, "Готово?");
-    assert!(runner.contexts.lock().unwrap()[0].contains("Public crew lounge"));
+    let first = runner.contexts.lock().unwrap()[0].clone();
+    assert!(first.contains("Public crew lounge"));
+    assert_eq!(first.matches("Read when needed").count(), 1, "{first}");
     assert_eq!(runner.rec()[1].2, "private message");
     assert!(!runner.contexts.lock().unwrap()[1].contains("Public crew lounge."));
     assert!(

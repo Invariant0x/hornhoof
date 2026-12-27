@@ -33,7 +33,7 @@ pub const LIST: &str = list!();
 pub const TAKE: &str = take!();
 
 pub const HOW: &str = concat!(
-    "When HORNHOOF_VAULT is set, the project's keys and passwords are in its vault, beside notes of your own, the same in every conversation and seen by no other agent. `",
+    "The project's keys and passwords are in its vault, beside notes of your own, the same in every conversation and seen by no other agent. `",
     list!(),
     "` lists the entries. The same command to \"$HORNHOOF_VAULT/take\" with `--json '{\"name\":\"NAME\",\"reason\":\"WHY\"}'` gives one; to \"$HORNHOOF_VAULT/notes\" it reads your notes, and with `--data-binary @FILE` rewrites them whole (up to 32 KB). Never print a key's value or write it down."
 );

@@ -3,29 +3,35 @@
 
 use std::collections::BTreeMap;
 
-use app_core::living::Scene;
+use app_core::{crew_words::DOCS_DIR, living::Scene};
 
 use super::{Context, Person, State, biography, character, state::Spot, steps::poses};
 
 /// `now` is kept short.
 const MAX_NOW: usize = 900;
 
-fn how(p: &Person) -> String {
-    let [chrono, _, habits] = character::ways(p, 0);
+/// The file `aboard.md`: the same for whoever lives aboard.
+pub fn aboard() -> String {
     let poses: Vec<&str> = poses().keys().map(String::as_str).collect();
     format!(
-        "Aboard the ship you have a body and a life of your own beside your work. Who you are: someone who {voice}. \
-{chrono}; {habits}. From a {origin}; what matters to you: {goal}.\n\
-This JSON at the end of your answer does something aboard, and you are told what came of it:\n\
+        "This JSON at the end of your answer does something aboard, and you are told what came of it:\n\
 {{\"action\":\"aboard\",\"steps\":[{{\"go\":\"<place>\"}},{{\"take\":\"<thing>\",\"now\":\"<how it is afterwards>\"}},{{\"pose\":\"<pose>\"}}],\"doing\":\"...\",\"manner\":\"...\",\"with\":[\"<name>\"],\"for\":<minutes>}}\n\
 steps run in order, with names as they are written for you in English: go (a place, person or thing), take, put (a place or \"floor\"), give (a person), \
 pose ({poses}), wear ({outfits}), move (furniture, with x, y, turn 0-3), build (a compartment, beside one already there). \
 doing and manner are in the captain's language; for: minutes until a moment of your own. Every field is optional.",
+        poses = poses.join(", "),
+        outfits = biography::outfits().join(", "),
+    )
+}
+
+fn how(p: &Person) -> String {
+    let [chrono, _, habits] = character::ways(p, 0);
+    format!(
+        "Aboard the ship you have a body and a life of your own beside your work. Who you are: someone who {voice}. \
+{chrono}; {habits}. Origin: {origin}; what matters to you: {goal}. {DOCS_DIR}/aboard.md tells how to act there.",
         voice = character::voice(p, 0),
         origin = p.biography.origin.replace('-', " "),
         goal = p.biography.motivation.replace('-', " "),
-        poses = poses.join(", "),
-        outfits = biography::outfits().join(", "),
     )
 }
 

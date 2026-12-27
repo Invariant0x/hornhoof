@@ -431,8 +431,7 @@ fn a_refused_step_does_not_keep_the_next_ones_from_being_done() {
 
 #[test]
 fn building_is_told() {
-    let (st, cx) = world(&["mira"], &[]);
-    let how = &scene::scenes(&st, &cx)["mira"].how;
+    let how = scene::aboard();
     assert!(how.contains("beside one already there"), "{how}");
 }
 

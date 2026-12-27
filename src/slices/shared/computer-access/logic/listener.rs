@@ -22,7 +22,7 @@ use std::{
 use tokio::time::sleep;
 
 /// What an agent is told, before the names of the computers.
-pub const HOW: &str = r#"You have full access, as their person, to computers of the project. `curl -sSN --fail-with-body -H "Authorization: Bearer $HORNHOOF_COMPUTERS_LINE" --json '{"computer":"NAME","command":"..."}' "$HORNHOOF_COMPUTERS"` runs a command (bash; PowerShell on Windows); its output comes as it runs and ends with `exit N`, without that line the outcome is unknown, and closing the request ends the command. A file goes through the same address as "$HORNHOOF_COMPUTERS?computer=NAME&command=COMMAND" (url-encoded): `-T - < FILE` is the command's input, `-o FILE` takes what it prints. Paths start in the home folder. The computers:"#;
+pub const HOW: &str = r#"`curl -sSN --fail-with-body -H "Authorization: Bearer $HORNHOOF_COMPUTERS_LINE" --json '{"computer":"NAME","command":"..."}' "$HORNHOOF_COMPUTERS"` runs a command (bash; PowerShell on Windows); its output comes as it runs and ends with `exit N`, without that line the outcome is unknown, and closing the request ends the command. A file goes through the same address as "$HORNHOOF_COMPUTERS?computer=NAME&command=COMMAND" (url-encoded): `-T - < FILE` is the command's input, `-o FILE` takes what it prints. Paths start in the home folder."#;
 
 type Kept = Arc<Lines<Holder>>;
 

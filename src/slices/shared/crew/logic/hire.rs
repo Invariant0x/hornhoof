@@ -4,6 +4,7 @@
 use super::super::document::officer::{first_officer, officers_role, officers_skill};
 use app_core::EFFORTS;
 use app_core::access::Principal;
+use app_core::crew_words::DOCS_DIR;
 use app_core::fold::fold;
 use app_platform::blocks::{Block, cut};
 use app_platform::{documents, operations, operations::OperationError};
@@ -740,8 +741,15 @@ fn hirable(crew: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// What stands for the officer from turn to turn: the plan's order and how to order a hire.
-fn instruction() -> String {
+/// What stands for the officer from turn to turn; the whole is in the file.
+fn officer_line() -> String {
+    format!(
+        "You are the first officer of the ship: you talk with the captain about their goal, show them the plan, start it and hire. {DOCS_DIR}/officer.md has your commands."
+    )
+}
+
+/// The file `officer.md`: the plan's order and how to order a hire.
+pub(in super::super) fn instruction() -> String {
     let order = PLAN_ORDER.trim().to_owned();
     let duties: Vec<Value> = serde_json::from_str::<Vec<Value>>(DUTIES)
         .unwrap_or_default()
@@ -819,7 +827,7 @@ fn step_on(
                 .ok_or(OperationError::Invalid("asker"))?;
             Ok(json!({ "note": members_word(&crew, asker) }))
         }
-        Some("instruction") => Ok(json!({ "instructions": instruction(), "news": news(&crew) })),
+        Some("instruction") => Ok(json!({ "instructions": officer_line(), "news": news(&crew) })),
         // What people read in place of a block: the chat and a messenger show the same words.
         Some("said") => {
             let asker = input["asker"].as_str();

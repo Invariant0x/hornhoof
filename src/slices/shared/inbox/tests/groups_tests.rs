@@ -668,7 +668,7 @@ async fn a_direct_turn_can_share_one_separate_public_result_without_another_mode
         turn["crewContext"]
             .as_str()
             .unwrap()
-            .contains(r#""action":"crew""#)
+            .contains("commands.md")
     );
     assert_eq!(turn["letters"][0]["text"], "Private question");
 
@@ -949,7 +949,7 @@ async fn two_agents_talk_privately_and_the_answer_goes_back_without_thanks() {
     let body = Some(json!({ "binding": binding() }));
     let (_, claimed) = h.call(Method::POST, "/mira/claim", owner(), body).await;
     let told = claimed["batch"]["crewContext"].as_str().unwrap();
-    assert!(told.contains("a line for everybody"), "{told}");
+    assert!(told.contains("commands.md"), "{told}");
     let claim = claimed["batch"]["claimId"].clone();
     let long = format!("Топлива хватит.{}", "а".repeat(20_000));
     let done = json!({"claimId":claim,"binding":binding(),"responseText":long});
