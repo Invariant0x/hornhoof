@@ -36,6 +36,11 @@ function readPin() {
 
 const emptyMessages: Transcript = [];
 
+/** The scene is mounted once; its name for a screen reader follows the language, which may be chosen later. */
+export function nameScene(host: ParentNode | null) {
+  host?.querySelector("canvas")?.setAttribute("aria-label", tr("Киль в полёте. Вращение мышью, масштаб колесом, перемещение с Shift."));
+}
+
 export function deckCast(contacts: Readonly<Record<string, Contact>>, roster: ReadonlySet<string>) {
   return Object.fromEntries(
     Object.entries(contacts)
@@ -559,6 +564,7 @@ export default function Bridge({
       setStatus("error");
     }
   }, [state, revision, crew]);
+  useEffect(() => nameScene(canvas.current));
 
   const hasOfficer = Boolean(activeId && sender);
   const canConnectSubscription = Boolean(connectSubscription) && (!account || account.owner);

@@ -1,4 +1,3 @@
-import { tr } from "./labels";
 import type { WorldSnapshot } from "../../../../routines/contract/world";
 import * as T from "three";
 import type { Sailor } from "../../../../life/ui/web";
@@ -250,7 +249,6 @@ export function mountOrbit(
   const canvas = renderer.domElement;
   renderer.autoClear = false;
   renderer.setClearColor(0x050913);
-  canvas.setAttribute("aria-label", tr("Киль в полёте. Вращение мышью, масштаб колесом, перемещение с Shift."));
   canvas.tabIndex = 0;
   canvas.style.cssText = "width:100%;height:100%;display:block;touch-action:none;outline:none;cursor:grab";
   el.appendChild(canvas);

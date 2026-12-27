@@ -90,11 +90,12 @@ describe("READ host: one summary for every screen", () => {
 
 it("a stored answer that ends with a command shows its words and what speaks to a person, never the block", () => {
   const { parseChatAction } = createChatActions([]);
-  const line = (raw: string) => storedAnswer(raw, consentWords.en, "No words.", (answer) => parseChatAction(answer, directory, "mira", "", ""));
+  const line = (raw: string) => storedAnswer(raw, consentWords.en, (answer) => parseChatAction(answer, directory, "mira", "", ""));
   const block = (command: object) => "```json\n" + JSON.stringify(command) + "\n```";
   const reminder = { action: "schedule", order: "Check the crew.", minutes: 10 };
   expect(line("I will check.\n\n" + block(reminder))).toBe("I will check.");
-  expect(line(block(reminder))).toBe("No words.");
+  // A reminder is set without the person: with no words of the agent the line says what and when.
+  expect(line(block(reminder))).toBe("Every 10 min: Check the crew.");
   expect(line(block({ action: "decision", text: "Mars or Venus?" }))).toBe(consentWords.en.noRoute);
   expect(line('A plain answer with {"action": 1} inside.')).toBe('A plain answer with {"action": 1} inside.');
 });

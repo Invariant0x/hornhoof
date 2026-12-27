@@ -42,6 +42,11 @@ fn a_letter_is_written_for_an_empty_queue_under_agreed_sub_goals() {
         text.ends_with(r#"answer with only {"action":"silent"}."#),
         "{text}"
     );
+    // What was finished goes to the captain with its files, not as words about where they lie.
+    assert!(
+        text.contains(r#"{"action":"captain","text":"…","files":["ID or name"]}"#),
+        "{text}"
+    );
     assert!(text.contains("- dev «Anna» Developer"), "{text}");
     assert!(
         text.contains("- data «Collect data»") && text.contains("- a «Table» done"),

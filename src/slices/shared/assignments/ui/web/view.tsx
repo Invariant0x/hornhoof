@@ -502,6 +502,8 @@ export function Panel({
   // The captain, or whoever answers for the task, names another and accepts its result.
   const answers = responsible(item, index);
   const cause = causeOf(item, index, language);
+  // The words of a task in work or closed are no reason of waiting.
+  const waits = !item.reason || (item.status !== "active" && item.status !== "done" && item.status !== "cancelled");
   const theirs = owner || (!!viewer && viewer === answers);
   const canAccept = canAcceptTask(item, { owner: theirs, locked: assignOnly, draft, canWrite });
   const [words, setWords] = useState("");
@@ -748,10 +750,12 @@ export function Panel({
               <TaskMeta item={item} today={today} index={index} />
               {cause && (
                 <div className={s.cause}>
-                  <b>
-                    {item.status === "blocked" && <AlertTriangle />}
-                    {t.reason}
-                  </b>
+                  {waits && (
+                    <b>
+                      {item.status === "blocked" && <AlertTriangle />}
+                      {t.reason}
+                    </b>
+                  )}
                   {cause}
                 </div>
               )}

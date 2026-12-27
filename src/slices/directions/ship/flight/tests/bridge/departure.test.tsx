@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import * as T from "three";
 import { expect, test, vi } from "vitest";
-import { deckCast } from "../../ui/web/bridge/Bridge";
+import { deckCast, nameScene } from "../../ui/web/bridge/Bridge";
 import bridgeSource from "../../ui/web/bridge/Bridge.tsx?raw";
 import { Clock } from "../../ui/web/bridge/Console";
 import { ShipMenu } from "../../ui/web/bridge/HullPicker";
@@ -104,4 +104,12 @@ test("hidden and covered decks stop scheduling, and resume once with a fresh tim
 
 test("a flight counted anew, or wrecked, gets a clock whose distance starts from its own count", () => {
   expect(bridgeSource).toContain("<Clock key={`${fromMs}:${!!wreck}`} ");
+});
+
+test("the scene is named in the language of the page, again after another is chosen", () => {
+  const setAttribute = vi.fn();
+  nameScene({ querySelector: () => ({ setAttribute }) } as unknown as ParentNode);
+  expect(setAttribute).toHaveBeenCalledWith("aria-label", tr("Киль в полёте. Вращение мышью, масштаб колесом, перемещение с Shift."));
+  // On every render of the bridge, not once at the mounting of the scene.
+  expect(bridgeSource).toContain("useEffect(() => nameScene(canvas.current));");
 });

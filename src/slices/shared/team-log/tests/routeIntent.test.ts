@@ -94,7 +94,7 @@ test("a command after words is read and the words stay; a JSON example with word
   const route = inbox("mira");
   const said = act(`Checked.\n\n${direct("eng", "Where is the log?")}`, "nav", route);
   expect(said).toMatchObject({ kind: "consent", words: "Checked.", proposal: { recipientId: "eng", text: "Where is the log?" } });
-  expect(chatAnswer(said, consentWords.en).text).toBe(`Checked.\n\n${consentWords.en.consentPending}`);
+  expect(chatAnswer(said, consentWords.en).text).toBe("Checked.");
   const fenced = act(`Checked.\n\n\`\`\`json\n${decision("Go?")}\n\`\`\``, "nav", route);
   expect(fenced).toMatchObject({ kind: "consent", words: "Checked." });
   const meeting = parseMeetingTurnReply(`Checked.\n\n${direct("eng", "x")}`, directory, "nav", members, "chat", chatPorts(route));
@@ -145,5 +145,5 @@ test("refusals have their own words in every language, with the old refusal as t
       expect(text.length).toBeGreaterThan(10);
     }
   }
-  expect(chatAnswer({ kind: "refused", reason: "no_route" }, { invalidAction: "old", consentPending: "p" }).text).toBe("old");
+  expect(chatAnswer({ kind: "refused", reason: "no_route" }, { ...consentWords.en, invalidAction: "old", noRoute: undefined }).text).toBe("old");
 });
