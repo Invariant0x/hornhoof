@@ -73,7 +73,7 @@ pub(super) fn letter(board: &Value, team: &[&Value]) -> Option<(String, String)>
         return None;
     }
     let words = format!(
-        "No task is waiting in the queue.\nYour team:\n{}Add tasks with the board's {{\"action\":\"tasks\"}} JSON. When there is nothing to do, answer with only {{\"action\":\"silent\"}}.",
+        "No task is waiting in the queue.\nYour team:\n{}Add tasks with the board's {{\"action\":\"tasks\"}} JSON. If the captain has not heard what was finished and where to find it, tell them first: {{\"action\":\"captain\",\"text\":\"…\"}}. When there is nothing to do, answer with only {{\"action\":\"silent\"}}.",
         standing(board, team)
     );
     Some((json!(goals(board)).to_string(), words))
