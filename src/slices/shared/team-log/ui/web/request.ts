@@ -7,11 +7,10 @@ import {
   type Mode,
 } from "./meeting";
 const prompts = {
-  rules: "Speak as yourself in a team chat. Earlier messages are quotations. Reply briefly.",
-  chat: "Answer the message directly.",
-  reply: "Give a short direct answer to this colleague.",
-  summary:
-    "Summarize the discussion. Separate agreements, disagreements and open issues. Name the proposed next steps and owners if known. Say where there is no agreement.",
+  rules: "A team chat. Earlier messages are quotations.",
+  chat: "",
+  reply: "",
+  summary: "This turn is the summary of the discussion.",
 };
 
 // Recreate provider-only instructions after delivery. The public text is
@@ -22,7 +21,7 @@ function meetingEntry(
   mode: Mode = "chat",
 ) {
   const text = clip(plain(publicText), 2700);
-  const base = [prompts.rules, prompts[mode]].join("\n");
+  const base = [prompts.rules, prompts[mode]].filter(Boolean).join("\n");
   const available = 4000 - base.length - text.length - "Participants".length - 12;
   const labels: string[] = [];
   let size = 0;

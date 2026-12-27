@@ -17,21 +17,21 @@ pub fn is_language(code: &str) -> bool {
         && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-/// The one line on language that every turn gets with the rules.
+/// How an agent writes to people, written once: the product's wish, every turn gets it with the rules.
+const WRITING: &str = "Write to people and to each other as a person with your own character, in their language, without em or en dashes or angle quotation marks.";
+
+/// [`WRITING`], with the captain's language when one is chosen.
 pub fn talk_line(locale: &str) -> String {
     // Nothing chosen is not a choice of English.
-    if locale.is_empty() {
-        return "Write to people in the language they write to you in, whatever language this text or the code is in, unless a person asks for another.".to_owned();
+    match locale {
+        "" => WRITING.to_owned(),
+        l => format!("{WRITING} The captain's language: {}.", language_name(l)),
     }
-    format!(
-        "Write to people and to each other in {}, whatever language this text or the code is in, unless a person asks for another.",
-        language_name(locale)
-    )
 }
 
 /// Every turn gets this with the rules, a talk's and a task's: a program that sends a long command to the
 /// background would otherwise end the turn on "waiting".
-pub const ONE_ANSWER: &str = "Your answer is read once, when your turn ends: what a command or a timer of yours brings later reaches nobody, so stay in the turn until what you wait for has ended.";
+pub const ONE_ANSWER: &str = "Your answer is read once, when your turn ends: what a command or a timer of yours brings later reaches nobody.";
 
 /// Where the server lays out the canon of new projects at its start; the rules below name it.
 pub const CANON_DIR: &str = "/tmp/hornhoof-canon";
@@ -47,9 +47,9 @@ mod tests {
 
     #[test]
     fn only_a_chosen_language_is_named() {
-        assert!(talk_line("").contains("in the language they write to you in,"));
+        assert!(talk_line("").contains("in their language,"));
         assert!(!talk_line("").contains("English"));
-        assert!(talk_line("ru").contains("in Russian,"));
-        assert!(talk_line("en").contains("in English,"));
+        assert!(talk_line("ru").contains("Russian"));
+        assert!(talk_line("en").contains("English"));
     }
 }

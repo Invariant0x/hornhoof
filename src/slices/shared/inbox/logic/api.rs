@@ -680,9 +680,9 @@ const RETRY_MAX_MS: u64 = 86_400_000;
 const TASK_TRIES: u32 = 3;
 /// Between two questions about a turn that still runs.
 const CHECK_MS: u64 = 5_000;
-const REPEAT_NOTE: &str = "This letter may have reached you before: first look at what is already done, and do not do it twice.";
+const REPEAT_NOTE: &str = "This letter may have reached you before.";
 /// In place of it when the lost turn is one a restart of the ship broke off.
-const CUT_NOTE: &str = "A restart cut the previous turn on this letter off: first look at what is already done, and do not repeat it.";
+const CUT_NOTE: &str = "A restart cut the previous turn on this letter off.";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -2684,7 +2684,7 @@ async fn settle_complete(
                 Ok(member) => member,
                 Err(head) => {
                     not_dismissed.push(format!(
-                        "About your dismissal beginning `{head}`: it was not done, the block could not be read. It takes the captain's own word to you."
+                        "About your dismissal beginning `{head}`: it was not done, the block could not be read."
                     ));
                     continue;
                 }
@@ -2806,13 +2806,11 @@ async fn settle_complete(
                     "do": "approve", "requestId": format!("approve-{id}"), "id": id, "plan": plan,
                 }));
             }
-            // A second yes: the officer's words stay, they are true.
-            Some(None) => {
-                idle = Some("Your yes started nothing new: the plan shown last is started already. Do not show it again.".to_owned());
-            }
+            // A second yes starts nothing: the officer's words stay, they are true.
+            Some(None) => {}
             None => {
                 text = said["unshown"].as_str().unwrap_or(text);
-                unread = Some("no plan is shown yet, show it");
+                unread = Some("no plan is shown yet");
             }
         }
     }
@@ -2970,9 +2968,7 @@ async fn settle_complete(
     doc.answers_owed.extend(start.clone());
     let board = (!refused.is_empty())
         .then(|| format!("The board did not take this of what you asked: {refused}"));
-    let unread = unread.map(|why| {
-        format!("A block of your last answer was not taken: {why}. Send only that one again with a few words.")
-    });
+    let unread = unread.map(|why| format!("A block of your last answer was not taken: {why}."));
     let unread: Vec<String> = unread
         .into_iter()
         .chain(idle)

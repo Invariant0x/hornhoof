@@ -30,12 +30,12 @@ fn returns(task: &Value) -> u64 {
     task["returns"].as_u64().unwrap_or(0)
 }
 
-const DONE_FOR_YOU: &str = "What you asked for is done: go on.";
+const DONE_FOR_YOU: &str = "What you asked for is done.";
 const REFUSED: &str = "The agent's answer was not accepted";
 /// To the agent whose push of the own repository's base came after another's: said as git says it.
-const BASE_MOVED: &str = "Another task was merged into main before your push, so main did not take it; your task's branch is kept. Run `git fetch origin`, then `git checkout main && git merge origin/main`, and `git push origin main`, and return to your task with `git checkout task-";
+const BASE_MOVED: &str = "Another task was merged into main before your push, so main did not take it; your task's branch is kept: task-";
 /// To the agent whose branch in the own repository holds commits that theirs does not continue.
-const BRANCH_MOVED: &str = "The ship's branch of your task holds commits that yours do not continue, so yours were not taken; your copy keeps them. If you rewrote your own commits, run `git fetch origin` and `git push --force-with-lease origin HEAD`. If a colleague pushed there, run `git pull --no-rebase origin task-";
+const BRANCH_MOVED: &str = "The ship's branch of your task holds commits that yours do not continue, so yours were not taken; your copy keeps them. The branch: task-";
 const UNKEPT: &str = "The result was not written to the repository";
 pub(super) const LEFT: &str = "The computer of the agent is not connected";
 /// Why a task's copy was not prepared (`path_of`), in words for the card.
@@ -154,7 +154,7 @@ pub(super) fn naming(letter: &str, files: &[String]) -> String {
     format!("{letter}\nFiles of this task: {files}")
 }
 
-const HELP: &str = r#"If somebody else has to do a part of it, a person or a colleague, end your answer with {"action":"tasks","add":[{"title":"…","detail":"what to do","ownerIds":["name"]}]}: your task waits for it and goes on with their words."#;
+const HELP: &str = r#"A part of it for somebody else, a person or a colleague: {"action":"tasks","add":[{"title":"…","detail":"what to do","ownerIds":["name"]}]} at the end of your answer, and your task waits for their words."#;
 
 fn name<'a>(crew: &'a Value, id: &str) -> &'a str {
     app_platform::documents::member_name(crew, id).unwrap_or_default()
@@ -265,13 +265,13 @@ fn letter_text(board: &Value, task: &Value, remark: Option<&str>) -> String {
     if let Some(remark) = remark {
         // Nothing was handed in yet: the words are more of what is asked, and may find the work under way.
         let why = match task["output"].is_object() {
-            true => "It is returned to you with this remark, redo it",
-            false => "This was added to the task, go on with it",
+            true => "It is returned to you with this remark",
+            false => "This was added to the task",
         };
         text.push_str(&format!("\n{why}:\n{remark}"));
     }
     text.push_str(&format!(
-        "\n{}\nThe work is done when it is committed and pushed to your branch (git push origin HEAD): that is what gets accepted. If the push is refused, `git pull --no-rebase origin` your branch first: what was handed in lies there. Then report what you did, answering the acceptance criteria point by point.",
+        "\n{}\nWhat is committed and pushed to your branch (git push origin HEAD) is what gets accepted.",
         Value::Object(facts)
     ));
     if let (Some(_), Some(result)) = (remark, task["output"]["text"].as_str()) {
@@ -450,7 +450,7 @@ fn events(
             let title = task["title"].as_str().unwrap_or_default();
             events.push((
                 letter_id(id, &format!("nobody\n{}", task["ownerIds"]), 0, 0),
-                format!("Nobody can do the task \"{title}\" ({id}): it names no person and no agent with a subscription. Decide who takes it."),
+                format!("Nobody can do the task \"{title}\" ({id}): it names no person and no agent with a subscription."),
             ));
         }
         if !matches!(status, Some("done" | "cancelled")) {
@@ -489,7 +489,7 @@ fn events(
             })
             .collect();
         let what = format!(
-            "{name} {how}. Decide who takes their open tasks and what they answered for ({}). Work of theirs that was not pushed stays in their copy.",
+            "{name} {how}. Their open tasks and what they answered for: {}. Work of theirs that was not pushed stays in their copy.",
             theirs.join(", ")
         );
         events.push((letter_id(who, "gone", 0, 0), what));
@@ -564,7 +564,7 @@ pub(super) fn result_letters(
             aboard(crew, reader, excluded)?;
             let part = |key: &str| task[key].as_str().unwrap_or_default();
             let text = format!(
-                "A result of your team: decide what happens to it. Status done accepts a result, and only one that meets every point of the details and the readiness criteria: check them one by one; \"remark\" gives it back to its executor with what to fix or what was missing.\nTask {id}: {}\nDetails: {}\nReadiness criteria: {}\nBy: {}\nResult:\n{result}",
+                "A result of your team waits for a decision. Status done accepts it; \"remark\" gives it back to its executor.\nTask {id}: {}\nDetails: {}\nReadiness criteria: {}\nBy: {}\nResult:\n{result}",
                 part("title"),
                 shortened(part("detail"), BRIEF),
                 shortened(part("acceptanceCriteria"), BRIEF),
@@ -894,10 +894,8 @@ pub(super) fn turn(
                 row["handIn"] = hand_in.clone();
                 // Back to the agent by itself, three times at most: then the card says it.
                 let remark = match hand_in["reason"].as_str() {
-                    Some("base_moved") => Some(format!("{BASE_MOVED}{task}`.")),
-                    Some("branch_moved") => Some(format!(
-                        "{BRANCH_MOVED}{task}`, then `git push origin HEAD`."
-                    )),
+                    Some("base_moved") => Some(format!("{BASE_MOVED}{task}.")),
+                    Some("branch_moved") => Some(format!("{BRANCH_MOVED}{task}.")),
                     _ => None,
                 };
                 if let Some(remark) = remark.filter(|_| first || returns(row) < 3) {

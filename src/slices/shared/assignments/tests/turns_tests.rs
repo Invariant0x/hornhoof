@@ -702,7 +702,6 @@ fn a_long_letter_keeps_the_remark_and_the_choice() {
     let decide = &result_letters(&back, &crew(), &BTreeSet::new(), "qa", None)[0];
     let decide = decide["text"].as_str().unwrap();
     assert!(decide.contains("Status done accepts"), "{decide}");
-    assert!(decide.contains("check them one by one"), "{decide}");
     assert!(decide.contains("Result:\nыы"), "{decide}");
     assert!(decide.len() < 16 * 1024, "{}", decide.len());
 
@@ -719,15 +718,12 @@ fn words_on_a_task_without_a_result_are_no_return() {
     now["items"][0]["remark"] = json!("Whole kopecks");
     let text = |now: &Value| listed(now)[0]["text"].as_str().unwrap().to_owned();
     let more = text(&now);
-    assert!(
-        more.contains("added to the task, go on with it:\nWhole kopecks"),
-        "{more}"
-    );
+    assert!(more.contains("added to the task:\nWhole kopecks"), "{more}");
     assert!(!more.contains("returned to you"), "{more}");
     now["items"][0]["output"] = json!({"agentId": "dev", "text": "Draft", "at": 4});
     let back = text(&now);
     assert!(
-        back.contains("returned to you with this remark, redo it:\nWhole kopecks"),
+        back.contains("returned to you with this remark:\nWhole kopecks"),
         "{back}"
     );
 }

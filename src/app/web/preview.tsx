@@ -28,7 +28,7 @@ import Machines, { allOffline, fleet, listingInterval, listMachines, revokeMachi
 import ComputerAccess from "../../slices/shared/computer-access/ui/web";
 import PublicLink, { ensureAddress } from "../../slices/shared/public-link/ui/web/view";
 import Repository, { readRepository } from "../../slices/shared/repository/ui/web/view";
-import { PlanCard, useMission, goalContinuationRule, mayOpenOfficer, officerReadiness, officerSeat, officerWords, withOfficer, conversationOf, withoutOpeningLabel, type QueueState, attemptAnswered, attemptTurnKey, forgetAttempt, heldChances, openingRequestId, redeliver, releasedOpening, heldDelivery, heldKey, holdMore, nextLetter, opensOfficerChat, releaseHeld, resumesOfficerThread, withFiles } from "../../slices/shared/first-officer/ui/web";
+import { PlanCard, useMission, mayOpenOfficer, officerReadiness, officerSeat, officerWords, withOfficer, conversationOf, withoutOpeningLabel, type QueueState, attemptAnswered, attemptTurnKey, forgetAttempt, heldChances, openingRequestId, redeliver, releasedOpening, heldDelivery, heldKey, holdMore, nextLetter, opensOfficerChat, releaseHeld, resumesOfficerThread, withFiles } from "../../slices/shared/first-officer/ui/web";
 import { useCompanyClock } from "../../slices/shared/control/ui/web";
 import { browserZone } from "../../slices/shared/schedules/ui/web";
 import { directScope, historyFromLog, joinPrompts, ownBox, writeToOwnAgent, resolveBinding, createTurnKeyGenerator, stableRequestId, deliverLetter, savedError, wasSavedError } from "../../slices/shared/inbox/ui/web";
@@ -1093,7 +1093,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         : joinPrompts(
             meetingToolPrompt(directory, uid),
             isOfficer ? (moduleTurn ? projectToolChat.promptBlock : projectToolChat.initiativePromptBlock) : "",
-            isOfficer ? goalContinuationRule(directory) : "",
           );
     const send = (instructions: string, taken: () => void) =>
       deliverDirect({

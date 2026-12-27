@@ -22,7 +22,6 @@ test("the opening prompt carries the officer's own profile, and no sentence, exa
   const profile = "Identity: Nova, first officer. Character: sharp and brief.";
   const prompt = openingPrompt(profile);
   expect(prompt).toContain(profile);
-  expect(prompt).toContain("one short question about the goal");
   expect(prompt).not.toMatch(/\?/); // the prompt itself asks nothing and quotes no question
   expect(prompt).not.toMatch(/for example|e\.g\.|such as|hornhoof|terminal|trading/i);
   expect(prompt).not.toMatch(/json/i);
@@ -30,14 +29,14 @@ test("the opening prompt carries the officer's own profile, and no sentence, exa
 });
 
 test("the captain's own first message goes on as it is, with no earlier greeting assumed", () => {
-  const prompt = dialoguePrompt("I don't know", "", true);
+  const prompt = dialoguePrompt("I don't know", "");
   expect(prompt).toContain("I don't know");
   expect(prompt).not.toMatch(/nothing was said|do not greet|greeted/i);
 });
 
 test("one real turn opens an empty conversation, once, through the sender it is given", async () => {
   const send = vi.fn(async (_prompt: string, _history: readonly unknown[], _visible: string) => "Capitán? Dime, ¿qué quieres lograr?");
-  const result = await openConversation({ kind: "main" }, send, "Identity: Nova.", ready, "en");
+  const result = await openConversation({ kind: "main" }, send, "Identity: Nova.", "en");
   expect(result.message).toBe("Capitán? Dime, ¿qué quieres lograr?");
   expect(send).toHaveBeenCalledTimes(1);
   const [prompt, history, visible] = send.mock.calls[0]!;
@@ -48,7 +47,7 @@ test("one real turn opens an empty conversation, once, through the sender it is 
   expect(result.next).toEqual({ kind: "main", history: [{ role: "assistant", text: "Capitán? Dime, ¿qué quieres lograr?" }] });
   // A thread that already has anything in it is never opened again.
   for (const thread of [{ kind: "main" as const, history: [{ role: "user" as const, text: "hi" }, { role: "assistant" as const, text: "yes" }] }]) {
-    expect((await openConversation(thread, send, "", ready, "en")).message).toBe("");
+    expect((await openConversation(thread, send, "", "en")).message).toBe("");
   }
   expect(send).toHaveBeenCalledTimes(1);
 });
@@ -57,10 +56,10 @@ test("a failed opening shows no line from the agent and keeps the thread as it w
   const fail = vi.fn(async () => {
     throw Object.assign(new Error("down"), { status: 429 });
   });
-  const result = await openConversation({ kind: "main" }, fail, "", ready, "en");
+  const result = await openConversation({ kind: "main" }, fail, "", "en");
   expect(result.next).toBeUndefined();
   expect(result.message).toBe(mission.en.limit);
-  const bad = await openConversation({ kind: "main" }, vi.fn(async () => '{"plan":{}}'), "", ready, "en");
+  const bad = await openConversation({ kind: "main" }, vi.fn(async () => '{"plan":{}}'), "", "en");
   expect(bad.next).toBeUndefined();
 });
 
@@ -138,9 +137,9 @@ test("an officer excluded on the server or gone through the airlock is never bro
 });
 
 test("the captain's first answer after the opening is sent with the opening line, and is not called the first thing said", async () => {
-  const opened = await openConversation({ kind: "main" }, async () => "Where are you headed?", "", ready, "en");
+  const opened = await openConversation({ kind: "main" }, async () => "Where are you headed?", "", "en");
   const send = vi.fn(async (_prompt: string, _history: readonly unknown[], _visible: string) => "Mars is far. Why Mars?");
-  const reply = await discuss(opened.next!, "To Mars", send, "", ready, "en");
+  const reply = await discuss(opened.next!, "To Mars", send, "", "en");
   const [prompt, history] = send.mock.calls[0]!;
   expect(history).toEqual([{ role: "assistant", text: "Where are you headed?" }]);
   expect(prompt).not.toMatch(/nothing was said|first message in this conversation/i);
@@ -152,7 +151,7 @@ test("the captain's first answer after the opening is sent with the opening line
 });
 
 test("after a reload the history is the same: the saved lines restore the opening line and what followed", async () => {
-  const opened = await openConversation({ kind: "main" }, async () => "Where are you headed?", "", ready, "en");
+  const opened = await openConversation({ kind: "main" }, async () => "Where are you headed?", "", "en");
   const guard = { serial: 1, currentSerial: 1, boundIdentity: "a", currentIdentity: "a", mounted: true, active: false, touched: false };
   // Only the opening was said: the saved page holds its one line and the thread is restored from it.
   expect(restoreThread({ kind: "main" }, [{ role: "assistant", text: "Where are you headed?" }], guard)).toEqual(opened.next);
@@ -191,7 +190,6 @@ test("waiting letters are handed over before any is answered, each as itself, wi
       return new Promise<string>((resolve) => answers.push(resolve));
     },
     "",
-    ready,
     "en",
   );
   // Both went in the same pass: nothing was awaited between them.

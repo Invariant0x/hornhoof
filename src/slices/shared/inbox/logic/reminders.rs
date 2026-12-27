@@ -54,7 +54,7 @@ pub(super) async fn set(
     }
     let why = (!refused.is_empty()).then(|| {
         format!(
-            "A schedule block of your last answer was not taken: {}. Send only that one again.",
+            "A schedule block of your last answer was not taken: {}.",
             refused.join("; ")
         )
     });

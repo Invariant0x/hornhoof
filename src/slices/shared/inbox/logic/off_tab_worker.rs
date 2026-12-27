@@ -229,9 +229,7 @@ async fn tell_stuck(state: &InboxState, officer: &str, owed: &Value, why: &str) 
     let request = owed["requestId"].as_str().unwrap_or_default();
     let mark = format!("{:x}", Sha256::digest(format!("{request} {why}")));
     let id = format!("{}{}", super::REPAIR, &mark[..32]);
-    let why = format!(
-        "The start the captain approved cannot finish: {why}. Tell them in a few words what to do, or repair it."
-    );
+    let why = format!("The start the captain approved cannot finish: {why}.");
     if !state.has_letter(officer, &id).await
         && !state.put_repair_letter(officer, captain, &id, &why).await
     {

@@ -37,9 +37,9 @@ pub const HOW: &str = concat!(
     list!(),
     "`. This gives one, with its name and what it is for: `",
     take!(),
-    "`. Put the value straight into the command that needs it, and never print it or write it into chat, notes, files or commits. You also have notes of your own, the same in every conversation and seen by no other agent: read them at the start of a new conversation with `",
+    "`. Never print a key's value or write it down. You also have notes of your own, the same in every conversation and seen by no other agent. This reads them: `",
     notes_read!(),
-    "`, and rewrite them whole whenever you like (up to 32 KB) with `",
+    "`. This rewrites them whole (up to 32 KB): `",
     notes_save!(),
     "`."
 );

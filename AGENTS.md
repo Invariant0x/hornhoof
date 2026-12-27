@@ -16,6 +16,16 @@ The owner's rule, for every performer and reviewer.
 - A reviewer returns excess like an error, naming what to remove.
 - Simplify what is already too complex: in your slice propose removals along with the current task, report others'. A disputed change to what a person sees goes to the owner as a short question with a recommendation.
 
+## The model thinks, the prompt does not
+
+The owner's rule, binding for every performer and reviewer. Only the owner changes it.
+
+- A text for a model says who it is, what is there, which commands it has and what each one does. Nothing else.
+- No conditions, neither in the text nor in the code around it: no "if they say this, answer that", no sample words of a person, no order of steps, no limits on how to think or speak.
+- A prompt never stands in for a function. What must hold whatever the model says is held by code: who may do it, no work lost, nothing paid twice, no key shown. Everything else the model decides, and the server does not refuse it for its order or its wording.
+- A model acted wrongly in a trial: look for what to take away. A phrase or a branch added for that case is a patch, and the reviewer returns it.
+- Texts for models only get shorter. One that has to grow goes to the owner first, with the reason.
+
 ## From request to slices
 
 1. For each result write who does what and how success or error is seen. One finished scenario with UI, API, rules and tests is one slice. If the scenario exists, extend it; no empty double.
@@ -90,7 +100,7 @@ For every planned function and every fix changing its behaviour. The owner of th
 - [ ] **Checks.** `git diff --check`, `npm run lint`, `npm run check -- <id>` for each changed slice; a branch: `npm run check -- changed <base>`; core: `npm run check -- core`; infrastructure: the affected tool's tests. The full build, all tests and the Rust checks (fmt, clippy) run on GitHub for a commit pushed to a `check/<name>` branch. Compare remarks with the base. Do not call a failed check successful or turn rules off to pass.
 - [ ] **Scenarios and interface.** For a fix reproduce the defect and check the fixed path. A rule's check catches a violating example and passes a correct one. After UI changes look yourself at the affected states on computer and phone: localisation, window size, keyboard, scroll, back and re-entry. Do not pin unapproved layout with many snapshot tests.
 - [ ] **Integration.** A branch is merged after its GitHub checks are green. The integrator reviews the final diff, compatibility with parallel changes, neighbouring scenarios and code quality at the joints; platform changes add the affected isolated configurations. No whole-project checks after every intermediate fix.
-- [ ] **Architecture review.** Before acceptance an independent reviewer, not the author, checks against ARCHITECTURE.md, this file and decisions/: the rule is in its layer and slice, written once, no patch instead of a solution. Remarks give file, line and smallest right fix, apart what to fix before release and what can wait. The verdict is part of acceptance; no remarks is written so.
+- [ ] **Architecture review.** Before acceptance an independent reviewer, not the author, checks against ARCHITECTURE.md, this file and decisions/: the rule is in its layer and slice, written once, no patch instead of a solution. Texts for models and the code around them keep the rule "The model thinks, the prompt does not". Remarks give file, line and smallest right fix, apart what to fix before release and what can wait. The verdict is part of acceptance; no remarks is written so.
 - [ ] **Report and decision.** Command results with separate counts of passed, failed and skipped tests, screens checked, limits of real access. Per remark: file, cause, fix, proof. With an open criterion, new error, broken boundary or unchecked essential path return to the owner. Mark apart "ready for check", "accepted in the common build" and "installed". Only confirmed work counts. The map is updated at each acceptance.
 
 ## Finite iterations and continuous improvement (P4)

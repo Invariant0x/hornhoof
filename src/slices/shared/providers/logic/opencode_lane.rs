@@ -28,8 +28,8 @@ use std::{
 pub(super) const DIR: &str = "opencode";
 
 /// Takes the place of OpenCode's own text for a coding CLI, which argued with how an agent writes to people
-/// ("fewer than 4 lines"): only what makes it work well with its tools.
-pub(in super::super) const AGENT_PROMPT: &str = "You work on a computer of your own with tools. See a task through to the end.\nLook before you say: search and read before you answer about files, and read a file before you change it.\nFollow the conventions of the code you are in, check that a library is there before you use it, and never expose or commit secrets.\nAfter changing code run the project's checks (tests, lint, type check) and say plainly what failed.\nRun tool calls that do not depend on each other together.";
+/// ("fewer than 4 lines").
+pub(in super::super) const AGENT_PROMPT: &str = "You work on a computer of your own with tools.";
 
 /// The server's gateway for this lane: its address, the token it gives this lane alone, and the model it
 /// relays to. OpenCode never sees the provider's key.

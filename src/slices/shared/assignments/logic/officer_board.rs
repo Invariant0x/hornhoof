@@ -73,7 +73,7 @@ pub(super) fn letter(board: &Value, team: &[&Value]) -> Option<(String, String)>
         return None;
     }
     let words = format!(
-        "No task is waiting in the queue.\nYour team:\n{}Add tasks with the board's {{\"action\":\"tasks\"}} JSON. If the captain has not heard what was finished and where to find it, tell them first, the finished files with it: {{\"action\":\"captain\",\"text\":\"…\",\"files\":[\"ID or name\"]}}. When there is nothing to do, answer with only {{\"action\":\"silent\"}}.",
+        "No task is waiting in the queue.\nYour team:\n{}{{\"action\":\"tasks\"}} adds tasks. {{\"action\":\"captain\",\"text\":\"…\",\"files\":[\"ID or name\"]}} tells the captain, files with it. {{\"action\":\"silent\"}} alone sends nothing.",
         standing(board, team)
     );
     Some((json!(goals(board)).to_string(), words))
@@ -95,7 +95,7 @@ pub(super) fn department_letter(
         return None;
     }
     let words = format!(
-        "No task is waiting or under way in the department {}.\nIts agents:\n{}Add tasks for it with {{\"action\":\"tasks\",\"add\":[{{\"goalId\":\"sub-goal id\",\"title\":\"…\",\"detail\":\"…\",\"ownerIds\":[\"member id\"]}}]}}. When there is nothing to do, answer with only {{\"action\":\"silent\"}}.",
+        "No task is waiting or under way in the department {}.\nIts agents:\n{}{{\"action\":\"tasks\",\"add\":[{{\"goalId\":\"sub-goal id\",\"title\":\"…\",\"detail\":\"…\",\"ownerIds\":[\"member id\"]}}]}} adds tasks for it. {{\"action\":\"silent\"}} alone sends nothing.",
         text(department, "name"),
         standing(board, members)
     );
@@ -296,7 +296,7 @@ pub(super) fn apply(
         next["look"] = json!(stamp + (hours * 3_600_000.0) as u64);
     }
     if !with_goals && !answer.goals.is_empty() {
-        refused.push("goals change by the first officer, on the captain's word".to_owned());
+        refused.push("goals change by the first officer, not on a member's word".to_owned());
         answer.goals.clear();
     }
     let goals = answer.goals.iter().map(|row| ("subgoals", row));

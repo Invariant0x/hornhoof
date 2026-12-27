@@ -355,12 +355,7 @@ fn a_line_at_a_question_is_shown_to_the_engineer_and_the_named_key_is_pressed_on
     let mut duty = Duty::default();
     let acts = ship.round(&crew(), NOW, &mut duty);
     let text = acts[0].1["text"].as_str().unwrap();
-    for part in [
-        "Screen of Мира",
-        "Trust this folder?",
-        "press <who>",
-        "Keep the lines of action",
-    ] {
+    for part in ["Screen of Мира", "Trust this folder?", "press <who>"] {
         assert!(text.contains(part), "{part} in {text}");
     }
     ship.answer = json!({ "state": "completed", "text": "Доверяю.\npress Мира: Down\nнажать Мира: Enter.\nнажать Мира: 2\nнажать Лев: Enter" });
