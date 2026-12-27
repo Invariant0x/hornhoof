@@ -196,10 +196,13 @@ fn join_locked(d: &dyn Docker, root: &Path, words: &[&str]) -> Result<()> {
     let container = docker::instance();
     // The same line run again renews the launcher; a join that is new takes no earlier yes.
     let was_joined = tidy::node_says(d, "joined");
-    join::run(d, container, &request, &mut || {
+    let mut made = false;
+    let joined = join::run(d, container, &request, &mut || {
         lifecycle::take_back_cut_off(d)?;
         if !docker::owned(d, "container", container)? {
-            return lifecycle::install(d, root, &request.limits(20));
+            lifecycle::install(d, root, &request.limits(20))?;
+            made = true;
+            return Ok(());
         }
         // A newer kit carries another image: its line replaces the node as a changed share does.
         // The line of an older kit changes nothing: its server would run on newer data.
@@ -216,8 +219,15 @@ fn join_locked(d: &dyn Docker, root: &Path, words: &[&str]) -> Result<()> {
                 }
             }
         }
-        lifecycle::start(d).map(|_| ())
-    })?;
+        lifecycle::start(d)?;
+        made = true;
+        Ok(())
+    });
+    if !made {
+        return joined;
+    }
+    // A server that did not answer is asked again by the node itself, so the computer is ready for a join that
+    // comes through later.
     // Not where a newer version stays: the older kit that was run is no one's to keep.
     if let Ok(lifecycle::Standing::SameImage) = lifecycle::standing(d, root) {
         keep_one_kit(root);
@@ -228,6 +238,7 @@ fn join_locked(d: &dyn Docker, root: &Path, words: &[&str]) -> Result<()> {
         access::forget(&data);
     }
     access::arm(&data);
+    joined?;
     // A colleague's computer is set up this way, and its phones are the ones they bring.
     #[cfg(unix)]
     phones_adb::after_install(container);

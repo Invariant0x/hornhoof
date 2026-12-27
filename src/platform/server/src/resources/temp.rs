@@ -258,8 +258,7 @@ pub(super) fn writes_docker_host(hosts: &str) -> bool {
     })
 }
 
-/// A new folder named `<prefix><fresh>` by `place`, tried again with another name (up to 16 times) when taken.
-/// A user's own folder in the temporary directory, `<temp>/<sub>-<euid>`, for reading: never made, never followed
+/// A user's own folder in the temporary directory, `/tmp/<sub>-<euid>`, for reading: never made, never followed
 /// through a link, and a folder that is not ours or is open to others is refused.
 pub(super) fn open_user_temp(sub: &str) -> io::Result<Dir> {
     let place = std::fs::canonicalize("/tmp")?.join(format!("{sub}-{}", effective_uid()?));
@@ -268,6 +267,7 @@ pub(super) fn open_user_temp(sub: &str) -> io::Result<Dir> {
     Ok(dir)
 }
 
+/// A new folder named `<prefix><fresh>` by `place`, tried again with another name (up to 16 times) when taken.
 fn make_temp(
     prefix: &str,
     place: &dyn Fn(&str) -> io::Result<PathBuf>,
