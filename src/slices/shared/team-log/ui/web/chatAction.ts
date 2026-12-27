@@ -14,33 +14,14 @@ export type ResolveRecipient = (
   intent?: RouteIntent,
 ) => { ok: true; recipient: Member; mode?: string } | { ok: false; reason?: string };
 
-/** What the chat rules need from other slices; the host supplies it (crew, inbox, schedules). */
+/** What the chat rules need from other slices; the host supplies it (crew, inbox). */
 export type ChatPorts = {
   leaders: (directory: Directory) => readonly string[];
   isConnectedAgent: (directory: Directory, id: string) => boolean;
   resolveRecipient: ResolveRecipient;
-  parseSchedule: (raw: string) =>
-    | { matched: false }
-    | { matched: true; ok: false }
-    | { matched: true; ok: true; order: string; minutes?: number; at?: string; timeZone?: string; once?: true; for?: string };
-};
-
-export type ScheduleProposal = {
-  kind: "schedule";
-  id: string;
-  actorId: string;
-  /** The colleague the schedule is for; absent when it is the actor's own. */
-  targetId?: string;
-  userInstruction: string;
-  order: string;
-  minutes?: number;
-  at?: string;
-  timeZone?: string;
-  once?: true;
 };
 
 export type PendingConsent =
-  | ScheduleProposal
   | { kind: "gather"; id: string; actorId: string; initialIds: readonly string[] }
   | { kind: "invite"; id: string; actorId: string; agentIds: readonly string[] }
   | { kind: "ask"; id: string; actorId: string; text: string }
@@ -77,12 +58,11 @@ export function parseChatAction(
   raw: string,
   directory: Directory,
   actorId: string,
-  userInstruction: string,
   requestId: string,
   ports: ChatPorts,
 ): ChatActionResult & { words?: string } {
   const { words, command } = split(raw);
-  const parsed = readChatAction(command, directory, actorId, userInstruction, requestId, ports);
+  const parsed = readChatAction(command, directory, actorId, requestId, ports);
   return words ? { ...parsed, words } : parsed;
 }
 
@@ -90,33 +70,9 @@ function readChatAction(
   raw: string,
   directory: Directory,
   actorId: string,
-  userInstruction: string,
   requestId: string,
   ports: ChatPorts,
 ): ChatActionResult {
-  const schedule = ports.parseSchedule(raw);
-  if (schedule.matched) {
-    if (!schedule.ok || !ports.isConnectedAgent(directory, actorId)) return { kind: "invalid" };
-    const whom = schedule.for?.replace(/^@/, "").toLowerCase();
-    const target = whom ? directory.members.find((m) => m.id.toLowerCase() === whom || m.name.toLowerCase() === whom) : undefined;
-    if (whom && !target) return { kind: "invalid" };
-    return {
-      kind: "consent",
-      proposal: {
-        kind: "schedule",
-        id: requestId,
-        actorId,
-        ...(target && { targetId: target.id }),
-        userInstruction: plain(userInstruction),
-        order: schedule.order,
-        minutes: schedule.minutes,
-        at: schedule.at,
-        timeZone: schedule.timeZone,
-        once: schedule.once,
-      },
-    };
-  }
-
   const command = parseMeetingCommand(raw, directory, actorId, ports.leaders(directory));
   if (!command.ok) return { kind: "invalid" };
 
@@ -199,12 +155,8 @@ export type AnswerWords = {
   noRoute: string;
   /** The heading of a question for a decision that stays for a person; `{name}` is their name. */
   decisionFor: string;
-  /** The line of an action the agent gave no words of its own: a schedule after or every `{m}` minutes, once or
-      daily at `{at}`; a meeting; a question to it or a letter to a colleague. `{order}` is what it says. */
-  inMinutes: string;
-  everyMinutes: string;
-  atTime: string;
-  dailyAt: string;
+  /** The line of an action the agent gave no words of its own: a meeting; a question to it or a letter to a
+      colleague. `{order}` is what it says. */
   gathering: string;
   inviting: string;
   asking: string;
@@ -221,10 +173,23 @@ export function chatAnswer(parsed: ChatActionResult & { words?: string }, words:
   return { ...answer, text: answer.consent ? parsed.words : `${parsed.words}\n\n${answer.text}` };
 }
 
+/** The order of a timer in history kept raw from before the server set them. */
+function timerOf(command: string): string | undefined {
+  try {
+    const value = JSON.parse(command) as { action?: unknown; order?: unknown };
+    return value.action === "schedule" ? String(value.order ?? "") : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** A stored answer as the talk shows it, read as the live one was. A proposal is not raised again from a line, and
     whom it named may have left since: only its words stay when it has any. */
 export function storedAnswer(raw: string, words: AnswerWords, read: (raw: string) => ChatActionResult & { words?: string }): string {
-  if (!commandOf(plain(raw))) return raw;
+  const said = commandOf(plain(raw));
+  if (!said) return raw;
+  const timer = timerOf(said.command);
+  if (timer !== undefined) return said.words || timer;
   const parsed = read(raw);
   return parsed.words && (parsed.kind === "invalid" || parsed.kind === "refused") ? parsed.words : chatAnswer(parsed, words).text;
 }
@@ -245,20 +210,15 @@ function answerTo(parsed: ChatActionResult, words: AnswerWords): { text: string;
 }
 
 function told(proposal: PendingConsent, words: AnswerWords): string {
-  const line = (text: string, values: Record<string, unknown>) => text.replace(/\{(m|at|order)\}/g, (_, key: string) => String(values[key]));
+  const line = (text: string, order: string) => text.replace("{order}", () => order);
   switch (proposal.kind) {
-    case "schedule": {
-      const { minutes, at, order, once } = proposal;
-      const when = minutes === undefined ? (once ? words.atTime : words.dailyAt) : once ? words.inMinutes : words.everyMinutes;
-      return line(when, { m: minutes, at, order });
-    }
     case "gather":
       return words.gathering;
     case "invite":
       return words.inviting;
     case "ask":
-      return line(words.asking, { order: proposal.text });
+      return line(words.asking, proposal.text);
     case "direct":
-      return line(words.sending, { order: proposal.text });
+      return line(words.sending, proposal.text);
   }
 }

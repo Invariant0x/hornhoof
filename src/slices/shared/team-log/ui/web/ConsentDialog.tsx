@@ -8,18 +8,11 @@ type ConsentCopy = {
   confirm: string;
   cancel: string;
   applying: string;
-  scheduleTag: string;
   meetingTag: string;
   directTag: string;
   actor: string;
   participants: string;
   recipient: string;
-  cadence: string;
-  everyMinutes: (m: number) => string;
-  dailyAt: (at: string, tz: string) => string;
-  onceIn: (m: number) => string;
-  onceAt: (at: string, tz: string) => string;
-  order: string;
   message: string;
   gatherHint: string;
   inviteHint: string;
@@ -33,18 +26,11 @@ const copy: Copy<ConsentCopy> = {
     confirm: "Confirm",
     cancel: "Cancel",
     applying: "Applying…",
-    scheduleTag: "Self-schedule",
     meetingTag: "Team meeting",
     directTag: "Colleague message",
     actor: "Proposed by",
     participants: "Participants",
     recipient: "Recipient",
-    cadence: "Cadence",
-    everyMinutes: (m) => (m === 1 ? "Every 1 minute" : `Every ${m} minutes`),
-    dailyAt: (at, tz) => `Daily at ${at} (${tz})`,
-    onceIn: (m) => `Once, in ${m} min`,
-    onceAt: (at, tz) => `Once at ${at} (${tz})`,
-    order: "Instruction",
     message: "Message",
     gatherHint: "Open a team meeting with the selected crew members.",
     inviteHint: "Invite the selected crew members to the team meeting.",
@@ -56,18 +42,11 @@ const copy: Copy<ConsentCopy> = {
     confirm: "Подтвердить",
     cancel: "Отмена",
     applying: "Применение…",
-    scheduleTag: "Личное расписание",
     meetingTag: "Совещание команды",
     directTag: "Сообщение коллеге",
     actor: "Предложил",
     participants: "Участники",
     recipient: "Получатель",
-    cadence: "Периодичность",
-    everyMinutes: (m) => (m === 1 ? "Каждую 1 минуту" : `Каждые ${m} мин`),
-    dailyAt: (at, tz) => `Ежедневно в ${at} (${tz})`,
-    onceIn: (m) => `Один раз, через ${m} мин`,
-    onceAt: (at, tz) => `Один раз в ${at} (${tz})`,
-    order: "Поручение",
     message: "Сообщение",
     gatherHint: "Открыть совещание с выбранными сотрудниками.",
     inviteHint: "Пригласить выбранных сотрудников в совещание.",
@@ -79,18 +58,11 @@ const copy: Copy<ConsentCopy> = {
     confirm: "Confirmar",
     cancel: "Cancelar",
     applying: "Aplicando…",
-    scheduleTag: "Agendamento próprio",
     meetingTag: "Reunião da equipe",
     directTag: "Mensagem ao colega",
     actor: "Proposto por",
     participants: "Participantes",
     recipient: "Destinatário",
-    cadence: "Frequência",
-    everyMinutes: (m) => (m === 1 ? "A cada 1 minuto" : `A cada ${m} minutos`),
-    dailyAt: (at, tz) => `Diário às ${at} (${tz})`,
-    onceIn: (m) => `Uma vez, em ${m} min`,
-    onceAt: (at, tz) => `Uma vez às ${at} (${tz})`,
-    order: "Instrução",
     message: "Mensagem",
     gatherHint: "Abrir uma reunião de equipe com os membros selecionados.",
     inviteHint: "Convidar os membros selecionados para a reunião.",
@@ -122,12 +94,7 @@ export function ConsentDialog({
 }) {
   const t = useCopy(copy);
   const actorName = memberName(directory, proposal.actorId);
-  const tag =
-    proposal.kind === "schedule"
-      ? t.scheduleTag
-      : proposal.kind === "direct"
-        ? t.directTag
-        : t.meetingTag;
+  const tag = proposal.kind === "direct" ? t.directTag : t.meetingTag;
 
   return (
     <Window size="note" title={t.title} onClose={busy ? () => {} : onCancel}>
@@ -138,26 +105,6 @@ export function ConsentDialog({
             {t.actor}: <strong>{actorName}</strong>
           </span>
         </div>
-
-        {proposal.kind === "schedule" && (
-          <>
-            {proposal.targetId && proposal.targetId !== proposal.actorId && (
-              <p className={dialogStyles.consentMeta}>
-                {t.recipient}: <strong>{memberName(directory, proposal.targetId)}</strong>
-              </p>
-            )}
-            <p className={dialogStyles.consentMeta}>
-              {t.cadence}:{" "}
-              <strong>
-                {proposal.minutes !== undefined
-                  ? (proposal.once ? t.onceIn : t.everyMinutes)(proposal.minutes)
-                  : (proposal.once ? t.onceAt : t.dailyAt)(proposal.at ?? "", proposal.timeZone ?? "UTC")}
-              </strong>
-            </p>
-            <p className={dialogStyles.consentLabel}>{t.order}</p>
-            <p className={dialogStyles.consentText}>{proposal.order}</p>
-          </>
-        )}
 
         {proposal.kind === "gather" && (
           <>

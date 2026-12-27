@@ -5,7 +5,6 @@ import View, { requestForForm } from "../ui/web/view";
 import {
   deleteSchedule,
   getSchedules,
-  proposeScheduleIntent,
   scheduleTask,
   updateSchedule,
   type SchedulesSnapshot,
@@ -104,17 +103,11 @@ describe("schedules client", () => {
     });
   });
 
-  it("supports getSchedules, proposeScheduleIntent, updateSchedule and deleteSchedule", async () => {
+  it("supports getSchedules, updateSchedule and deleteSchedule", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(
         new Response(JSON.stringify(SAMPLE_SNAPSHOT), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify(SAMPLE_PLAN), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         }),
@@ -134,23 +127,11 @@ describe("schedules client", () => {
       "/api/shared/schedules?memberId=dev-1",
     );
 
-    const intentRes = await proposeScheduleIntent({
-      requestId: "i-1",
-      actorId: "dev-1",
-      userInstruction: "Check deploys every 15 minutes",
-      order: "Verify deployment health",
-      minutes: 15,
-    });
-    expect(intentRes.id).toBe("sched-1");
-    expect((fetchMock.mock.calls[1] as unknown as [string])[0]).toBe(
-      "/api/shared/schedules/intent",
-    );
-
     const patched = await updateSchedule("sched-1", { enabled: false });
     expect(patched.enabled).toBe(false);
 
     await deleteSchedule("sched-1");
-    expect((fetchMock.mock.calls[3] as unknown as [string, RequestInit])[1].method).toBe("DELETE");
+    expect((fetchMock.mock.calls[2] as unknown as [string, RequestInit])[1].method).toBe("DELETE");
   });
 });
 

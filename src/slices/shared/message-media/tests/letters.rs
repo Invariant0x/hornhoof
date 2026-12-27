@@ -487,9 +487,10 @@ async fn only_the_agent_of_the_conversation_says_what_its_cli_made_of_a_sent_fil
     // Only the owner reads it, and only in the file's own conversation.
     let mut guest = owner_access();
     guest.user = Some(person("guest", false));
+    // Another person is in a talk of their own with mira: the file is not there for them.
     assert_eq!(
         delivery_of(&rig, "direct:mira", id, guest).await.0,
-        StatusCode::FORBIDDEN
+        StatusCode::NOT_FOUND
     );
     assert_eq!(
         delivery_of(&rig, "direct:lev", id, owner_access()).await.0,

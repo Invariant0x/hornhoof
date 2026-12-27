@@ -92,6 +92,7 @@ fn shared() -> Option<Arc<Engine>> {
                 clients: web::live(),
                 directory: Arc::new(Records {
                     membership: live::MEMBERSHIP,
+                    inbox: engine::INBOX,
                     resources: super::resources(),
                 }),
                 clock: Arc::new(now_ms),

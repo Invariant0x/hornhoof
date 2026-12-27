@@ -12,8 +12,8 @@ import {
   type LetterState,
   type SchedulePlan,
   type SchedulesSnapshot,
+  browserZone,
 } from "./client";
-import { browserZone } from "./action";
 import styles from "./schedules.module.css";
 
 export type SchedulesProps = Partial<Feature> & {

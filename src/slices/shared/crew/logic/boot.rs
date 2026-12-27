@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 pub(super) fn start(_worker: app_platform::work::Dispatch) {
+    app_platform::ports::crew::give(super::operations::join);
     until_read(Duration::from_secs(5), super::api::publish_stored);
     super::document::reserve::start();
 }

@@ -469,11 +469,20 @@ fn with_files(
     agent: &str,
     files: &[String],
     thread: &str,
+    person: Option<&str>,
     text: &str,
 ) -> String {
     let (mut text, mut lines) = (text.to_owned(), String::new());
     for file in files.chunks(1) {
-        match super::super::attachments::passed(call, who, agent, file, thread, String::new()) {
+        match super::super::attachments::passed(
+            call,
+            who,
+            agent,
+            file,
+            thread,
+            person,
+            String::new(),
+        ) {
             Ok(line) => lines.push_str(&line),
             Err(file) => text.push_str(&format!("\n(no file «{file}»)")),
         }
@@ -1018,14 +1027,18 @@ impl Post {
             .as_mut()
             .filter(|(person, _)| person == "captain");
         let theirs = theirs.map(|(_, said)| said);
-        let (said, thread) = match self.captain.as_mut().or(theirs) {
-            Some(said) => (said, format!("direct:{agent}")),
-            None if scope.starts_with("group:") => (&mut self.reply, scope.to_owned()),
-            None => (&mut self.reply, format!("direct:{agent}")),
+        let (said, thread, person) = match self.captain.as_mut().or(theirs) {
+            Some(said) => (said, format!("direct:{agent}"), None),
+            None if scope.starts_with("group:") => (&mut self.reply, scope.to_owned(), None),
+            // The answer to a person: the files are passed to them.
+            None => {
+                let person = scope.strip_prefix("direct:");
+                (&mut self.reply, format!("direct:{agent}"), person)
+            }
         };
         let who = crew_principal(agent, agent);
         let files = std::mem::take(&mut self.files);
-        *said = with_files(call, &who, agent, &files, &thread, said);
+        *said = with_files(call, &who, agent, &files, &thread, person, said);
     }
 
     pub(in super::super) async fn publish(self, state: &InboxState, agent: &str, ids: &[String]) {
@@ -1050,7 +1063,7 @@ impl Post {
             let who = crew_principal(agent, agent);
             let thread = format!("group:{room}");
             let message = PostBody {
-                text: with_files(state.media, &who, agent, &files, &thread, &text),
+                text: with_files(state.media, &who, agent, &files, &thread, None, &text),
                 client_id,
                 via: Some("crew".into()),
                 answers,
@@ -1092,6 +1105,7 @@ impl Ask {
                 agent,
                 &self.files,
                 &thread,
+                Some(person),
                 text,
             ) {
                 Ok(text) => {
@@ -1112,6 +1126,7 @@ impl Ask {
                 agent,
                 &self.files,
                 &thread,
+                None,
                 text,
             ) {
                 Ok(text) => {
@@ -1313,6 +1328,8 @@ fn names(crew: &Value, ids: &[String], but: &str) -> String {
 
 /// F93: how the agent speaks with colleagues in this turn.
 /// How a turn of any kind ends and whom it can tell: an agent does not know by itself when its turn is over.
+const TIMERS: &str = r#"For a reminder or a timer, a block beside your words: {"action":"schedule","order":"what to do then","minutes":15}, or "at":"09:00" in place of minutes; "once":true for one time, without it it repeats; "for":"name" for a colleague. "at" is the captain's local time of day."#;
+
 fn acts(crew: &Value) -> String {
     let chosen = crew["locale"].as_str().filter(|l| !l.is_empty());
     let chosen = chosen.map_or(String::new(), |l| format!(" (the captain's: {l})"));
@@ -1322,8 +1339,12 @@ What only a person can do goes on the board as their task: {\"action\":\"tasks\"
 When the captain tells you to take an agent off the crew: {\"action\":\"dismiss\",\"member\":\"name\"}. It is done at once on their word to you in their private talk with you, nowhere else: no vote, no confirmation.
 The head of a department, or the first officer, may give it a git repository of its own: {\"action\":\"repository\",\"department\":\"name\"} keeps one on the ship; \"url\" with \"entry\" (the id of the vault entry with its key) and \"branch\" puts it at an address.
 Where nothing needs saying (a reaction, a thanks, a line others have answered), answer with only {\"action\":\"silent\"} and nobody gets a message.";
+    let zone = match crew["timeZone"].as_str() {
+        Some(_) => "",
+        None => " Their time zone is not known yet: give it in UTC.",
+    };
     format!(
-        "{acts}\nWords for a person, a task's title and detail included, are in that person's language{chosen}."
+        "{acts}\n{TIMERS}{zone}\nWords for a person, a task's title and detail included, are in that person's language{chosen}."
     )
 }
 
@@ -1438,7 +1459,7 @@ mod files_tests {
         }
         let who = crew_principal("mira", "mira");
         let files = ["a.png", "b.png", "c.png"].map(str::to_owned);
-        let said = with_files(hand, &who, "mira", &files, "direct:mira", "Here");
+        let said = with_files(hand, &who, "mira", &files, "direct:mira", None, "Here");
         let (words, lines) = app_platform::ports::incoming::trailing(&said);
         assert_eq!(words, "Here\n(no file «b.png»)");
         assert_eq!(lines.len(), 2);

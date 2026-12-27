@@ -390,17 +390,10 @@ async fn enroll(
     })
     .await?;
     if invited {
-        join_crew(&user);
+        // In the crew from now on, not from the captain's next look.
+        app_platform::ports::crew::join(&user);
     }
     Ok(reply)
-}
-/// The invited person is in the crew from now on, not from the captain's next look. A failure leaves the
-/// account as it is: they are written in with the first thing they save of the crew.
-fn join_crew(user: &Principal) {
-    let call = app_platform::operations::call;
-    if let Err(error) = call("shared/crew", user, "join", json!({}), super::resources()) {
-        eprintln!("membership: the crew did not take the new person: {error:?}");
-    }
 }
 async fn edit_profile(
     State(service): State<Shared>,
@@ -732,9 +725,6 @@ async fn remove(
 #[cfg(test)]
 #[path = "../tests/person_tests.rs"]
 mod person_tests;
-#[cfg(test)]
-#[path = "../tests/reach_tests.rs"]
-mod reach_tests;
 #[cfg(test)]
 #[path = "../tests/tests.rs"]
 mod tests;

@@ -1253,8 +1253,8 @@ impl Engine {
         self.directory.agents()?.into_iter().find(|a| a.id == id)
     }
 
-    /// Everyone the person may write to by membership `reachable`, in crew order, for topics of the private
-    /// chat. `None` when membership gives no answer.
+    /// Everyone the person may write to by the mailbox's `reach`, in crew order, for topics of the private
+    /// chat. `None` when there is no answer.
     pub fn reachable(&self, member: &str) -> Option<Vec<Agent>> {
         let reach = self.directory.reachable(member)?;
         let agents = self.directory.agents()?.into_iter();

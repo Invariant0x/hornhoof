@@ -45,13 +45,12 @@ function inbox(officer: string | undefined, gone: readonly string[] = []) {
 const chatPorts = (route: ReturnType<typeof inbox>): ChatPorts => ({
   leaders: () => [],
   isConnectedAgent: (_d, id) => find(id)?.kind === "agent",
-  resolveRecipient: route.resolveRecipient,
-  parseSchedule: () => ({ matched: false }),
+  resolveRecipient: route.resolveRecipient
 });
 const find = (id: string) => members.find((m) => m.id === id);
 const decision = (text: string) => JSON.stringify({ action: "decision", text });
 const direct = (to: string, text: string) => JSON.stringify({ action: "direct", to, text });
-const act = (raw: string, actor: string, route: ReturnType<typeof inbox>) => parseChatAction(raw, directory, actor, "status?", "req", chatPorts(route));
+const act = (raw: string, actor: string, route: ReturnType<typeof inbox>) => parseChatAction(raw, directory, actor, "req", chatPorts(route));
 
 test("a question for a decision goes to the supervisor, without one to the first officer, without both nowhere", () => {
   const route = inbox("mira");

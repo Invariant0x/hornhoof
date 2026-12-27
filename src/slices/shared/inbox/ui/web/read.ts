@@ -3,8 +3,9 @@ import { api, cleanText, keepSame, pollVisible } from "#api";
 
 /** READ: the signed-in person's unread lines and the last line an agent said to them; one summary for every screen. */
 /** `why`: by agent, why the person's letter still waits. `plan`: the newest plan the officer showed in the person's talk and nobody started yet, as its JSON block. */
+/** `reach`: the agents a member may write to; the captain writes to every one and is told none. */
 /** `unreadBy`: the unread answers of each agent that has some, and the unread lines of each group, by `group:<id>`. */
-export type InboxSummary = { unreadBy?: Readonly<Record<string, number>>; plan?: { id: string; block: string }; why?: Readonly<Record<string, string>>; writing?: readonly string[]; latest?: { agentId: string; id: string; body: string; unread: boolean } };
+export type InboxSummary = { unreadBy?: Readonly<Record<string, number>>; plan?: { id: string; block: string }; why?: Readonly<Record<string, string>>; writing?: readonly string[]; reach?: readonly string[]; latest?: { agentId: string; id: string; body: string; unread: boolean } };
 
 export type SummaryPorts = {
   get(signal?: AbortSignal): Promise<InboxSummary>;
@@ -52,7 +53,7 @@ function shown(raw: InboxSummary, clean: (agentId: string, body: string) => stri
   const unreadBy = raw.unreadBy ?? {};
   // Whole: a long line is cut on screen by the card's styles, never here (no broken emoji, no second cut).
   const body = raw.latest ? clean(raw.latest.agentId, raw.latest.body) : "";
-  const writing = { ...(raw.writing?.length ? { writing: raw.writing } : {}), ...(raw.plan ? { plan: raw.plan } : {}), ...(raw.why ? { why: raw.why } : {}) };
+  const writing = { ...(raw.writing?.length ? { writing: raw.writing } : {}), ...(raw.plan ? { plan: raw.plan } : {}), ...(raw.why ? { why: raw.why } : {}), ...(raw.reach ? { reach: raw.reach } : {}) };
   return raw.latest && body ? { unreadBy, ...writing, latest: { ...raw.latest, body } } : { unreadBy, ...writing };
 }
 

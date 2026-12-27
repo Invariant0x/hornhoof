@@ -211,6 +211,18 @@ fn stand() -> (Data, Publication, Arc<Example>, Router) {
 async fn a_team_gets_one_permanent_address_and_can_rename_the_site_without_cutting_off_machines() {
     let (data, publication, fake, app) = stand();
     let ensure = || call(&app, "POST", "/restore", Value::Null, access(false, true));
+    // A member opens nothing: a ship with no address stays off the internet.
+    let guest = || {
+        call(
+            &app,
+            "POST",
+            "/restore",
+            Value::Null,
+            person("liza", false, false),
+        )
+    };
+    assert_eq!(guest().await.0, 403);
+    assert_eq!(fake.registered.load(Ordering::Relaxed), 0);
     let (first, other) = tokio::join!(ensure(), ensure());
     assert_eq!(first.0, 200);
     assert_eq!(first.1["url"], other.1["url"]);
@@ -225,20 +237,25 @@ async fn a_team_gets_one_permanent_address_and_can_rename_the_site_without_cutti
         14
     );
     assert_eq!(fake.registered.load(Ordering::Relaxed), 1);
-    let change = |name: &str| {
-        call(
-            &app,
-            "POST",
-            "/",
-            json!({"name":name}),
-            access(false, false),
-        )
-    };
+    let change = |name: &str| call(&app, "POST", "/", json!({"name":name}), access(false, true));
     assert_eq!(change("bad--name").await.0, 400);
     assert_eq!(change("taken").await.0, 409);
     assert_eq!(publication.origin(), Some(fixed.clone()));
     assert_eq!(change("team-8").await.1["url"], fixture().url());
     assert_eq!(publication.transport().origin(), Some(fixed.clone()));
+    assert_eq!(publication.origin(), Some(fixture().url()));
+    assert_eq!(guest().await.0, 200);
+    // A member uses the address there is and may not give it another.
+    let member = |name: &str| {
+        let body = json!({ "name": name });
+        call(&app, "POST", "/", body, person("liza", false, false))
+    };
+    assert_eq!(member("team-8").await.0, 200);
+    let refused = member("mine").await;
+    assert_eq!(
+        (refused.0, &refused.1["error"]),
+        (403, &json!("Only for the owner"))
+    );
     assert_eq!(publication.origin(), Some(fixture().url()));
     fake.no_client.store(true, Ordering::Relaxed);
     assert_eq!(change("other").await.0, 503);

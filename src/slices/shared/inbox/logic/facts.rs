@@ -31,7 +31,7 @@ pub(super) const FACTS: Facts = Facts {
     private: true,
     access: &[
         // READ (F08/F54): a signed-in person's own read marks and summary; the handler checks the
-        // person and the conversation (`read::may_reach`: the owner, or a person with their own agent).
+        // person and the conversation (`read::may_reach`: the owner, or a person with their own agent or one that wrote to them).
         Route::new(Sub::Pattern("/*/recent"), Methods::Only(&[Method::GET])).who(Who::Member),
         Route::new(Sub::Pattern("/*/page"), Methods::Only(&[Method::GET])).who(Who::Member),
         Route::new(Sub::Pattern("/*/send"), Methods::Only(&[Method::POST])).who(Who::Member),

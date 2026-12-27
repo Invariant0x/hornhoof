@@ -38,7 +38,9 @@ async fn writing(
     let (own, now) = (format!("direct:{}", person.id), state.now());
     let mut writing = Vec::new();
     for agent in recipients(&state).await? {
-        if may_reach(&state, &person, &agent) && state.load_doc(&agent).await?.writing(&own, now) {
+        if may_reach(&state, &person, &agent).await
+            && state.load_doc(&agent).await?.writing(&own, now)
+        {
             writing.push(agent);
         }
     }
@@ -315,7 +317,7 @@ async fn read_through(
         .strip_prefix("direct:")
         .filter(|agent: &&str| valid_agent_id(agent) && !(state.excluded)(agent))
         .ok_or_else(unknown_conversation)?;
-    if !may_reach(&state, &person, agent) {
+    if !may_reach(&state, &person, agent).await {
         return Err(not_member());
     }
     let epoch_ms = epoch(&state, EPOCH, now_ms()).await?;
@@ -436,10 +438,13 @@ async fn summary(
     // The newest plan shown to the person, however many words were said after it.
     let mut plan: Option<(u64, String, String)> = None;
     let (own, now) = (format!("direct:{}", person.id), state.now());
-    for agent in recipients
-        .iter()
-        .filter(|agent| may_reach(&state, &person, agent))
-    {
+    // Whom a person may write to: the page asks here and keeps no rule of its own.
+    let mut reach = BTreeSet::new();
+    for agent in &recipients {
+        if !may_reach(&state, &person, agent).await {
+            continue;
+        }
+        reach.insert(agent.clone());
         let doc = state.load_doc(agent).await?;
         if doc.writing(&own, now) {
             writing.push(agent);
@@ -499,6 +504,17 @@ async fn summary(
         unread_by.insert(key, json!(count));
     }
     let mut out = json!({ "unreadBy": unread_by, "writing": writing });
+    if !person.owner {
+        // Their own agents are reached before the first letter opens a mailbox.
+        if let Some(crew) = (state.seats)() {
+            for id in crew.members.iter().filter_map(|m| m["id"].as_str()) {
+                if !reach.contains(id) && may_reach(&state, &person, id).await {
+                    reach.insert(id.to_owned());
+                }
+            }
+        }
+        out["reach"] = json!(reach);
+    }
     if !why.is_empty() {
         out["why"] = why.into();
     }
@@ -537,21 +553,45 @@ fn signed_in(access: Option<Extension<Access>>) -> Result<Principal, Failure> {
 }
 
 /// Refuses a member who asks for an agent that is not theirs, or who left the crew.
-pub(super) fn own_talk(state: &InboxState, person: &Principal, agent: &str) -> Result<(), Failure> {
-    if (state.excluded)(&person.id) || !may_reach(state, person, agent) {
+pub(super) async fn own_talk(
+    state: &InboxState,
+    person: &Principal,
+    agent: &str,
+) -> Result<(), Failure> {
+    if (state.excluded)(&person.id) || !may_reach(state, person, agent).await {
         return Err(not_member());
     }
     Ok(())
 }
 
-/// Who may talk with an agent directly: the captain with every agent, a person with their own.
-pub(super) fn may_reach(state: &InboxState, person: &Principal, agent: &str) -> bool {
+/// Who may talk with an agent directly: the captain with every agent, a person with their own and with one
+/// that wrote to them.
+pub(super) async fn may_reach(state: &InboxState, person: &Principal, agent: &str) -> bool {
+    allows(state, person, agent).await.unwrap_or(false)
+}
+
+/// [`may_reach`], for one who has to tell a mailbox that cannot be read from a no.
+pub(super) async fn allows(
+    state: &InboxState,
+    person: &Principal,
+    agent: &str,
+) -> Result<bool, Failure> {
+    if !valid_agent_id(agent) || (state.excluded)(agent) {
+        return Ok(false);
+    }
     let own = |crew: CrewSnapshot| {
         agent_owner(&crew.members, &crew.subscriptions, agent) == Some(person.id.as_str())
     };
-    valid_agent_id(agent)
-        && !(state.excluded)(agent)
-        && (person.owner || (state.seats)().is_some_and(own))
+    Ok(person.owner || (state.seats)().is_some_and(own) || wrote(state, agent, &person.id).await?)
+}
+
+/// The agent said something to this person on its own (`tell`): that line stands in their own talk.
+pub(super) async fn wrote(state: &InboxState, agent: &str, person: &str) -> Result<bool, Failure> {
+    let scope = format!("direct:{person}");
+    // Only looked at: asking about an agent opens it no mailbox.
+    let doc = state.read_doc(agent).await?;
+    let mut lines = doc.meta.values();
+    Ok(lines.any(|m| m.scope == scope && m.delivery_kind == DeliveryKind::Opening))
 }
 
 /// The durable mailbox index is shared by unread summaries and the worker's startup scan.
@@ -663,4 +703,4 @@ fn unknown_conversation() -> Failure {
 
 #[cfg(test)]
 #[path = "../tests/read_tests.rs"]
-mod tests;
+pub(super) mod tests;

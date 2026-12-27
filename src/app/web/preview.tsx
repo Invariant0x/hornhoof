@@ -30,7 +30,7 @@ import PublicLink, { ensureAddress } from "../../slices/shared/public-link/ui/we
 import Repository, { readRepository } from "../../slices/shared/repository/ui/web/view";
 import { PlanCard, useMission, goalContinuationRule, mayOpenOfficer, officerReadiness, officerSeat, officerWords, withOfficer, conversationOf, withoutOpeningLabel, type QueueState, attemptAnswered, attemptTurnKey, forgetAttempt, heldChances, openingRequestId, redeliver, releasedOpening, heldDelivery, heldKey, holdMore, nextLetter, opensOfficerChat, releaseHeld, resumesOfficerThread, withFiles } from "../../slices/shared/first-officer/ui/web";
 import { useCompanyClock } from "../../slices/shared/control/ui/web";
-import { proposeScheduleIntent, scheduleToolPrompt } from "../../slices/shared/schedules/ui/web";
+import { browserZone } from "../../slices/shared/schedules/ui/web";
 import { directScope, historyFromLog, joinPrompts, ownBox, writeToOwnAgent, resolveBinding, createTurnKeyGenerator, stableRequestId, deliverLetter, savedError, wasSavedError } from "../../slices/shared/inbox/ui/web";
 import TeamLog, { WorkChat, keepParticipants, consentWords, type MeetingSession, meetingSession, refusalText, meetingToolPrompt, chatAnswer, storedAnswer } from "../../slices/shared/team-log/ui/web";
 import type {
@@ -425,7 +425,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   /** The history keeps agents' replies as they came: what was meant for the app is read out where they are shown. */
   const readLine = (agentId: string, raw: string) => storedAnswer(
     agentId === mira?.id ? projectToolChat.sanitizeAssistantMessage(boardReply(raw, t.invalidBoard).text) : raw,
-    t, (answer) => parseChatAction(answer, directory, agentId, "", ""));
+    t, (answer) => parseChatAction(answer, directory, agentId, ""));
   const showOverview = overviewShown(activeBoard, hasActivity(project));
   const board = useBoardProposal(
     project,
@@ -450,10 +450,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   useEffect(() => {
     const picked = shown.current !== language;
     shown.current = language;
-    const told = owner ? inLanguage(server?.crew(), language, picked) : undefined;
+    const told = owner ? inLanguage(server?.crew(), language, picked, browserZone()) : undefined;
     if (!told) return;
     const data = keepHidden(server?.crew(), told);
-    team((crew) => ({ ...crew, locale: language }));
+    team((crew) => ({ ...crew, locale: told.locale, timeZone: told.timeZone }));
     void saveTeam(server, data);
     // Also when the record appears: the first one is written by the start, after the language was chosen.
   }, [server, owner, language, recorded]);
@@ -482,7 +482,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     [server],
   );
 
-  const publicLink = server?.session.user ? <PublicLink onUrl={setPublicUrl} /> : undefined;
+  const publicLink = server?.session.user ? <PublicLink onUrl={setPublicUrl} member={!canLink} /> : undefined;
   const goalRecord = (next: Purpose, name = settings.name, done = started) =>
     buildGoalRecord(next, name, done, confirmed);
   function editItems(tasks: WorkItem[]) {
@@ -692,24 +692,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     setConsentError("");
     try {
       switch (plan.kind) {
-        case "schedule": {
-          const consent = pendingConsent as Extract<PendingConsent, { kind: "schedule" }>;
-          await proposeScheduleIntent({
-            requestId: consent.id,
-            actorId: consent.actorId,
-            targetAgentId: consent.targetId ?? consent.actorId,
-            userInstruction: consent.userInstruction,
-            order: consent.order,
-            minutes: consent.minutes,
-            at: consent.at,
-            timeZone: consent.timeZone,
-            once: consent.once,
-          });
-          done();
-          inform("");
-          announce(t.consentApplySchedule);
-          break;
-        }
         case "meeting":
           done();
           openMeeting(plan.ids, plan.options);
@@ -1111,7 +1093,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         ? ""
         : joinPrompts(
             meetingToolPrompt(directory, uid),
-            scheduleToolPrompt(),
             isOfficer ? (moduleTurn ? projectToolChat.promptBlock : projectToolChat.initiativePromptBlock) : "",
             isOfficer ? goalContinuationRule(directory) : "",
           );
@@ -1149,7 +1130,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         const modReply = await projectToolChat.handleAssistantReply(answer, body);
         if (modReply.handled) return modReply.text;
       }
-      const parsed = parseChatAction(answer, directory, uid, body, reqId);
+      const parsed = parseChatAction(answer, directory, uid, reqId);
       const answer2 = chatAnswer(parsed, t);
       if (answer2.consent) {
         setConsentError("");

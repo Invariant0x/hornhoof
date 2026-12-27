@@ -84,10 +84,14 @@ pub(super) fn passed(
     agent: &str,
     files: &[String],
     thread: &str,
+    person: Option<&str>,
     mut text: String,
 ) -> Result<String, String> {
     for file in files {
-        let input = json!({ "agent": agent, "file": file, "thread": thread });
+        let mut input = json!({ "agent": agent, "file": file, "thread": thread });
+        if let Some(person) = person {
+            input["person"] = json!(person);
+        }
         let out = call(who, "hand", input).ok();
         text.push('\n');
         text.push_str(&out.as_ref().and_then(line).ok_or_else(|| file.clone())?);
@@ -103,7 +107,7 @@ pub(super) fn placed(call: Call, who: &Principal, agent: &str, thread: &str, tex
             return line.to_owned();
         };
         let id = [id.to_owned()];
-        match passed(call, who, agent, &id, thread, String::new()) {
+        match passed(call, who, agent, &id, thread, None, String::new()) {
             Ok(passed) => passed.trim_start().to_owned(),
             Err(_) => line.to_owned(),
         }
@@ -449,6 +453,7 @@ mod tests {
             "mira",
             &files,
             "direct:lev",
+            None,
             "look".into(),
         );
         assert_eq!(

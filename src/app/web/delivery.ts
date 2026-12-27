@@ -57,7 +57,7 @@ export function useCommsHost(p: {
   /** The conversation the address names in the centre. The picked contact (`selectedId`) is it, while it is a contact,
    *  else the officer, else the first contact; only the named thread is `selected`. */
   workId?: string;
-  bridgeContacts: Readonly<Record<string, { person?: { id: string } }>>;
+  bridgeContacts: Readonly<Record<string, unknown>>;
   /** The centre's groups (useCentreGroups). */
   /** The host's pause. Without the captain's link the direct dialogs are paused as well; the groups are not, since the
    *  server checks each member's rights there (`groupPaused`). */
@@ -81,17 +81,18 @@ export function useCommsHost(p: {
   const workContact = p.workId && contacts[p.workId] ? p.workId
     : officerId && contacts[officerId] ? officerId : Object.keys(contacts)[0];
   const open = p.groups.id;
-  // A member writes to their own agents and to no other: without that there is no message field, on the
-  // bridge and in the centre alike. The server holds the same rule.
-  const own = (id?: string) => !!userId && !!id && contacts[id]?.person?.id === userId;
-  const closedTo = (id?: string) => !!p.server && !p.canLink && !own(id);
-  const paused = p.paused || (!p.canLink && !own(workContact));
-  const services = useServices(p.paused || !p.canLink, p.connect);
-  // Never the auto-picked contact: a narrow screen opens a conversation only when the address names it.
-  const selected: Thread | undefined = open ? { kind: "group", id: open } : p.workId ? { kind: "direct", id: p.workId } : undefined;
+  // Whom a member may write to the server says, in the summary: to any other agent there is no message field, on
+  // the bridge and in the centre alike.
   const { summary, refresh, read } = useInboxSummary(!!p.server?.session.user, userId, (agentId, body) =>
     publicLine(body, agentId, p.readLine),
   );
+  const member = !!p.server && !p.canLink;
+  const reached = (id?: string) => !!id && !!summary?.reach?.includes(id);
+  const closedTo = (id?: string) => member && !reached(id);
+  const paused = p.paused || (!p.canLink && !reached(workContact));
+  const services = useServices(p.paused || !p.canLink, p.connect);
+  // Never the auto-picked contact: a narrow screen opens a conversation only when the address names it.
+  const selected: Thread | undefined = open ? { kind: "group", id: open } : p.workId ? { kind: "direct", id: p.workId } : undefined;
   useEffect(() => p.inbox?.subscribe(refresh), [p.inbox, refresh]);
   // Such a group has no row to carry its number until the list is read again.
   const unlisted = unlistedGroups(summary?.unreadBy, p.groups.list);
@@ -107,7 +108,10 @@ export function useCommsHost(p: {
   };
   const reply: typeof p.sendChat = (id, text, log, told) => withRefresh(p.sendChat(id, text, log, told));
   const officer = p.officerReply;
-  const officerReply: typeof officer = officer && ((text, told) => withRefresh(officer(text, told)));
+  // A member's answer to the officer is a plain letter: the officer's own path is the captain's.
+  const officerReply: typeof officer = member && officerId
+    ? (text, told) => reply(officerId, text, [], told)
+    : officer && ((text, told) => withRefresh(officer(text, told)));
   const workChat = {
     revision: !open && workContact === officerId ? p.officerRevision : undefined,
     unread: summary?.unreadBy,

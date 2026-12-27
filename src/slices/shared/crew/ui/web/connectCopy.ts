@@ -24,6 +24,7 @@ const english = {
   linkUnavailable: "Only the captain can connect an account.",
   noOwner: "Your account is unavailable. Sign in again.",
   noInstallation: "The current installation is unavailable. Check the connection and try again.",
+  noComputer: "Add a computer of your own first.",
   skip: "Skip",
   back: "Back",
 
@@ -63,6 +64,7 @@ export const connectionCopy: Copy<ConnectionCopy> = {
     linkUnavailable: "Подключить аккаунт может только капитан.",
     noOwner: "Ваш аккаунт недоступен. Войдите снова.",
     noInstallation: "Установка недоступна. Проверьте соединение и попробуйте снова.",
+    noComputer: "Сначала добавьте свой компьютер.",
     skip: "Пропустить",
     back: "Назад",
 
@@ -99,6 +101,7 @@ export const connectionCopy: Copy<ConnectionCopy> = {
     linkUnavailable: "Somente o capitão pode conectar uma conta.",
     noOwner: "Sua conta está indisponível. Faça login novamente.",
     noInstallation: "A instalação atual está indisponível. Verifique sua conexão e tente de novo.",
+    noComputer: "Primeiro adicione um computador seu.",
     skip: "Pular",
     back: "Voltar",
 

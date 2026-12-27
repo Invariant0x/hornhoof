@@ -8,7 +8,7 @@ use app_core::access::Principal;
 use axum::http::Method;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-fn member(id: &str) -> Access {
+pub(in super::super) fn member(id: &str) -> Access {
     make_access(
         Some(Principal {
             id: id.into(),
@@ -591,6 +591,8 @@ async fn a_person_writes_to_their_own_agent_and_to_no_other() {
     assert_eq!(sent["letter"]["scope"], "direct:lena", "{sent}");
 
     let get = |who: &str, uri: &'static str| h.call(Method::GET, uri, Some(member(who)), None);
+    assert_eq!(get("lena", "/summary").await.1["reach"], json!(["nav"]));
+    assert_eq!(get("kai", "/summary").await.1["reach"], json!([]));
     assert_eq!(get("lena", "/nav/letters/m1").await.0, StatusCode::OK);
     assert_eq!(get("kai", "/nav/letters/m1").await.0, StatusCode::FORBIDDEN);
     // Of the box a member sees their own letters and no other: the captain's stays unseen.

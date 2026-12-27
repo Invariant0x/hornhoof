@@ -60,6 +60,7 @@ fn shared() -> Option<Arc<Engine>> {
                 bots: bot::live(),
                 directory: Arc::new(Records {
                     membership: live::MEMBERSHIP,
+                    inbox: engine::INBOX,
                     resources: super::resources(),
                 }),
                 receive: app_platform::ports::incoming::receiver(

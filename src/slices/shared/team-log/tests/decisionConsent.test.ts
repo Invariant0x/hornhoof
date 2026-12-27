@@ -39,13 +39,13 @@ function inbox() {
     return { ok: false, reason: "no_route" };
   };
   const consent: ConsentPorts = { activeAccount: (_d, m) => (m && !m.excluded ? {} : undefined), isConnectedAgent: () => true, resolveRecipient };
-  const chat: ChatPorts = { leaders: () => [], isConnectedAgent: () => true, resolveRecipient, parseSchedule: () => ({ matched: false }) };
+  const chat: ChatPorts = { leaders: () => [], isConnectedAgent: () => true, resolveRecipient };
   return { asked, consent, chat };
 }
 
 /** The proposal the captain is shown: nav asks for a decision while eng is nav's supervisor. */
 function proposed(route: ReturnType<typeof inbox>): PendingConsent {
-  const parsed = parseChatAction(JSON.stringify({ action: "decision", text: "Go tonight?" }), crew(), "nav", "status?", "req", route.chat);
+  const parsed = parseChatAction(JSON.stringify({ action: "decision", text: "Go tonight?" }), crew(), "nav", "req", route.chat);
   if (parsed.kind !== "consent") throw new Error("no proposal: " + parsed.kind);
   return parsed.proposal;
 }

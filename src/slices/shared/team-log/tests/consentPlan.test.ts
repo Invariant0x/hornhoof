@@ -41,10 +41,6 @@ test("a direct message needs a reachable connected agent", () => {
   expect(planConsent({ ...direct, recipientId: "c" }, directory, [], ports).kind).toBe("unavailable");
 });
 
-test("a schedule needs only its connected actor", () => {
-  expect(planConsent({ kind: "schedule", id: "s", actorId: "a", userInstruction: "", order: "o" } as never, directory, [], ports)).toEqual({ kind: "schedule" });
-});
-
 test("a parsed chat action becomes text, a refusal, or a consent request", async () => {
   const { chatAnswer } = await import("../ui/web/chatAction");
   const words = { ...(await import("../ui/web/words")).consentWords.en, invalidAction: "bad" };
@@ -59,10 +55,7 @@ test("what an agent asked for is told by its own words, else in a line, and noth
   const { consentWords } = await import("../ui/web/words");
   const words = consentWords.en;
   const who = { id: "1", actorId: "a" };
-  const schedule = { ...who, kind: "schedule", userInstruction: "", order: "Check all", minutes: 5, once: true } as const;
   for (const [proposal, line] of [
-    [schedule, "In 5 min: Check all"],
-    [{ ...schedule, minutes: undefined, once: undefined, at: "09:00" }, "Daily at 09:00: Check all"],
     [{ ...who, kind: "gather", initialIds: ["b"] }, "Gathering the team."],
     [{ ...who, kind: "invite", agentIds: ["b"] }, "Inviting to the meeting."],
     [{ ...who, kind: "ask", text: "Ready?" }, "A question for the meeting: Ready?"],

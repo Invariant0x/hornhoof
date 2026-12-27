@@ -20,7 +20,10 @@ export function saveTeam(
   return Promise.resolve(true);
 }
 
-/** The crew record to save with a new ship language: the first one it gets, or one `picked` by hand on the open page. */
-export function inLanguage(saved: Directory | undefined, language: Language, picked: boolean): Directory | undefined {
-  return saved && saved.locale !== language && (picked || !saved.locale) ? { ...saved, locale: language } : undefined;
+/** The crew record to save with what the captain's page tells the ship: a new language (the first one it gets, or
+    one `picked` by hand on the open page) and the time zone its browser is in. */
+export function inLanguage(saved: Directory | undefined, language: Language, picked: boolean, timeZone: string): Directory | undefined {
+  if (!saved) return undefined;
+  const locale = picked || !saved.locale ? language : saved.locale;
+  return saved.locale !== locale || saved.timeZone !== timeZone ? { ...saved, locale, timeZone } : undefined;
 }

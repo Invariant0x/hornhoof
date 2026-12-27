@@ -260,7 +260,7 @@ async fn departments(state: &InboxState, user: &Principal) -> Result<Vec<Departm
         })
 }
 
-async fn crew(state: &InboxState) -> Value {
+pub(super) async fn crew(state: &InboxState) -> Value {
     let crew = state.groups.crew.clone();
     tokio::task::spawn_blocking(move || crew())
         .await

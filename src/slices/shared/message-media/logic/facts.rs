@@ -1,6 +1,6 @@
 //! What this slice tells the platform: attachments are the owner's and closed to outsiders, except that a task's
-//! files are read by any member and a person attaches files in the talk with their own agent (the handler asks
-//! whose agent it is). A company pause holds a new upload; viewing a file and removing a draft
+//! files are read by any member and a person brings files of their own to a direct talk (the handler asks whose
+//! agent it is before it shows another's). A company pause holds a new upload; viewing a file and removing a draft
 //! (which frees space) go on.
 use app_platform::facts::{Facts, Methods, Pause, Route, Sub, Who};
 use axum::http::Method;

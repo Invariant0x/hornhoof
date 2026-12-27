@@ -164,24 +164,37 @@ async fn only_the_owner_reaches_attachments() {
     let rig = rig();
     let r = upload_png(&rig).await;
     let id = r["id"].as_str().unwrap();
-    for (who, status) in [
-        (None, StatusCode::UNAUTHORIZED),
-        (Some(access(false, false)), StatusCode::FORBIDDEN),
-        (Some(access(false, true)), StatusCode::FORBIDDEN),
-    ] {
-        let res = call(
-            &rig,
-            Request::get(format!("/direct:mira/media/{id}"))
-                .body(Body::empty())
-                .unwrap(),
-            who.clone(),
-        )
-        .await;
-        assert_eq!(res.status(), status);
-        assert_eq!(json_of(res).await["code"], "media_denied");
-        let res = call(&rig, post("direct:mira", PNG, "a.png", "image/png"), who).await;
-        assert_eq!(res.status(), status);
-    }
+    let get = Request::get(format!("/direct:mira/media/{id}"))
+        .body(Body::empty())
+        .unwrap();
+    let res = call(&rig, get, None).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(json_of(res).await["code"], "media_denied");
+    let res = call(&rig, post("direct:mira", PNG, "a.png", "image/png"), None).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    // A signed-in person is not shown the captain's file of an agent that is not theirs; their own they keep.
+    let guest = || Some(access(false, true));
+    let get = |id: &str| {
+        Request::get(format!("/direct:mira/media/{id}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    assert_eq!(
+        call(&rig, get(id), guest()).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let res = call(
+        &rig,
+        post("direct:mira", PNG, "b.png", "image/png"),
+        guest(),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let own = json_of(res).await["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        call(&rig, get(&own), guest()).await.status(),
+        StatusCode::OK
+    );
 }
 
 #[tokio::test]
@@ -210,7 +223,7 @@ async fn a_member_brings_files_to_their_own_agent_and_sees_no_other() {
     let res = call(&rig, get("/direct:lev/media".to_owned()), guest()).await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
     // What their agent sent into the talk they open; the same from another's agent they do not.
-    for (agent, status) in [("lev", StatusCode::OK), ("mira", StatusCode::FORBIDDEN)] {
+    for (agent, status) in [("lev", StatusCode::OK), ("mira", StatusCode::NOT_FOUND)] {
         let to = Thread::parse(&format!("direct:{agent}")).unwrap();
         let from = Thread::parse("direct:lev").unwrap();
         let file = store::record(&rig.store, &from, &captains)
@@ -220,6 +233,23 @@ async fn a_member_brings_files_to_their_own_agent_and_sees_no_other() {
         let path = format!("/direct:{agent}/media/{}", sent.id);
         assert_eq!(call(&rig, get(path), guest()).await.status(), status);
     }
+    // A file another's agent passes to them in its talk they open, and nobody else does.
+    let from = Thread::parse("direct:lev").unwrap();
+    let file = store::record(&rig.store, &from, &captains)
+        .unwrap()
+        .unwrap();
+    let talk = Thread::parse("direct:mira").unwrap();
+    let made = refer(&rig.store, &from, &file, &talk, 1, Some("passed")).unwrap();
+    let input =
+        json!({ "agent": "mira", "file": made.id, "thread": "direct:mira", "person": "guest" });
+    let handed = super::super::operations::hand(&rig.store, &input).unwrap();
+    let path = format!("/direct:mira/media/{}", handed["id"].as_str().unwrap());
+    let res = call(&rig, get(path.clone()), guest()).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let mut third = access(false, true);
+    third.user.as_mut().unwrap().id = "other".into();
+    let res = call(&rig, get(path), Some(third)).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
     let del = |id: &str| Request::delete(at(id)).body(Body::empty()).unwrap();
     let res = call(&rig, del(&captains), guest()).await;
     assert_eq!(res.status(), StatusCode::CONFLICT);
@@ -261,12 +291,12 @@ async fn a_member_reads_the_files_of_a_task_and_not_of_a_talk() {
     }
     let talk = upload_png(&rig).await;
     let talk = talk["id"].as_str().unwrap();
-    for path in [
-        "/direct:mira/media".to_owned(),
-        format!("/direct:mira/media/{talk}"),
+    for (path, status) in [
+        ("/direct:mira/media".to_owned(), StatusCode::FORBIDDEN),
+        (format!("/direct:mira/media/{talk}"), StatusCode::NOT_FOUND),
     ] {
         let res = call(&rig, get(path), Some(access(false, false))).await;
-        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        assert_eq!(res.status(), status);
     }
 }
 

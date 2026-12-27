@@ -2,6 +2,14 @@ import { api } from "#api";
 
 const ENDPOINT = "/api/shared/schedules";
 
+export function browserZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
 export type HoldReason = "profile_changed" | "agent_excluded";
 
 /** Where the letter of the last run stands in the mailbox; `not_sent`: none was made. */
@@ -38,18 +46,6 @@ export type ScheduleTaskParams = {
   timeZone?: string;
 };
 
-export type ScheduleIntentParams = {
-  requestId: string;
-  actorId: string;
-  targetAgentId?: string;
-  userInstruction: string;
-  order: string;
-  minutes?: number;
-  at?: string;
-  timeZone?: string;
-  once?: boolean;
-};
-
 export type UpdateScheduleParams = {
   enabled?: boolean;
   rebind?: boolean;
@@ -59,17 +55,8 @@ export function getSchedules(memberId: string, signal?: AbortSignal): Promise<Sc
   return api(`${ENDPOINT}?memberId=${encodeURIComponent(memberId)}`, { signal });
 }
 
-/** A new plan and a repeat of an already answered request come back the same way; `JSON` leaves out what is not set. */
-function postPlan(url: string, params: ScheduleTaskParams | ScheduleIntentParams): Promise<SchedulePlan> {
-  return api(url, { method: "POST", body: JSON.stringify(params) });
-}
-
 export function scheduleTask(params: ScheduleTaskParams): Promise<SchedulePlan> {
-  return postPlan(ENDPOINT, params);
-}
-
-export function proposeScheduleIntent(params: ScheduleIntentParams): Promise<SchedulePlan> {
-  return postPlan(`${ENDPOINT}/intent`, params);
+  return api(ENDPOINT, { method: "POST", body: JSON.stringify(params) });
 }
 
 export function updateSchedule(id: string, patch: UpdateScheduleParams): Promise<SchedulePlan> {

@@ -158,10 +158,21 @@ pub trait Directory: Send + Sync {
 /// The records of the server: the crew, and `membership`, the slice that serves the questions of access.
 pub struct Records {
     pub membership: &'static str,
+    /// The slice that keeps the rule of who may write to whom.
+    pub inbox: &'static str,
     pub resources: &'static Resources,
 }
 
 impl Records {
+    /// What the mailbox answers as this person; nothing for one who has no account.
+    fn reach(&self, member: &str, input: Value) -> Option<Reach> {
+        let Some((_, owner)) = self.account(member)? else {
+            return Some(Reach::default());
+        };
+        let who = principal(member, "", owner);
+        reach_of(call(self.inbox, &who, "reach", input, self.resources))
+    }
+
     fn ask(&self, member: &str, op: &str, input: Value) -> Result<Value, OperationError> {
         let who = principal(member, "", false);
         call(self.membership, &who, op, input, self.resources)
@@ -183,12 +194,12 @@ impl Directory for Records {
     }
 
     fn may_reach(&self, member: &str, agent: &str) -> Option<bool> {
-        let input = json!({ "person": member, "agent": agent });
-        allowed_of(self.ask(member, "may_reach", input))
+        let reach = self.reach(member, json!({ "agent": agent }))?;
+        Some(reach.agents.iter().any(|(id, _)| id == agent))
     }
 
     fn reachable(&self, member: &str) -> Option<Reach> {
-        reach_of(self.ask(member, "reachable", json!({ "person": member })))
+        self.reach(member, json!({}))
     }
 }
 
@@ -236,10 +247,6 @@ fn answered(answer: Result<Value, OperationError>) -> Option<Value> {
     }
 }
 
-fn allowed_of(answer: Result<Value, OperationError>) -> Option<bool> {
-    Some(answered(answer)?["allowed"] == true)
-}
-
 fn reach_of(answer: Result<Value, OperationError>) -> Option<Reach> {
     let answer = answered(answer)?;
     let agents = answer["agents"].as_array().into_iter().flatten();
@@ -281,20 +288,6 @@ mod tests {
             of_port(Ok((StatusCode::OK, json!({})))),
             Ok((200, json!({})))
         );
-    }
-
-    #[test]
-    fn a_right_is_a_yes_a_no_or_a_wait_as_membership_answers() {
-        assert_eq!(allowed_of(Ok(json!({ "allowed": true }))), Some(true));
-        let no = json!({ "allowed": false, "reason": "not_yours" });
-        assert_eq!(allowed_of(Ok(no)), Some(false));
-        assert_eq!(allowed_of(Ok(json!({}))), Some(false));
-        for refused in REFUSED {
-            assert_eq!(allowed_of(Err(refused)), Some(false));
-        }
-        for silent in SILENT {
-            assert_eq!(allowed_of(Err(silent)), None);
-        }
     }
 
     #[test]

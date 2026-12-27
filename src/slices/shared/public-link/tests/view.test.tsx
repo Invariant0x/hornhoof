@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import apiRs from "../logic/api.rs?raw";
 import relayRs from "../logic/relay.rs?raw";
 import said from "../contract/said.json";
-import { Panel, validName, type Link } from "../ui/web/view";
+import { ensureAddress, Panel, validName, type Link } from "../ui/web/view";
 
 test("validates one DNS label, never a destination or a path", () => {
   expect(validName("crew-21")).toBe(true);
@@ -56,4 +56,25 @@ test("an address without its certificate says it is not open yet", () => {
 test("a ship with no address takes one only by the button", () => {
   expect(button(show(null), "Get an address")).toBeDefined();
   expect(button(show(null), "Edit")).toBeUndefined();
+  const member = renderToStaticMarkup(
+    <Panel member link={null} busy={false} issue="" submit={vi.fn()} refresh={vi.fn()} take={vi.fn()} />);
+  expect(member).toContain("Ask the captain to open the external address");
+  expect(button(member, "Get an address")).toBeUndefined();
+});
+
+test("a member reads a taken address and is given no button to change it", () => {
+  const link: Link = { state: "active", url: "https://team.hornhoof.org", open: true };
+  const html = renderToStaticMarkup(<Panel member link={link} busy={false} issue="" submit={vi.fn()} refresh={vi.fn()} take={vi.fn()} />);
+  expect(button(show(link), "Edit")).toBeDefined();
+  expect(button(html, "Edit")).toBeUndefined();
+  expect(html).toContain(link.url);
+});
+
+test("a member who needs an address the ship has not is told to ask the captain", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ error: "Only for the owner" }, { status: 403 }));
+  try {
+    await expect(ensureAddress()).rejects.toThrow("Ask the captain to open the external address");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

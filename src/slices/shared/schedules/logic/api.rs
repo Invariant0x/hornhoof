@@ -21,15 +21,15 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{get, patch, post},
+    routing::{get, patch},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::json;
+use serde_json::{Value, json};
 
 pub(super) use model::WorkerInfo;
 use model::{
-    ModelError, Plan, PlanView, SchedulesStore, UpdatePlanInput, apply_schedule_intent,
-    create_task_plan, delete_plan, update_plan, validate_id,
+    IntentInput, ModelError, Plan, PlanView, SchedulesStore, UpdatePlanInput,
+    apply_schedule_intent, create_task_plan, delete_plan, update_plan, validate_id,
 };
 pub(super) use runner::{Mailbox, WorkerDispatch};
 use runner::{Runtime, StoreAccessError};
@@ -45,6 +45,28 @@ pub(super) fn start_live(dispatcher: Arc<dyn WorkerDispatch>, mailbox: Arc<dyn M
     shared_runtime().start(dispatcher, mailbox);
 }
 
+/// A timer an agent asks for in its answer: `{}` when it stands, `{"refused": why}` when not.
+pub(super) fn set(input: Value) -> Value {
+    set_in(shared_runtime(), input)
+}
+
+fn set_in(runtime: &Runtime, input: Value) -> Value {
+    let done = serde_json::from_value::<IntentInput>(input)
+        .map_err(|_| (StatusCode::UNPROCESSABLE_ENTITY, "Invalid schedule intent"))
+        .and_then(|intent| {
+            let (staff, now_ms) = (load_staff(runtime)?, runtime.now_ms());
+            let done = runtime.with_store(|data| {
+                let (_, again) = apply_schedule_intent(data, &staff, intent, now_ms)?;
+                Ok::<_, ModelError>(((), !again))
+            });
+            done.map_err(map_store_error)
+        });
+    match done {
+        Ok(()) => json!({}),
+        Err((_, why)) => json!({ "refused": why }),
+    }
+}
+
 pub(super) fn router() -> Router {
     routes(Arc::clone(shared_runtime()))
 }
@@ -52,7 +74,6 @@ pub(super) fn router() -> Router {
 fn routes(runtime: Arc<Runtime>) -> Router {
     Router::new()
         .route("/", get(list_schedules).post(create_schedule))
-        .route("/intent", post(propose_intent))
         .route("/{id}", patch(patch_schedule).delete(remove_schedule))
         .layer(DefaultBodyLimit::max(app_platform::BODY_BYTES))
         .with_state(runtime)
@@ -221,15 +242,6 @@ async fn create_schedule(
     placed_plan(&runtime, request, create_task_plan)
 }
 
-async fn propose_intent(
-    State(runtime): State<Arc<Runtime>>,
-    access: Option<Extension<Access>>,
-    body: axum::body::Bytes,
-) -> Response {
-    let request = owner_request(access, &body, "Invalid schedule intent");
-    placed_plan(&runtime, request, apply_schedule_intent)
-}
-
 async fn patch_schedule(
     State(runtime): State<Arc<Runtime>>,
     access: Option<Extension<Access>>,
@@ -385,6 +397,9 @@ mod tests {
     /// The mailbox of shared/inbox: what was put into it and where every letter stands.
     #[derive(Default)]
     struct MockMail {
+        /// The agent's box, as a turn being settled holds it, and whether it was asked about.
+        locked: Mutex<()>,
+        asked: std::sync::atomic::AtomicBool,
         sent: Mutex<Vec<(String, String, String)>>,
         state: Mutex<Option<&'static str>>,
         tries: AtomicU64,
@@ -428,6 +443,8 @@ mod tests {
         }
 
         fn state(&self, _agent: &str, _id: &str) -> Option<String> {
+            self.asked.store(true, Ordering::Release);
+            let _box = self.locked.lock().unwrap();
             Some(self.state.lock().unwrap().unwrap_or("pending").to_owned())
         }
     }
@@ -778,88 +795,67 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn enforces_checked_typed_intent_scope_and_user_instruction() {
+    #[test]
+    fn a_timer_of_an_answer_stands_once_and_a_bad_one_says_why() {
         let h = Harness::new(
             "intent",
             1_700_000_000_000,
             vec![
                 worker("dev-1", "developer", "b-dev"),
-                worker("cap-1", "First Officer", "b-cap"),
                 worker("qa-1", "qa", "b-qa"),
             ],
         );
+        let ask = |input: Value| set_in(&h.runtime, input);
+        let intent = |id: &str, instruction: &str| {
+            json!({ "requestId": id, "actorId": "dev-1", "targetAgentId": "qa-1",
+                "userInstruction": instruction, "order": "Run smoke", "minutes": 5, "once": true })
+        };
+        assert!(ask(intent("i-1", "   "))["refused"].is_string());
+        assert_eq!(ask(intent("i-2", "Ask QA in five minutes")), json!({}));
+        assert_eq!(ask(intent("i-2", "Ask QA in five minutes")), json!({}));
+        let plans = h
+            .runtime
+            .with_store(|data| Ok::<_, ModelError>((data.plans.len(), false)));
+        assert_eq!(plans.ok(), Some(1));
+    }
 
-        // Missing user instruction rejected
-        let (s, _, _) = send(
-            h.router(),
-            "POST",
-            "/intent",
-            owner(),
-            Some(json!({
-                "requestId": "i-1",
-                "actorId": "dev-1",
-                "userInstruction": "   ",
-                "order": "Check logs",
-                "minutes": 15
-            })),
-        )
-        .await;
-        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
-
-        // Developer scheduling for self -> allowed
-        let (s, _, body) = send(
-            h.router(),
-            "POST",
-            "/intent",
-            owner(),
-            Some(json!({
-                "requestId": "i-2",
-                "actorId": "dev-1",
-                "userInstruction": "Check logs every 15 minutes. ".repeat(1000),
-                "order": "Check logs",
-                "minutes": 15
-            })),
-        )
-        .await;
-        assert_eq!(s, StatusCode::CREATED);
-        assert_eq!(body["agentId"], "dev-1");
-
-        // A developer schedules for QA, as a person in the crew would
-        let (s, _, _) = send(
-            h.router(),
-            "POST",
-            "/intent",
-            owner(),
-            Some(json!({
-                "requestId": "i-3",
-                "actorId": "dev-1",
-                "targetAgentId": "qa-1",
-                "userInstruction": "Ask QA to run smoke every hour",
-                "order": "Run smoke",
-                "minutes": 60
-            })),
-        )
-        .await;
-        assert_eq!(s, StatusCode::CREATED);
-
-        // Authorized First Officer targeting explicitly selected QA -> allowed
-        let (s, _, body) = send(
-            h.router(),
-            "POST",
-            "/intent",
-            owner(),
-            Some(json!({
-                "requestId": "i-4",
-                "actorId": "cap-1",
-                "targetAgentId": "qa-1",
-                "userInstruction": "Schedule QA smoke hourly",
-                "order": "Run smoke",
-                "minutes": 60
-            })),
-        )
-        .await;
-        assert_eq!(s, StatusCode::CREATED);
-        assert_eq!(body["agentId"], "qa-1");
+    #[test]
+    fn a_due_timer_and_an_answer_that_sets_one_both_end() {
+        let start = 1_700_000_000_000;
+        let h = Harness::new(
+            "no-deadlock",
+            start,
+            vec![worker("dev-1", "developer", "b-dev")],
+        );
+        let intent = |id: &str| {
+            json!({ "requestId": id, "actorId": "dev-1", "userInstruction": "Every minute",
+                "order": "Look", "minutes": 1 })
+        };
+        let tick = |runtime: Arc<Runtime>| {
+            std::thread::spawn(move || {
+                let steps = tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .unwrap();
+                steps.block_on(runtime.tick());
+            })
+        };
+        assert_eq!(set_in(&h.runtime, intent("i-1")), json!({}));
+        h.clock.set(start + 60_000);
+        tick(h.runtime.clone()).join().unwrap();
+        // The next slot falls while the answer to the last one is being settled, and asks for a timer.
+        h.clock.set(start + 120_000);
+        h.mail.asked.store(false, Ordering::Release);
+        let held = h.mail.locked.lock().unwrap();
+        let due = tick(h.runtime.clone());
+        while !h.mail.asked.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+        let (done, set) = std::sync::mpsc::channel();
+        let (runtime, asked) = (h.runtime.clone(), intent("i-2"));
+        std::thread::spawn(move || done.send(set_in(&runtime, asked)));
+        let set = set.recv_timeout(std::time::Duration::from_secs(10));
+        drop(held);
+        assert_eq!(set, Ok(json!({})));
+        due.join().unwrap();
     }
 }

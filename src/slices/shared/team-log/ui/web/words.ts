@@ -2,12 +2,7 @@ import type { Copy } from "#locale";
 
 const en = {
   invalidAction: "This proposed action could not be verified. Please ask for a plain reply or a valid proposal.",
-  consentApplySchedule: "Schedule saved.",
   consentSent: "Message delivered.",
-  inMinutes: "In {m} min: {order}",
-  everyMinutes: "Every {m} min: {order}",
-  atTime: "At {at}: {order}",
-  dailyAt: "Daily at {at}: {order}",
   gathering: "Gathering the team.",
   inviting: "Inviting to the meeting.",
   asking: "A question for the meeting: {order}",
@@ -26,12 +21,7 @@ export const consentWords: Copy<typeof en> = {
   en,
   ru: {
     invalidAction: "Не удалось проверить предложенное действие. Попросите ответить текстом или уточнить предложение.",
-    consentApplySchedule: "Расписание сохранено.",
     consentSent: "Сообщение доставлено.",
-    inMinutes: "Через {m} мин: {order}",
-    everyMinutes: "Каждые {m} мин: {order}",
-    atTime: "В {at}: {order}",
-    dailyAt: "Ежедневно в {at}: {order}",
     gathering: "Собираю команду.",
     inviting: "Приглашаю на встречу.",
     asking: "Вопрос на встречу: {order}",
@@ -47,12 +37,7 @@ export const consentWords: Copy<typeof en> = {
   },
   "pt-BR": {
     invalidAction: "Não foi possível validar a ação proposta. Peça uma resposta em texto ou uma nova proposta.",
-    consentApplySchedule: "Agendamento salvo.",
     consentSent: "Mensagem entregue.",
-    inMinutes: "Em {m} min: {order}",
-    everyMinutes: "A cada {m} min: {order}",
-    atTime: "Às {at}: {order}",
-    dailyAt: "Diariamente às {at}: {order}",
     gathering: "Reunindo a equipe.",
     inviting: "Convidando para a reunião.",
     asking: "Pergunta para a reunião: {order}",

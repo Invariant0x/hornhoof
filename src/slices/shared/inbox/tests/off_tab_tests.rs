@@ -2124,3 +2124,64 @@ async fn letters_given_together_bring_the_files_of_them_all() {
     // A program takes no more than four files at once: the fifth goes with the next turn.
     assert_eq!(given[1], format!("And this\n\n{}", line("e")));
 }
+
+/// A reminder asked from Telegram is set by the server with no page open, once for the letter, over a restart
+/// too; a refused one is one line for the person and a letter for the agent.
+#[tokio::test]
+async fn a_timer_of_an_answer_is_set_once_by_the_server() {
+    for (tag, refused, who) in [
+        ("timer-set", false, "captain"),
+        ("timer-refused", true, "captain"),
+        ("timer-guest", false, "mate"),
+    ] {
+        let mut fx = TestFixture::new(tag);
+        let crew = json!({ "locale": "en", "timeZone": "Europe/Lisbon",
+            "members": [{ "id": "mira", "name": "Mira" }, { "id": "kai", "name": "Kai" }] });
+        fx.state = fx
+            .state
+            .with_groups(groups::Sources::fixed(Vec::new(), crew));
+        let asked: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let sink = asked.clone();
+        fx.state.hiring = Arc::new(move |input| {
+            if input["do"] != "schedule" {
+                return json!({});
+            }
+            sink.lock().unwrap().push(input.clone());
+            match refused {
+                true => json!({ "refused": "no such member" }),
+                false => json!({}),
+            }
+        });
+        let answer =
+            r#"{"action":"schedule","order":"Stretch","minutes":5,"once":true,"for":"@Kai"}"#;
+        let runner = MockRunner::new(&[("mira", binding_a())], move |_, _| {
+            Box::pin(async move { Ok(answer.to_owned()) })
+        });
+        let body = json!({ "id": "r1", "text": "Remind Kai in five minutes", "source": "telegram",
+            "scope": format!("direct:{who}"), "binding": binding_a(),
+            "sender": { "kind": "person", "id": who, "name": who } });
+        let (status, sent) = fx
+            .call(Method::POST, "/mira/send", Some(owner_access()), Some(body))
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{sent}");
+        let id = sent["letter"]["id"].as_str().unwrap().to_owned();
+        run_tick(&fx, runner.clone()).await;
+        let said = fx.letter("mira", &id).await["responseText"].clone();
+        fx.restart();
+        run_tick(&fx, runner).await;
+        let asked = asked.lock().unwrap().clone();
+        assert_eq!(asked[0]["requestId"], "r1", "{tag}");
+        assert_eq!(asked[0]["targetAgentId"], "kai");
+        assert_eq!(asked[0]["minutes"], 5);
+        assert_eq!(asked[0]["userInstruction"], "Remind Kai in five minutes");
+        // An invited person's timer says whom to tell; the captain's is the order alone.
+        let order = asked[0]["order"].as_str().unwrap();
+        assert_eq!(order.contains(r#""to":"mate""#), who == "mate", "{order}");
+        if refused {
+            assert_eq!(said, "The reminder was not set.");
+        } else {
+            assert_eq!(said, "In 5 min: Stretch");
+            assert_eq!(asked.len(), 1);
+        }
+    }
+}

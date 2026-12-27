@@ -2,6 +2,7 @@ import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 import { LocaleProvider } from "#locale";
+import { ApiError } from "#api";
 import View from "../ui/web/view";
 
 // There is no browser here: the state is kept between two drawings and the effects of the first are run by hand, so the screen is drawn
@@ -202,6 +203,14 @@ test("F69: opening the panel gives a selectable command", async () => {
   expect(copied).toContain("Ждём подключения компьютера");
   expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/^curl -fsS .*install\.sh.* 50 50$/));
   expect(answer.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+});
+
+test("a member of a ship with no address is told to ask the captain instead of a command", async () => {
+  const refuses = () => Promise.reject(new ApiError(403, "Попросите капитана открыть внешний адрес"));
+  const { markup, answer } = await adding({ ensureAddress: refuses });
+  expect(markup).toContain("Попросите капитана открыть внешний адрес");
+  expect(markup).not.toContain("<textarea");
+  expect(answer.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
 });
 
 test("F69: when copying fails the same command can still be selected by hand", async () => {

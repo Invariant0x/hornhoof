@@ -14,7 +14,6 @@ test("each known refusal is stale", () => {
 test("unavailable without a reason, and every plan that goes ahead, is not stale", () => {
   const plans: ConsentPlan[] = [
     { kind: "unavailable" },
-    { kind: "schedule" },
     { kind: "direct", recipientId: "eng" },
     { kind: "meeting", ids: ["eng"], options: {} },
   ];
