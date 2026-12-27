@@ -16,7 +16,7 @@ use app_platform::{
 };
 use serde_json::{Value, json};
 use tasks::Held;
-pub(super) use turns::work_id;
+pub(super) use turns::{count_return, work_id};
 
 const KEY: &str = "shared/assignments";
 

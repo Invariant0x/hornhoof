@@ -2105,7 +2105,9 @@ async fn own_lines_asked_for_the_former_bot_are_not_kept_for_the_new_one() {
                 return default_company(m, sub, body);
             }
             match how {
-                "other bot" => engine.change(|s| s.set_bot(1234, "otherbot")).unwrap(),
+                "other bot" => {
+                    engine.change(|s| s.set_bot(1234, "otherbot")).unwrap();
+                }
                 "disconnect" => keep.set_token(None).unwrap(),
                 _ => paused.store(true, Ordering::SeqCst),
             }
