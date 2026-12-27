@@ -286,6 +286,105 @@ async fn the_duty_reads_the_screen_and_presses_a_key_without_a_view() {
     app.lanes.revoke_profile(&rig.target.id).await;
 }
 
+/// What the duty engineer sees of `mira`.
+async fn look(app: &Shared, target: &Target) -> Value {
+    let ask = json!({"agentId": "mira", "action": "screen", "expectedProfile": target.id});
+    mirror::handle_for(app, target, ask).await.unwrap()
+}
+
+/// Whether the look comes to show `words`.
+async fn shows(app: &Shared, target: &Target, words: &str) -> bool {
+    for _ in 0..100 {
+        let seen = look(app, target).await;
+        if seen["screen"].as_str().is_some_and(|s| s.contains(words)) {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    false
+}
+
+/// F73: a task's line at work is the one the duty engineer sees and presses; a talk at work comes first. An open
+/// terminal of the talk and the facts of the card stay with the talk.
+#[tokio::test]
+async fn the_duty_sees_and_answers_a_task_line_at_work() {
+    use super::super::lane::tests::{Rig, lent_copy};
+    let rig = Rig::new("task-screen");
+    let app: Shared = Arc::new(Bridge {
+        crew: mirror::test_crew(&rig.target.id, &["mira"]),
+        ..Bridge::default()
+    });
+    assert_eq!(look(&app, &rig.target).await, json!({}), "no line");
+
+    let (talk, _) = app
+        .lanes
+        .ensure(&rig.target, "mira", rig.spec())
+        .await
+        .unwrap();
+    talk.ask("разговор").await.unwrap();
+    let ask = |action: &str| json!({"agentId": "mira", "action": action, "expectedProfile": rig.target.id});
+    let view = json!({"agentId": "mira", "action": "attach", "cols": 100, "rows": 30, "takeover": true,
+        "expectedProfile": rig.target.id});
+    let view = mirror::handle_for(&app, &rig.target, view).await.unwrap();
+    let facts = mirror::handle_for(&app, &rig.target, ask("facts"))
+        .await
+        .unwrap();
+    let (scene, _copy) = lent_copy();
+    let work = super::super::lane::TaskWork {
+        task: "t1".into(),
+        dir: scene.lend("copy").unwrap(),
+        token: "0".repeat(32),
+    };
+    let (task, _) = app
+        .lanes
+        .ensure_in(
+            &rig.target,
+            "mira",
+            Spec {
+                cli: Cli::Claude,
+                model: Some("opus".into()),
+                ..rig.spec()
+            },
+            Some(work),
+        )
+        .await
+        .unwrap();
+    let running = task.clone();
+    tokio::spawn(async move { running.ask("HANGS задача").await });
+    assert!(
+        shows(&app, &rig.target, "HANGS задача").await,
+        "the task's line is not seen"
+    );
+
+    let now = mirror::handle_for(&app, &rig.target, ask("facts"))
+        .await
+        .unwrap();
+    assert_eq!(now["model"], facts["model"], "{now}");
+    let typed = json!({"agentId": "mira", "action": "input", "data": "x", "seq": 1,
+        "connection": view["connection"], "expectedProfile": rig.target.id});
+    mirror::input_for(&app, &rig.target, typed, mirror::Caller::Owner)
+        .await
+        .expect("the open terminal of the talk takes keys");
+
+    // The stand-in's picker: it takes nothing but Esc.
+    std::fs::write(rig.target.home.join("menu"), "").unwrap();
+    let press = json!({"agentId": "mira", "action": "press", "data": "\u{1b}", "expectedProfile": rig.target.id});
+    mirror::input_for(&app, &rig.target, press, mirror::Caller::Owner)
+        .await
+        .unwrap();
+    assert!(
+        shows(&app, &rig.target, "(closed)").await,
+        "the key went elsewhere than the look"
+    );
+
+    tokio::spawn(async move { talk.ask("HANGS разговор").await });
+    assert!(
+        shows(&app, &rig.target, "HANGS разговор").await,
+        "a talk at work comes first"
+    );
+    app.lanes.revoke_profile(&rig.target.id).await;
+}
+
 /// The screen of a sign-in holds its address and code: it is told as a sign-in and never read out.
 #[test]
 fn a_sign_in_screen_is_never_read_out() {

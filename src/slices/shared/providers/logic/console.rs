@@ -26,6 +26,21 @@ pub(super) fn of_task(line: Option<&str>) -> Option<&str> {
 pub(super) fn shows_crew(talk: Option<bool>, crew: Option<bool>) -> bool {
     crew.map(|busy| (busy, false)) > talk.map(|busy| (busy, true))
 }
+
+/// Which of an agent's lines is shown, of those there are, each with whether it is at work: the talk's, unless
+/// only the crew's is at work, or is all there is. With `tasks` (the duty engineer's look and key) a task's line at
+/// work when neither of those is: it may stand on a question of its CLI.
+pub(super) fn shown_line<'a>(lines: &[(Option<&'a str>, bool)], tasks: bool) -> Option<&'a str> {
+    let busy = |line: Option<&str>| lines.iter().find(|l| l.0 == line).map(|l| l.1);
+    let shown = Some(CREW).filter(|_| shows_crew(busy(None), busy(Some(CREW))));
+    let task = lines
+        .iter()
+        .find(|l| tasks && l.1 && of_task(l.0).is_some());
+    match task {
+        Some(task) if busy(shown) != Some(true) => task.0,
+        _ => shown,
+    }
+}
 type Lane = Arc<Mutex<Session>>;
 type Failure = axum::http::StatusCode;
 

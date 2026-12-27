@@ -2806,19 +2806,16 @@ impl Lanes {
     }
 
     /// What a viewer is told about this work's lane.
-    pub(super) async fn status(&self, profile: &str, agent: &str, cli: Cli) -> Status {
+    pub(super) async fn status(&self, profile: &str, agent: &str, cli: Cli, tasks: bool) -> Status {
         let (key, found) = {
             let map = self.map.lock().await;
-            let talk = (profile.to_owned(), agent.to_owned(), cli, None);
-            let mut crew = talk.clone();
-            crew.3 = Some(console::CREW.to_owned());
-            // The talk's line, unless only the crew's is at work, or is all there is.
-            let busy = |key: &Key| map.get(key).map(|lane| lane.busy());
-            let key = if console::shows_crew(busy(&talk), busy(&crew)) {
-                crew
-            } else {
-                talk
-            };
+            let lines: Vec<_> = map
+                .iter()
+                .filter(|((p, a, c, _), _)| p == profile && a == agent && *c == cli)
+                .map(|((_, _, _, line), lane)| (line.as_deref(), lane.busy()))
+                .collect();
+            let line = console::shown_line(&lines, tasks).map(str::to_owned);
+            let key = (profile.to_owned(), agent.to_owned(), cli, line);
             let found = map.get(&key).cloned();
             (key, found)
         };
