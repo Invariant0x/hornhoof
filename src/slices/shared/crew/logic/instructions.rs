@@ -5,6 +5,7 @@
 
 // F06: each chosen profile puts one short instruction into the prompt (the profiles module of document.rs).
 use super::document::profiles;
+use app_core::fold::fold;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -68,7 +69,7 @@ impl Out {
 
 // Approximation of NFKC + trim + lowercase + yo folding without extra crates:
 // full-width ASCII and no-break spaces are mapped to their plain forms.
-fn fold(s: &str) -> String {
+fn folded(s: &str) -> String {
     let mapped: String = s
         .chars()
         .map(|c| match c {
@@ -77,7 +78,7 @@ fn fold(s: &str) -> String {
             _ => c,
         })
         .collect();
-    mapped.trim().to_lowercase().replace('ё', "е")
+    fold(&mapped)
 }
 
 fn text(value: &Value, limit: usize) -> Option<&str> {
@@ -111,7 +112,7 @@ fn load() -> Option<Catalog> {
         let index = rows.len();
         for name in [id.as_str(), &en[0], &ru[0], &pt[0]] {
             if !name.is_empty() {
-                aliases.insert(fold(name), index);
+                aliases.insert(folded(name), index);
             }
         }
         by_id.insert(id.clone(), index);
@@ -209,8 +210,8 @@ pub(super) fn compile(member: &Value, lang: &str) -> Result<String, &'static str
     // Custom names resolve old label-based entries; later entries win, as in TS.
     let mut custom_alias: HashMap<String, &str> = HashMap::new();
     for item in &custom {
-        custom_alias.insert(fold(item.label), item.id);
-        custom_alias.insert(fold(item.id), item.id);
+        custom_alias.insert(folded(item.label), item.id);
+        custom_alias.insert(folded(item.id), item.id);
     }
     // A custom skill never shadows a catalog skill; the first definition wins.
     let mut custom_by_id: HashMap<&str, &Custom> = HashMap::new();
@@ -237,7 +238,7 @@ pub(super) fn compile(member: &Value, lang: &str) -> Result<String, &'static str
         let raw = text(value, MAX_NAME)
             .ok_or("skill name is invalid or too long")
             .map(|_| raw)?;
-        let key = fold(raw);
+        let key = folded(raw);
         let id: &str = if let Some(&i) = cat.aliases.get(&key) {
             cat.rows[i].id.as_str()
         } else if let Some(&id) = custom_alias.get(&key) {

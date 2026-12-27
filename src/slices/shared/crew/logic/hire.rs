@@ -4,6 +4,7 @@
 use super::super::document::officer::{first_officer, officers_role, officers_skill};
 use super::super::document::{LEGACY_PROVIDERS, PROVIDERS};
 use app_core::access::Principal;
+use app_core::fold::fold;
 use app_platform::blocks::{Block, cut};
 use app_platform::{documents, operations, operations::OperationError};
 use axum::http::StatusCode;
@@ -246,10 +247,6 @@ fn joined(crew: &Value, input: &Value, locale: &str) -> Result<Option<Value>, &'
     let mut next = crew.as_object().ok_or(UNREAD)?.clone();
     next.insert("hiring".into(), Value::Array(queue));
     Ok(Some(Value::Object(next)))
-}
-
-fn fold(word: &str) -> String {
-    word.trim().to_lowercase().replace('ё', "е")
 }
 
 /// The plan's words for a newcomer's skills as the profile keeps them: the catalog's skill of that id or name,

@@ -15,6 +15,7 @@ use super::{
     attachments, deliver, fail_code, has_disallowed_control, sanitize_label, valid_agent_id,
 };
 use app_core::access::{Access, Principal};
+use app_core::fold::fold;
 use app_core::relay::LineAuthor;
 use app_platform::documents::{crew_actor, crew_principal};
 use app_platform::work::written_machine;
@@ -180,7 +181,6 @@ fn headed(
     agent: &str,
     officer: bool,
 ) -> Result<String, &'static str> {
-    let fold = |name: &str| name.trim().to_lowercase().replace('ё', "е");
     let found = departments.iter().find(|d| fold(&d.name) == fold(name));
     let found = found.ok_or("there is no department of that name")?;
     if officer || found.lead_id.as_deref() == Some(agent) {

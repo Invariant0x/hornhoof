@@ -1,6 +1,7 @@
 //! Domain model and invariants for shared/departments (F55): the departments the first officer organises,
 //! and their groups. What earlier versions stored is kept as it is.
 
+use app_core::fold::fold;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -110,11 +111,6 @@ fn clean_members(raw: &[String]) -> Result<Vec<String>, ModelError> {
     Ok(ids)
 }
 
-/// One name whatever its case or spelling of the Russian yo.
-pub(super) fn fold_name(s: &str) -> String {
-    s.trim().to_lowercase().replace('ё', "е")
-}
-
 fn department_name(raw: &str) -> Result<String, ModelError> {
     clean_line(raw, MAX_NAME)
         .filter(|s| !s.is_empty())
@@ -123,8 +119,8 @@ fn department_name(raw: &str) -> Result<String, ModelError> {
 
 /// No two departments may have one name, whatever its case or spelling of the Russian yo.
 fn check_name_free(store: &DepartmentsStore, name: &str) -> Result<(), ModelError> {
-    let key = fold_name(name);
-    if store.departments.iter().any(|d| fold_name(&d.name) == key) {
+    let key = fold(name);
+    if store.departments.iter().any(|d| fold(&d.name) == key) {
         return Err(ModelError::Conflict(
             "duplicate_name",
             "A department with this name already exists".into(),
@@ -175,11 +171,11 @@ pub(super) fn ensure_department(
     now: u64,
 ) -> Result<(Department, bool), ModelError> {
     if draft.reuse {
-        let key = clean_line(&draft.name, MAX_NAME).map(|name| fold_name(&name));
+        let key = clean_line(&draft.name, MAX_NAME).map(|name| fold(&name));
         if let Some(found) = store
             .departments
             .iter()
-            .find(|d| Some(fold_name(&d.name)) == key)
+            .find(|d| Some(fold(&d.name)) == key)
         {
             return Ok((found.clone(), false));
         }

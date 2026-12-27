@@ -3,6 +3,7 @@
 //! letter that showed the plan, so the same yes told twice writes nothing twice.
 
 use app_core::access::Principal;
+use app_core::fold::fold;
 use app_platform::{documents, operations::OperationError};
 use serde_json::{Value, json};
 
@@ -108,13 +109,8 @@ fn seed(id: &str) -> String {
 }
 
 fn key(word: &Value) -> String {
-    word.as_str()
-        .unwrap_or_default()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
-        .replace('ё', "е")
+    let words = word.as_str().unwrap_or_default().split_whitespace();
+    fold(&words.collect::<Vec<_>>().join(" "))
 }
 
 fn rows<'a>(value: &'a Value, name: &str) -> impl Iterator<Item = &'a Value> {

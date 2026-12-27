@@ -8,6 +8,7 @@ pub(super) mod model;
 mod tests;
 
 use app_core::clock::now_ms;
+use app_core::fold::fold;
 use std::sync::{Arc, Mutex};
 
 use app_core::access::{Access, Principal};
@@ -22,9 +23,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use model::{
-    Department, DepartmentDraft, DepartmentsStore, ModelError, ensure_department, fold_name,
-};
+use model::{Department, DepartmentDraft, DepartmentsStore, ModelError, ensure_department};
 
 const SLICE_ID: &str = "shared/departments";
 const STORE_PATH: &str = "state/departments.json";
@@ -229,10 +228,8 @@ fn headless(crew: &Value, dept: &Department) -> bool {
 
 /// Whether the crew record of a member names another department.
 fn elsewhere(member: &Value, dept: &Department) -> bool {
-    let place = member["department"]
-        .as_str()
-        .map_or(String::new(), fold_name);
-    !place.is_empty() && place != fold_name(&dept.name)
+    let place = member["department"].as_str().map_or(String::new(), fold);
+    !place.is_empty() && place != fold(&dept.name)
 }
 
 fn crew() -> Value {
@@ -263,12 +260,12 @@ fn roster_answer(data: &DepartmentsStore, crew: &Value) -> Value {
         .departments
         .iter()
         .map(|dept| {
-            let here = Some(fold_name(&dept.name));
+            let here = Some(fold(&dept.name));
             let lead = dept.lead_id.as_deref();
             let lead = lead.filter(|id| !members().any(|m| m["id"] == *id && elsewhere(m, dept)));
             let agents: Vec<&str> = members()
                 .filter(|m| m["kind"] == "agent")
-                .filter_map(|m| Some((m["id"].as_str()?, m["department"].as_str().map(fold_name))))
+                .filter_map(|m| Some((m["id"].as_str()?, m["department"].as_str().map(fold))))
                 .filter(|(id, place)| *place == here || lead == Some(*id))
                 .map(|(id, _)| id)
                 .collect();
