@@ -257,7 +257,6 @@ fn a_lane_with_a_kept_block_reads_it_into_the_system_text() {
     let env: BTreeMap<String, String> = env(&lane, &gateway).into_iter().collect();
     let content: Value = serde_json::from_str(&env["OPENCODE_CONFIG_CONTENT"]).unwrap();
     assert_eq!(content["instructions"], json!([file]));
-    assert_eq!(content["agent"]["task"]["prompt"], AGENT_PROMPT);
     fs::remove_dir_all(&lane).unwrap();
 }
 

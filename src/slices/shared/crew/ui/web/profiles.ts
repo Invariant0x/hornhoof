@@ -2,8 +2,8 @@ import type { Language } from "#locale";
 import catalog from "../../contract/profile-catalog.json";
 
 /**
- * F06/F04, F54: a broad work profile. Per language: name, short description, the captain's instruction and acceptance
- * (together the one short instruction the profile puts into the agent's prompt). It is found only by its name and its
+ * F06/F04, F54: a broad work profile. Per language: name and short description (both go into the agent's prompt). It is
+ * found only by its name and its
  * aliases: which profile a task needs is the first officer's choice, never guessed from the words of a request.
  */
 export type Profile = (typeof catalog)[number];
@@ -40,12 +40,11 @@ export function findProfiles(query: string, language: Language, { officer = fals
 }
 
 /**
- * The one short instruction each chosen profile puts into the agent's prompt: its name, the captain's instruction and
- * acceptance, once per profile however often it is listed. An unknown id adds nothing (the server refuses it).
+ * What each chosen profile puts into the agent's prompt: its name and description, once per profile however often it is listed. An unknown id adds nothing (the server refuses it).
  */
 export function profileInstructions(ids: readonly string[] | undefined, language: Language): string[] {
   return [...new Set(ids ?? [])].flatMap((id) => {
     const text = profileOf(id)?.[language];
-    return text ? [[text[0], text[2], text[3]].map((part) => part?.trim()).filter(Boolean).join("\n")] : [];
+    return text ? [[text[0], text[1]].map((part) => part?.trim()).filter(Boolean).join("\n")] : [];
   });
 }
