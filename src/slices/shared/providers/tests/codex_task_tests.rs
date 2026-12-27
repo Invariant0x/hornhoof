@@ -917,6 +917,16 @@ async fn a_thread_whose_first_turn_failed_counts_as_briefed() {
     let error = talk.await.unwrap_err();
     let reason = super::super::failure::of(&error).map(|(reason, _)| reason);
     assert_eq!(reason, Some("sign_in"), "{error}");
+    // So is a limit used up.
+    let spent = Said {
+        public_message: "SpentLimit",
+        ..said
+    };
+    let model = Setting::Unspecified;
+    let talk = mgr.reply_in(&stage.target, spent, model.clone(), model, &held, None);
+    let error = talk.await.unwrap_err();
+    let reason = super::super::failure::of(&error).map(|(reason, _)| reason);
+    assert_eq!(reason, Some("limit"), "{error}");
     // After a command ran the letter is not given again, so no reason is named.
     let after_work = Said {
         public_message: "WorkedSignedOut",

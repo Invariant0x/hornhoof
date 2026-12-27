@@ -30,6 +30,12 @@ impl Underway {
         match ended {
             // The machine never had the order: there is no reply and there will be none.
             Some(fleet::Ended::Queued) => {}
+            // The machine was started again with the order in hand: it may have been carried out, so the mark stays.
+            Some(fleet::Ended::Answered(data))
+                if data["body"]["code"] == Error::OUTCOME_UNKNOWN.1 =>
+            {
+                self.owed = None;
+            }
             Some(fleet::Ended::Answered(data)) => self.reply = reply_of(&data),
             // The machine had it and gave no answer, or what became of it cannot be known: the mark stays.
             Some(fleet::Ended::Given | fleet::Ended::Gone) | None => self.owed = None,

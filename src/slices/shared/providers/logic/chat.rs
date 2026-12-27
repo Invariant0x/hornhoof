@@ -442,7 +442,6 @@ pub(super) async fn reply(
     } else {
         app_core::standing::sift(&message, |_| true)
     };
-    let message = with_room(&message);
     let holds_rules = system_place && knows(&standing[0]);
     let asked = |history: &[(Role, String)], message: &str| {
         let prompt = build_prompt(history, message, &language);
@@ -455,7 +454,8 @@ pub(super) async fn reply(
         .map(lane::Cli::name)
         .or_else(|| runtime::handles(&target.kind).then_some("opencode"));
     let files = attachments::for_turn(place, &turn.agent, history, message, None).await?;
-    let (history, message) = (files.history, files.message);
+    // After its files: they are the last lines of the letter.
+    let (history, message) = (files.history, with_room(&files.message));
     let continuing = match &native {
         Some((_, fresh)) => !fresh,
         None => runtime::handles(&target.kind),
