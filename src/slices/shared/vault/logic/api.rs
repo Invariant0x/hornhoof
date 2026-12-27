@@ -192,7 +192,7 @@ impl Vault {
     fn add(&self, written: Written) -> Result<Value, Failure> {
         let mut id = [0u8; 8];
         OsRng.try_fill_bytes(&mut id).map_err(|_| unavailable())?;
-        let id: String = id.iter().map(|b| format!("{b:02x}")).collect();
+        let id = app_platform::ports::linking::hex(&id);
         let written = checked(written)?;
         if written.secret.is_empty() {
             return Err(refused("Enter a password or key"));

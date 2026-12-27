@@ -13,12 +13,12 @@ use super::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    fmt,
     sync::{Arc, atomic::Ordering::Relaxed},
     time::Duration,
 };
 
 /// The line the host gives: `<origin> <server> <code> [<print>] <cpu> <ram>` (the grammar of the command the page shows).
+/// Not Debug: it holds the code.
 pub struct JoinLine {
     pub origin: String,
     /// The id of the server: the digest of its key, 64 lower-case hex. The machine signs for it and trusts only its signature.
@@ -28,18 +28,6 @@ pub struct JoinLine {
     pub fingerprint: Option<String>,
     pub cpu_percent: u8,
     pub ram_percent: u8,
-}
-impl fmt::Debug for JoinLine {
-    /// Never the code.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("JoinLine")
-            .field("origin", &self.origin)
-            .field("server", &self.server)
-            .field("fingerprint", &self.fingerprint)
-            .field("cpu_percent", &self.cpu_percent)
-            .field("ram_percent", &self.ram_percent)
-            .finish_non_exhaustive()
-    }
 }
 /// Are these the parts of a join line, as the command spells them: an `http(s)` address of graphic characters (200 at most), the id of a server
 /// and the print of a door (64 lower-case hex), and a code (43 of `A-Za-z0-9_-`). The one rule for a line and for what the owner command keeps.
@@ -368,9 +356,6 @@ impl Directory {
     /// Joins with the code of the line, signed by this installation's own key for the server named in the line; the answer must be the
     /// server's own, for this machine and this packet, and name this machine. Only then is it kept.
     pub async fn join_fleet(&self, line: &JoinLine, name: &str, host: Host) -> Result<Client> {
-        if self.client()?.is_some() {
-            return Err(Error::CONFLICT);
-        }
         if !valid_name(name) || host.cpus == 0 || host.mem_bytes == 0 {
             return Err(Error::INVALID);
         }
@@ -413,9 +398,6 @@ impl Directory {
             host,
         };
         self.update(|book| {
-            if book.client.is_some() {
-                return Err(Error::CONFLICT);
-            }
             book.client = Some(kept.clone());
             book.left = false;
             // A server that gave none leaves this computer with none: one of its own would not be the project's.

@@ -95,11 +95,6 @@ export function plain(text: string) {
 export function clip(value: string, limit: number) {
   return value.slice(0, limit).replace(/[\uD800-\uDBFF]$/u, "");
 }
-function unique<T extends { id: string }>(items: readonly T[], id?: string) {
-  if (!id) return;
-  const found = items.filter((x) => x.id === id);
-  return found.length === 1 ? found[0] : undefined;
-}
 export function participants({ directory, coordinatorId, leaderIds = [] }: MeetingProps): Participant[] {
   if (!directory) return [];
   const { members, subscriptions, machines } = directory;
@@ -109,12 +104,12 @@ export function participants({ directory, coordinatorId, leaderIds = [] }: Meeti
     ...members.map((m) => m.managerId).filter(Boolean),
   ]);
   return members
-    .filter((m) => m.kind === "agent" && !m.excluded && unique(members, m.id))
+    .filter((m) => m.kind === "agent" && !m.excluded)
     .map((member) => {
       const { id, name, role, model, effort, prompt, skills, customSkills, managerId } = member;
-      const sub = unique(subscriptions, member.subscriptionId);
-      const machine = unique(machines, sub?.machineId);
-      const owner = unique(members, sub?.ownerId);
+      const sub = subscriptions.find((s) => s.id === member.subscriptionId);
+      const machine = machines.find((m) => m.id === sub?.machineId);
+      const owner = members.find((m) => m.id === sub?.ownerId);
       const profileId = sub?.profileId?.trim();
       const ok = !!(
         sub?.enabled &&

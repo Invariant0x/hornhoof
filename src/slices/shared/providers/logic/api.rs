@@ -646,8 +646,8 @@ async fn operate(state: Shared, mut value: Value, mut task: Operation, named: bo
         // The account of the profile is about to change: what was read for the old one is not kept.
         state.limits.forget(&target.id);
         return match provider.login.confirm(code) {
-            Ok(_) => Json(json!({"status":"submitted"})).into_response(),
-            Err(_) => fail(StatusCode::BAD_REQUEST, "Check the sign-in code"),
+            Some(()) => Json(json!({"status":"submitted"})).into_response(),
+            None => fail(StatusCode::BAD_REQUEST, "Check the sign-in code"),
         };
     }
     if provider.login.pending() || matches!(task, Operation::Check) {
@@ -1626,7 +1626,7 @@ async fn fleet_chat(state: &Shared, delegated: bool, request: Value) -> Response
     };
     let Some(agent) = request["agentId"]
         .as_str()
-        .filter(|id| console::agent_id(id))
+        .filter(|id| mirror::agent_id(id))
     else {
         return fail(StatusCode::BAD_REQUEST, "agentId is required");
     };
@@ -1779,7 +1779,6 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
     if !managed {
         activity::report(&agent, ActivityState::Working);
     }
-    let due = lane::hand_in::due(&request) && !received;
     // F72: the letter is marked just before its client is asked.
     let mut sent = |trace| replay.as_mut().map_or(Ok(()), |guard| guard.sent(trace));
     let works = task.is_some();
@@ -1826,10 +1825,12 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
         }
     }
     let hand_in = match (&result, opening.opened()) {
-        (Ok(_), Some((agent, task))) if due => match codex_hand_in(state, agent, task).await {
-            None => state.lanes.hand_in(agent, task).await,
-            done => done,
-        },
+        (Ok(_), Some((agent, task))) if !received => {
+            match codex_hand_in(state, agent, task).await {
+                None => state.lanes.hand_in(agent, task).await,
+                done => done,
+            }
+        }
         _ => None,
     };
     // The reply is paid for even if a pause cancels the answer: a repeat of this letter gets it back.
@@ -2001,7 +2002,7 @@ fn validate_chat(value: &Value) -> Result<Value, &'static str> {
     if let Some(agent) = object.get("agentId") {
         let id = agent
             .as_str()
-            .filter(|id| console::agent_id(id))
+            .filter(|id| mirror::agent_id(id))
             .ok_or("Invalid agent")?;
         input["agentId"] = json!(id);
     }

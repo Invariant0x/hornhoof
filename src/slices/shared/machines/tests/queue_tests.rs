@@ -97,15 +97,3 @@ async fn a_phone_order_takes_its_place_and_the_queue_gets_back_what_it_leaves_no
     let second = answered_within_limit(&w.server, &w.machine).await;
     assert_eq!(ids_of(&second), [call]);
 }
-
-#[tokio::test]
-async fn a_phone_order_that_no_answer_could_carry_is_refused_to_phones() {
-    let ((_server_root, server), (_root, machine)) = a_machine().await;
-    let id = "p".repeat(protocol::orders_room());
-    let (heard, _) = phones_with(&server, vec![tap(&id, 5_000)], &yes());
-    assert!(answered_within_limit(&server, &machine).await.is_empty());
-    assert_eq!(
-        heard_soon(&heard, "finish_order", 1).await,
-        [refused_as(&id, "invalid")]
-    );
-}

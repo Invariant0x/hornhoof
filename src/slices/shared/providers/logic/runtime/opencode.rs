@@ -10,6 +10,7 @@ use super::endpoint::{Endpoint, Protocol};
 use super::filters::{ARCHIVE, Secret, reply_within_bounds, wipe};
 use super::gateway::{ClientModel, Gateway, Upstream};
 use super::hex;
+use super::reap_child_sync;
 use super::store::Checkpoints;
 use super::terminal;
 use app_platform::processes::{MARK, end_marked};
@@ -109,17 +110,6 @@ pub(super) struct Session {
     tag: String,
     /// Opened with no checkpoint to restore: it knows nothing of the earlier turns, until its first prompt.
     unprimed: AtomicBool,
-}
-
-fn reap_child_sync(child: &mut Child, wait: Duration) {
-    let deadline = Instant::now() + wait;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) | Err(_) => return,
-            Ok(None) if Instant::now() >= deadline => return,
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-        }
-    }
 }
 
 impl Drop for Session {
@@ -300,10 +290,6 @@ impl Session {
             .build()
             .map_err(|_| bad("http client failed"))?;
         let name = format!("oc-{}", hex(6));
-        // A fresh name: one that is there already is not this session's.
-        if work.stat(&name).is_ok() {
-            return Err(bad("private directory failed"));
-        }
         let failed = |_| bad("private directory failed");
         let own = work.sub_create(&name, 0o700).map_err(failed)?;
         let folder = own.path().to_path_buf();
@@ -343,11 +329,11 @@ impl Session {
         let saved = saved.filter(|a| a["messages"].as_array().is_none_or(|m| !m.is_empty()));
         s.unprimed.store(saved.is_none(), Ordering::SeqCst);
         if let Some(mut a) = saved {
-            let sid = a["info"]["id"]
+            let Some(sid) = a["info"]["id"]
                 .as_str()
                 .filter(|x| x.starts_with("ses_"))
-                .map(str::to_string);
-            let Some(sid) = sid.filter(|_| a["info"].is_object()) else {
+                .map(str::to_string)
+            else {
                 return Err(bad("invalid saved session"));
             };
             a["info"]["permission"] = session_rules();
@@ -477,9 +463,6 @@ impl Session {
 
     /// Session info plus messages, in the shape `opencode import` restores.
     pub(super) async fn export(&self) -> Result<Vec<u8>> {
-        if self.exited() {
-            return Err(bad("OpenCode has exited"));
-        }
         let info = self
             .call(Method::GET, &format!("/session/{}", self.id), None)
             .await?;

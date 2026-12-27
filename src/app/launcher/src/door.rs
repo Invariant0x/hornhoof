@@ -3,6 +3,7 @@
 //! container tells it (`app-server machines door`) and this module only checks it and carries it into
 //! the arguments of `docker run`. Management stays on `127.0.0.1` whatever is decided.
 use crate::docker::{self, Docker, HostInfo};
+use crate::storage_cmd::container_variable;
 use serde_json::Value;
 use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr, TcpListener};
@@ -37,22 +38,9 @@ pub enum Want {
     Open(Door),
 }
 
-/// What a look at the decision came to.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Outcome {
-    Unchanged,
-    Applied,
-    /// Not applied, and why: one line for the person. The command that looked goes on as it was.
-    Declined(String),
-}
-
 /// Reads the answer of `machines door`: one line `{"door":{"addr":…,"port":…}}` or `{"door":null}`.
 pub fn parse_decision(stdout: &str) -> Decision {
-    let line = stdout.trim();
-    if line.contains('\n') {
-        return Decision::Unknown;
-    }
-    let Ok(Value::Object(said)) = serde_json::from_str::<Value>(line) else {
+    let Ok(Value::Object(said)) = serde_json::from_str::<Value>(stdout) else {
         return Decision::Unknown;
     };
     match (said.len(), said.get("door")) {
@@ -113,18 +101,11 @@ pub fn bind_probe(door: &Door) -> Result<(), String> {
         .map_err(|e| refusal(door, e.kind()))
 }
 
-fn env_value<'a>(env: &'a str, key: &str) -> Option<&'a str> {
-    env.lines()
-        .find_map(|line| line.trim().strip_prefix(key)?.strip_prefix('='))
-}
-
 /// The door the container was made with, read from its environment (and nothing else of it).
 pub fn current(d: &dyn Docker, container: &str) -> Option<Door> {
-    const FMT: &str = r#"{{range .Config.Env}}{{if or (eq (index (split . "=") 0) "HORNHOOF_DOOR_ADDR") (eq (index (split . "=") 0) "HORNHOOF_DOOR_PORT")}}{{println .}}{{end}}{{end}}"#;
-    let env = docker::exec(d, &["container", "inspect", "--format", FMT, container]).ok()?;
     Some(Door {
-        addr: env_value(&env, ADDR_ENV)?.parse().ok()?,
-        port: env_value(&env, PORT_ENV)?.parse().ok()?,
+        addr: container_variable(d, container, ADDR_ENV)?.parse().ok()?,
+        port: container_variable(d, container, PORT_ENV)?.parse().ok()?,
     })
 }
 
@@ -247,41 +228,40 @@ pub fn flags(
 }
 
 /// Looks at the decision of the owner and, if it differs from the container and is allowed, makes the
-/// container again once (`apply`). A refusal or an answer that cannot be read leaves the container.
+/// container again once (`apply`). A refusal or an answer that cannot be read leaves the container: why is the
+/// line for the person that comes back.
 pub fn sync(
     d: &dyn Docker,
     container: &str,
     probe: &dyn Fn(&Door) -> Result<(), String>,
     apply: &mut dyn FnMut(Want) -> crate::Result<()>,
-) -> Outcome {
+) -> Option<String> {
     let decision = match d.run(&["exec", container, APP, "machines", "door"]) {
         Ok(out) if out.status.success() => parse_decision(&String::from_utf8_lossy(&out.stdout)),
         _ => Decision::Unknown,
     };
     let want = match (decision, current(d, container)) {
         (Decision::Unknown, _) => {
-            return Outcome::Declined(
+            return Some(
                 "The door of machines is left as it is: this Hornhoof did not say what its owner wants."
                     .to_owned(),
             );
         }
-        (Decision::Closed, None) => return Outcome::Unchanged,
+        (Decision::Closed, None) => return None,
         (Decision::Closed, Some(_)) => Want::Close,
-        (Decision::Open(wanted), Some(now)) if wanted == now => return Outcome::Unchanged,
+        (Decision::Open(wanted), Some(now)) if wanted == now => return None,
         (Decision::Open(wanted), _) => {
             if let Err(why) = check(&wanted).and_then(|()| probe(&wanted)) {
-                return Outcome::Declined(why);
+                return Some(why);
             }
             Want::Open(wanted)
         }
     };
-    match apply(want) {
-        Ok(()) => Outcome::Applied,
-        Err(e) => Outcome::Declined(format!(
-            "The door of machines could not be changed: {}",
-            e.lines().next().unwrap_or_default()
-        )),
-    }
+    let failed = apply(want).err()?;
+    Some(format!(
+        "The door of machines could not be changed: {}",
+        failed.lines().next().unwrap_or_default()
+    ))
 }
 
 #[cfg(all(test, unix))]

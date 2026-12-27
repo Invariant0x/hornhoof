@@ -1,5 +1,5 @@
 export { default as ProviderLink } from "./ProviderLink";
-export { chatAt, chatTurnAt, problem, request, type ChatTurn, type Msg } from "./client";
+export { chatAt, problem, request, type Msg } from "./client";
 export { listModels, providerBackend, readTokens } from "./route";
 export { runtimeFacts } from "./runtimeFacts";
 export { periodLabel, useUsage, withNoTelemetry } from "./usage";

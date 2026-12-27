@@ -34,19 +34,12 @@ thread_local! {
 /// Only the server's own move may set `homeSubscriptionId`, `homeModel` and `homeEffort`: it runs its write
 /// inside this guard (the rule runs synchronously on the same thread).
 pub(in super::super) fn allow_moves<T>(write: impl FnOnce() -> T) -> T {
-    struct Reset(bool);
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            MOVING.with(|f| f.set(self.0));
-        }
-    }
-    let _reset = Reset(MOVING.with(|f| f.replace(true)));
-    write()
+    super::allowing(&MOVING, write)
 }
 
 /// Whether the write under way is the server's move.
 pub(super) fn moving() -> bool {
-    MOVING.with(Cell::get)
+    MOVING.get()
 }
 
 fn rows<'a>(doc: &'a Value, list: &str) -> impl Iterator<Item = &'a Value> {

@@ -25,7 +25,6 @@ use limits::{
     read_bounded_sync, sanitize_error, serialize_and_validate_input, validate_output_value,
     validate_source,
 };
-use rand_core::{OsRng, RngCore};
 use serde_json::Value;
 use std::{
     fs, io,
@@ -69,13 +68,11 @@ pub(crate) async fn execute_with_timeout(
         timeout_ms: effective_timeout.as_millis().min(u64::MAX as u128) as u64,
     })
     .map_err(|_| "Could not prepare the worker request".to_owned())?;
-    if request_bytes.len() > MAX_WORKER_STDIN_BYTES {
-        return Err("The request is larger than allowed".into());
-    }
 
     let _permit = acquire_slot(generation).await?;
     let exe_path = resolve_worker_exe()?;
-    let sandbox_dir = SandboxDir::create()?;
+    let sandbox_dir = crate::resources::platform_temp("mr-")
+        .map_err(|_| "Could not create the sandbox temporary directory".to_owned())?;
 
     if pause::paused_since(generation) {
         return Err(PAUSED_MESSAGE.into());
@@ -258,44 +255,4 @@ fn resolve_worker_exe() -> Result<PathBuf, String> {
         return Err("The app-server found is not a regular file".into());
     }
     Ok(canonical)
-}
-
-struct SandboxDir {
-    path: PathBuf,
-}
-
-impl SandboxDir {
-    fn create() -> Result<Self, String> {
-        let base = std::env::temp_dir();
-        for _ in 0..8 {
-            let mut nonce = [0u8; 16];
-            OsRng
-                .try_fill_bytes(&mut nonce)
-                .map_err(|_| "Could not generate a temporary directory name".to_owned())?;
-            let name = format!("hornhoof-mr-{}", crate::ports::linking::hex(&nonce));
-            let path = base.join(name);
-            let mut builder = fs::DirBuilder::new();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
-            match builder.create(&path) {
-                Ok(()) => return Ok(Self { path }),
-                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(_) => return Err("Could not create the sandbox temporary directory".into()),
-            }
-        }
-        Err("Could not create a unique sandbox temporary directory".into())
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for SandboxDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
 }

@@ -1,6 +1,6 @@
 {
   "id": "shared/control",
-  "screen": true,
+  "screen": false,
   "title": "Pause the whole company's work and resume it",
   "acceptance": [
     "Switching tabs does not change work state. Time and distance keep running, enabled music plays in the background.",

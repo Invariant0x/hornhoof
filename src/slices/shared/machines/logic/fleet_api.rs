@@ -196,7 +196,6 @@ pub(super) async fn list(
             .map(|machine| {
                 json!({
                     "id": machine.id, "name": machine.name, "ownerId": machine.owner_id,
-                    "cpuPercent": machine.cpu_percent, "ramPercent": machine.ram_percent,
                     "resources": resources(machine.cores,machine.memory_mb.saturating_mul(1<<20),machine.cpu_percent,machine.ram_percent,machine.hardware.as_ref()),
                     "online": online(machine.seen), "revoked": machine.revoked
                 })
@@ -226,9 +225,6 @@ pub(super) async fn revoke(
     Json(body): Json<Revoke>,
 ) -> Result<StatusCode> {
     person(&access, &delegated)?;
-    if !super::protocol::valid_id(&body.machine) {
-        return Err(Error::INVALID);
-    }
     let dir = dir.ok_or(Error::STORAGE)?;
     dir.update(|book| book.fleet.revoke(&body.machine))?;
     dir.report_finished();

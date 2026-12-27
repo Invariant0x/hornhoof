@@ -242,16 +242,13 @@ pub(super) async fn admit(
             break;
         }
     }
-    let done = |answer: Result<Value, WebError>, already: &[&str]| match answer {
-        Err(e) if !e.error.as_deref().is_some_and(|c| already.contains(&c)) => Err(e),
-        _ => Ok(()),
-    };
     for user in members.difference(&allowed).filter(|id| **id != bot) {
         let params = json!({ "channel": channel, "user": user });
-        done(
-            api.call("conversations.kick", params).await,
-            &["not_in_channel"],
-        )?;
+        if let Err(e) = api.call("conversations.kick", params).await
+            && e.error.as_deref() != Some("not_in_channel")
+        {
+            return Err(e);
+        }
     }
     // An invitation only adds a reader: one Slack refuses (a removed or guest user) holds nothing up.
     let mut refused = Vec::new();
@@ -261,8 +258,8 @@ pub(super) async fn admit(
         }
         let params = json!({ "channel": channel, "users": user });
         if let Err(e) = api.call("conversations.invite", params).await {
-            // A limit is no refusal of this person: the channel stays not admitted and is tried again.
-            if e.rate_limited() {
+            // A limit or no answer is no refusal of this person: the channel stays not admitted and is tried again.
+            if !e.permanent() {
                 return Err(e);
             }
             // Slack archives a private channel no person is left in: it is gone, and the next look makes

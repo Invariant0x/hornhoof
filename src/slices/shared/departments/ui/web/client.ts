@@ -5,8 +5,6 @@ const REQUEST_TIMEOUT_MS = 15_000;
 
 export type Department = { id: string; name: string; leadId?: string };
 
-export type DepartmentsState = { revision: number; departments: Department[] };
-
-export function fetchDepartments(signal?: AbortSignal): Promise<DepartmentsState> {
-  return api<DepartmentsState>(ENDPOINT, { signal: bounded(signal, REQUEST_TIMEOUT_MS) });
+export function fetchDepartments(signal?: AbortSignal): Promise<{ departments: Department[] }> {
+  return api(ENDPOINT, { signal: bounded(signal, REQUEST_TIMEOUT_MS) });
 }

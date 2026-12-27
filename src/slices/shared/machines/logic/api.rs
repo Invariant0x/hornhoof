@@ -54,7 +54,6 @@ use app_core::{
 use app_platform::activity::Turn;
 use app_platform::operations::OperationError;
 use app_platform::ports::Port;
-use app_platform::work::{Liveness, MachineOfMember, Refusal, run_allowed};
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, Path, State},
@@ -83,9 +82,6 @@ impl Error {
     /// The refusals of the providers for a repeat of a numbered letter, passed on to whoever repeats it.
     const LETTER_RUNNING: Self = Self(StatusCode::CONFLICT, "busy");
     const OUTCOME_UNKNOWN: Self = Self(StatusCode::CONFLICT, "outcome_unknown");
-    /// The executor's work on a task runs only in that task's copy on its own installation: another computer
-    /// has no copy of it, and an ordinary chat there is not development of the task.
-    const TASK_WORK: Self = Self(StatusCode::CONFLICT, "task-work-local");
     /// The port the owner asked for, or the one the door had, is taken by something else; it is not changed for another.
     const PORT_BUSY: Self = Self(StatusCode::CONFLICT, "port-busy");
     /// The host granted this slice no port of the door: there is no door here, for a server or for a machine.
@@ -454,7 +450,7 @@ fn put_letter(request: &mut Value, letter: Option<String>) -> Result<()> {
         return Ok(());
     };
     *request.get_mut("message").ok_or(Error::RUNTIME_NOT_READY)? = Value::String(message);
-    delegation::validate_for("chat", request, true).map_err(|_| Error::RUNTIME_NOT_READY)
+    delegation::validate("chat", request).map_err(|_| Error::RUNTIME_NOT_READY)
 }
 /// The files a letter names stay on this server, so a joined computer running its own profile is told how to take them, as a
 /// line without a sign-in is (see `put_letter`). Nothing is queued for a file the agent may not have.
@@ -483,7 +479,7 @@ fn put_files(
             None => object.remove("displayMessage"),
         };
     }
-    delegation::validate_for("chat", request, true).map_err(Err)
+    delegation::validate("chat", request).map_err(Err)
 }
 /// Where the end of a numbered letter is told (`fleet_done` of `shared/providers`): nowhere when it is not connected.
 fn work_slice_done() -> fleet::LetterDone {
@@ -743,7 +739,7 @@ impl Directory {
                 hardware,
                 version,
             } => {
-                let before = self.fleet_liveness(from)?;
+                let before = self.at_hand(from);
                 self.update(|book| {
                     book.fleet.hello(from, *share, *host)?;
                     if let Some(machine) = book.fleet.machines.get_mut(from) {
@@ -757,7 +753,7 @@ impl Directory {
                     Ok(())
                 })?;
                 // A machine says hello every round: phones is told when that changed what it is.
-                if before != Some(Liveness::Online) {
+                if before.is_err() {
                     self.push_state_behind();
                 }
                 // F96: the machine follows this version.
@@ -1191,7 +1187,6 @@ struct FleetCall {
 }
 struct FleetThrough<'a> {
     id: &'a str,
-    live: Liveness,
     path: &'a str,
     agent: Option<&'a str>,
     body: Option<Value>,
@@ -1235,19 +1230,7 @@ fn uses_node_profile(
     machine: &str,
     agent: &str,
     body: &Value,
-    live: Liveness,
 ) -> Result<bool> {
-    run_allowed(
-        crew,
-        agent,
-        &MachineOfMember::Machine(machine.to_owned()),
-        |_| live,
-    )
-    .map_err(|refusal| match refusal {
-        Refusal::Revoked => Error::REVOKED,
-        Refusal::Offline => Error::MACHINE_OFFLINE,
-        _ => Error::DENIED,
-    })?;
     let subscription = delegation::subscription_of(crew, agent).ok_or(Error::DENIED)?;
     match subscription["machineId"].as_str().map(str::trim) {
         None | Some("local" | "") => return Ok(false),
@@ -1343,7 +1326,6 @@ fn same_version(dir: &Shared, id: &str) -> Result<bool> {
 async fn through_the_fleet(dir: &Shared, call: FleetThrough<'_>) -> DataResult {
     let FleetThrough {
         id,
-        live,
         path,
         agent,
         body,
@@ -1377,7 +1359,9 @@ async fn through_the_fleet(dir: &Shared, call: FleetThrough<'_>) -> DataResult {
     {
         fields.remove("line");
     }
-    let node_profile = uses_node_profile(&crew, id, agent, &request, live)?;
+    fleet::runs_on(&crew, agent, id)?;
+    dir.at_hand(id)?;
+    let node_profile = uses_node_profile(&crew, id, agent, &request)?;
     // The first officer's level is the ship's decision and goes along in the order.
     let leads = officer.as_deref() == Some(agent)
         && !crew
@@ -1388,7 +1372,7 @@ async fn through_the_fleet(dir: &Shared, call: FleetThrough<'_>) -> DataResult {
         request["effort"] = json!(app_core::OFFICER_EFFORT);
     }
     if node_profile {
-        delegation::validate_for(path, &request, true)?;
+        delegation::validate(path, &request)?;
         if let (true, Some(files)) = (path == "chat", files)
             && let Err(answer) = put_files(&files, agent, &mut request)
         {
@@ -1558,12 +1542,14 @@ async fn proxy(
     {
         return Err(Error::DENIED);
     }
-    // What the machine is now is asked first; an id that is no machine of the fleet is called by nobody.
-    let fleet = dir.fleet_liveness(&id)?;
+    // An id that is no machine of the fleet is called by nobody.
+    if !dir.read(|book| book.fleet.machines.contains_key(&id))? {
+        return Err(Error::DENIED);
+    }
     if let Some(request) = body.as_ref() {
         match path.as_str() {
-            "chat" | "session" => delegation::validate_for(&path, request, fleet.is_some())?,
-            "profiles" if request["action"] == "add" => delegation::validate_add(request, true)?,
+            "chat" | "session" => delegation::validate(&path, request)?,
+            "profiles" if request["action"] == "add" => delegation::validate_add(request)?,
             _ => {}
         }
     }
@@ -1576,10 +1562,6 @@ async fn proxy(
         .map(str::to_owned);
     let chat_agent = bound_agent.clone().filter(|_| is_chat);
     let pause_epoch = pause::epoch();
-    // A chat for an agent of the machine is an order for it.
-    let Some(live) = fleet else {
-        return Err(Error::DENIED);
-    };
     let session = path == "session";
     let mut body = body;
     // Keystrokes: the machine knows neither the ship's pause nor the project's thresholds.
@@ -1631,7 +1613,6 @@ async fn proxy(
     let guard = AgentActivity::start(chat_agent.clone());
     let through = FleetThrough {
         id: &id,
-        live,
         path: &path,
         agent: bound_agent.as_deref(),
         body,

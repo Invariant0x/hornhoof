@@ -41,6 +41,7 @@ mod rules;
 mod temp;
 pub use dir::{Dir, Entry, FolderId, Kind, Lent, Lock, Stat};
 pub use rules::Root;
+pub(crate) use temp::platform_temp;
 use temp::private_dirs;
 pub use temp::{SOCKET_PATH_MAX, TempDir};
 

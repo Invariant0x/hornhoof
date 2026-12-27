@@ -61,7 +61,6 @@ export function Due({
   const { language } = useLocale();
   if (!isDueOn(item.dueOn)) return null;
   const state = dueState(item, today);
-  if (!state) return null;
   const full = formatDueOn(item.dueOn, language, today, true);
   const compact = formatDueOn(item.dueOn, language, today, false);
   const title =

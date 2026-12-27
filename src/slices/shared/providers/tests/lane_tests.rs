@@ -1958,6 +1958,63 @@ async fn antigravity_status_line_the_mirror_sees_is_kept_without_a_card_and_told
     app.lanes.revoke_profile(&rig.target.id).await;
 }
 
+/// The owner gives another model while the line of the former one still runs, looks at the card and opens the
+/// terminal. What that line says is not kept for the new choice: once it has ended, the card shows the new one.
+#[tokio::test]
+async fn what_a_former_line_says_is_not_kept_for_a_new_choice() {
+    const MARK: &str = "HORNHOOF_FORMER_LINE_CHILD";
+    if std::env::var_os(MARK).is_none() {
+        let data = super::super::super::resources()
+            .temp("former-line")
+            .unwrap();
+        let bin = data.path().join("claude");
+        fs::write(&bin, STAND_IN).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        let vars = [
+            ("APP_DATA_DIR", data.path().as_os_str()),
+            ("HORNHOOF_CLAUDE_BIN", bin.as_os_str()),
+        ];
+        alone_with(MARK, &vars);
+        return;
+    }
+    let rig = Rig::new("former-line");
+    let chosen = Arc::new(std::sync::Mutex::new("sonnet"));
+    let (model, profile) = (chosen.clone(), rig.target.id.clone());
+    let app: Shared = Arc::new(Bridge {
+        crew: mirror::Crew(Arc::new(move || {
+            let model = *model.lock().unwrap();
+            Some(json!({
+                "subscriptions": [{"id": "sub", "profileId": profile}],
+                "members": [{"id": "mira", "kind": "agent", "subscriptionId": "sub", "model": model}],
+            }))
+        })),
+        ..Bridge::default()
+    });
+    let turn = app.hub.reserve(&rig.target.id, "mira", None).ok().unwrap();
+    super::super::chat::reply(
+        &rig.target,
+        json!({"agentId": "mira", "message": "Привет", "model": "sonnet"}),
+        &app.runtime,
+        &app.codex,
+        &app.lanes,
+        &turn,
+        (None, &mut |_| Ok(())),
+    )
+    .await
+    .unwrap();
+    drop(turn);
+    *chosen.lock().unwrap() = "opus";
+    let ask = |action: &str| view(&app, &rig, json!({"agentId": "mira", "action": action}));
+    let card = ask("facts").await.unwrap();
+    assert_eq!(card["modelSource"], "cli", "the line still runs: {card}");
+    ask("attach").await.unwrap();
+    app.lanes.revoke_profile(&rig.target.id).await;
+    assert_eq!(
+        ask("facts").await.unwrap(),
+        json!({"model": "opus", "modelSource": "setting"})
+    );
+}
+
 // Real CLIs of the pinned releases, in clean QA profiles with no sign-in and no model call.
 // Run by hand: `source qa.env; cargo test -- --ignored real_`. They prove the lane starts the
 // real TUI in tmux (a sign-in or trust screen keeps it up as the owner's action, F54); a signed-in stand is
@@ -3008,8 +3065,7 @@ async fn a_joined_computers_member_opens_its_own_line_and_nothing_else() {
         v
     };
 
-    // Its own alias: attach, read, detach. The ship's owner may type there; machines lets nobody but the
-    // fleet type and tells a paired machine `write: false` (`validate_for`, `session_response`).
+    // Its own alias: attach, read, detach. The ship's owner may type there.
     let a = view_as(
         &app,
         &rig,
@@ -5221,6 +5277,27 @@ async fn a_stopped_lane_let_go_later_leaves_the_new_one_alive() {
     assert!(new.alive().await);
     assert!(new.ask("Ещё раз").await.is_ok());
     lanes.revoke_profile(&rig.target.id).await;
+}
+
+/// The same of a line whose CLI ended by itself while its terminal was open, whoever found it ended: the next
+/// letter, or a look at the terminal.
+#[tokio::test]
+async fn a_line_that_ended_by_itself_let_go_later_leaves_the_new_one_alive() {
+    let rig = Rig::new("late-dead");
+    let lanes = Lanes::default();
+    for looked_at in [false, true] {
+        let (old, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+        terminal::kill_server(old.as_ref()).await;
+        if looked_at {
+            let seen = lanes.status(&rig.target.id, "mira", Cli::Claude, false);
+            assert!(matches!(seen.await, Status::Ended(End::Stopped)));
+        }
+        let (new, fresh) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+        assert!(fresh);
+        drop(old);
+        assert!(new.alive().await, "looked at: {looked_at}");
+        lanes.revoke_profile(&rig.target.id).await;
+    }
 }
 
 /// Antigravity 1.5.28 on its first run in a folder: "Do you trust the contents of this project?" (the binary's

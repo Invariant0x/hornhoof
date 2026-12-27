@@ -31,13 +31,11 @@ const shelf = (extra: Partial<ShelfProps>, language: Language = "en") =>
         nearby={[]}
         busy=""
         read
-        off={false}
         opening=""
         onLend={nothing}
         onAdd={nothing}
         onOpen={nothing}
         onPair={nothing}
-        reread={nothing}
         {...extra}
       />
     </LocaleProvider>,

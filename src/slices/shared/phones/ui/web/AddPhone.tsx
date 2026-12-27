@@ -2,7 +2,7 @@
 // the phone gets first, it is paired, added and the window closes.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { renderSVG } from "uqr";
-import { ApiError } from "#api";
+import { ApiError, randomId } from "#api";
 import { Button, Field, Notice } from "#controls";
 import { useCopy } from "#locale";
 import { pair, problem, type Pairing, type Problem } from "./client";
@@ -14,14 +14,9 @@ const LOOK_MS = 2000;
 /** How long the QR is given to be scanned before the person is told that no phone answers. */
 const QR_WAIT_MS = 30_000;
 
-function random() {
-  const bytes = crypto.getRandomValues(new Uint8Array(8));
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 /** The QR of Android's "Pair device with QR code": the phone announces itself under this name, with this password. */
 function useQr(active: boolean, onDone: () => void, failed: (why: Problem) => void, say: (why: Problem) => void) {
-  const [secret] = useState(() => ({ service: "hornhoof-" + random(), code: random() }));
+  const [secret] = useState(() => ({ service: "hornhoof-" + randomId().slice(-16), code: randomId().slice(-16) }));
   const [off, setOff] = useState(false);
   const image = useMemo(() => {
     const svg = renderSVG(`WIFI:T:ADB;S:${secret.service};P:${secret.code};;`, { border: 3 });

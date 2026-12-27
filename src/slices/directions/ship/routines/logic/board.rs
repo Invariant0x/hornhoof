@@ -132,7 +132,6 @@ pub struct BoardAcceptance {
     pub id: String,
     pub accepted_by: String,
     pub accepted_at: u64,
-    pub result_hash: String,
     pub output_agent_id: String,
     pub output_at: u64,
     pub difficulty: Option<u8>,
@@ -168,7 +167,6 @@ fn extract_acceptance(item: &Value) -> Option<BoardAcceptance> {
     let acc = item.get("acceptance").filter(|v| v.is_object())?;
     let id = non_empty_str(acc, "id")?;
     let accepted_by = non_empty_str(acc, "acceptedBy")?;
-    let result_hash = non_empty_str(acc, "resultHash")?;
     let output_agent_id = non_empty_str(acc, "outputAgentId")?;
     let accepted_at = acc
         .get("acceptedAt")
@@ -218,7 +216,6 @@ fn extract_acceptance(item: &Value) -> Option<BoardAcceptance> {
         id: id.to_owned(),
         accepted_by: accepted_by.to_owned(),
         accepted_at,
-        result_hash: result_hash.to_owned(),
         output_agent_id: output_agent_id.to_owned(),
         output_at,
         difficulty,

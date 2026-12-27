@@ -22,8 +22,6 @@ const MAX_NAME: usize = 160;
 const MAX_ID: usize = 96;
 // UTF-16 units, the same unit the editor counts (maxAgentPrompt).
 const MAX_TOTAL: usize = 12000;
-// A UTF-8 char costs at most 3 bytes per UTF-16 unit.
-const MAX_BYTES: usize = MAX_TOTAL * 3;
 const SEPARATOR: &str = "\n\n";
 
 struct Row {
@@ -55,9 +53,8 @@ impl Out {
     fn push(&mut self, part: &str) -> Result<(), &'static str> {
         let sep = if self.text.is_empty() { "" } else { SEPARATOR };
         let units = self.units + sep.len() + part.encode_utf16().count();
-        let bytes = self.text.len() + sep.len() + part.len();
         // Refuse instead of silently truncating the instructions.
-        if units > MAX_TOTAL || bytes > MAX_BYTES {
+        if units > MAX_TOTAL {
             return Err("agent instructions exceed the size limit");
         }
         self.text.push_str(sep);
@@ -194,12 +191,10 @@ pub(super) fn compile(member: &Value) -> Result<String, &'static str> {
         custom_alias.insert(folded(item.label), item.id);
         custom_alias.insert(folded(item.id), item.id);
     }
-    // A custom skill never shadows a catalog skill; the first definition wins.
+    // The first definition wins; the catalog is looked in before these.
     let mut custom_by_id: HashMap<&str, &Custom> = HashMap::new();
     for item in &custom {
-        if !cat.by_id.contains_key(item.id) {
-            custom_by_id.entry(item.id).or_insert(item);
-        }
+        custom_by_id.entry(item.id).or_insert(item);
     }
 
     let empty = Vec::new();

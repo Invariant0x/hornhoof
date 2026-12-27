@@ -574,7 +574,7 @@ fn types_are_recognised_by_their_signatures() {
     let long = media::clean_name(&format!("{}.pdf", "о".repeat(200)));
     assert_eq!((long.chars().count(), long.ends_with("о.pdf")), (120, true));
     assert!(
-        media::disposition(media::Kind::Document, "отчёт \"1\".pdf")
+        media::disposition("application/pdf", "отчёт \"1\".pdf")
             .starts_with("attachment; filename=\"")
     );
 }

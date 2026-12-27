@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { Directory } from "@contract";
 import { officerOf } from "./aboard";
 import { exclude } from "./client";
@@ -9,21 +9,18 @@ import { leaving, removePerson, type PersonPorts } from "./leaving";
 
 /**
  * F76: one exclusion for the card and the personal chat. Only the owner asks; one confirmation; the server
- * decides and records it for every device. A second request for the same member reuses its request id.
+ * decides and records it for every device.
  */
 export function useExclusion({
   directory,
   owner,
   server,
-  newRequestId,
   excluded,
   person,
 }: {
   directory: Directory;
   owner: boolean;
   server?: { refresh(): Promise<void> };
-  /** A fresh request id for excluding this member (the first one is kept for a retry). */
-  newRequestId: (id: string) => string;
   /** After the server has recorded the exclusion. */
   excluded: (id: string) => void;
   /** F101: how a person is taken out, and who is working now. */
@@ -36,7 +33,6 @@ export function useExclusion({
   const [excluding, setExcluding] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const requests = useRef(new Map<string, string>());
   const words = useCrewCopy();
   const request = (id: string) => {
     const member = directory.members.find((m) => m.id === id);
@@ -48,13 +44,11 @@ export function useExclusion({
   const confirm = async (successor?: string) => {
     const id = excluding;
     if (!id || busy || !server) return;
-    const requestId = requests.current.get(id) ?? newRequestId(id);
-    requests.current.set(id, requestId);
     setBusy(true);
     try {
       if (person && directory.members.find((m) => m.id === id)?.kind === "human")
         await removePerson(directory, id, person, words.notSaved);
-      else await exclude(id, requestId, successor);
+      else await exclude(id, successor);
       await server.refresh();
       setExcluding(undefined);
       excluded(id);

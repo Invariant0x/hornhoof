@@ -60,7 +60,6 @@
   "The agent's machine does not match the subscription's machine": { "ru": "Машина агента не совпадает с машиной подписки", "pt-BR": "A máquina do agente não corresponde à da assinatura" },
   "The agent's machine is offline": { "ru": "Машина агента не в сети", "pt-BR": "A máquina do agente está offline" },
   "Delivery cancelled": { "ru": "Доставка отменена", "pt-BR": "Entrega cancelada" },
-  "Invalid sender id": { "ru": "Некорректный идентификатор отправителя", "pt-BR": "ID de remetente inválido" },
   "The tab was closed": { "ru": "Вкладка закрыта", "pt-BR": "A aba foi fechada" },
   "The letter was taken off processing without a retry.": { "ru": "Письмо снято с обработки без повтора.", "pt-BR": "A carta foi retirada do processamento sem nova tentativa." },
   "Work is paused. The message stays in the queue.": { "ru": "Работа на паузе. Сообщение остаётся в очереди.", "pt-BR": "O trabalho está pausado. A mensagem continua na fila." },

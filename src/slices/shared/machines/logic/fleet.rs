@@ -15,7 +15,7 @@ use super::{
 use app_core::access::Principal;
 use app_platform::{
     documents::CrewSnapshot,
-    work::{Liveness, MachineOfMember, Refusal, run_allowed},
+    work::{MachineOfMember, machine_of_member},
 };
 use ring::{hmac, rand::SystemRandom};
 use serde::{Deserialize, Serialize};
@@ -273,14 +273,11 @@ pub struct Join {
     /// The address of the project the computer is joining by.
     pub origin: String,
 }
-/// What the fleet knows of a machine now, in the words of the contract of the platform.
-fn liveness(machine: &FleetMachine) -> Liveness {
-    if machine.revoked {
-        Liveness::Revoked
-    } else if !online(machine.seen) {
-        Liveness::Offline
-    } else {
-        Liveness::Online
+/// The machine the crew names for the agent is this one.
+pub fn runs_on(crew: &CrewSnapshot, agent: &str, machine: &str) -> Result<()> {
+    match machine_of_member(crew, agent) {
+        MachineOfMember::Machine(own) if own == machine => Ok(()),
+        _ => Err(Error::DENIED),
     }
 }
 impl Fleet {
@@ -364,10 +361,6 @@ impl Fleet {
             project_key,
         })
     }
-    /// What the fleet knows of a machine now; none for an id that is not a machine of the fleet.
-    pub fn liveness_of(&self, machine: &str) -> Option<Liveness> {
-        self.machines.get(machine).map(liveness)
-    }
     /// Any team member can disconnect a machine. The crew still names it for its agents,
     /// so that they wait with the reason «revoked» and nothing moves them to another machine.
     pub fn revoke(&mut self, machine: &str) -> Result<()> {
@@ -423,12 +416,7 @@ impl Fleet {
         body: Value,
         task: Option<String>,
     ) -> Result<String> {
-        match self.liveness_of(machine) {
-            Some(Liveness::Online) => (),
-            Some(Liveness::Offline) => return Err(Error::MACHINE_OFFLINE),
-            Some(Liveness::Revoked) => return Err(Error::REVOKED),
-            None => return Err(Error::DENIED),
-        }
+        self.at_hand(machine)?;
         self.room_for(machine, task.as_deref())?;
         let order = nonce()?;
         // Only a call with a task has a session of its own: its package and its work go by it.
@@ -477,18 +465,8 @@ impl Fleet {
         lane: Lane,
         request: Value,
     ) -> Result<String> {
-        let live = self.liveness_of(machine).ok_or(Error::DENIED)?;
-        run_allowed(
-            crew,
-            agent,
-            &MachineOfMember::Machine(machine.to_owned()),
-            |_| live,
-        )
-        .map_err(|refusal| match refusal {
-            Refusal::Revoked => Error::REVOKED,
-            Refusal::Offline => Error::MACHINE_OFFLINE,
-            _ => Error::DENIED,
-        })?;
+        runs_on(crew, agent, machine)?;
+        self.at_hand(machine)?;
         self.room_for(machine, None)?;
         let (order, session, token) = (nonce()?, nonce()?, nonce()?);
         let tag = token_tag(&token)?;
@@ -641,6 +619,13 @@ impl Fleet {
             return Err(Error::REVOKED);
         }
         Ok(found)
+    }
+    /// A machine that takes work now: it may act and it is online.
+    pub fn at_hand(&self, machine: &str) -> Result<()> {
+        if !online(self.live(machine)?.seen) {
+            return Err(Error::MACHINE_OFFLINE);
+        }
+        Ok(())
     }
     fn enqueue(&mut self, order: WireOrder) -> Result<()> {
         // What one answer cannot carry even alone is never queued: the head of a queue can always be taken.
@@ -919,7 +904,8 @@ impl Fleet {
         if let WireOrder::Provider { path, body, .. } = given {
             if path == "session" {
                 let agent = super::delegation::field(body, "agentId")?;
-                if !super::uses_node_profile(crew, machine, agent, body, Liveness::Online)? {
+                runs_on(crew, agent, machine)?;
+                if !super::uses_node_profile(crew, machine, agent, body)? {
                     return Err(Error::DENIED);
                 }
             }
@@ -979,15 +965,13 @@ impl Fleet {
         machine: &str,
         named: &str,
     ) -> Result<(String, Option<String>)> {
-        let found = self.machines.get(machine).ok_or(Error::DENIED)?;
-        let there = MachineOfMember::Machine(machine.to_owned());
+        self.at_hand(machine).map_err(|_| Error::DENIED)?;
         let goes_by = |agent: &str| {
             agent == named
                 || super::delegation::subscription_of(crew, agent)
                     .and_then(|s| s["profileId"].as_str())
                     .is_some_and(|profile| {
-                        let fleet = super::delegation::FLEET;
-                        super::delegation::local_id(server, fleet, profile.trim(), agent) == named
+                        super::delegation::local_id(server, profile.trim(), agent) == named
                     })
         };
         let agent = crew
@@ -995,9 +979,7 @@ impl Fleet {
             .iter()
             .filter(|member| member["kind"] == "agent")
             .filter_map(|member| member["id"].as_str().map(str::trim))
-            .find(|agent| {
-                goes_by(agent) && run_allowed(crew, agent, &there, |_| liveness(found)).is_ok()
-            })
+            .find(|agent| goes_by(agent) && runs_on(crew, agent, machine).is_ok())
             .ok_or(Error::DENIED)?;
         let task = self.given.values().find_map(|order| match order {
             WireOrder::Provider {
@@ -1018,14 +1000,8 @@ impl Fleet {
         session: &str,
         token: &str,
     ) -> Result<()> {
-        let found = self.machines.get(machine).ok_or(Error::DENIED)?;
-        run_allowed(
-            crew,
-            agent,
-            &MachineOfMember::Machine(machine.to_owned()),
-            |_| liveness(found),
-        )
-        .map_err(|_| Error::DENIED)?;
+        runs_on(crew, agent, machine)?;
+        self.at_hand(machine).map_err(|_| Error::DENIED)?;
         self.token_holds(session, token)
     }
     /// May this machine fetch or send a package with this session and token, and for which agent and task: the turn on a task given to it, its

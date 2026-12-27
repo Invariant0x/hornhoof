@@ -141,7 +141,6 @@ describe("a status chosen over a board that moved on", () => {
       id: "acc:1:s:t1",
       acceptedBy: "owner",
       acceptedAt: 2000,
-      resultHash: "h",
       outputAgentId: "dev",
       outputAt: 1000,
       contributions: [],

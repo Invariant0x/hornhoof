@@ -5,7 +5,7 @@ const TEXT = 2000;
 const text = (v: unknown) => typeof v === "string" && v.length <= TEXT;
 
 /**
- * F91: the one reading of a HandIn the server sends (a chat turn's and retryHandIn's): outcome taken|unchanged|refused,
+ * F91: the one reading of a HandIn the server sends: outcome taken|unchanged|refused,
  * reason and commit strings when present, nothing else kept. Any other shape is undefined.
  */
 export function parseHandIn(value: unknown): HandIn | undefined {

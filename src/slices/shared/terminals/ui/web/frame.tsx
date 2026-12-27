@@ -1,17 +1,10 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import type { ReactNode } from "react";
 import { Eye, RefreshCw, SquareTerminal } from "lucide-react";
 import { Back, Button } from "#controls";
 import { useCopy } from "#locale";
 import { copy } from "./copy";
 import type { Phase } from "./session";
 import styles from "./terminal.module.css";
-
-/**
- * "page": a region in the host's content area, under its common header (the host gives it the height).
- * "screen" (default): a full-screen dialog over the whole app.
- */
-export type Placement = "screen" | "page";
 
 type FrameProps = {
   name: string;
@@ -28,10 +21,9 @@ type FrameProps = {
   /** A button of the console's own, before the reload. */
   action?: ReactNode;
   returnTo?: "chat" | "profile";
-  placement?: Placement;
   children: ReactNode;
 };
-type BarProps = Omit<FrameProps, "children" | "placement">;
+type BarProps = Omit<FrameProps, "children">;
 
 /** The console's own bar: the way back, who and what is on screen, view or typing, state and refresh. */
 function Bar({ name, state, stateName, typing = false, readOnly = false, details, onBack, onRefresh, action, returnTo = "chat" }: BarProps) {
@@ -66,15 +58,11 @@ function Bar({ name, state, stateName, typing = false, readOnly = false, details
   );
 }
 
-export function Frame({ placement = "screen", ...props }: FrameProps) {
-  return placement === "page" ? <Page {...props} /> : <Screen {...props} />;
-}
-
 /**
  * Under the host's common header: the page keeps its header, the console takes the content area.
  * Esc stays with the console (vim, less, CLI menus); the way back is the bar's button.
  */
-function Page({ children, ...bar }: Omit<FrameProps, "placement">) {
+export function Frame({ children, ...bar }: FrameProps) {
   const w = useCopy(copy);
   return (
     <section className={styles.page} data-placement="page" aria-label={w.title + " · " + bar.name}>
@@ -82,54 +70,4 @@ function Page({ children, ...bar }: Omit<FrameProps, "placement">) {
       {children}
     </section>
   );
-}
-
-/** Over the whole app: a modal dialog sized to the visual viewport; Esc is its way back. */
-function Screen({ children, ...bar }: Omit<FrameProps, "placement">) {
-  const w = useCopy(copy);
-  const { name, onBack } = bar;
-  const ref = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const dialog = ref.current!;
-    dialog.showModal();
-    // On mobile the virtual keyboard or browser bars can cover part of a 100dvh dialog;
-    // turning the phone changes the visual viewport too.
-    const viewport = window.visualViewport;
-    function resize() {
-      if (!viewport || viewport.scale !== 1) return;
-      dialog.style.height = viewport.height + "px";
-      dialog.style.top = viewport.offsetTop + "px";
-    }
-    resize();
-    viewport?.addEventListener("resize", resize);
-    viewport?.addEventListener("scroll", resize);
-    window.addEventListener("orientationchange", resize);
-    return () => {
-      viewport?.removeEventListener("resize", resize);
-      viewport?.removeEventListener("scroll", resize);
-      window.removeEventListener("orientationchange", resize);
-      dialog.close();
-    };
-  }, []);
-  const shell = (
-    <dialog
-      ref={ref}
-      className={styles.shell}
-      aria-label={w.title + " · " + name}
-      onCancel={(e) => {
-        if (onBack) {
-          e.preventDefault();
-          onBack();
-        }
-      }}
-      onKeyDown={(e) => e.stopPropagation()}
-      onPointerDown={(e) => e.stopPropagation()}
-      onWheel={(e) => e.stopPropagation()}
-      onClick={(e) => e.stopPropagation()}
-    >
-      <Bar {...bar} />
-      {children}
-    </dialog>
-  );
-  return typeof document === "undefined" ? shell : createPortal(shell, document.body);
 }

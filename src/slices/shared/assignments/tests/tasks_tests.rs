@@ -2,13 +2,12 @@ use super::*;
 
 const REASON: &str = "Waiting for crew";
 
-/// A board an older game put two tasks of on hold.
-fn on_hold() -> Value {
+fn board() -> Value {
     json!({
         "scope": "voyage",
         "items": [
-            { "id": "t-1", "title": "Repair scrubber", "ownerIds": ["captain"], "status": "blocked", "reason": REASON },
-            { "id": "t-2", "title": "Chart relay", "ownerIds": [], "status": "blocked", "reason": REASON },
+            { "id": "t-1", "title": "Repair scrubber", "ownerIds": ["captain"], "status": "active" },
+            { "id": "t-2", "title": "Chart relay", "ownerIds": [], "status": "pending", "reason": "Waiting for telemetry" },
             { "id": "t-3", "title": "Finished check", "ownerIds": [], "status": "done" }
         ]
     })
@@ -30,8 +29,31 @@ fn before() -> Vec<Held<'static>> {
 }
 
 #[test]
+fn held_tasks_become_blocked_with_the_reason_and_the_rest_is_untouched() {
+    let held = hold(&board(), &["t-1", "t-2", "t-3", "gone"], REASON).unwrap();
+    assert_eq!(held["items"][0]["status"], "blocked");
+    assert_eq!(held["items"][0]["reason"], REASON);
+    assert_eq!(held["items"][1]["status"], "blocked");
+    assert_eq!(
+        held["items"][2]["status"], "done",
+        "a finished task is not put on hold"
+    );
+    assert_eq!(
+        held["items"][0]["title"], "Repair scrubber",
+        "payloads are kept"
+    );
+    assert!(
+        hold(&held, &["t-1", "t-2"], REASON).is_none(),
+        "already blocked: nothing to do"
+    );
+    assert!(hold(&board(), &[], REASON).is_none());
+    assert!(hold(&Value::Null, &["t-1"], REASON).is_none());
+}
+
+#[test]
 fn released_tasks_get_their_earlier_status_and_reason_back() {
-    let back = release(&on_hold(), &before(), REASON).unwrap();
+    let held = hold(&board(), &["t-1", "t-2"], REASON).unwrap();
+    let back = release(&held, &before(), REASON).unwrap();
     assert_eq!(back["items"][0]["status"], "active");
     assert!(
         back["items"][0].get("reason").is_none(),
@@ -44,7 +66,7 @@ fn released_tasks_get_their_earlier_status_and_reason_back() {
 
 #[test]
 fn a_task_edited_meanwhile_is_not_overwritten_on_release() {
-    let mut held = on_hold();
+    let mut held = hold(&board(), &["t-1", "t-2"], REASON).unwrap();
     held["items"][1]["status"] = json!("cancelled");
     held["items"][0]["reason"] = json!("Another reason");
     // Neither task is blocked with our reason any more.

@@ -624,8 +624,8 @@ fn save_with(
         }
     }
     value["scope"] = Value::from(scope);
+    pass.apply(&mut value);
     let left = retire(&mut value);
-    pass.apply(old, &mut value);
     Ok(Change {
         aside: (!left.is_empty()).then_some(("tasks-done", left)),
         value,

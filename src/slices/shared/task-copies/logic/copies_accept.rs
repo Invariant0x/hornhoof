@@ -4,11 +4,11 @@
 use super::*;
 
 /// Where a bundle is taken apart before anything of it reaches the mirror. Never lent.
-pub(super) const QUARANTINE: &str = "quarantine";
+const QUARANTINE: &str = "quarantine";
 
 /// What check B ([`Place::checked_bundle`]) checks a bundle for.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Checking<'a> {
+enum Checking<'a> {
     /// accept: the task's branch at exactly this commit.
     Accept(&'a str),
     /// accept_kept: the task's branch at exactly this commit, and only forward from `head`, the head the
@@ -18,14 +18,12 @@ pub(super) enum Checking<'a> {
         commit: &'a str,
         head: Option<&'a str>,
     },
-    /// keep (KB1): no commit to compare.
-    Keep,
 }
 
 /// What a bundle that passed check B is.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Passed {
-    /// Its commit is work to be taken, or kept.
+enum Passed {
+    /// Its commit is work to be taken.
     Work,
     /// [`Checking::Kept`]: the task's branch holds the commit already; there is nothing to take.
     InBranch,
@@ -36,7 +34,7 @@ pub(super) enum Passed {
 enum Way {
     /// accept_work (F91): the branch goes to the commit named, whatever it held (rewritten work is taken).
     Work,
-    /// accept_kept: the branch only goes forward, a kept bundle may be long after its work.
+    /// accept_kept: the branch only goes forward, another computer may have worked on an earlier head.
     Kept,
     /// accept_kept of what a disconnected computer left, when its task's branch does not take it: a branch of
     /// its own, `left-task-<id>-<commit>`; what it merged into the base, `left-<base>-<commit>`.
@@ -69,14 +67,14 @@ impl Place {
         Ok(commit.to_owned())
     }
 
-    /// [`Way::Aside`]: the kept bundle becomes a branch of its own; the task's branch and the base stay.
+    /// [`Way::Aside`]: the bundle of a slot becomes a branch of its own; the task's branch and the base stay.
     pub(in super::super) fn accept_aside(
         &self,
-        kept: &Dir,
+        slot: &Dir,
         target: &Target,
         commit: &str,
     ) -> Result<(), Refusal> {
-        let file = self.open_bundle(kept, target)?;
+        let file = self.open_bundle(slot, target)?;
         self.take(target, file, commit, Way::Aside).map(drop)
     }
 
@@ -104,7 +102,7 @@ impl Place {
             .commit_of(&mirror, &format!("refs/heads/{}", target.base))?
             .ok_or_else(no_copy)?;
         let branch_ref = format!("refs/heads/{}", target.branch());
-        // A kept bundle is judged by the head read here, once, and the branch is moved from that very head.
+        // Such a bundle is judged by the head read here, once, and the branch is moved from that very head.
         let tip = match way {
             Way::Work | Way::Aside => None,
             Way::Kept => self.commit_of(&mirror, &branch_ref)?,
@@ -311,17 +309,17 @@ impl Place {
         self.accept(target, file, commit)
     }
 
-    /// `accept_kept` (D): the kept bundle `task-<id>.bundle` of `kept`, opened as `accept_from` opens one and
+    /// `accept_kept` (D): the bundle `task-<id>.bundle` of `outbox`, opened as `accept_from` opens one and
     /// taken only forward: the branch goes to `commit` when `commit` continues its head (`true`), stays when
     /// the head is `commit` or holds it (`false`), and is otherwise `branch_moved`, also when it moves while
     /// the bundle is looked at. The bundle is looked into in every case.
     pub(in super::super) fn accept_kept_from(
         &self,
-        kept: &Dir,
+        outbox: &Dir,
         target: &Target,
         commit: &str,
     ) -> Result<bool, Refusal> {
-        let file = self.open_bundle(kept, target)?;
+        let file = self.open_bundle(outbox, target)?;
         self.take(target, file, commit, Way::Kept)
     }
 
@@ -356,11 +354,11 @@ impl Place {
     /// it is used: copied (at most 256 MiB) into the quarantine `quarantine_rel`, a bare repository of the
     /// server's own whose only link to the mirror is reading its objects (`objects/info/alternates`), and
     /// unbundled there (every prerequisite must be in the mirror); one value of the task's branch (A1), the
-    /// commit named when there is one (`wrong_commit`); no loose objects; every pack as a push with
+    /// commit named (`wrong_commit`); no loose objects; every pack as a push with
     /// `transfer.fsckObjects` checks it (`index-pack --strict`); its head a commit whose history is whole
     /// down to the commit it shares with the base (none: `not_on_base`). Anything else is
     /// `invalid_bundle`. The checked copy stays in the quarantine (`incoming.bundle`) for the caller.
-    pub(super) fn checked_bundle(
+    fn checked_bundle(
         &self,
         target: &Target,
         mirror_rel: &Path,
@@ -369,10 +367,7 @@ impl Place {
         checking: Checking,
         base_head: &str,
     ) -> Result<Passed, Refusal> {
-        let commit = match checking {
-            Checking::Accept(commit) | Checking::Kept { commit, .. } => Some(commit),
-            Checking::Keep => None,
-        };
+        let (Checking::Accept(commit) | Checking::Kept { commit, .. }) = checking;
         let invalid = |why: &str| refuse("invalid_bundle", why.to_owned());
         let parent_rel = quarantine_rel.parent().expect("a quarantine has a parent");
         self.make_dir(parent_rel, "the quarantine cannot be created")?;
@@ -417,7 +412,7 @@ impl Place {
             [one] => one.clone(),
             _ => return Err(invalid("the bundle names the task's branch more than once")),
         };
-        if commit.is_some_and(|commit| named != commit) {
+        if named != commit {
             return Err(refuse(
                 "wrong_commit",
                 "the task's branch in the bundle is not the commit named",
@@ -540,9 +535,7 @@ impl Place {
             checking,
             base_head,
         )?;
-        let (Checking::Accept(commit) | Checking::Kept { commit, .. }) = checking else {
-            return Err(refuse("storage", "no commit is named to be taken"));
-        };
+        let (Checking::Accept(commit) | Checking::Kept { commit, .. }) = checking;
         if checked == Passed::InBranch && !target.is_own() {
             return Ok((checked, None));
         }

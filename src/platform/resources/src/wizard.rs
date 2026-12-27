@@ -66,7 +66,6 @@ fn run<R: BufRead, W: Write>(
         ram_pct,
         disk_gib,
     };
-    limits.validate()?;
     limits.docker_args(host)?;
 
     print_summary(out, st, host, &limits)?;

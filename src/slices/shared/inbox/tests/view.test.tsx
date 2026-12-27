@@ -383,17 +383,6 @@ describe("inbox delivery controller", () => {
       }),
     ).rejects.toThrow(/recipient/i);
 
-    await expect(
-      inbox.deliver({
-        hasOverride: true,
-        id: "bad-2",
-        recipientId: "nav",
-        senderId: "bad/sender",
-        entry: "Hello",
-        history: [],
-      }),
-    ).rejects.toThrow(/sender/i);
-
     expect(ask).not.toHaveBeenCalled();
     inbox.dispose();
   });
@@ -1008,6 +997,46 @@ describe("inbox delivery while the agent's line waits for its owner (contract 3b
     await expect(second).resolves.toContain("Two");
     expect(server.boxes.get("nav")?.letters.every((l) => l.deliveryState === "completed")).toBe(true);
     expect(failBodies(server)).toHaveLength(1);
+    inbox.dispose();
+  });
+
+  test("an empty answer to one letter leaves the next one to be delivered", async () => {
+    createFakeServer();
+    let answer!: (reply: string) => void;
+    const ask = vi.fn((_id: string, entry: string) =>
+      entry.includes("One") ? new Promise<string>((done) => (answer = done)) : Promise.resolve(`re: ${entry}`));
+    const inbox = createInbox({ directory: () => makeDirectory(), ask });
+    const first = inbox.deliver({ hasOverride: true, id: "e-1", recipientId: "nav", entry: "One", history: [] });
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
+    const second = inbox.deliver({ hasOverride: true, id: "e-2", recipientId: "nav", entry: "Two", history: [] });
+    await new Promise((r) => setTimeout(r, 30));
+    answer("");
+    await expect(first).rejects.toThrow(/empty answer/);
+    await expect(second).resolves.toContain("Two");
+    inbox.dispose();
+  });
+
+  test("a letter taken back before it is sent takes no other with it", async () => {
+    const server = createFakeServer();
+    const real = server.fetchMock.getMockImplementation()!;
+    const taken = new AbortController();
+    const ask = vi.fn(async (_id: string, entry: string) => `re: ${entry}`);
+    const inbox = createInbox({ directory: () => makeDirectory(), ask });
+    // The second is waited for too when the first, claimed, is taken back.
+    let second!: Promise<string>;
+    server.fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const res = await real(input, init);
+      if (url.endsWith("/nav/claim") && !second) {
+        second = inbox.deliver({ hasOverride: true, id: "t-2", recipientId: "nav", entry: "Two", history: [] });
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      if (url.includes("/letter/")) taken.abort();
+      return res;
+    });
+    const first = inbox.deliver({ hasOverride: true, id: "t-1", recipientId: "nav", entry: "One", history: [], signal: taken.signal });
+    await expect(first).rejects.toThrow();
+    await expect(second).resolves.toContain("Two");
     inbox.dispose();
   });
 

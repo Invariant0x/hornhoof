@@ -238,23 +238,18 @@ fn symlinks_are_rejected() {
             .kind(),
         ErrorKind::PermissionDenied
     );
-    assert_eq!(
-        link_store
-            .write_json("x.json", &json!(1))
-            .unwrap_err()
-            .code(),
-        StoreErrorCode::SymlinkForbidden
-    );
+    assert!(matches!(
+        link_store.write_json("x.json", &json!(1)),
+        Err(StoreError::Io(e)) if e.kind() == ErrorKind::PermissionDenied
+    ));
 }
 
 #[test]
 fn errors_are_russian() {
     assert!(StoreError::Quota.to_string().contains("storage space"));
-    assert_eq!(StoreError::Quota.code(), StoreErrorCode::QuotaExceeded);
     assert!(StoreError::Quota.is_quota());
     let e = StoreError::from(io::Error::other("сбой"));
     assert!(e.to_string().contains("Storage error"));
-    assert_eq!(e.code(), StoreErrorCode::Io);
 }
 
 // ---------------------------------------------------------------------------
@@ -353,7 +348,6 @@ fn partial_write_and_enospc_preserve_existing_data_and_clean_tmp() {
         .unwrap_err();
 
     assert!(matches!(err, StoreError::Quota));
-    assert_eq!(err.code(), StoreErrorCode::QuotaExceeded);
     assert!(no_temp_files(&root));
     let kept: Option<Value> = store.read_json("state/ship.json").unwrap();
     assert_eq!(kept, Some(json!({"name": "Целый"})));
@@ -497,7 +491,7 @@ fn absolute_paths_for_keys_and_cli_rejected_and_untouched() {
         let r = store.read_json::<Value>(abs);
         assert_eq!(r.unwrap_err().kind(), ErrorKind::InvalidInput);
         let w = store.write_json(abs, &json!({"overwrite": true}));
-        assert_eq!(w.unwrap_err().code(), StoreErrorCode::InvalidPath);
+        assert!(matches!(w, Err(StoreError::Io(e)) if e.kind() == ErrorKind::InvalidInput));
     }
     assert_eq!(fs::read(&key_file).unwrap(), b"PRIVATE-KEY-MATERIAL");
     assert_eq!(fs::read(&cli_file).unwrap(), b"{\"token\":\"live\"}");
@@ -820,7 +814,6 @@ fn hardlink_between_data_and_private_is_counted_once() {
 fn slice_store_enforces_runtime_ownership_boundaries() {
     let dir = TempDir::new("slice-ownership");
     let data = dir.path().join("data");
-    let private = dir.path().join("private");
     let base = Store::new(data.clone(), 1024 * 1024);
 
     // Invalid owner IDs fail closed.
@@ -864,34 +857,6 @@ fn slice_store_enforces_runtime_ownership_boundaries() {
         Some(json!({ "on": true }))
     );
 
-    // Positive: dedicated private slice directory allows flat .json files only.
-    let priv_alpha = Store::open_private_slice("shared/alpha", &private, 1024 * 1024).unwrap();
-    priv_alpha
-        .write_json("links.json", &json!({ "links": [] }))
-        .unwrap();
-    assert_eq!(
-        priv_alpha.read_json::<Value>("links.json").unwrap(),
-        Some(json!({ "links": [] }))
-    );
-
-    // Negative: private slice rejects nested dirs, platform paths, and traversal.
-    for denied in [
-        "state/alpha.json",
-        "state/project.json",
-        "sub/links.json",
-        "../beta/links.json",
-        "notes.txt",
-        ".hidden.json",
-    ] {
-        assert!(
-            matches!(
-                priv_alpha.write_json(denied, &json!({ "x": 1 })),
-                Err(StoreError::OwnershipDenied(_))
-            ),
-            "private slice must reject {denied}"
-        );
-    }
-
     // Negative: foreign slice paths (literal & dynamic), prefix collisions, traversal, service files.
     let dyn_foreign = format!("state/{}.json", "beta");
     let dyn_traversal = format!("alpha/../state/{}.json", "beta");
@@ -927,11 +892,6 @@ fn slice_store_enforces_runtime_ownership_boundaries() {
             matches!(res, Err(StoreError::OwnershipDenied(_))),
             "slice alpha must reject {denied}, got {res:?}"
         );
-        assert_eq!(
-            res.unwrap_err().code(),
-            StoreErrorCode::OwnershipDenied,
-            "error code for {denied}"
-        );
     }
 
     // Negative: platform service stems stay blocked even when prefix matches a stem.
@@ -961,19 +921,14 @@ fn slice_store_enforces_runtime_ownership_boundaries() {
         state_slice.write_json("state/foreign.json", &json!({})),
         Err(StoreError::OwnershipDenied(_))
     ));
-    assert!(matches!(
-        Store::open_private_slice("shared/state", &private, 1024),
-        Err(StoreError::OwnershipDenied(_))
-    ));
     assert!(!data.join("state/beta.json").exists());
     assert!(!data.join("state/project.json").exists());
 }
 
 #[test]
-fn slice_store_rejects_data_root_subdirectories_and_overlapping_private_roots() {
+fn slice_store_rejects_data_root_subdirectories() {
     let dir = TempDir::new("slice-root-isolation");
     let data = dir.path().join("data");
-    let nested_alpha = data.join("alpha");
     let base = Store::new(data.clone(), 1024 * 1024);
 
     // Using Store::scoped sets ACTIVE_STORE without mutating global env vars.
@@ -983,42 +938,7 @@ fn slice_store_rejects_data_root_subdirectories_and_overlapping_private_roots() 
             Store::new(data.join("beta"), 1024 * 1024).for_slice("shared/alpha"),
             Err(StoreError::OwnershipDenied(_))
         ));
-        // Symmetric private-root overlap: private_root inside data root.
-        assert!(matches!(
-            Store::open_private_slice("shared/alpha", &data.join("priv"), 1024 * 1024),
-            Err(StoreError::OwnershipDenied(_))
-        ));
-        // Symmetric private-root overlap: parent of data root (ancestor overlap).
-        assert!(matches!(
-            Store::open_private_slice("shared/alpha", dir.path(), 1024 * 1024),
-            Err(StoreError::OwnershipDenied(_))
-        ));
-        // Exact target match: ACTIVE_STORE = .../data/alpha, private_root = .../data.
-        Store::new(nested_alpha.clone(), 1024 * 1024).scoped(|| {
-            assert!(matches!(
-                Store::open_private_slice("shared/alpha", &data, 1024 * 1024),
-                Err(StoreError::OwnershipDenied(_))
-            ));
-        });
-        // Symlinked private_root is rejected.
-        #[cfg(unix)]
-        {
-            let real_priv = dir.path().join("real-priv");
-            let link_priv = dir.path().join("link-priv");
-            fs::create_dir_all(&real_priv).unwrap();
-            std::os::unix::fs::symlink(&real_priv, &link_priv).unwrap();
-            assert!(matches!(
-                Store::open_private_slice("shared/alpha", &link_priv, 1024 * 1024),
-                Err(StoreError::Io(_))
-            ));
-        }
     });
-
-    // Also refuses default target/local-data overlap even when APP_DATA_DIR is unset.
-    assert!(matches!(
-        Store::open_private_slice("shared/alpha", Path::new("target/local-data"), 1024),
-        Err(StoreError::OwnershipDenied(_))
-    ));
 }
 
 #[test]

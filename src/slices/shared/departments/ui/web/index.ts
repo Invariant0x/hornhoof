@@ -1,5 +1,1 @@
-export {
-  fetchDepartments,
-  type Department,
-  type DepartmentsState,
-} from "./client";
+export { fetchDepartments, type Department } from "./client";

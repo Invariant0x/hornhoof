@@ -6,7 +6,6 @@ use super::{
     neighbour::Neighbour,
     protocol::valid_id,
 };
-use app_platform::work::Liveness;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -40,10 +39,6 @@ impl Fleet {
     ) -> Option<WireOrder> {
         self.expire_taken(Instant::now());
         let id = offer["order"].as_str().filter(|id| !id.is_empty())?;
-        // An id that is out already is left alone: its own end is still to be told.
-        if self.taken.contains_key(id) || self.given.contains_key(id) {
-            return None;
-        }
         let limit = offer["limitMs"]
             .as_u64()
             .filter(|limit| (1..=fleet::PHONE_MOST_MS).contains(limit));
@@ -78,7 +73,7 @@ impl Fleet {
         limit: Option<u64>,
     ) -> std::result::Result<WireOrder, &'static str> {
         // phones has given it, so it is not known to be undone: a machine that was ended meanwhile is not given it.
-        if self.liveness_of(machine) != Some(Liveness::Online) {
+        if self.at_hand(machine).is_err() {
             return Err("timeout_delivered");
         }
         let limit_ms = limit.ok_or("invalid")?;
@@ -93,19 +88,14 @@ impl Fleet {
         if verb == "capture" && (self.frames.len() + 1) * fleet::FRAME_MOST > fleet::FRAME_TOTAL {
             return Err("timeout");
         }
-        let order = WireOrder::Phone {
+        Ok(WireOrder::Phone {
             order: id.to_owned(),
             machine_id: machine.to_owned(),
             hardware_key: hardware_key.to_owned(),
             verb: verb.to_owned(),
             args,
             limit_ms,
-        };
-        // One that no answer could carry is told to phones at once: the machine would never get it.
-        if fleet::go_together([&order]) == 0 {
-            return Err("invalid");
-        }
-        Ok(order)
+        })
     }
     /// Nothing of a taken order is left; the end of its limit, when it was out.
     fn forget_taken(&mut self, order: &str) -> Option<Instant> {
@@ -180,9 +170,7 @@ impl Directory {
     /// The next order phones has for this machine, out to it from now. phones is asked outside the lock of the book and off the threads of the
     /// runtime, and only for a machine that is online and not ended.
     pub(super) async fn take_phone_order(&self, machine: &str) -> Option<WireOrder> {
-        if !matches!(self.fleet_liveness(machine), Ok(Some(Liveness::Online))) {
-            return None;
-        }
+        self.at_hand(machine).ok()?;
         let (neighbour, input) = (self.neighbour(), json!({"machine": machine}));
         let asked_at = Instant::now();
         let offer = tokio::task::spawn_blocking(move || neighbour("take_order", input))

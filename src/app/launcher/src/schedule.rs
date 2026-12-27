@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// A debug build is what the tests run: it registers nothing with the computer.
-fn tool(real: &'static str) -> &'static str {
+pub fn tool(real: &'static str) -> &'static str {
     if cfg!(debug_assertions) {
         "/usr/bin/true"
     } else {

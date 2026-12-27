@@ -127,17 +127,14 @@ fn try_one(
     }
 }
 
-/// What `remove_entry` does not ask: the task is finished, nothing of it waits here to leave, and its
-/// repository is still the one the copy was made from. The record is read first, then the files, the board and
+/// What `remove_entry` does not ask: the task is finished or its work waits in the repository, and its
+/// repository is still the one the copy was made from. The record is read first, then the board, the files and
 /// the repository, asked as this slice and never as the owner.
 fn may_go(asked: &Asked, place: &Place, data: &Copies, task: &str) -> bool {
     let Some(entry) = data.copies.get(task).filter(|e| e.removed_at.is_none()) else {
         return false;
     };
-    let not_sent = entry.integrated.is_some() && entry.sent.is_none();
-    !not_sent
-        && matches!(place.kept_of(task), Ok((0, _)))
-        && (finished(asked, task) || matches!(place.waits_in_repository(&entry.target), Ok(true)))
+    (finished(asked, task) || matches!(place.waits_in_repository(&entry.target), Ok(true)))
         // A task off the board has no repository to ask about: what is removed is still only what the base or
         // the repository the copy was made from holds.
         && (left_the_board(asked, task)
@@ -165,27 +162,14 @@ fn left_the_board(asked: &Asked, task: &str) -> bool {
     (asked.board)().is_some_and(|board| board["items"].is_array() && task_of(&board, task).is_err())
 }
 
-/// The tasks of the copies that stand, the one longest left alone first; the same age, by id.
+/// The tasks of the copies that stand, the one prepared longest ago first; the same age, by id.
 fn by_age(data: &Copies) -> Vec<String> {
     let mut rows: Vec<(u64, &String)> = data
         .copies
         .iter()
         .filter(|(_, entry)| entry.removed_at.is_none())
-        .map(|(task, entry)| (touched(entry), task))
+        .map(|(task, entry)| (entry.prepared_at, task))
         .collect();
     rows.sort();
     rows.into_iter().map(|(_, task)| task.clone()).collect()
-}
-
-/// When a step was last made with the copy: the latest of its preparing and, in an earlier version's record,
-/// its merge and send. The
-/// times of files are not looked at.
-fn touched(entry: &Entry) -> u64 {
-    [
-        entry.integrated.as_ref().map(|m| m.at),
-        entry.sent.as_ref().map(|m| m.at),
-    ]
-    .into_iter()
-    .flatten()
-    .fold(entry.prepared_at, u64::max)
 }

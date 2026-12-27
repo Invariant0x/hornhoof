@@ -1192,7 +1192,7 @@ fn round4_pre_update_backup_bounds_peak_snapshots_before_allocating() {
     assert_eq!(auto_count, 3);
 
     // Negative (R4-2): if backups/<instance> is a symlink to an external folder with 3 pre-update-*
-    // directories, create_auto_pre_update must reject BEFORE pruning, keeping all 3 external dirs.
+    // directories, the pre-update snapshot must be refused BEFORE pruning, keeping all 3 external dirs.
     let ext = h.root.join("external-backups-target");
     for name in ["pre-update-100-0", "pre-update-200-0", "pre-update-300-0"] {
         std::fs::create_dir_all(ext.join(name)).unwrap();

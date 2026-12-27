@@ -37,11 +37,6 @@ pub(in super::super) struct HandedIn {
     pub(super) commit: String,
 }
 
-/// Whether a chat body is a turn on a task: only that turn hands in.
-pub(in super::super) fn due(body: &Value) -> bool {
-    body["taskId"].is_string()
-}
-
 /// Git's arguments: the task's branch only, to standard output, nothing the clone could make run.
 fn args(task: &str) -> Vec<String> {
     let branch = format!("refs/heads/task-{task}");

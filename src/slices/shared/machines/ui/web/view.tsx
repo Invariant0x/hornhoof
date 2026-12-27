@@ -232,7 +232,6 @@ export default function View({ detailId, onChange, onResources, installerOrigin,
   /** Why there is no address to build the command on, in the words of whoever takes it. */
   const [refused, refuse] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const running = useRef(false);
   const left = useRef(false);
   useEffect(() => {
     left.current = false;
@@ -288,8 +287,6 @@ export default function View({ detailId, onChange, onResources, installerOrigin,
     });
   }
   async function run(action: () => Promise<void>) {
-    if (running.current) return;
-    running.current = true;
     setBusy(true);
     setWarning(undefined);
     setCopied(false);
@@ -298,7 +295,6 @@ export default function View({ detailId, onChange, onResources, installerOrigin,
     } catch (e) {
       setWarning(errorFor(e));
     } finally {
-      running.current = false;
       setBusy(false);
     }
   }

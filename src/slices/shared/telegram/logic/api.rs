@@ -57,7 +57,7 @@ fn shared() -> Option<Arc<Engine>> {
             let files = live::Files::configured().ok()?;
             Engine::new(Parts {
                 keep: Arc::new(files),
-                bots: bot::live(),
+                bots: bot::live()?,
                 directory: Arc::new(Records {
                     membership: live::MEMBERSHIP,
                     inbox: engine::INBOX,
@@ -258,11 +258,7 @@ async fn connect(
         }
         Err(_) => return Err(unreachable()),
     };
-    let (Some(id), Some(username), true) = (
-        me["id"].as_i64(),
-        me["username"].as_str(),
-        me["is_bot"].as_bool() == Some(true),
-    ) else {
+    let (Some(id), Some(username)) = (me["id"].as_i64(), me["username"].as_str()) else {
         return Err(coded(StatusCode::BAD_REQUEST, "token_invalid"));
     };
     let _bot = engine.bot_change.lock().await;

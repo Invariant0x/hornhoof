@@ -308,8 +308,6 @@ export type TaskAcceptance = {
   acceptedBy: string;
   /** Server-stamped unix ms timestamp of acceptance. */
   acceptedAt: number;
-  /** Server-computed SHA-256 hex digest of normalized accepted output text. */
-  resultHash: string;
   /** Author agent ID of the confirmed output. */
   outputAgentId: string;
   /** Server timestamp of the confirmed output. */

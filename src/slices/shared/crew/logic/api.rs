@@ -42,12 +42,7 @@ fn live() -> Ports {
         }),
         commit: Arc::new(|user, edit| app_platform::documents::commit_as(KEY, user, edit)),
         publish: Arc::new(app_core::exclusion::publish_excluded),
-        now: Arc::new(|| {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(1, |d| d.as_millis() as u64)
-                .max(1)
-        }),
+        now: Arc::new(app_core::clock::now_ms),
     }
 }
 const KEY: &str = "shared/crew";
@@ -94,10 +89,9 @@ pub(super) fn publish_stored() -> bool {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 struct Request {
     member_id: String,
-    request_id: String,
     /// F76: the next first officer, when the first officer is excluded.
     successor: Option<String>,
 }
@@ -111,8 +105,9 @@ fn sound(text: &str) -> bool {
         && text.len() <= 96
         && !text.chars().any(char::is_control)
 }
+#[derive(PartialEq)]
 enum Plan {
-    Already(Value),
+    Already,
     Set,
 }
 fn plan(old: &Value, member: &str, owner: &Principal) -> Result<Plan, Failure> {
@@ -120,8 +115,8 @@ fn plan(old: &Value, member: &str, owner: &Principal) -> Result<Plan, Failure> {
         .as_array()
         .and_then(|rows| rows.iter().find(|m| m["id"] == member))
         .ok_or_else(|| fail(StatusCode::NOT_FOUND, "Member not found"))?;
-    if let Some(done) = row.get("excluded").filter(|e| e.is_object()) {
-        return Ok(Plan::Already(done.clone()));
+    if row["excluded"].is_object() {
+        return Ok(Plan::Already);
     }
     if row["kind"] != "agent" || member == owner.id {
         return Err(fail(
@@ -161,7 +156,7 @@ async fn exclude(
     State(ports): State<Ports>,
     Extension(access): Extension<Access>,
     body: Result<Json<Request>, JsonRejection>,
-) -> Result<Json<Value>, Failure> {
+) -> Result<StatusCode, Failure> {
     let Ok(user) = &app_platform::access::captain(Some(Extension(access.clone()))) else {
         return Err(fail(
             StatusCode::FORBIDDEN,
@@ -169,10 +164,7 @@ async fn exclude(
         ));
     };
     let Json(body) = body.map_err(|_| fail(StatusCode::BAD_REQUEST, "Invalid request."))?;
-    if !sound(&body.member_id)
-        || !sound(&body.request_id)
-        || body.successor.as_deref().is_some_and(|id| !sound(id))
-    {
+    if !sound(&body.member_id) || body.successor.as_deref().is_some_and(|id| !sound(id)) {
         return Err(fail(StatusCode::BAD_REQUEST, "Invalid request."));
     }
     // The exclusion is not work that starts: it is allowed during a company pause.
@@ -181,37 +173,32 @@ async fn exclude(
             .ok_or_else(|| fail(StatusCode::SERVICE_UNAVAILABLE, "Could not read the crew"))
     };
     let before = read()?;
-    let (done, already) = match plan(&before, &body.member_id, user)? {
-        Plan::Already(done) => (done, true),
-        Plan::Set => {
-            let mark = json!({"at": (ports.now)(), "by": user.id});
-            let successor = body.successor.as_deref();
-            without(&before, &body.member_id, &mark, successor)
-                .map_err(|why| fail(StatusCode::CONFLICT, &why))?;
-            let edit = |current: &Value| -> Option<Value> {
-                // Re-checked against the fresh value: a repeat or a lost race changes nothing.
-                if !matches!(plan(current, &body.member_id, user), Ok(Plan::Set)) {
-                    return None;
-                }
-                without(current, &body.member_id, &mark, successor).ok()
-            };
-            super::document::allow_exclusion(|| (ports.commit)(user, &edit))
-                .map_err(|(status, text)| fail(status, &text))?;
-            match plan(&read()?, &body.member_id, user)? {
-                Plan::Already(done) => (done, false),
-                Plan::Set => return Err(fail(StatusCode::CONFLICT, "The exclusion was not saved")),
+    // A repeat for a member already excluded writes nothing.
+    if plan(&before, &body.member_id, user)? == Plan::Set {
+        let mark = json!({"at": (ports.now)(), "by": user.id});
+        let successor = body.successor.as_deref();
+        without(&before, &body.member_id, &mark, successor)
+            .map_err(|why| fail(StatusCode::CONFLICT, &why))?;
+        let edit = |current: &Value| -> Option<Value> {
+            // Re-checked against the fresh value: a repeat or a lost race changes nothing.
+            if !matches!(plan(current, &body.member_id, user), Ok(Plan::Set)) {
+                return None;
             }
+            without(current, &body.member_id, &mark, successor).ok()
+        };
+        super::document::allow_exclusion(|| (ports.commit)(user, &edit))
+            .map_err(|(status, text)| fail(status, &text))?;
+        if plan(&read()?, &body.member_id, user)? == Plan::Set {
+            return Err(fail(StatusCode::CONFLICT, "The exclusion was not saved"));
         }
-    };
+    }
     // The platform replaces the whole set on publish: the fresh read and the publish go under one lock,
     // so a later exclusion is never overwritten by an earlier one that was slower to publish.
     {
         let _one_at_a_time = PUBLISHING.lock().unwrap_or_else(|e| e.into_inner());
         (ports.publish)(excluded_ids(&read()?));
     }
-    Ok(Json(
-        json!({"memberId": body.member_id, "excluded": done, "already": already}),
-    ))
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]
@@ -341,23 +328,13 @@ mod tests {
         assert_eq!(after["subscriptions"], crew()["subscriptions"]);
     }
 
-    async fn call(h: &Harness, access: Access, member: &str, request: &str) -> (StatusCode, Value) {
+    async fn call(h: &Harness, access: Access, member: &str) -> StatusCode {
         let mut req = Request::post("/exclude")
             .header("content-type", "application/json")
-            .body(Body::from(
-                json!({"memberId": member, "requestId": request}).to_string(),
-            ))
+            .body(Body::from(json!({"memberId": member}).to_string()))
             .unwrap();
         req.extensions_mut().insert(access);
-        let res = h.app.clone().oneshot(req).await.unwrap();
-        let status = res.status();
-        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
-            .await
-            .unwrap();
-        (
-            status,
-            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-        )
+        h.app.clone().oneshot(req).await.unwrap().status()
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -365,15 +342,15 @@ mod tests {
         let h = Arc::new(harness());
         let first = {
             let h = h.clone();
-            tokio::spawn(async move { call(&h, who(true, false), "mira", "r1").await.0 })
+            tokio::spawn(async move { call(&h, who(true, false), "mira").await })
         };
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         let second = {
             let h = h.clone();
-            tokio::spawn(async move { call(&h, who(true, false), "ada", "r2").await.0 })
+            tokio::spawn(async move { call(&h, who(true, false), "ada").await })
         };
-        assert_eq!(first.await.unwrap(), 200);
-        assert_eq!(second.await.unwrap(), 200);
+        assert_eq!(first.await.unwrap(), 204);
+        assert_eq!(second.await.unwrap(), 204);
         let published = h.published.lock().unwrap();
         let last = published.last().unwrap();
         assert!(
@@ -385,20 +362,20 @@ mod tests {
     #[tokio::test]
     async fn only_the_owner_excludes_an_agent_and_the_rest_is_refused() {
         let h = harness();
-        assert_eq!(call(&h, who(false, false), "ada", "r1").await.0, 403);
-        assert_eq!(call(&h, who(false, true), "ada", "r1").await.0, 403);
+        assert_eq!(call(&h, who(false, false), "ada").await, 403);
+        assert_eq!(call(&h, who(false, true), "ada").await, 403);
         assert_eq!(
-            call(&h, who(true, false), "cap", "r1").await.0,
+            call(&h, who(true, false), "cap").await,
             400,
             "the captain stays"
         );
         assert_eq!(
-            call(&h, who(true, false), "guest", "r1").await.0,
+            call(&h, who(true, false), "guest").await,
             400,
             "people are not excluded"
         );
-        assert_eq!(call(&h, who(true, false), "ghost", "r1").await.0, 404);
-        assert_eq!(call(&h, who(true, false), "ada", "").await.0, 400);
+        assert_eq!(call(&h, who(true, false), "ghost").await, 404);
+        assert_eq!(call(&h, who(true, false), "").await, 400);
         assert_eq!(*h.writes.lock().unwrap(), 0);
         assert_eq!(*h.record.lock().unwrap(), crew(), "nothing was touched");
     }
@@ -406,9 +383,7 @@ mod tests {
     #[tokio::test]
     async fn exclusion_keeps_every_other_field_and_a_repeat_changes_nothing() {
         let h = harness();
-        let (status, first) = call(&h, who(true, false), "mira", "r1").await;
-        assert_eq!(status, 200);
-        assert_eq!(first["already"], false);
+        assert_eq!(call(&h, who(true, false), "mira").await, 204);
         let mut expected = crew();
         expected["members"][2]["excluded"] = json!({"at": 1_700_000_000_000u64, "by": "cap"});
         assert_eq!(
@@ -416,10 +391,8 @@ mod tests {
             expected,
             "only `excluded` was added"
         );
-        let (status, again) = call(&h, who(true, false), "mira", "r2").await;
-        assert_eq!(status, 200);
-        assert_eq!(again["already"], true);
-        assert_eq!(again["excluded"], first["excluded"]);
+        assert_eq!(call(&h, who(true, false), "mira").await, 204);
+        assert_eq!(*h.record.lock().unwrap(), expected);
         assert_eq!(*h.writes.lock().unwrap(), 1, "no second write");
         assert!(
             h.published
@@ -443,7 +416,7 @@ mod tests {
             .unwrap()
             .remove("skills");
         let send = |successor: Option<&str>| {
-            let mut body = json!({"memberId": "lead", "requestId": "r1"});
+            let mut body = json!({"memberId": "lead"});
             if let Some(id) = successor {
                 body["successor"] = json!(id);
             }
@@ -458,7 +431,7 @@ mod tests {
             assert_eq!(send(none).await.unwrap().status(), StatusCode::CONFLICT);
         }
         assert_eq!(*h.writes.lock().unwrap(), 0);
-        assert_eq!(send(Some("ada")).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(send(Some("ada")).await.unwrap().status(), 204);
         assert_eq!(*h.writes.lock().unwrap(), 1);
         let saved = h.record.lock().unwrap().clone();
         assert!(saved["members"][4]["excluded"].is_object());
@@ -475,9 +448,9 @@ mod tests {
         let _pause = app_platform::work::pause_test_guard().await;
         app_core::pause::set(true);
         let h = harness();
-        let status = call(&h, who(true, false), "ada", "r1").await.0;
+        let status = call(&h, who(true, false), "ada").await;
         app_core::pause::set(false);
-        assert_eq!(status, 200);
+        assert_eq!(status, 204);
         assert_eq!(*h.writes.lock().unwrap(), 1);
     }
 

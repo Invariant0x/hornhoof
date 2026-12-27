@@ -541,12 +541,7 @@ export function createCompanyClockController(
 
   async function confirmPause(): Promise<void> {
     if (!isRunning() || busy || !confirmOpen) return;
-    if (!options.owner) {
-      confirmOpen = false;
-      error = null;
-      emit();
-      return;
-    }
+    if (!options.owner || !serverCanControl) return;
     if (!options.hosted) {
       baseElapsedMs = currentElapsedMs(now());
       paused = true;
@@ -558,7 +553,6 @@ export function createCompanyClockController(
       broadcastCurrent();
       return;
     }
-    if (!serverCanControl) return;
     await change(true);
   }
 
@@ -703,13 +697,4 @@ export function createCompanyClockController(
     reconcile: () => fetchStatus(true),
     dispose,
   };
-}
-
-export function formatClock(seconds: number): string {
-  const safe = normalizeSeconds(seconds);
-  const hours = Math.floor(safe / 3600);
-  const minutes = Math.floor((safe % 3600) / 60);
-  const secs = safe % 60;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(hours)}:${pad(minutes)}:${pad(secs)}`;
 }

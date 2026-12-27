@@ -71,21 +71,35 @@ impl Client {
         (self == Client::Codex).then_some("codex-code-mode-host")
     }
 
-    /// Where the image holds it, unless the host names another place.
-    pub(super) fn image(self) -> PathBuf {
-        let (key, default) = match self {
+    /// The variable the host may name another place by, and where the image holds it.
+    fn place(self) -> (&'static str, &'static str) {
+        match self {
             Client::Claude => ("HORNHOOF_CLAUDE_BIN", "/usr/local/bin/claude"),
             Client::Codex => ("HORNHOOF_CODEX_BIN", "/usr/local/bin/codex"),
             Client::Kimi => ("HORNHOOF_KIMI_JS", "/opt/hornhoof/kimi/main.mjs"),
             Client::OpenCode => ("HORNHOOF_OPENCODE_BIN", "/usr/local/bin/opencode"),
             Client::Antigravity => ("HORNHOOF_ANTIGRAVITY_BIN", "/usr/local/bin/antigravity"),
-        };
-        resources()
-            .env_path(key)
-            .ok()
-            .flatten()
+        }
+    }
+
+    /// Where the image holds it, unless the host names another place.
+    pub(super) fn image(self) -> PathBuf {
+        let (key, default) = self.place();
+        named(key).unwrap_or_else(|| default.into())
+    }
+
+    /// The file its turns run: the one the host names, else the downloaded one, else the image's.
+    pub(super) fn installed(self) -> PathBuf {
+        let (key, default) = self.place();
+        named(key)
+            .or_else(|| downloaded(self))
             .unwrap_or_else(|| default.into())
     }
+}
+
+/// The place the host names by this variable.
+fn named(key: &str) -> Option<PathBuf> {
+    resources().env_path(key).ok().flatten()
 }
 
 /// The exact file of a client that this release was built with, and where its publisher keeps it.

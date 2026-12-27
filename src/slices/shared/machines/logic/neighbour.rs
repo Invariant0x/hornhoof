@@ -2,10 +2,9 @@
 //! state of every machine of the fleet. phones keeps both in memory only; what it did not take is told again.
 use super::{
     Result,
-    directory::{Directory, Shared},
+    directory::{Directory, Shared, online},
     fleet::Fleet,
 };
-use app_platform::work::Liveness;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 
@@ -132,10 +131,12 @@ impl Fleet {
             .machines
             .iter()
             .map(|(id, machine)| {
-                let state = match self.liveness_of(id) {
-                    Some(Liveness::Online) => "online",
-                    Some(Liveness::Offline) => "offline",
-                    Some(Liveness::Revoked) | None => "revoked",
+                let state = if machine.revoked {
+                    "revoked"
+                } else if online(machine.seen) {
+                    "online"
+                } else {
+                    "offline"
                 };
                 json!({"id": id, "state": state, "phones": machine.phones})
             })

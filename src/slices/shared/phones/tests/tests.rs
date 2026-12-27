@@ -365,9 +365,7 @@ async fn draft_handoff_uses_only_new_image_uri_and_never_taps_a_publish_button()
         .await
         .unwrap()
         .session;
-    let mut photo = vec![255, 216, 255, 192, 0, 11, 8, 0, 1, 0, 1];
-    photo.resize(34, 0);
-    photo.extend([255, 217]);
+    let photo = photo();
     let text = "Привет!\nHello! ☀";
     bridge
         .act(
@@ -503,9 +501,7 @@ async fn pause_and_fast_resume_prevent_gesture_input_and_file_transfer_replay() 
     // Even a fast pause-then-resume invalidates the prior session and prevents replay.
     pause.set(true);
     pause.set(false);
-    let mut photo = vec![255, 216, 255, 192, 0, 11, 8, 0, 1, 0, 1];
-    photo.resize(34, 0);
-    photo.extend([255, 217]);
+    let photo = photo();
     for op in [
         actions::Operation::Tap { x: 0, y: 0 },
         actions::Operation::Text {
@@ -529,6 +525,32 @@ async fn pause_and_fast_resume_prevent_gesture_input_and_file_transfer_replay() 
         bridge.open("a", &dev_id, false).await.err(),
         Some(Error::Gone)
     );
+}
+
+/// The smallest picture a draft takes: as long as the phone of the tests says it got.
+fn photo() -> Vec<u8> {
+    let mut photo = vec![255, 216, 255, 192, 0, 11, 8, 0, 1, 0, 1];
+    photo.resize(34, 0);
+    photo.extend([255, 217]);
+    photo
+}
+
+#[tokio::test]
+async fn a_pause_cuts_a_draft_short() {
+    let (fake, mut bridge, session) = open_usb_session(true).await;
+    bridge.adb.delay = Some(Duration::from_millis(120));
+    let draft = actions::Operation::Draft {
+        text: "draft".into(),
+        photo: Some(STANDARD.encode(photo())),
+    };
+    let pause = async {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        bridge.pause.set(true);
+    };
+    let (sent, ()) = tokio::join!(bridge.act("a", &session, draft), pause);
+    assert_eq!(sent, Err(Error::Gone));
+    let calls = fake.calls.lock().unwrap().join("\n");
+    assert!(!calls.contains("content write") && !calls.contains("intent.action.SEND"));
 }
 
 async fn open_usb_session(draft: bool) -> (Arc<Fake>, Bridge, String) {

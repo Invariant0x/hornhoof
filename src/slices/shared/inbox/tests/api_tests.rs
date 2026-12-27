@@ -586,13 +586,18 @@ async fn an_excluded_recipient_takes_no_new_letters_gives_none_and_keeps_its_his
 async fn serves_the_signed_in_owner_by_either_address_and_nobody_else() {
     let h = Harness::new("access");
     assert_eq!(
-        h.call(Method::GET, "/", None, None).await.0,
+        h.call(Method::GET, "/nav/letter/x", None, None).await.0,
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
-        h.call(Method::GET, "/", Some(make_access(None, false)), None)
-            .await
-            .0,
+        h.call(
+            Method::GET,
+            "/nav/letter/x",
+            Some(make_access(None, false)),
+            None
+        )
+        .await
+        .0,
         StatusCode::UNAUTHORIZED
     );
     let guest = Principal {
@@ -604,7 +609,7 @@ async fn serves_the_signed_in_owner_by_either_address_and_nobody_else() {
     assert_eq!(
         h.call(
             Method::GET,
-            "/",
+            "/nav/letter/x",
             Some(make_access(Some(guest.clone()), false)),
             None
         )
@@ -614,14 +619,18 @@ async fn serves_the_signed_in_owner_by_either_address_and_nobody_else() {
     );
     for (user, expected) in [
         (Some(guest), StatusCode::FORBIDDEN),
-        (owner_access().user, StatusCode::OK),
+        (owner_access().user, StatusCode::NOT_FOUND),
     ] {
         let outside = Some(make_access(user, true));
-        assert_eq!(h.call(Method::GET, "/", outside, None).await.0, expected);
+        assert_eq!(
+            h.call(Method::GET, "/nav/letter/x", outside, None).await.0,
+            expected
+        );
     }
-    let (status, val) = h.call(Method::GET, "/", Some(owner_access()), None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(val["ready"], true);
+    let (status, _) = h
+        .call(Method::GET, "/nav/letter/x", Some(owner_access()), None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

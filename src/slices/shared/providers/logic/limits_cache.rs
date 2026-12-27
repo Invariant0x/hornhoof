@@ -61,7 +61,6 @@ pub(super) struct LimitsCache {
     measured: Mutex<HashMap<String, Duration>>,
     disk: Disk,
     processes: Semaphore,
-    ttl: Duration,
     clock: Clock,
 }
 
@@ -74,7 +73,7 @@ impl Default for LimitsCache {
                 .then(|| super::super::resources().dir("data").ok())
                 .flatten()
         });
-        Self::new(TTL, PARALLEL, Arc::new(move || began.elapsed()), disk)
+        Self::new(Arc::new(move || began.elapsed()), disk)
     }
 }
 
@@ -85,15 +84,14 @@ pub(super) fn shared() -> Arc<LimitsCache> {
 }
 
 impl LimitsCache {
-    pub(super) fn new(ttl: Duration, parallel: usize, clock: Clock, disk: Disk) -> Self {
+    pub(super) fn new(clock: Clock, disk: Disk) -> Self {
         Self {
             slots: Mutex::new(HashMap::new()),
             figures: Mutex::new(None),
             spent: Mutex::default(),
             measured: Mutex::default(),
             disk,
-            processes: Semaphore::new(parallel.max(1)),
-            ttl,
+            processes: Semaphore::new(PARALLEL),
             clock,
         }
     }
@@ -196,7 +194,7 @@ impl LimitsCache {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Value>,
     {
-        self.read_for(profile, |_| self.ttl, fetch).await
+        self.read_for(profile, |_| TTL, fetch).await
     }
 
     /// [`Self::read`], the answer lasting as long as `life` says.
@@ -240,11 +238,6 @@ impl LimitsCache {
         *held = Some(((self.clock)() + CLAUDE_TTL, value));
     }
 
-    /// [`Self::from`] with nobody looking.
-    pub(super) async fn behind(&self, profile: &str, target: &Target, runtime: &Runtime) -> Value {
-        self.from(profile, target, runtime, false).await
-    }
-
     /// The limits of `target` (pinned to `profile`) from its provider CLI, through this cache. `looked`: somebody
     /// is at the figures; else a question is put only where no figure stands.
     pub(super) async fn from(
@@ -260,7 +253,7 @@ impl LimitsCache {
             if target.kind == "claude" && spared {
                 CLAUDE_TTL
             } else {
-                self.ttl
+                TTL
             }
         };
         self.read_for(profile, life, || async {

@@ -735,7 +735,6 @@ async fn the_lane_is_asked_for_with_the_text_of_the_letter_and_nothing_else_of_i
     ] {
         let through = FleetThrough {
             id: &work.id,
-            live: app_platform::work::Liveness::Online,
             path: "chat",
             agent: Some("a1"),
             body: Some(body),
@@ -781,7 +780,6 @@ async fn a_call_without_a_body_is_400_and_takes_no_turn() {
     // The route of a POST always has a body: the call is made as the proxy makes it.
     let through = FleetThrough {
         id: &work.id,
-        live: app_platform::work::Liveness::Online,
         path: "chat",
         agent: Some("a1"),
         body: None,

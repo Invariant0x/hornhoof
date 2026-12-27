@@ -1,27 +1,11 @@
 //! F06 P2: an agent's profiles on the server: catalog ids held once, the coordination only on the first officer,
 //! changed only by who may edit the crew, and read back as saved.
-use super::*;
+use super::{
+    tests::{directory, owner},
+    *,
+};
 use serde_json::json;
 
-fn owner() -> Principal {
-    Principal {
-        id: "captain".into(),
-        name: "Captain".into(),
-        email: "".into(),
-        owner: true,
-    }
-}
-fn directory() -> Value {
-    json!({
-        "members":[
-            {"id":"captain","name":"Captain","role":"Owner","kind":"human"},
-            {"id":"mira","name":"Mira","role":"Officer","kind":"agent","subscriptionId":"primary"}
-        ],
-        "machines":[{"id":"installation","name":"Home","platform":"Linux","online":true}],
-        "subscriptions":[{"id":"primary","name":"Primary","provider":"Claude","ownerId":"captain",
-        "machineId":"installation","profileId":"p123","enabled":true}]
-    })
-}
 fn guest() -> Principal {
     Principal {
         owner: false,

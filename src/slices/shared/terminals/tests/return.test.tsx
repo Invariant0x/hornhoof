@@ -34,7 +34,7 @@ const channel: TerminalChannel = {
 };
 
 test("F66: a page back from the cache or from a freeze opens a new round; an ordinary show does nothing", () => {
-  renderToStaticMarkup(<View directory={directory} memberId="a" channel={channel} placement="page" />);
+  renderToStaticMarkup(<View directory={directory} memberId="a" channel={channel} />);
   const window = new EventTarget();
   const document = new EventTarget();
   vi.stubGlobal("window", window);

@@ -352,6 +352,19 @@ async fn what_a_list_cut_at_its_limit_leaves_out_is_neither_removed_nor_new() {
 }
 
 #[tokio::test]
+async fn an_inbox_that_does_not_answer_is_no_failure_of_slack_where_no_department_has_a_channel() {
+    let stand = anna();
+    stand.people.may_join("anna", "group:ops", None);
+    says(
+        &stand,
+        vec![message("1700000001.000100", json!({ "text": "hello" }))],
+    );
+    assert_eq!(stand.engine.poll_once().await.unwrap(), 1);
+    assert_eq!(stand.engine.status(), "running");
+    assert_eq!(stand.fake.count("reactions.list"), 1);
+}
+
+#[tokio::test]
 async fn without_reactions_read_messages_are_read_and_slack_is_asked_hourly() {
     let stand = anna();
     stand.fake.set("reactions.list", refused("missing_scope"));

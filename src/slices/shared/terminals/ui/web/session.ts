@@ -79,8 +79,7 @@ type Blocked = {
     | "noMachine"
     | "wrongMachine"
     | "offline"
-    | "noProfile"
-    | "mismatch";
+    | "noProfile";
 };
 
 function unique<T extends { id: string }>(list: T[], id?: string) {
@@ -92,7 +91,6 @@ function unique<T extends { id: string }>(list: T[], id?: string) {
 export function resolve(
   directory?: Directory,
   memberId?: string,
-  channel?: TerminalChannel,
 ): Access | Blocked {
   const member = directory && unique(directory.members, memberId);
   if (!directory || !member) return { name: "", reason: "missing" };
@@ -111,23 +109,6 @@ export function resolve(
   if (!machine.online) return { name, reason: "offline" };
   if (!provider.trim() || !profileId?.trim()) return { name, reason: "noProfile" };
 
-  if (channel) {
-    const a = channel.assignment;
-    if (
-      !a ||
-      member.id !== a.memberId ||
-      id !== a.subscriptionId ||
-      ownerId !== a.ownerId ||
-      machine.id !== a.machineId ||
-      provider !== a.provider ||
-      !a.profileId?.trim() ||
-      profileId !== a.profileId ||
-      (a.model !== undefined && member.model !== a.model) ||
-      (a.effort !== undefined && member.effort !== a.effort)
-    ) {
-      return { name, reason: "mismatch" };
-    }
-  }
   return {
     member,
     owner,
@@ -142,7 +123,6 @@ export function resolve(
       machineId,
       member.model,
       member.effort,
-      channel?.assignment.effort,
     ]),
   };
 }

@@ -15,8 +15,6 @@ const COOLDOWN: Duration = Duration::from_secs(60);
 /// The pause, the memory reset and the binding under which a time of the next try was set.
 pub(super) type Stamp = (u64, u64, Binding);
 
-/// The key of one worker: an agent has one for the work of its tasks and one for everything else, and they
-/// run side by side.
 /// The line of an agent a letter is taken on: what people write, what colleagues, the board and the ship
 /// write, or a task's work. Each takes one turn at a time beside the others, so a person waits for nobody but
 /// a person.
@@ -31,6 +29,7 @@ impl Seat {
     pub(super) const ALL: [Seat; 3] = [Seat::Talk, Seat::Crew, Seat::Work];
 }
 
+/// The key of the worker of one line.
 pub(super) fn seat(agent: &str, of: Seat) -> String {
     match of {
         Seat::Talk => agent.to_owned(),

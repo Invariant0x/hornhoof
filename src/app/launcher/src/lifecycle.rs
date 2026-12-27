@@ -11,7 +11,7 @@ use std::io::{self, BufRead, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(90);
 const PORT_RANGE_START: u16 = 20_000;
@@ -215,22 +215,6 @@ pub fn any_installed(d: &dyn Docker) -> crate::Result<bool> {
         .is_empty())
 }
 
-/// Pick an unused name for the rollback container.
-fn backup_name(d: &dyn Docker) -> crate::Result<String> {
-    let container = docker::instance();
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|t| t.as_secs())
-        .unwrap_or(0);
-    for n in 0..100u32 {
-        let name = format!("{container}-backup-{secs}-{n}");
-        if container_info(d, &name)?.is_none() {
-            return Ok(name);
-        }
-    }
-    Err("Cannot find an available backup container name.".to_string())
-}
-
 /// One image stays with an installation: the replaced one goes after a good start, the refused one after the
 /// return, or each leaves some 500 MB. Docker keeps one that a container still uses, and that is no failure.
 fn remove_unless(d: &dyn Docker, image: &str, kept: &str) {
@@ -385,13 +369,6 @@ fn start_again(d: &dyn Docker, target: &str) -> crate::Result<()> {
         .map_err(|e| format!("Hornhoof is stopped: {e}"))
 }
 
-fn restart_port_notice(d: &dyn Docker, target: &str, previous_port: Option<u16>) -> Option<String> {
-    match start_again(d, target) {
-        Ok(()) => format_port_change_notice(previous_port, docker::port(d).ok()),
-        Err(stopped) => Some(stopped),
-    }
-}
-
 fn with_port_notice(msg: String, notice: Option<String>) -> String {
     match notice {
         Some(n) => format!("{msg}. {n}"),
@@ -407,9 +384,13 @@ fn start_again_after(
     previous_port: Option<u16>,
     msg: String,
 ) -> String {
-    let notice = was_running
-        .then(|| restart_port_notice(d, target, previous_port))
-        .flatten();
+    if !was_running {
+        return msg;
+    }
+    let notice = match start_again(d, target) {
+        Ok(()) => format_port_change_notice(previous_port, docker::port(d).ok()),
+        Err(stopped) => Some(stopped),
+    };
     with_port_notice(msg, notice)
 }
 
@@ -643,17 +624,8 @@ pub fn install_door(
         flags.extend(["--add-host", "host.docker.internal:host-gateway"].map(str::to_owned));
     }
 
-    // Check ownership of every existing resource before changing anything.
-    let old_id = match container_info(d, container)? {
-        Some((id, label)) if owned_label(&label) => Some(id),
-        Some(_) => {
-            return Err(format!(
-                "Container {container} does not belong to Hornhoof. \
-                 Rename it or choose another instance."
-            ));
-        }
-        None => None,
-    };
+    // Check ownership of every existing resource before changing anything; the container's is checked above.
+    let old_id = container_info(d, container)?.map(|(id, _)| id);
     let mail = match &old_id {
         Some(id) => former_mail(d, id, |key| std::env::var_os(key).is_some())?,
         None => Vec::new(),
@@ -707,7 +679,7 @@ pub fn install_door(
     // Validate the existing loopback port binding before stopping anything.
     let configured_binding = docker::port_binding(d, container)?;
     // Stop the old container first so the pre-update data backup is crash-consistent.
-    let backup_container = backup_name(d)?;
+    let backup_container = format!("{container}-backup-{}-0", backup::now_unix());
     let was_running = running(d)?;
     let previous_port = if was_running {
         Some(docker::port(d)?)
@@ -726,7 +698,7 @@ pub fn install_door(
     println!(
         "Saving a copy of the data first: Hornhoof is off meanwhile and comes back afterwards."
     );
-    let pre_update_dir = match backup::create_auto_pre_update(d, &image_id, container) {
+    let pre_update_dir = match backup::create_auto_snapshot(d, &image_id, container, "pre-update") {
         Ok(dir) => {
             println!("Saved pre-update data backup to {}.", dir.display());
             dir
@@ -1225,29 +1197,18 @@ pub fn backup_instance(d: &dyn Docker, root: &Path, dest: Option<&Path>) -> crat
         backup::validate_target_dir(path)?;
     }
     let image_id = resolve_verified_image(d, root)?;
-    let allocated_default = dest.is_none();
+    let target_dir = match dest {
+        Some(path) => path.to_path_buf(),
+        None => backup::allocate_backup_dir(container, "backup")?,
+    };
     let was_running = has_container && running(d)?;
     let previous_port = running_port(d, was_running);
     if was_running {
         println!("Stopping Hornhoof briefly for a consistent backup...");
         docker::exec(d, &["stop", container])?;
     }
-    let target_dir = match dest {
-        Some(path) => path.to_path_buf(),
-        None => match backup::allocate_backup_dir(container, "backup") {
-            Ok(path) => path,
-            Err(e) => {
-                if was_running
-                    && let Some(notice) = restart_port_notice(d, container, previous_port)
-                {
-                    eprintln!("Warning: {notice}");
-                }
-                return Err(e);
-            }
-        },
-    };
     let result = backup::create_in_dir(d, &image_id, container, &target_dir);
-    if result.is_err() && allocated_default {
+    if result.is_err() && dest.is_none() {
         let _ = std::fs::remove_dir_all(&target_dir);
     }
     let mut stopped = None;
@@ -1293,9 +1254,10 @@ fn create_pre_restore_safety(
     replaces_private: bool,
 ) -> crate::Result<Option<backup::SafetySnapshot>> {
     if replaces_data {
-        let path = backup::create_auto_pre_restore(d, image_id, container).map_err(|e| {
-            format!("Could not create pre-restore safety snapshot; restore aborted: {e}")
-        })?;
+        let path =
+            backup::create_auto_snapshot(d, image_id, container, "pre-restore").map_err(|e| {
+                format!("Could not create pre-restore safety snapshot; restore aborted: {e}")
+            })?;
         println!(
             "Saved safety snapshot before restore at {}.",
             path.display()

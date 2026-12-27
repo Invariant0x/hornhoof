@@ -74,28 +74,25 @@ function readChatAction(
   ports: ChatPorts,
 ): ChatActionResult {
   const command = parseMeetingCommand(raw, directory, actorId, ports.leaders(directory));
-  if (!command.ok) return { kind: "invalid" };
+  if (!command) return { kind: "invalid" };
 
-  switch (command.command.kind) {
+  switch (command.kind) {
     case "text":
-      return { kind: "text", text: command.command.text };
+      return command;
     case "gather": {
-      const ids = command.command.props.initialIds;
-      if (!ids.length || !ids.every((id) => ports.isConnectedAgent(directory, id))) return { kind: "invalid" };
+      const ids = command.initialIds;
+      if (!ids.every((id) => ports.isConnectedAgent(directory, id))) return { kind: "invalid" };
       return { kind: "consent", proposal: { kind: "gather", id: requestId, actorId, initialIds: ids } };
     }
     case "invite": {
-      const ids = command.command.action.agentIds;
-      if (!ids.length || !ids.every((id) => ports.isConnectedAgent(directory, id))) return { kind: "invalid" };
+      const ids = command.agentIds;
+      if (!ids.every((id) => ports.isConnectedAgent(directory, id))) return { kind: "invalid" };
       return { kind: "consent", proposal: { kind: "invite", id: requestId, actorId, agentIds: ids } };
     }
     case "ask":
-      return {
-        kind: "consent",
-        proposal: { kind: "ask", id: requestId, actorId, text: command.command.props.initialMessage },
-      };
+      return { kind: "consent", proposal: { kind: "ask", id: requestId, actorId, text: command.text } };
     case "direct": {
-      const { recipientId, text } = command.command.reply;
+      const { recipientId, text } = command;
       const route = ports.resolveRecipient(directory, actorId, { kind: "clarification", to: recipientId });
       if (!route.ok || route.recipient.kind !== "agent" || !ports.isConnectedAgent(directory, route.recipient.id)) {
         return { kind: "invalid" };
@@ -106,7 +103,7 @@ function readChatAction(
       };
     }
     case "decision": {
-      const { text } = command.command;
+      const { text } = command;
       const route = ports.resolveRecipient(directory, actorId, { kind: "decision" });
       if (!route.ok) return { kind: route.reason === "no_route" ? "refused" : "invalid" };
       const { recipient } = route;
@@ -128,16 +125,14 @@ export function parseMeetingTurnReply(
 ): MeetingReplyResult {
   const said = split(raw);
   const command = parseMeetingCommand(said.command, directory, actorId, ports.leaders(directory));
-  if (!command.ok) return { ok: false };
+  if (!command) return { ok: false };
   const whole = (text: string) => [said.words, text].filter(Boolean).join("\n\n");
   const read = (text: string) => ({ ok: true as const, reply: whole(text) });
-  if (command.command.kind === "text") {
-    return read(command.command.text);
-  }
-  if (command.command.kind === "direct" || command.command.kind === "decision") {
-    const { text } = command.command.kind === "direct" ? command.command.reply : command.command;
+  if (command.kind === "text") return read(command.text);
+  if (command.kind === "direct" || command.kind === "decision") {
+    const { text } = command;
     const intent: RouteIntent =
-      command.command.kind === "direct" ? { kind: "clarification", to: command.command.reply.recipientId } : { kind: "decision" };
+      command.kind === "direct" ? { kind: "clarification", to: command.recipientId } : { kind: "decision" };
     const route = ports.resolveRecipient(directory, actorId, intent);
     const recipientId = route.ok ? route.recipient.id : undefined;
     const inMeeting = participants.some((p) => p.id === recipientId);

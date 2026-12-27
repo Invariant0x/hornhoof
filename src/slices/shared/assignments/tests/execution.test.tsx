@@ -23,7 +23,7 @@ function captureHook(tasks: WorkItem[], skillLibrary?: () => readonly { label: s
     agentContext: (m) => `Agent: ${m.name}`,
     officer: (d) => d.members.find((m) => m.id === "mira"),
     skillLibrary,
-    messages: { paused: "paused", cancelled: "cancelled", failed: "failed", unavailable: "unavailable" },
+    messages: { paused: "paused", cancelled: "cancelled", unavailable: "unavailable" },
   };
   let api!: ReturnType<typeof useTaskExecution>;
   function Harness() {
@@ -88,7 +88,7 @@ test("a reply is taken when the list of machines could not be read once while it
       d.subscriptions.find((s) => s.id === m?.subscriptionId && d.machines.some((h) => h.online && h.id === s.machineId)),
     agentContext: (m) => m.name,
     officer: (d) => d.members.find((m) => m.id === "mira"),
-    messages: { paused: "paused", cancelled: "cancelled", failed: "failed", unavailable: "unavailable" },
+    messages: { paused: "paused", cancelled: "cancelled", unavailable: "unavailable" },
   };
   let api!: ReturnType<typeof useTaskExecution>;
   function Harness() {

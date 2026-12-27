@@ -94,31 +94,7 @@ pub(crate) fn new_id() -> String {
     use rand_core::{OsRng, RngCore};
     let mut bytes = [0u8; 16];
     OsRng.fill_bytes(&mut bytes);
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// How a browser may show the file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
-    Image,
-    Audio,
-    Video,
-    /// Documents, text and code: always downloaded, never rendered.
-    Document,
-}
-
-impl Kind {
-    pub(crate) fn of(mime: &str) -> Self {
-        match mime.split('/').next() {
-            Some("image") => Self::Image,
-            Some("audio") => Self::Audio,
-            Some("video") => Self::Video,
-            _ => Self::Document,
-        }
-    }
-    pub(crate) fn inline(self) -> bool {
-        !matches!(self, Self::Document)
-    }
+    app_platform::ports::linking::hex(&bytes)
 }
 
 /// The type of the file, from its first bytes; `declared` (the browser's MIME) only chooses
@@ -264,8 +240,9 @@ pub(crate) fn decode_name(raw: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// `Content-Disposition` with an ASCII fallback and the RFC 5987 UTF-8 name.
-pub(crate) fn disposition(kind: Kind, name: &str) -> String {
+/// `Content-Disposition` with an ASCII fallback and the RFC 5987 UTF-8 name. A picture, a sound and a film may be
+/// shown; documents, text and code are always downloaded, never rendered.
+pub(crate) fn disposition(mime: &str, name: &str) -> String {
     let ascii: String = name
         .chars()
         .map(|c| {
@@ -286,10 +263,9 @@ pub(crate) fn disposition(kind: Kind, name: &str) -> String {
             }
         })
         .collect();
-    let how = if kind.inline() {
-        "inline"
-    } else {
-        "attachment"
+    let how = match mime.split('/').next() {
+        Some("image" | "audio" | "video") => "inline",
+        _ => "attachment",
     };
     format!("{how}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
 }

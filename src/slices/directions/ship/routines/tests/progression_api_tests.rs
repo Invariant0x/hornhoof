@@ -35,7 +35,7 @@ fn accepted_work(base: Context) -> Context {
             "output": { "text": "ok", "agentId": "a1", "at": 1000 },
             "acceptance": {
                 "id": "acc:9:ship-goal:t1", "acceptedBy": "owner-1", "acceptedAt": 2000,
-                "resultHash": "hash-t1", "outputAgentId": "a1", "outputAt": 1000,
+                "outputAgentId": "a1", "outputAt": 1000,
                 "difficulty": 6, "goalId": "g1",
                 "contributions": [{ "memberId": "a1", "share": 100 }]
             }

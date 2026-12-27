@@ -103,7 +103,7 @@ fn refresh(limits: &Arc<LimitsCache>, target: &Target) {
     let limits = limits.clone();
     handle.spawn(async move {
         limits
-            .behind(&target.id, &target, &Runtime::default())
+            .from(&target.id, &target, &Runtime::default(), false)
             .await
     });
 }

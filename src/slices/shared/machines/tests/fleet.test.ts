@@ -89,8 +89,6 @@ const machine = (over: Partial<FleetMachine> = {}): FleetMachine => ({
   id: "a".repeat(64),
   name: "Desk",
   ownerId: "alice",
-  cpuPercent: 50,
-  ramPercent: 50,
   online: true,
   revoked: false,
   ...over,

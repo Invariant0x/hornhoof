@@ -77,7 +77,7 @@ export function validateContributions(
 
 export function canAcceptTask(
   item: Pick<WorkItem, "status" | "output" | "acceptance" | "handIn">,
-  flags: { owner?: boolean; locked?: boolean; draft?: boolean; canWrite?: boolean },
+  flags: { owner?: boolean; canWrite?: boolean },
 ): boolean {
   return (
     !!item.output &&
@@ -85,8 +85,6 @@ export function canAcceptTask(
     // hand-in; the server's acceptance stands on its own facts).
     (!item.handIn || handedIn(item)) &&
     !item.acceptance &&
-    !flags.locked &&
-    !flags.draft &&
     Boolean(flags.canWrite) &&
     flags.owner === true &&
     // Done by the first officer's word, it still waits for the captain's.
@@ -131,7 +129,6 @@ export function acceptItem(
     id: "",
     acceptedBy: "",
     acceptedAt: 0,
-    resultHash: "",
     outputAgentId: output.agentId,
     outputAt: output.at,
     ...(stored.difficulty !== undefined ? { difficulty: stored.difficulty } : {}),

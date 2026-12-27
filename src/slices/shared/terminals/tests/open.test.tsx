@@ -83,11 +83,9 @@ function channel(): TerminalChannel {
 
 test("'view only' is not claimed before the server has said write:false", () => {
   for (const language of languages) {
-    for (const placement of ["page", "screen"] as const) {
-      const html = inLanguage(language, <View directory={directory} memberId="a" channel={channel()} placement={placement} onBack={vi.fn()} />);
-      expect(html, language).not.toContain(copy[language].readOnly);
-      expect(html, language).not.toContain(copy[language].viewNote);
-    }
+    const html = inLanguage(language, <View directory={directory} memberId="a" channel={channel()} onBack={vi.fn()} />);
+    expect(html, language).not.toContain(copy[language].readOnly);
+    expect(html, language).not.toContain(copy[language].viewNote);
   }
 });
 

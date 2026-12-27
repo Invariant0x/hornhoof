@@ -43,7 +43,6 @@ fn accepted_task(
     id: &str,
     goal_id: Option<&str>,
     difficulty: Option<u8>,
-    result_hash: &str,
     author: &str,
     contributions: &[(&str, u32)],
 ) -> BoardTask {
@@ -58,7 +57,6 @@ fn accepted_task(
             id: format!("acc:{}:{scope}:{id}", scope.len()),
             accepted_by: "owner-1".into(),
             accepted_at: 200,
-            result_hash: result_hash.into(),
             output_agent_id: author.into(),
             output_at: 100,
             difficulty,
@@ -111,7 +109,6 @@ fn f05_biography_persists_across_rename_restart_and_temporary_absence_not_inheri
             "t1",
             Some("g1"),
             Some(6),
-            "h-t1",
             "m0",
             &[("m0", 100)],
         )],
@@ -226,17 +223,7 @@ fn f09_anti_splitting_dampens_but_never_locks_level_ten() {
     let mut free_st = State::new(9);
     let people = vec![member("a", "A", "agent")];
     let free_tasks: Vec<BoardTask> = (0..60)
-        .map(|n| {
-            accepted_task(
-                "free",
-                &format!("u{n}"),
-                None,
-                Some(10),
-                &format!("hf-{n}"),
-                "a",
-                &[("a", 100)],
-            )
-        })
+        .map(|n| accepted_task("free", &format!("u{n}"), None, Some(10), "a", &[("a", 100)]))
         .collect();
     advance(
         &mut free_st,
@@ -262,7 +249,6 @@ fn f09_anti_splitting_dampens_but_never_locks_level_ten() {
                 &format!("t{n}"),
                 Some("g1"),
                 Some(10),
-                &format!("hs-{n}"),
                 "a",
                 &[("a", 100)],
             )

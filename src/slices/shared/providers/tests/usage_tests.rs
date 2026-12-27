@@ -263,12 +263,7 @@ esac
     let time = Arc::new(Mutex::new(Duration::ZERO));
     let clock = time.clone();
     let disk = Arc::new(|| super::super::super::resources().dir("data").ok());
-    let cache = LimitsCache::new(
-        Duration::from_secs(60),
-        2,
-        Arc::new(move || *clock.lock().unwrap()),
-        disk.clone(),
-    );
+    let cache = LimitsCache::new(Arc::new(move || *clock.lock().unwrap()), disk.clone());
     let later = |seconds| *time.lock().unwrap() += Duration::from_secs(seconds);
     let asked = || std::fs::read_to_string(root.join("questions")).unwrap_or_default();
     let runtime = Runtime::default();
@@ -290,12 +285,7 @@ esac
     // It is shown as every other figure, not as one that could not be read again.
     assert!(again["status"].is_null(), "{again}");
     // A server started anew does not know when the figure was measured: one question.
-    let anew = LimitsCache::new(
-        Duration::from_secs(60),
-        2,
-        Arc::new(|| Duration::ZERO),
-        disk,
-    );
+    let anew = LimitsCache::new(Arc::new(|| Duration::ZERO), disk);
     let kept = anew.from(&target.id, &target, &runtime, true).await;
     assert_eq!(kept["windows"][0]["percent"], 23.0, "{kept}");
     assert_eq!(asked().lines().count(), 2);

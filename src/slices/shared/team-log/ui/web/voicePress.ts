@@ -24,7 +24,6 @@ export class VoicePress {
   private holding = false;
   /** The recording is to be sent as soon as the browser has made it. */
   private wanted = false;
-  private refused?: File;
   private closed = false;
   private fading?: ReturnType<typeof setTimeout>;
   private readonly sending = { current: false };
@@ -47,8 +46,7 @@ export class VoicePress {
       this.closed = true;
       clearTimeout(this.fading);
       const state = this.voice.state();
-      const left = state.kind === "recorded" ? state.file : this.refused;
-      if (left && !this.sending.current) this.ports.lost?.(left);
+      if (state.kind === "recorded" && !this.sending.current) this.ports.lost?.(state.file);
     };
   }
 
@@ -90,7 +88,6 @@ export class VoicePress {
   cancel() {
     this.holding = false;
     this.wanted = false;
-    this.refused = undefined;
     if (this.voice.state().kind === "idle") return;
     this.flash({ ended: "cancelled" });
     this.voice.discard();
@@ -125,8 +122,7 @@ export class VoicePress {
     if (this.sending.current || state.kind !== "recorded") return;
     this.set({ busy: true });
     const sent = await sendRecorded(this.voice, this.ports.send, this.sending);
-    this.refused = sent ? undefined : state.file;
-    if (this.refused && this.closed) this.ports.lost?.(this.refused);
+    if (!sent && this.closed) this.ports.lost?.(state.file);
     this.set({ busy: false });
   }
 

@@ -127,8 +127,8 @@ async fn a_revocation_and_a_leave_are_told_before_they_are_answered_and_stand_wh
     );
     // phones did not take it: the machine is ended all the same.
     assert_eq!(
-        server.fleet_liveness(&other.identity.id).unwrap(),
-        Some(app_platform::work::Liveness::Revoked)
+        server.at_hand(&other.identity.id).err(),
+        Some(Error::REVOKED)
     );
 }
 

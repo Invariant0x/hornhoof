@@ -504,10 +504,24 @@ fn an_unfit_answer_is_written_at_the_hire_and_not_asked_again() {
     assert!(news(&crew).contains(name));
 }
 
+/// While the models were asked for, the hire was given another manager: it joins under that one.
+#[test]
+fn a_choice_joins_the_hire_as_it_waits_now() {
+    let asked = staged();
+    let mut crew = asked.clone();
+    crew["hiring"][0]["person"]["managerId"] = json!("nav");
+    let models = [json!({ "id": "actual", "efforts": ["high"] })];
+    let answer = r#"{"model":"actual","effort":"high","instructions":""}"#;
+    let next = choose(&crew, &asked["hiring"][0], &models, answer).expect("joined");
+    let joined = next["members"].as_array().unwrap().last().unwrap();
+    assert_eq!(joined["managerId"], "nav");
+    assert_eq!(joined["model"], "actual");
+}
+
 /// The officer learns the order's format from the server.
 #[test]
 fn the_officer_is_told_how_to_order_a_hire_on_the_listed_subscriptions() {
-    let told = instruction(&crew());
+    let told = instruction();
     assert!(told.starts_with("You are here to find out what the captain wants"));
     assert!(told.contains("A wish for people is hires"));
     assert!(told.contains(r#"{"action":"hire","role":"job title"#));
@@ -523,7 +537,6 @@ fn the_officer_is_told_how_to_order_a_hire_on_the_listed_subscriptions() {
     assert!(rule["subscriptions"].is_null());
     let mut none = crew();
     none["subscriptions"] = json!([]);
-    assert!(instruction(&none).starts_with(PLAN_ORDER.trim()));
     assert!(news(&none).starts_with("Aboard now: "));
 }
 

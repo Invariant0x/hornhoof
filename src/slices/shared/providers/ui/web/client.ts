@@ -1,8 +1,7 @@
 import { api, ApiError } from "#api";
 import chatRequest from "../../contract/chat-request.json";
 import { language, wording, type Wording } from "./wording";
-import { parseHandIn } from "./handInShape";
-import type { HandIn, Member } from "@contract";
+import type { Member } from "@contract";
 type Preferences = Pick<Member, "model" | "effort">;
 
 export const endpoint = "/api/shared/providers";
@@ -99,9 +98,6 @@ export type Msg = { role: "user" | "assistant"; text: string };
  */
 const own = (status: 400 | 413 | 502, words: string) => new ApiError(status, words);
 
-/** The platform's ApiError keeps the server's reason (c2afb4d7); read only when it is a string. */
-const reasoned = (error: ApiError) => "reason" in error && typeof Reflect.get(error, "reason") === "string";
-
 export async function request<T>(url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   try {
     return await api<T>(
@@ -111,7 +107,7 @@ export async function request<T>(url: string, body?: unknown, signal?: AbortSign
   } catch (error) {
     if (error instanceof ApiError)
       // A refusal with its reason goes on as it is: never "busy".
-      throw (error.status === 409 && error.message === OWNER_ACTION_REQUIRED) || (reasoned(error) && !turnFailure(error))
+      throw (error.status === 409 && error.message === OWNER_ACTION_REQUIRED) || (error.reason !== undefined && !turnFailure(error))
         ? error
         : new ApiError(error.status, problem(error), error.code, error.files, error.reason);
     if (error instanceof TypeError && !signal?.aborted) throw Error(wording().offline);
@@ -151,20 +147,8 @@ export function signedInProfile(base: string, catalog: Catalog, kind: Kind, id: 
   return selectedProfile(base === endpoint ? catalog : { ...catalog, active: id }, kind, id);
 }
 
-/** A chat turn: the reply's text, and what the server says of handing the task's work in (F91). */
-export type ChatTurn = { text: string; handIn?: HandIn };
-
-/** The reply as a string, as it always was: chatTurnAt's text (one request, the same checks and errors). */
-export async function chatAt(...args: Parameters<typeof chatTurnAt>): Promise<string> {
-  return (await chatTurnAt(...args)).text;
-}
-
-/**
- * One chat turn: one /chat request; the reply's text and, when the server sent it, the task's handIn. The turn is
- * paid for, so a handIn that cannot be read never costs the text: it reads as refused (invalid_answer), never a
- * success.
- */
-export async function chatTurnAt(
+/** One chat turn: one /chat request; the reply's text. */
+export async function chatAt(
   base: string,
   profileId: string,
   prompt: string,
@@ -175,16 +159,9 @@ export async function chatTurnAt(
   displayMessage?: string,
   /** The id of the letter this reply is for: the server never asks the model twice for it. */
   requestId?: string,
-  /** Only the executor's turn on a task names it, always with the agent who takes the turn. */
-  taskId?: string,
-  /** F91: a turn on the task is the executor's work, said or not. Only with `taskId`. */
-  taskTurn?: "work",
-): Promise<ChatTurn> {
+): Promise<string> {
   if (!isProviderEndpoint(base)) throw Error(wording().denied);
   if(agentId!==undefined&&!/^[a-zA-Z0-9_-]{1,100}$/.test(agentId))throw Error(wording().missing);
-  if (taskId !== undefined && (agentId === undefined || !taskId || [...taskId].length > 100 || [...taskId].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)))
-    throw Error(wording().missing);
-  if (taskTurn !== undefined && (taskId === undefined || taskTurn !== "work")) throw Error(wording().missing);
   if (!profileId?.trim() || profileId.length > 64) throw Error(wording().missing);
   if (!prompt.trim() || [...prompt].length > maxMessage) throw own(400, wording().message);
   // A paid turn is never sent without the id that guards it against being asked twice: a bad one fails here.
@@ -201,8 +178,6 @@ export async function chatTurnAt(
     effort: prefs?.effort,
     language: typeof document === "undefined" ? undefined : language(),
     requestId,
-    taskId,
-    taskTurn,
   };
   const encoder = new TextEncoder();
   let bytes = encoder.encode(JSON.stringify(payload)).length;
@@ -220,16 +195,14 @@ export async function chatTurnAt(
   }
   // The server checks expectedProfile under the same lock it uses to mark a
   // turn. Do not select another profile or retry a possibly billable request.
-  const data = await request<{ reply?: unknown; handIn?: unknown }>(base + "/chat", payload, signal).catch(async (error) => {
+  const data = await request<{ reply?: unknown }>(base + "/chat", payload, signal).catch(async (error) => {
     if (error instanceof ApiError && error.status === 400 && (prefs?.model || prefs?.effort)) {
       throw new ApiError(error.status, wording().model);
     }
     throw error;
   });
   if (typeof data?.reply !== "string" || !data.reply.trim()) throw own(502, wording().noReply);
-  const text = data.reply.trim();
-  if (data.handIn === undefined) return { text };
-  return { text, handIn: parseHandIn(data.handIn) ?? { outcome: "refused", reason: "invalid_answer" } };
+  return data.reply.trim();
 }
 
 export function pollDevice<T extends Auth = Login>(

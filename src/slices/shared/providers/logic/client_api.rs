@@ -25,7 +25,8 @@ fn updatable(client: Client) -> bool {
     client != Client::Antigravity
 }
 
-fn node() -> PathBuf {
+/// What runs Kimi.
+pub(super) fn node() -> PathBuf {
     resources()
         .env_path("HORNHOOF_NODE_BIN")
         .ok()

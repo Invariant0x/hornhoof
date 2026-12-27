@@ -1,4 +1,4 @@
-use super::super::{Access, Dir};
+use super::super::{Access, Dir, Kind};
 use super::{
     Failure, Result,
     relay::Running,
@@ -123,32 +123,23 @@ pub fn run_in(parent: &Dir) -> Result<Dir> {
 }
 
 /// Removes what an earlier run left behind (the server stopped while a client was starting), in the
-/// run folder and in the slice's own scratch folder. Only plain files of that name that belong to this
-/// user.
+/// run folder and in the slice's own scratch folder. Only plain files of that name.
 pub fn sweep_leftovers(granted: Access) {
-    let Ok(run) = run_dir(granted) else { return };
-    let Ok(own) = run.stat("").map(|meta| meta.uid) else {
-        return;
-    };
-    sweep(&run, own);
+    if let Ok(run) = run_dir(granted) {
+        sweep(&run);
+    }
     if let Ok(scratch) = granted.scratch("run") {
-        sweep(&scratch, own);
+        sweep(&scratch);
     }
 }
 
-pub fn sweep(dir: &Dir, owner: u32) {
+pub fn sweep(dir: &Dir) {
     let Ok(entries) = dir.list("") else {
         return;
     };
     for entry in entries {
         let name = entry.name.to_string_lossy();
-        if !(name.starts_with(PREFIX) && name.ends_with(SUFFIX)) {
-            continue;
-        }
-        if dir
-            .stat(&entry.name)
-            .is_ok_and(|meta| meta.is_file() && meta.uid == owner)
-        {
+        if entry.kind == Kind::File && name.starts_with(PREFIX) && name.ends_with(SUFFIX) {
             let _ = dir.remove_file(&entry.name);
         }
     }

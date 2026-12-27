@@ -4,15 +4,13 @@ import type { ClientUpdates, Directory, Feature, TerminalLaneKind } from "@contr
 import { Button } from "#controls";
 import { useCopy } from "#locale";
 import { copy, type Words } from "./copy";
-import { Frame, type Placement } from "./frame";
+import { Frame } from "./frame";
 import { announcer, resolve, type Access, type Phase, type StateHandler, type TerminalChannel, type View as Mirrored } from "./session";
 import { line } from "./text";
 import { cliVersion } from "./update";
 import type { mount } from "./xterm";
 import styles from "./terminal.module.css";
 
-export type { TerminalChannel } from "./session";
-export type { Placement } from "./frame";
 export interface TerminalProps extends Partial<Feature> {
   directory?: Directory;
   memberId?: string;
@@ -28,11 +26,6 @@ export interface TerminalProps extends Partial<Feature> {
   channel?: TerminalChannel;
   /** Where "back" leads, so the button says so: the member's chat (default) or the profile card. */
   returnTo?: "chat" | "profile";
-  /**
-   * "page": a region in the host's content area, under its common header (the host gives it the height).
-   * "screen" (default): a full-screen dialog over the whole app.
-   */
-  placement?: Placement;
 }
 
 const kindWords = {
@@ -282,7 +275,6 @@ function Session({
   clients,
   channel,
   returnTo,
-  placement,
   onState,
   changed = false,
 }: TerminalProps & { access: Access; channel: TerminalChannel; changed?: boolean }) {
@@ -388,7 +380,6 @@ function Session({
       onBack={onBack && back}
       onRefresh={refresh}
       returnTo={returnTo}
-      placement={placement}
     >
       <div className={styles.screen} hidden={missing}>
         {cli.note && <Banner text={cli.note} />}
@@ -413,16 +404,13 @@ function Session({
 
 export default function View(props: TerminalProps) {
   const words = useCopy(copy);
-  const [dismissed, setDismissed] = useState(false);
   const first = useRef<string | undefined>(undefined);
-  if (dismissed) return null;
-  const onBack = props.onBack ?? (() => setDismissed(true));
-  const access = resolve(props.directory, props.memberId, props.channel);
+  const access = resolve(props.directory, props.memberId);
   // No channel is a state, never a local stand-in for a console.
   if ("reason" in access || !props.channel) {
     const blocked = "reason" in access;
     return (
-      <Frame name={line(blocked ? access.name : access.member.name)} state="unavailable" stateName={words.failed} onBack={onBack} returnTo={props.returnTo} placement={props.placement}>
+      <Frame name={line(blocked ? access.name : access.member.name)} state="unavailable" stateName={words.failed} onBack={props.onBack} returnTo={props.returnTo}>
         <Unavailable reason={blocked ? words[access.reason] : words.noService} onConnect={props.onConnect} />
       </Frame>
     );
@@ -431,5 +419,5 @@ export default function View(props: TerminalProps) {
   // it opens the new one and says so instead of silently showing another session.
   first.current ??= access.key;
   const changed = first.current !== access.key;
-  return <Session key={access.key} access={access} {...props} channel={props.channel} onBack={onBack} changed={changed} />;
+  return <Session key={access.key} access={access} {...props} channel={props.channel} changed={changed} />;
 }

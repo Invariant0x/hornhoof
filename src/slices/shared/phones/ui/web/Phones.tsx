@@ -9,7 +9,6 @@ import { copy } from "./copy";
 import s from "./phones.module.css";
 
 export type ShelfProps = Shelved & {
-  off: boolean;
   /** The phone whose screen is being opened. */
   opening: string;
   onOpen: (phone: Registered) => void;
@@ -32,17 +31,17 @@ function Connected({ phone, ...shelf }: ShelfProps & { phone: Registered }) {
       </div>
       <div className={s.cardActions}>
         {phone.screen && (
-          <Button variant="primary" disabled={shelf.off || !!shelf.opening} onClick={() => shelf.onOpen(phone)}>
+          <Button variant="primary" disabled={!!shelf.opening} onClick={() => shelf.onOpen(phone)}>
             <Eye />
             {shelf.opening === phone.id ? t.checking : t.show}
           </Button>
         )}
         {!phone.online && (
-          <Button disabled={shelf.off} onClick={shelf.onPair}>
+          <Button onClick={shelf.onPair}>
             {t.connect}
           </Button>
         )}
-        <Button disabled={shelf.off || shelf.busy !== ""} onClick={() => shelf.onLend(phone.id, false)}>
+        <Button disabled={shelf.busy !== ""} onClick={() => shelf.onLend(phone.id, false)}>
           <PlugZap />
           {t.disconnect}
         </Button>
@@ -69,7 +68,7 @@ function Near({ id, name, note, onConnect, ...shelf }: NearProps) {
         <Notice error>{shelf.failed?.id === id && t[shelf.failed.problem]}</Notice>
       </div>
       {onConnect && (
-        <Button disabled={shelf.off || shelf.busy !== ""} onClick={onConnect}>
+        <Button disabled={shelf.busy !== ""} onClick={onConnect}>
           {t.connect}
         </Button>
       )}

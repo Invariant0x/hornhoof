@@ -4,7 +4,7 @@
 //! may open the screen of a held phone and press on it: that refuses nobody.
 use super::{
     Error, Result,
-    presence::{Ask, Links},
+    presence::{Ask, Latest},
     registry::{Holds, LOCAL, Open, Phone, Registry, SLICE_ID},
 };
 use app_platform::storage::Store;
@@ -88,7 +88,7 @@ impl Lending {
         Self::new(LOCAL, open, work)
     }
     /// The bridge says how to ask whether a phone of this computer is there.
-    pub fn watch_links(&self, links: Arc<dyn Links>) {
+    pub fn watch_links(&self, links: Latest) {
         self.links.set(links);
     }
     /// The phone is the agent's from now on, or why not. Taking what the agent already holds changes nothing.

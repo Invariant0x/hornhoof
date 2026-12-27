@@ -18,12 +18,6 @@ pub struct Computer<'a> {
     pub tools: (&'a str, &'a str),
 }
 
-/// A debug build is what the tests run, in a made-up home: it registers nothing with the computer's launchd.
-const LAUNCHCTL: &str = if cfg!(debug_assertions) {
-    "/usr/bin/true"
-} else {
-    "/bin/launchctl"
-};
 const ADB: [&str; 2] = ["/opt/homebrew/bin/adb", "/usr/local/bin/adb"];
 /// A fixed version, since "latest" cannot be checked: 37.0.3, the stable channel of Google's list
 /// https://dl.google.com/android/repository/repository2-3.xml. The list gives SHA-1
@@ -62,7 +56,7 @@ fn mac_home() -> Option<PathBuf> {
 fn real(home: &Path) -> Computer<'_> {
     Computer {
         home,
-        launchctl: Path::new(LAUNCHCTL),
+        launchctl: Path::new(crate::schedule::tool("/bin/launchctl")),
         adb: &ADB,
         tools: TOOLS,
     }

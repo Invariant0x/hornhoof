@@ -42,7 +42,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use media::{Kind, MAX_BYTES, Thread};
+use media::{MAX_BYTES, Thread};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use store::{Part, Pending, write_new};
@@ -351,7 +351,7 @@ fn storage_failed(err: &StoreError) -> Response {
             "Not enough space in the project for the attachment",
         );
     }
-    eprintln!("[message-media] storage: {:?}", err.code());
+    eprintln!("[message-media] storage: {err}");
     broken("Could not save the attachment")
 }
 
@@ -842,7 +842,7 @@ fn respond(attachment: &Attachment, (body, len, part): (Body, u64, Part)) -> Res
         .header(header::CONTENT_TYPE, content_type)
         .header(
             header::CONTENT_DISPOSITION,
-            media::disposition(Kind::of(&attachment.mime), &attachment.name),
+            media::disposition(&attachment.mime, &attachment.name),
         )
         .header(header::ACCEPT_RANGES, "bytes");
     let built = match part {

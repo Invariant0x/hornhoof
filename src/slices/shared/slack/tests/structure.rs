@@ -380,6 +380,23 @@ async fn a_refused_invitation_holds_up_nothing_and_is_named_at_the_button() {
 }
 
 #[tokio::test]
+async fn an_invitation_slack_did_not_answer_is_sent_again() {
+    let stand = two_departments();
+    stand
+        .fake
+        .set("conversations.invite", Err(WebError::unreachable()));
+    assert_eq!(press(&stand).await.0, 200);
+    let asked = stand.fake.count("conversations.invite");
+    stand
+        .fake
+        .set("conversations.invite", Ok(json!({ "ok": true })));
+    stand.advance(61_000);
+    let _ = stand.engine.poll_once().await;
+    assert!(stand.fake.count("conversations.invite") > asked);
+    assert_eq!(refused_on_panel(&stand).await, json!([]));
+}
+
+#[tokio::test]
 async fn a_right_lost_while_the_ship_is_silent_removes_before_anything_is_taken_in() {
     let stand = two_departments();
     assert_eq!(press(&stand).await.0, 200);

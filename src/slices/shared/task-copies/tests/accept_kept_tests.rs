@@ -1,6 +1,6 @@
-//! F69: `accept_kept` takes a kept bundle only forward. A bundle that comes late never takes newer work out of the
-//! task's branch, one whose commit the branch already holds moves nothing, and none is removed without having been
-//! looked into. `accept_work` (F91), which hands in through the same `accept`, is not changed by this.
+//! F69: `accept_kept` takes the bundle of a slot only forward. A bundle that comes late never takes newer work out of
+//! the task's branch, one whose commit the branch already holds moves nothing, each is looked into, and the slot goes
+//! whatever the end. `accept_work` (F91), which hands in through the same `accept`, is not changed by this.
 use super::*;
 
 const BRANCH: &str = "refs/heads/task-t1";
@@ -24,19 +24,25 @@ fn objects(d: &Desk) -> Vec<std::path::PathBuf> {
     found
 }
 
-/// Machines accepts the bundle kept as session `n` at `commit`, for the task's executor.
+/// Machines accepts the bundle in the slot of session `n` at `commit`, for the task's executor; the slot goes.
 fn take(d: &Desk, n: u8, commit: &str) -> Result<Value, OperationError> {
     let input =
         json!({ "taskId": "t1", "sessionId": hex32(n), "commit": commit, "agentId": "mira" });
-    d.accept_kept(&machines(), &ready_turn(), input)
+    let taken = d.accept_kept(&machines(), &ready_turn(), input);
+    assert!(!slot_of(d, n).exists(), "{taken:?}: the slot stays");
+    taken
 }
 
-/// The next commit of the sessions' own line (it begins on the base), kept as the work of session `n`: its head and
-/// the bytes of its bundle.
-fn keep_work(d: &Desk, n: u8) -> (String, Vec<u8>) {
+fn slot_of(d: &Desk, n: u8) -> std::path::PathBuf {
+    d.w.place.root().join("incoming/t1").join(hex32(n))
+}
+
+/// The next commit of the sessions' own line (it begins on the base), in the slot of session `n`: its head and the
+/// bytes of its bundle.
+fn send_work(d: &Desk, n: u8) -> (String, Vec<u8>) {
     let bytes = d.work_bundle(n);
     let head = sh(&d.w.dir.join("session-work"), &["rev-parse", "HEAD"]);
-    d.kept(&hex32(n), &bytes);
+    d.slot(&hex32(n), &bytes).unwrap();
     (head, bytes)
 }
 
@@ -64,28 +70,42 @@ fn refused(code: &'static str) -> Result<Value, OperationError> {
 fn a_late_bundle_that_parts_from_the_branch_is_branch_moved_and_changes_nothing() {
     let d = desk("late-parts");
     let newer = handed_in(&d, "a.txt");
-    let (late, bytes) = keep_work(&d, 1);
+    let (late, bytes) = send_work(&d, 1);
     let (refs, objects_before) = (refs_of(&mirror(&d)), objects(&d));
-    // The repeat of the same call finds everything as it was, and says the same.
+    // The same work sent again finds everything as it was, and is told the same.
     for call in ["first", "again"] {
+        d.slot(&hex32(1), &bytes).unwrap();
         assert_eq!(take(&d, 1, &late), refused("branch_moved"), "{call}");
         assert_eq!(branch(&d), newer, "{call}");
         assert_eq!(refs_of(&mirror(&d)), refs, "{call}");
         assert_eq!(objects(&d), objects_before, "{call}");
-        assert_eq!(
-            std::fs::read(d.kept_file(&hex32(1))).unwrap(),
-            bytes,
-            "{call}"
-        );
     }
 }
 
+/// Work refused turn after turn takes no place on the ship, and is taken when it goes on from the branch at last.
 #[test]
-fn the_same_work_kept_again_is_unchanged_and_its_bundle_goes() {
+fn work_refused_turn_after_turn_does_not_stand_in_the_way_of_the_next() {
+    let d = desk("late-turns");
+    let newer = handed_in(&d, "a.txt");
+    for n in 1..=5 {
+        let (late, _) = send_work(&d, n);
+        assert_eq!(take(&d, n, &late), refused("branch_moved"), "{n}");
+    }
+    let work = d.w.dir.join("session-work");
+    let from = mirror(&d);
+    sh(&work, &["fetch", "-q", from.to_str().unwrap(), "task-t1"]);
+    sh(&work, &["reset", "-q", "--hard", &newer]);
+    let (next, _) = send_work(&d, 6);
+    assert_eq!(take(&d, 6, &next).unwrap()["outcome"], "taken");
+    assert_eq!(branch(&d), next);
+}
+
+#[test]
+fn the_same_work_sent_again_is_unchanged() {
     let d = desk("late-again");
-    let (head, bytes) = keep_work(&d, 1);
+    let (head, bytes) = send_work(&d, 1);
     assert_eq!(take(&d, 1, &head).unwrap()["outcome"], "taken");
-    d.kept(&hex32(2), &bytes);
+    d.slot(&hex32(2), &bytes).unwrap();
     let objects_before = objects(&d);
     assert_eq!(
         take(&d, 2, &head),
@@ -93,38 +113,35 @@ fn the_same_work_kept_again_is_unchanged_and_its_bundle_goes() {
     );
     assert_eq!(branch(&d), head);
     assert_eq!(objects(&d), objects_before);
-    assert!(!d.kept_file(&hex32(2)).exists());
 }
 
 #[test]
 fn an_older_bundle_whose_commit_the_branch_holds_is_unchanged_and_the_head_stays() {
     let d = desk("late-older");
-    let (older, bytes) = keep_work(&d, 1);
-    let (newer, _) = keep_work(&d, 2);
+    let (older, bytes) = send_work(&d, 1);
+    let (newer, _) = send_work(&d, 2);
     assert_eq!(take(&d, 2, &newer).unwrap()["outcome"], "taken");
     assert_eq!(
         take(&d, 1, &older),
         Ok(json!({ "outcome": "unchanged", "commit": older }))
     );
     assert_eq!(branch(&d), newer);
-    assert!(!d.kept_file(&hex32(1)).exists());
 
     // The same when the base has moved on since: nothing is to be taken, so the base is not asked about.
-    d.kept(&hex32(3), &bytes);
+    d.slot(&hex32(3), &bytes).unwrap();
     base_moves_on(&d);
     assert_eq!(
         take(&d, 3, &older),
         Ok(json!({ "outcome": "unchanged", "commit": older }))
     );
     assert_eq!(branch(&d), newer);
-    assert!(!d.kept_file(&hex32(3)).exists());
 }
 
 #[test]
 fn work_that_goes_on_from_the_branch_is_taken() {
     let d = desk("late-goes-on");
-    let (first, _) = keep_work(&d, 1);
-    let (next, _) = keep_work(&d, 2);
+    let (first, _) = send_work(&d, 1);
+    let (next, _) = send_work(&d, 2);
     assert_eq!(take(&d, 1, &first).unwrap()["outcome"], "taken");
     assert_eq!(branch(&d), first);
     assert_eq!(
@@ -139,19 +156,18 @@ fn work_that_goes_on_from_the_branch_is_taken() {
 /// A machine that names the head the branch already has, over a bundle that holds other work, would lose that work if
 /// the bundle went unread.
 #[test]
-fn the_branchs_head_named_over_a_bundle_of_other_work_is_wrong_commit_and_the_bundle_stays() {
+fn the_branchs_head_named_over_a_bundle_of_other_work_is_wrong_commit() {
     let d = desk("late-named-head");
     let head = handed_in(&d, "a.txt");
-    let (_, bytes) = keep_work(&d, 1);
+    send_work(&d, 1);
     assert_eq!(take(&d, 1, &head), refused("wrong_commit"));
     assert_eq!(branch(&d), head);
-    assert_eq!(std::fs::read(d.kept_file(&hex32(1))).unwrap(), bytes);
 }
 
 #[test]
 fn a_branch_that_moves_while_the_bundle_is_looked_at_is_branch_moved_and_the_new_head_stays() {
     let d = desk("late-moves");
-    let (late, bytes) = keep_work(&d, 1);
+    let (late, _) = send_work(&d, 1);
     let mirror = mirror(&d);
     let head = branch(&d);
     let tree = format!("{head}^{{tree}}");
@@ -162,7 +178,6 @@ fn a_branch_that_moves_while_the_bundle_is_looked_at_is_branch_moved_and_the_new
     });
     assert_eq!(take(&d, 1, &late), refused("branch_moved"));
     assert_eq!(branch(&d), newer);
-    assert_eq!(std::fs::read(d.kept_file(&hex32(1))).unwrap(), bytes);
 }
 
 #[test]
@@ -185,7 +200,7 @@ fn the_contract_names_branch_moved_for_both_ways_of_taking_work() {
 }
 
 // ── The base moves on while a session works (Liza): `accept_kept` checks from the commit the work shares with
-// it, as keep does, but only for a bundle that goes on from the branch's head ─────────────────────────────────
+// it, but only for a bundle that goes on from the branch's head ─────────────────────────────────
 
 /// Every ref of the mirror but the task's branch.
 fn other_refs(d: &Desk) -> Vec<String> {
@@ -201,7 +216,7 @@ fn other_refs(d: &Desk) -> Vec<String> {
 #[test]
 fn work_begun_before_another_task_went_into_the_base_is_taken_turn_after_turn() {
     let d = desk("base-two-turns");
-    let (first, _) = keep_work(&d, 1);
+    let (first, _) = send_work(&d, 1);
     base_moves_on(&d);
     let refs = other_refs(&d);
 
@@ -212,7 +227,7 @@ fn work_begun_before_another_task_went_into_the_base_is_taken_turn_after_turn() 
     // The branch is at the commit of the work itself: nothing is merged on the way.
     assert_eq!(branch(&d), first);
     assert_eq!(other_refs(&d), refs);
-    let (next, _) = keep_work(&d, 2);
+    let (next, _) = send_work(&d, 2);
     assert_eq!(take(&d, 2, &next).unwrap()["outcome"], "taken");
     assert_eq!(branch(&d), next);
     assert_eq!(other_refs(&d), refs);
@@ -222,22 +237,21 @@ fn work_begun_before_another_task_went_into_the_base_is_taken_turn_after_turn() 
 fn work_that_parts_from_the_branch_is_branch_moved_on_a_moved_base_too() {
     let d = desk("base-parts");
     let newer = handed_in(&d, "a.txt");
-    let (late, bytes) = keep_work(&d, 1);
+    let (late, _) = send_work(&d, 1);
     base_moves_on(&d);
     assert_eq!(take(&d, 1, &late), refused("branch_moved"));
     assert_eq!(branch(&d), newer);
-    assert_eq!(std::fs::read(d.kept_file(&hex32(1))).unwrap(), bytes);
 }
 
 /// `accept_kept` itself asks for a branch with a head first, so this is asked of the place.
 #[test]
 fn with_no_head_of_the_branch_work_on_an_earlier_base_is_taken() {
     let d = desk("base-no-branch");
-    let (head, _) = keep_work(&d, 1);
+    let (head, _) = send_work(&d, 1);
     base_moves_on(&d);
     sh(&mirror(&d), &["update-ref", "-d", BRANCH]);
-    let kept = d.w.place.kept("t1", &hex32(1)).unwrap();
-    assert!(d.w.place.accept_kept_from(&kept, &d.t, &head).is_ok());
+    let slot = d.w.place.slot("t1", &hex32(1)).unwrap();
+    assert!(d.w.place.accept_kept_from(&slot, &d.t, &head).is_ok());
     assert_eq!(branch(&d), head);
 }
 
@@ -263,21 +277,21 @@ fn work_that_shares_no_commit_with_the_base_is_not_on_base() {
 fn left_work_the_branch_does_not_take_gets_a_branch_of_its_own() {
     let d = desk("late-left");
     let newer = handed_in(&d, "a.txt");
-    let (late, _) = keep_work(&d, 1);
+    let (late, _) = send_work(&d, 1);
     let input = json!({ "taskId": "t1", "sessionId": hex32(1), "commit": late, "agentId": "mira", "left": true });
     let answer = d.accept_kept(&machines(), &ready_turn(), input).unwrap();
     assert_eq!(answer["outcome"], "aside", "{answer}");
     assert_eq!(branch(&d), newer);
     let aside = format!("refs/heads/left-task-t1-{}", &late[..8]);
     assert_eq!(d.w.mirror_ref(&aside), late);
-    assert!(!d.kept_file(&hex32(1)).exists());
+    assert!(!slot_of(&d, 1).exists());
 }
 
 /// Work of no recorded agent never moves the task's branch, though it would go forward.
 #[test]
 fn left_work_of_no_agent_gets_a_branch_of_its_own() {
     let d = desk("late-nobody");
-    let (late, _) = keep_work(&d, 1);
+    let (late, _) = send_work(&d, 1);
     let branches = || {
         let refs = refs_of(&mirror(&d));
         refs.lines()
@@ -301,7 +315,7 @@ fn left_work_of_no_agent_gets_a_branch_of_its_own() {
 fn a_copy_behind_the_branch_takes_none_of_anothers_work_back() {
     let d = desk("behind");
     let start = branch(&d);
-    let (theirs, _) = keep_work(&d, 1);
+    let (theirs, _) = send_work(&d, 1);
     assert_eq!(take(&d, 1, &theirs).unwrap()["outcome"], "taken");
     let copy = d.w.place.root().join("copies/t1");
     let outbox = open_outbox_in(&d.store, &d.w.place, &ready_turn(), &mira(), "t1").unwrap();
@@ -315,7 +329,7 @@ fn a_copy_behind_the_branch_takes_none_of_anothers_work_back() {
 #[test]
 fn left_work_of_a_task_given_to_another_is_in_the_repository() {
     let d = desk("late-given");
-    let (late, _) = keep_work(&d, 1);
+    let (late, _) = send_work(&d, 1);
     let input = json!({ "taskId": "t1", "sessionId": hex32(1), "commit": late, "agentId": "nobody-of-it", "left": true });
     let answer = d.accept_kept(&machines(), &ready_turn(), input).unwrap();
     assert_eq!(answer["outcome"], "aside", "{answer}");

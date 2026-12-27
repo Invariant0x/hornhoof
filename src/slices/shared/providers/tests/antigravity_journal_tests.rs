@@ -115,7 +115,7 @@ fn a_turn_read_in_pieces_takes_no_answer_of_an_earlier_one() {
 }
 
 #[test]
-fn the_turn_read_again_gives_the_longer_writing_of_its_answer() {
+fn the_turn_read_again_has_ended_with_the_longer_writing_of_its_answer() {
     let mut turn = turn();
     let mut lines = vec![user(4, LETTER), line(planner(8, "DONE", "Да"))];
     assert_eq!(
@@ -124,7 +124,12 @@ fn the_turn_read_again_gives_the_longer_writing_of_its_answer() {
     );
     lines.push(line(planner(8, "DONE", "Да, верно.")));
     lines.push(line(planner(9, "DONE", "Ещё один, более длинный шаг")));
-    assert_eq!(records(&mut turn, &lines), [answered(8, "Да, верно.")]);
+    let out = records(&mut turn, &lines);
+    assert_eq!(out, [Record::User, answered(8, "Да, верно.")]);
+    assert_eq!(
+        super::super::fold(&out),
+        super::super::Progress::Done(Ok("Да, верно.".into()))
+    );
 }
 
 #[test]

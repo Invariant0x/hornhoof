@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { createInbox } from "../../slices/shared/inbox/ui/web/delivery";
 import { fakeInbox, makeDirectory } from "../../slices/shared/inbox/tests/fakeServer";
-import { chatTurnAt } from "../../slices/shared/providers/ui/web";
+import { chatAt } from "../../slices/shared/providers/ui/web";
 import { endpoint } from "../../slices/shared/providers/ui/web/client";
 
 afterEach(() => {
@@ -24,7 +24,7 @@ test("F45: the server's refusal at the threshold, through the real chat client, 
   });
   const inbox = createInbox({
     directory: () => makeDirectory(),
-    ask: async (_id, entry) => (await chatTurnAt(endpoint, "p1", entry)).text,
+    ask: (_id, entry) => chatAt(endpoint, "p1", entry),
   });
   let answered: string | undefined;
   void inbox.deliver({ hasOverride: true, id: "l-1", recipientId: "nav", entry: "Go", history: [] }).then((text) => (answered = text));

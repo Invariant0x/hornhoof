@@ -121,11 +121,11 @@ fn take_back(d: &dyn Docker) -> Result<()> {
 /// allowed, makes the container again once. It never changes how the command ends: what it cannot do is one line
 /// on the error output.
 fn sync_door(d: &dyn Docker, root: &Path) {
-    let outcome = door::sync(d, docker::instance(), &door::bind_probe, &mut |want| {
+    let declined = door::sync(d, docker::instance(), &door::bind_probe, &mut |want| {
         let limits = installed_limits(d).ok_or("Cannot read the current limits.")?;
         lifecycle::install_door(d, root, &limits, &want)
     });
-    if let door::Outcome::Declined(why) = outcome {
+    if let Some(why) = declined {
         eprintln!("Warning: {why}");
     }
 }

@@ -124,8 +124,7 @@ export class VoiceRecorder<S extends Stream = MediaStream> {
       if (this.recorder !== recorder) return;
       this.recorder = undefined;
       this.release();
-      const base = type.split(";")[0];
-      if (base === undefined) return this.set({ kind: "error", code: "failed" });
+      const base = type.split(";")[0]!;
       const file = new File(chunks, voiceName(new Date(since), base), { type: base });
       const seconds = Math.max(1, Math.round((this.deps.now() - since) / 1000));
       if (!file.size) return this.set({ kind: "error", code: "failed" });

@@ -3,7 +3,7 @@
 //! offline, not listed). computer_offline: the machine of a phone plugged into another computer is not online. A phone of
 //! another machine is there by what its machine reports of its key (F69); two machines that report it are a conflict.
 //!
-//! The lending asks about a phone through `Links`, and the bridge answers from the last list of adb it took (every look at
+//! The lending asks about a phone through `Ask`, and the bridge answers from the last list of adb it took (every look at
 //! the phones of the panel takes one) and from the reports of the machines; nothing in the lending reaches adb.
 use super::{
     adb::Device,
@@ -177,20 +177,19 @@ pub(super) fn kind(
     })
 }
 
-/// How the lending asks whether a phone of this computer is there.
-pub(super) trait Links: Send + Sync {
-    fn of(&self, phone: &Phone) -> Link;
-}
-/// The question, once the bridge has said how to answer it; before that nothing says a phone is away.
+/// How the lending asks whether a phone is there, once the bridge has said how to answer it; before that nothing says a
+/// phone is away.
 #[derive(Default)]
-pub(super) struct Ask(Mutex<Option<Arc<dyn Links>>>);
+pub(super) struct Ask(Mutex<Option<Latest>>);
 impl Ask {
-    pub fn set(&self, links: Arc<dyn Links>) {
+    pub fn set(&self, links: Latest) {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(links);
     }
     pub fn link(&self, phone: &Phone) -> Link {
         let asked = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        asked.as_ref().map_or(Link::READY, |links| links.of(phone))
+        asked
+            .as_ref()
+            .map_or(Link::READY, |links| links.link(phone))
     }
 }
 
@@ -212,9 +211,7 @@ impl Latest {
             work: bridge.lending.work(),
         }
     }
-}
-impl Links for Latest {
-    fn of(&self, phone: &Phone) -> Link {
+    fn link(&self, phone: &Phone) -> Link {
         if phone.machine.is_some() {
             return remote(phone, &Sight::new(&*self.fleet, &*self.work));
         }

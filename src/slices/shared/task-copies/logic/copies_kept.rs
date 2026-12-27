@@ -1,32 +1,19 @@
-//! F66 D: the work of a session on another computer kept by task-copies, and the task's branch exported for it.
-//! Three folders of the slice's own beside the copies, never lent to an agent or a lane: `incoming/` (one slot per
-//! session, written by machines), `kept/` (a session's bundle, at most four per task and 1 GiB together) and
-//! `exports/` (the task's branch, packed from the mirror for one read). A kept bundle reaches the mirror only
-//! through `accept_kept_from` and its quarantine.
+//! F66 D: the work of a session on another computer as it comes in, and the task's branch exported for it. Two
+//! folders of the slice's own beside the copies, never lent to an agent or a lane: `incoming/` (one slot per
+//! session, written by machines) and `exports/` (the task's branch, packed from the mirror for one read). What a
+//! slot holds reaches the mirror only through `accept_kept_from` and its quarantine.
 
 use super::super::git::git_mirror_stream;
 use super::*;
-use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::marker::PhantomData;
-use std::sync::{Mutex, MutexGuard};
 
 const INCOMING: &str = "incoming";
-const KEPT: &str = "kept";
 const EXPORTS: &str = "exports";
-/// At most this many kept bundles of a task, and this many bytes of them together.
-const MAX_KEPT: usize = 4;
-const MAX_KEPT_BYTES: u64 = 1 << 30;
+/// Where a version before this one left the bundles it refused; their work stands on the computer that made it.
+const KEPT: &str = "kept";
 /// The step's lock: the mirror, the copies and the record change together, one step at a time.
 const STEP_FILE: &str = "step.lock";
-
-/// The slots being written, by their absolute names: each from its opening until its keep. What a server
-/// before this one left is not among them.
-static SLOTS: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
-
-fn slots() -> MutexGuard<'static, BTreeSet<PathBuf>> {
-    SLOTS.lock().unwrap_or_else(|p| p.into_inner())
-}
 
 thread_local! {
     /// This thread holds step.lock: it is inside a step (F65).
@@ -240,23 +227,29 @@ impl Place {
             .map_err(|_| refuse("unsafe_path", "the export's folder cannot be lent"))
     }
 
-    /// `open_kept_slot`: the slot of `session` (`incoming/<task>/<session>/`), lent to machines to write the
-    /// session's bundle into. KP2, T1: from its opening until its keep the slot is its writer's, and another
-    /// opening is `busy`, however long that takes; what a server before this one left goes at once.
+    /// `open_kept_slot`: the slot of `session` (`incoming/<task>/<session>/`), lent empty to machines to write the
+    /// session's bundle into. What a try before this one left in it goes.
     pub(in super::super) fn open_slot(&self, task: &str, session: &str) -> Result<Lent, Refusal> {
         let slot = self.slot_of(task, session)?;
-        let name = self.abs(&slot)?;
-        if slots().contains(&name) {
-            return Err(refuse("busy", "the session's slot is being written"));
-        }
         self.clear(&slot)?;
         self.make_dir(&slot, "the slot cannot be made")?;
-        let lent = self
-            .root
+        self.root
             .lend(&slot)
-            .map_err(|_| refuse("unsafe_path", "the slot cannot be lent"))?;
-        slots().insert(name);
-        Ok(lent)
+            .map_err(|_| refuse("unsafe_path", "the slot cannot be lent"))
+    }
+
+    /// The slot of `session` as machines left it; none is `no_bundle`.
+    pub(in super::super) fn slot(&self, task: &str, session: &str) -> Result<Dir, Refusal> {
+        self.root
+            .sub(self.slot_of(task, session)?)
+            .map_err(|_| refuse("no_bundle", "the session has no slot"))
+    }
+
+    /// The slot of `session` goes. What cannot be removed now goes at the next opening.
+    pub(in super::super) fn drop_slot(&self, task: &str, session: &str) {
+        if let Ok(slot) = self.slot_of(task, session) {
+            let _ = self.clear(&slot);
+        }
     }
 
     /// The slot of `session`, as a name under the root.
@@ -267,202 +260,13 @@ impl Place {
         self.under(&[INCOMING, task, session])
     }
 
-    /// The task's copy is removed: its export goes with it, and so do its slots unless one is being written.
-    /// What cannot be removed stays: the copy is removed either way.
+    /// The task's copy is removed: what was on its way in and out goes with it. What cannot be removed stays: the
+    /// copy is removed either way.
     pub(in super::super) fn drop_passing(&self, task: &str) {
-        if let Ok(exports) = self.under(&[EXPORTS, task]) {
-            let _ = self.clear(&exports);
-        }
-        if let Ok(incoming) = self.under(&[INCOMING, task])
-            && let Ok(name) = self.abs(&incoming)
-            && !slots().iter().any(|slot| slot.starts_with(&name))
-        {
-            let _ = self.clear(&incoming);
-        }
-    }
-
-    /// `keep_session`: the bundle machines wrote into the session's slot moves into
-    /// `kept/<task>/<session>/task-<task>.bundle`, and the slot goes. Only a plain file, looked at without
-    /// following a link (`unsafe_path`), at most 256 MiB (`too_large`); a session kept already is
-    /// `exists` unless the bytes are the same (then the same answer again); past four bundles or 1 GiB of
-    /// the task's, `kept_full`, and what is kept stays as it is. The bytes kept.
-    pub(in super::super) fn keep(&self, target: &Target, session: &str) -> Result<u64, Refusal> {
-        let slot = self.slot_of(&target.task_id, session)?;
-        // One that nobody opened is what a server before this one left: never kept.
-        let kept = if slots().remove(&self.abs(&slot)?) {
-            self.keep_written(target, session, &slot)
-        } else {
-            Err(refuse("no_bundle", "no slot of this keep holds a bundle"))
-        };
-        // T2: whatever the end. What cannot be removed now goes at the next opening.
-        let _ = self.clear(&slot);
-        kept
-    }
-
-    /// `keep` of a slot that was opened. KB1 (F65): what is kept is a copy checked as accept checks a bundle
-    /// (check B, the same function, [`Place::checked_bundle`], with no commit to compare): anything else is
-    /// `invalid_bundle`, and what is kept stays as it was.
-    fn keep_written(&self, target: &Target, session: &str, slot: &Path) -> Result<u64, Refusal> {
-        let task = target.task_id.as_str();
-        let name = format!("task-{task}.bundle");
-        let file = slot.join(&name);
-        let len = match self.root.stat(&file) {
-            Ok(stat) if stat.is_file() => stat.len,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                return Err(refuse("no_bundle", "the slot holds no bundle"));
-            }
-            _ => {
-                return Err(refuse(
-                    "unsafe_path",
-                    "the slot's bundle is not a plain file",
-                ));
-            }
-        };
-        if len > MAX_BUNDLE {
-            return Err(refuse("too_large", "the bundle is past 256 MiB"));
-        }
-        let invalid_bundle = |why: &str| refuse("invalid_bundle", why.to_owned());
-        // Check B against the mirror as it is now (the task's own, under this step), in accept's order:
-        // the target's names, the mirror taken.
-        self.check_target(target)?;
-        self.take_mirror(target)?;
-        let mirror_rel = self.mirror_rel(target)?;
-        if !self.root.exists(&mirror_rel) {
-            return Err(invalid_bundle("no mirror to check the bundle against"));
-        }
-        let mirror = self.abs(&mirror_rel)?;
-        let base_head = self
-            .commit_of(&mirror, &format!("refs/heads/{}", target.base))?
-            .ok_or_else(|| invalid_bundle("no base in the mirror to check the bundle against"))?;
-        let quarantine_rel = self.under(&[super::accept::QUARANTINE, task])?;
-        self.clear(&quarantine_rel)?;
-        let checked = self
-            .root
-            .open_read(&file)
-            .map_err(|_| refuse("unsafe_path", "the slot's bundle is not a plain file"));
-        // There is no commit to compare; work sharing no history with the base is no bundle of the task.
-        let checked = checked.and_then(|bundle| {
-            self.checked_bundle(
-                target,
-                &mirror_rel,
-                &quarantine_rel,
-                bundle,
-                super::accept::Checking::Keep,
-                &base_head,
-            )
-        });
-        let checked = checked.map_err(|refusal| match refusal.code {
-            "not_on_base" => invalid_bundle(&refusal.message),
-            _ => refusal,
-        });
-        let kept = checked.and_then(|_| {
-            self.keep_checked(task, session, &quarantine_rel.join("incoming.bundle"))
-        });
-        let _ = self.root.remove_dir_all(&quarantine_rel);
-        kept
-    }
-
-    /// The checked copy `copy` (in the quarantine) kept as `session`'s bundle: the same bytes kept already
-    /// are the same answer, other bytes `exists`; past the task's four bundles or 1 GiB `kept_full`.
-    fn keep_checked(&self, task: &str, session: &str, copy: &Path) -> Result<u64, Refusal> {
-        let name = format!("task-{task}.bundle");
-        let len = match self.root.stat(copy) {
-            Ok(stat) if stat.is_file() => stat.len,
-            _ => return Err(refuse("storage", "the checked bundle cannot be read")),
-        };
-        let kept_rel = self.under(&[KEPT, task, session])?;
-        let kept = kept_rel.join(&name);
-        match self.root.stat(&kept) {
-            Ok(stat) if stat.is_file() => {
-                let same = stat.len == len && self.sha_of(&kept)? == self.sha_of(copy)?;
-                return if same {
-                    Ok(len)
-                } else {
-                    Err(refuse("exists", "another bundle of the session is kept"))
-                };
-            }
-            Ok(_) => {
-                return Err(refuse("unsafe_path", "the kept bundle is not a plain file"));
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(_) => return Err(refuse("storage", "the kept bundles cannot be read")),
-        }
-        let (bundles, bytes) = self.kept_of(task)?;
-        if bundles >= MAX_KEPT || bytes.saturating_add(len) > MAX_KEPT_BYTES {
-            return Err(refuse("kept_full", "the task keeps as much as it may"));
-        }
-        self.make_dir(&kept_rel, "the kept folder cannot be made")?;
-        self.root
-            .rename(copy, &kept)
-            .map_err(|_| refuse("storage", "the bundle cannot be kept"))?;
-        Ok(len)
-    }
-
-    /// `kept_of`: how many bundles the task keeps, and their bytes; slots are not counted. Anything that
-    /// cannot be read is `storage` (providers takes it as full).
-    pub(in super::super) fn kept_of(&self, task: &str) -> Result<(usize, u64), Refusal> {
-        if !safe_name(task) {
-            return Err(invalid());
-        }
-        let task_rel = self.under(&[KEPT, task])?;
-        let sessions = match self.root.list(&task_rel) {
-            Ok(sessions) => sessions,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((0, 0)),
-            Err(_) => return Err(refuse("storage", "the kept bundles cannot be read")),
-        };
-        let name = format!("task-{task}.bundle");
-        let (mut bundles, mut bytes) = (0, 0u64);
-        for session in sessions {
-            let rel = task_rel.join(&session.name).join(&name);
-            match self.root.stat(&rel) {
-                Ok(stat) if stat.is_file() => {
-                    bundles += 1;
-                    bytes = bytes.saturating_add(stat.len);
-                }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                _ => return Err(refuse("storage", "a kept bundle cannot be read")),
+        for folder in [EXPORTS, INCOMING, KEPT] {
+            if let Ok(rel) = self.under(&[folder, task]) {
+                let _ = self.clear(&rel);
             }
         }
-        Ok((bundles, bytes))
-    }
-
-    /// The folder a kept bundle of `session` lies in, as `accept_from` reads it; none is `no_kept`.
-    pub(in super::super) fn kept(&self, task: &str, session: &str) -> Result<Dir, Refusal> {
-        if !safe_name(task) || !hex_id(session) {
-            return Err(invalid());
-        }
-        let rel = self.under(&[KEPT, task, session])?;
-        let no_kept = || refuse("no_kept", "no bundle of the session is kept");
-        if !self.is_file(&rel.join(format!("task-{task}.bundle"))) {
-            return Err(no_kept());
-        }
-        self.root.sub(&rel).map_err(|_| no_kept())
-    }
-
-    /// `drop_kept`, and a kept bundle taken: the session's kept folder goes; none is `no_kept`.
-    pub(in super::super) fn drop_kept(&self, task: &str, session: &str) -> Result<(), Refusal> {
-        drop(self.kept(task, session)?);
-        let rel = self.under(&[KEPT, task, session])?;
-        self.root
-            .remove_dir_all(&rel)
-            .map_err(|_| refuse("storage", "the kept bundle cannot be removed"))
-    }
-
-    /// The SHA-256 of a file of the root, read without following a link.
-    fn sha_of(&self, rel: &Path) -> Result<[u8; 32], Refusal> {
-        let mut file = self
-            .root
-            .open_read(rel)
-            .map_err(|_| refuse("unsafe_path", "a bundle cannot be read"))?;
-        let mut hash = Sha256::new();
-        let mut buf = vec![0u8; 64 << 10];
-        loop {
-            match file.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => hash.update(&buf[..n]),
-                Err(_) => return Err(refuse("storage", "a bundle cannot be read")),
-            }
-        }
-        Ok(hash.finalize().into())
     }
 }

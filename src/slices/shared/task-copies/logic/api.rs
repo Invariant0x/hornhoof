@@ -15,7 +15,7 @@ mod target;
 #[path = "../tests/tests.rs"]
 mod tests;
 
-use super::Lent;
+use super::{Dir, Lent};
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 // The tests of this module time their waits with these.
@@ -75,14 +75,6 @@ fn production_place() -> Result<Place, Refusal> {
         .authored(target::author))
 }
 
-/// A step an earlier version made with a copy, and when: its merge into the base and its send.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Mark {
-    commit: String,
-    at: u64,
-}
-
 /// Why a copy was removed when it was not by the owner's hand (`removedWhy`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,11 +91,6 @@ struct Entry {
     target: Target,
     branch: String,
     prepared_at: u64,
-    /// Written by earlier versions only: a merge made here and not sent keeps the copy.
-    #[serde(default)]
-    integrated: Option<Mark>,
-    #[serde(default)]
-    sent: Option<Mark>,
     #[serde(default)]
     removed_at: Option<u64>,
     /// `None` when the owner removed it, and in every record written before the field.
@@ -141,7 +128,7 @@ fn boot() -> &'static str {
     BOOT.get_or_init(|| {
         let mut bytes = [0u8; 16];
         OsRng.fill_bytes(&mut bytes);
-        bytes.iter().map(|b| format!("{b:02x}")).collect()
+        app_platform::ports::linking::hex(&bytes)
     })
 }
 
@@ -275,8 +262,6 @@ impl Entry {
             branch: target.branch(),
             target,
             prepared_at: now,
-            integrated: None,
-            sent: None,
             removed_at: None,
             removed_why: None,
             turns: Vec::new(),
@@ -820,11 +805,11 @@ fn accept_work_in(
     Ok(answer)
 }
 
-// ── F66 D: a session's work kept and taken, the task's branch exported (D-PORTS.md, Liza, F65 KP1-KP4) ──
+// ── F66 D: a session's work taken, the task's branch exported (D-PORTS.md, Liza, F65 KP1-KP4) ──
 
-/// The gate of the four operations a machine of the fleet makes (`open_kept_slot`, `export_bundle`,
-/// `keep_session`, `accept_kept`): the machines slice through its service account. Anyone else is `Forbidden`
-/// before anything is read.
+/// The gate of the three operations a machine of the fleet makes (`open_kept_slot`, `export_bundle`,
+/// `accept_kept`): the machines slice through its service account. Anyone else is `Forbidden` before anything
+/// is read.
 fn machines_only(who: &Principal) -> Result<(), OperationError> {
     if app_platform::documents::crew_actor(who) == Some("machines") {
         Ok(())
@@ -847,8 +832,8 @@ fn session_of(input: &Value) -> Result<(&str, &str), OperationError> {
     Ok((task, session))
 }
 
-/// The session's agent (`agentId`), let in as its own work turn on the task would be (`lend_answer`): KP1, for what reads the mirror or moves it (`export_bundle`, `accept_kept`),
-/// never for what only keeps a session's work.
+/// The session's agent (`agentId`), let in as its own work turn on the task would be (`lend_answer`): KP1, for what
+/// reads the mirror or moves it (`export_bundle`, `accept_kept`).
 fn agent_gates(
     place: &Place,
     data: &Copies,
@@ -899,17 +884,8 @@ fn export_bundle_in(
     })
 }
 
-/// The task has (or had: removed counts, KP1) a copy record: a session of it may keep its work.
-fn recorded(data: &Copies, task: &str) -> Result<(), OperationError> {
-    if data.copies.contains_key(task) {
-        Ok(())
-    } else {
-        Err(OperationError::Invalid("no_copy"))
-    }
-}
-
-/// `open_kept_slot` (D, KP1-KP3): the slot of one call of `keep`, lent to write the session's bundle into; no
-/// gate of the agent (a revoked session's work is kept too). It is its writer's until its keep (T1, T2).
+/// `open_kept_slot` (D): the slot of a session, lent to write its bundle into, when the task has (or had) a copy;
+/// who may work on the task is asked when the bundle is taken.
 fn open_kept_slot_in(
     store: &SliceStore,
     place: &Place,
@@ -919,64 +895,18 @@ fn open_kept_slot_in(
     machines_only(who)?;
     let (task, session) = session_of(input)?;
     record_step(store, place, |data| {
-        recorded(data, task)?;
+        if !data.copies.contains_key(task) {
+            return Err(OperationError::Invalid("no_copy"));
+        }
         let lent = place.open_slot(task, session).map_err(refused)?;
         Ok((lent, false))
     })
 }
 
-/// `keep_session` (D, KP1): the bundle of the slot kept for the session, under the record's lock.
-fn keep_session_in(
-    store: &SliceStore,
-    place: &Place,
-    who: &Principal,
-    input: &Value,
-) -> Result<Value, OperationError> {
-    machines_only(who)?;
-    let (task, session) = session_of(input)?;
-    record_step(store, place, |data| {
-        recorded(data, task)?;
-        // KB1: the bundle is checked against the task's mirror (the record's binding, removed or not).
-        let target = data
-            .copies
-            .get(task)
-            .map(|entry| entry.target.clone())
-            .ok_or(OperationError::Invalid("no_copy"))?;
-        let bytes = place.keep(&target, session).map_err(refused)?;
-        Ok((json!({ "outcome": "kept", "bytes": bytes }), false))
-    })
-}
-
-/// The kept bundle as a branch of its own (`accept_kept` with `left`): no gate of the agent or of the board.
-fn accept_aside_in(
-    store: &SliceStore,
-    place: &Place,
-    task: &str,
-    session: &str,
-    commit: &str,
-) -> Result<Value, OperationError> {
-    let target = record_step(store, place, |data| {
-        let target = data
-            .copies
-            .get(task)
-            .map(|entry| entry.target.clone())
-            .ok_or(OperationError::Invalid("no_copy"))?;
-        let kept = place.kept(task, session).map_err(refused)?;
-        place
-            .accept_aside(&kept, &target, commit)
-            .map_err(refused)?;
-        drop(kept);
-        let _ = place.drop_kept(task, session);
-        Ok((target, false))
-    })?;
-    place.push_aside(&target);
-    Ok(json!({ "outcome": "aside", "commit": commit }))
-}
-
-/// `accept_kept` (D): machines takes a kept bundle into the task's branch for the session's agent, who
-/// may work on the task, as `accept_work` takes a hand-in: through the same quarantine, only
-/// `task-<task>`, at exactly `commit`, and only forward ([`Place::accept_kept_from`]). Taken or
-/// `unchanged`, the bundle goes; refused (`no_room` too), it stays.
+/// `accept_kept` (D): machines takes the bundle of a session's slot into the task's branch for the session's
+/// agent, who may work on the task, as `accept_work` takes a hand-in: through the same quarantine, only
+/// `task-<task>`, at exactly `commit`, and only forward ([`Place::accept_kept_from`]). Whatever becomes of it, the
+/// slot goes: work that is refused stands on the computer that made it, and comes again with its next turn.
 fn accept_kept_in(
     store: &SliceStore,
     place: &Place,
@@ -990,46 +920,53 @@ fn accept_kept_in(
     let commit = input["commit"]
         .as_str()
         .ok_or(OperationError::Invalid("invalid_input"))?;
-    let taken = record_step(store, place, |data| {
+    let into_branch = |data: &Copies, slot: &Dir, target: &Target| -> Result<_, OperationError> {
         let member = agent_gates(place, data, task, input, turn)?;
-        let entry = data
-            .copies
-            .get(task)
-            .cloned()
-            .ok_or(OperationError::Internal)?;
         let given = resolve(&member, task).map_err(|r| OperationError::Invalid(r.code))?;
-        if given != entry.target {
+        if given != *target {
             return Err(OperationError::Invalid("repository_changed"));
         }
-        let kept = place.kept(task, session).map_err(refused)?;
-        let bundle = format!("{}.bundle", entry.target.branch());
-        let size = kept
+        let bundle = format!("{}.bundle", target.branch());
+        let size = slot
             .stat(&bundle)
-            .map_err(|_| OperationError::Internal)?
+            .map_err(|_| OperationError::Invalid("no_bundle"))?
             .len;
         let free = place.free_bytes().ok_or(OperationError::Internal)?;
         if !room_for_bundle(size, free) {
             return Err(OperationError::Invalid("no_room"));
         }
         let moved = place
-            .accept_kept_from(&kept, &entry.target, commit)
+            .accept_kept_from(slot, target, commit)
             .map_err(refused)?;
-        let outcome = if moved { "taken" } else { "unchanged" };
-        drop(kept);
-        let _ = place.drop_kept(task, session);
-        let answer = json!({ "outcome": outcome, "commit": commit });
-        Ok(((answer, entry.target), false))
-    });
-    let (answer, target) = match taken {
-        // What a disconnected computer left is never turned away for its task's sake, given to another or not.
-        Err(OperationError::Invalid(_) | OperationError::Forbidden) if input["left"] == true => {
-            return accept_aside_in(store, place, task, session, commit);
-        }
-        taken => taken?,
+        Ok(if moved { "taken" } else { "unchanged" })
     };
-    sweep(store, place, &turn.board, &target, now_ms())?;
-    place.push_task(&target);
-    Ok(answer)
+    let (outcome, target) = record_step(store, place, |data| {
+        let target = data
+            .copies
+            .get(task)
+            .map(|entry| entry.target.clone())
+            .ok_or(OperationError::Invalid("no_copy"))?;
+        let slot = place.slot(task, session).map_err(refused)?;
+        let taken = match into_branch(data, &slot, &target) {
+            // What a disconnected computer left is never turned away for its task's sake, given to another or not.
+            Err(OperationError::Invalid(_) | OperationError::Forbidden)
+                if input["left"] == true =>
+            {
+                let aside = place.accept_aside(&slot, &target, commit);
+                aside.map(|()| "aside").map_err(refused)
+            }
+            taken => taken,
+        };
+        place.drop_slot(task, session);
+        Ok(((taken?, target), false))
+    })?;
+    if outcome == "aside" {
+        place.push_aside(&target);
+    } else {
+        sweep(store, place, &turn.board, &target, now_ms())?;
+        place.push_task(&target);
+    }
+    Ok(json!({ "outcome": outcome, "commit": commit }))
 }
 
 /// In the ship's own repository a branch of a finished task that the base holds goes by itself, with its copy:
@@ -1052,7 +989,6 @@ fn sweep(
                 || entry.removed_at.is_some()
                 || turn_running(entry)
                 || !room::finished_in(board, task)
-                || !matches!(place.kept_of(task), Ok((0, _)))
                 || !place.merged(&entry.target)
                 || place.remove_as(&entry.target, |_| {}).is_err()
             {
@@ -1203,13 +1139,6 @@ pub(super) fn open_kept_slot(who: &Principal, input: &Value) -> Result<Lent, Ope
     machines_only(who)?;
     let (store, place, _) = configured_step()?;
     open_kept_slot_in(&store, &place, who, input)
-}
-
-/// Operation `keep_session` (D) against the configured data.
-pub(super) fn keep_session(who: &Principal, input: &Value) -> Result<Value, OperationError> {
-    machines_only(who)?;
-    let (store, place, _) = configured_step()?;
-    keep_session_in(&store, &place, who, input)
 }
 
 /// Operation `accept_kept` (D) against the configured data.

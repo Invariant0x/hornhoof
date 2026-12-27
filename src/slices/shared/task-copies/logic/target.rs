@@ -3,9 +3,9 @@
 //! with none named, the ship's own, which is the mirror itself. A task once begun stays where it began. No
 //! slice is imported; the record is read and operations are called through the platform.
 
-use super::copies::{Refusal, Target};
+use super::copies::{Refusal, Target, refuse};
 use app_core::access::Principal;
-use app_platform::operations::OperationError;
+use app_platform::{operations::OperationError, ports::linking::hex};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -149,9 +149,7 @@ pub(super) fn choose(board: &Value, task_id: &str, ship: Option<Ship>) -> Result
     let (department, folder, url, base) = match ship {
         Some(ship) if !ship.url.is_empty() => (
             SHIP.to_owned(),
-            Sha256::digest(ship.url.as_bytes())[..8]
-                .iter()
-                .fold("r".to_owned(), |name, byte| format!("{name}{byte:02x}")),
+            format!("r{}", hex(&Sha256::digest(ship.url.as_bytes())[..8])),
             ship.url,
             ship.branch,
         ),
@@ -176,15 +174,6 @@ pub(super) fn choose(board: &Value, task_id: &str, ship: Option<Ship>) -> Result
 /// Whether the task has a repository to work in at all.
 pub(super) fn works(board: &Value, task_id: &str) -> Result<(), Refusal> {
     choose(board, task_id, ship()?).map(drop)
-}
-
-fn refuse(code: &'static str, message: &str) -> Refusal {
-    Refusal {
-        code,
-        message: message.to_owned(),
-        files: Vec::new(),
-        reason: None,
-    }
 }
 
 /// The repository kept on the ship that `input` of `source` names; `None` when that one has an address.

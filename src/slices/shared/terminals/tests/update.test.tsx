@@ -89,7 +89,7 @@ test.each(languages)("F94 %s: the update button is named in full, the reload is 
   const words = copy[language];
   const html = renderToStaticMarkup(
     <LocaleProvider initial={language}>
-      <Frame name="Lara" state="live" stateName="live" placement="page" onRefresh={vi.fn()} action={<UpdateButton version="2.1.360" onPress={vi.fn()} />}>
+      <Frame name="Lara" state="live" stateName="live" onRefresh={vi.fn()} action={<UpdateButton version="2.1.360" onPress={vi.fn()} />}>
         <div />
       </Frame>
     </LocaleProvider>,

@@ -267,6 +267,12 @@ pub(super) fn open_user_temp(sub: &str) -> io::Result<Dir> {
     Ok(dir)
 }
 
+/// A folder like that of [`Resources::temp`] for the platform itself: `<temp>/hornhoof-<prefix>…`.
+pub(crate) fn platform_temp(prefix: &str) -> io::Result<TempDir> {
+    let place = |tail: &str| Ok(temp_base()?.join(format!("hornhoof-{tail}")));
+    make_temp(prefix, &place, || unique("").replace(['.', '/'], ""))
+}
+
 /// A new folder named `<prefix><fresh>` by `place`, tried again with another name (up to 16 times) when taken.
 fn make_temp(
     prefix: &str,

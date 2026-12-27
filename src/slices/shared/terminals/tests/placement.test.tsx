@@ -18,7 +18,7 @@ test("on a page the terminal is a region under the host's header, not a dialog o
   for (const language of ["en", "ru", "pt-BR"] as const) {
     const html = renderToStaticMarkup(
       <LocaleProvider initial={language}>
-        <View directory={directory} memberId="a" placement="page" onBack={vi.fn()} />
+        <View directory={directory} memberId="a" onBack={vi.fn()} />
       </LocaleProvider>,
     );
     expect(html.startsWith("<section"), language).toBe(true);
@@ -31,19 +31,12 @@ test("on a page the terminal is a region under the host's header, not a dialog o
 });
 
 test("on a page the profile card is named as the way back", () => {
-  const html = renderToStaticMarkup(<View directory={directory} memberId="a" placement="page" returnTo="profile" onBack={vi.fn()} />);
+  const html = renderToStaticMarkup(<View directory={directory} memberId="a" returnTo="profile" onBack={vi.fn()} />);
   expect(html).toContain(copy.en.backProfile);
 });
 
-test("without a placement the terminal keeps its full-screen dialog", () => {
-  const html = renderToStaticMarkup(<View directory={directory} memberId="a" onBack={vi.fn()} />);
-  expect(html.startsWith("<dialog")).toBe(true);
-  expect(html).not.toContain("data-placement");
-});
-
-test("on a page Escape stays with the console: only the dialog turns its cancel into the way back", () => {
+test("on a page Escape stays with the console", () => {
   // Esc is a key of vim, less and every CLI menu; a page has no cancel event to borrow it.
-  expect(frameSource).toMatch(/onCancel=/);
   for (const source of [frameSource, viewSource]) expect(source).not.toMatch(/key === "Escape"/);
 });
 
@@ -53,7 +46,7 @@ test("F66: with keys reaching the console the bar has no typing badge or keyboar
     const bar = (flags: { typing?: boolean; readOnly?: boolean }) =>
       renderToStaticMarkup(
         <LocaleProvider initial={language}>
-          <Frame name="Lara" state="live" stateName="live" placement="page" onBack={vi.fn()} onRefresh={vi.fn()} {...flags}>
+          <Frame name="Lara" state="live" stateName="live" onBack={vi.fn()} onRefresh={vi.fn()} {...flags}>
             <div />
           </Frame>
         </LocaleProvider>,

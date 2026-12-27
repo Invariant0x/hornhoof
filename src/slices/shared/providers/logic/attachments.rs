@@ -340,7 +340,7 @@ pub(super) enum Place<'a> {
 
 /// The slice's own folder for one agent's files: private, one per agent.
 fn own_place(agent: &str) -> std::io::Result<Dir> {
-    let hex: String = agent.bytes().map(|b| format!("{b:02x}")).collect();
+    let hex = app_platform::ports::linking::hex(agent.as_bytes());
     super::super::resources()
         .scratch("cli-media")?
         .sub_create(hex, 0o700)

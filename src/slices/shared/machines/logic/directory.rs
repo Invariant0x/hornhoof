@@ -6,8 +6,6 @@ use super::{
     },
     transport::{self, Transport},
 };
-use app_platform::storage::{SliceStore, Store};
-use app_platform::work::Liveness;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -15,13 +13,11 @@ use std::{
     time::Duration,
 };
 
-const SLICE_ID: &str = "shared/machines";
 const PATH: &str = "links.json";
 pub type Shared = Arc<Directory>;
 
 pub struct Directory {
     pub identity: Identity,
-    store: SliceStore,
     book: Mutex<Book>,
     send: Transport,
     /// How long the server holds a poll of a machine with nothing to say, in milliseconds.
@@ -111,6 +107,15 @@ pub struct Book {
     pub heirs: std::collections::BTreeMap<String, (String, String)>,
 }
 
+/// The book as its file has it: empty while there is no file, an error when it cannot be read.
+fn read_book(own: &super::super::Dir) -> Result<Book> {
+    match own.read(PATH) {
+        Ok(file) => serde_json::from_slice(&file).map_err(|_| Error::STORAGE),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Book::default()),
+        Err(_) => Err(Error::STORAGE),
+    }
+}
+
 /// The server a machine of the fleet speaks to.
 pub struct Remote {
     pub origin: String,
@@ -124,20 +129,12 @@ pub fn online(seen: u64) -> bool {
 }
 
 impl Directory {
-    /// `own` is the slice's own private folder (grant `identity`, `<private>/machines`): the store of the links
-    /// is opened on the private folder above it, so both name the same place.
+    /// `own` is the slice's own private folder (grant `identity`, `<private>/machines`).
     pub fn open(own: &super::super::Dir, send: Transport) -> Result<Shared> {
-        let private = own.path().parent().ok_or(Error::STORAGE)?;
-        let store = Store::open_private_slice(SLICE_ID, private, 8 * 1024 * 1024)
-            .map_err(|_| Error::STORAGE)?;
-        if store.data_dir() != own.path() {
-            return Err(Error::STORAGE);
-        }
         let identity = Identity::load(own)?;
-        let book: Book = store.read_json(PATH)?.unwrap_or_default();
+        let book = read_book(own)?;
         Ok(Arc::new(Self {
             identity,
-            store,
             book: Mutex::new(book),
             send,
             poll_hold: std::sync::atomic::AtomicU64::new(POLL_HOLD.as_millis() as u64),
@@ -399,9 +396,9 @@ impl Directory {
             std::sync::atomic::Ordering::Relaxed,
         );
     }
-    /// What the fleet knows of a machine now (read only); none when it is not a machine of the fleet.
-    pub fn fleet_liveness(&self, id: &str) -> Result<Option<Liveness>> {
-        self.read(|book| book.fleet.liveness_of(id))
+    /// See [`super::fleet::Fleet::at_hand`].
+    pub fn at_hand(&self, id: &str) -> Result<()> {
+        self.read(|book| book.fleet.at_hand(id))?
     }
     /// Whether the machine still runs a turn of the agent (read only).
     pub fn holds_turn(&self, machine: &str, agent: &str) -> Result<Option<bool>> {
@@ -423,8 +420,7 @@ impl Directory {
     }
     /// The joined client as the file says now: another process of this installation reads what the server has written since it opened.
     pub(super) fn kept_client(&self) -> Result<Option<super::client::Client>> {
-        let book: Option<Book> = self.store.read_json(PATH).map_err(|_| Error::STORAGE)?;
-        Ok(book.and_then(|book| book.client))
+        Ok(read_book(&self.own)?.client)
     }
     pub fn update<T>(&self, op: impl FnOnce(&mut Book) -> Result<T>) -> Result<T> {
         let mut current = self.book.lock().map_err(|_| Error::STORAGE)?;
@@ -435,9 +431,8 @@ impl Directory {
         // download that is minutes, and the ship takes its computers for gone.
         let kept = |book: &Book| serde_json::to_vec(book).map_err(|_| Error::STORAGE);
         if kept(&next)? != kept(&current)? {
-            self.store
-                .write_json(PATH, &next)
-                .map_err(|_| Error::STORAGE)?;
+            let file = serde_json::to_vec_pretty(&next).map_err(|_| Error::STORAGE)?;
+            self.own.write(PATH, &file, 0o600)?;
         }
         *current = next;
         Ok(result)

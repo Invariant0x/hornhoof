@@ -368,7 +368,7 @@ impl Folder {
             live(|live| live.percent = (size * 100 / release.size.max(1)) as u8);
         }
         drop(file);
-        let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        let digest = crate::ports::linking::hex(&hash.finalize());
         if size != release.size || digest != release.sha256 {
             return Err("update_integrity");
         }

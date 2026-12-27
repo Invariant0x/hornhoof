@@ -9,8 +9,8 @@
 //! `accept_work`; `end_turn` takes the mark away when the lane stops.
 //!
 //! F66 D, F69, for the machines slice alone, through its service account: the work of a session on another
-//! computer kept (`open_kept_slot`, `keep_session`) and taken into the task's branch (`accept_kept`), and the
-//! task's branch exported for it (`export_bundle`), in folders of task-copies' own never lent to an agent.
+//! computer received (`open_kept_slot`) and taken into the task's branch (`accept_kept`), and the task's branch
+//! exported for it (`export_bundle`), in folders of task-copies' own never lent to an agent.
 
 use super::Lent;
 use app_core::access::Principal;
@@ -39,7 +39,6 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
         "received_tasks" => super::api::received_tasks(),
         "keep_result" => super::api::keep_result(&input),
         "forget_ship" => super::api::forget_ship(),
-        "keep_session" => super::api::keep_session(who, &input),
         "accept_kept" => super::api::accept_kept(who, &input),
         "end_turn" => {
             let task = input["taskId"]

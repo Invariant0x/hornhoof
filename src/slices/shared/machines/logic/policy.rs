@@ -143,35 +143,24 @@ pub fn profiles(catalog: &Value) -> Value {
     json!({"active":active,"profiles":list})
 }
 
-/// The limited local port and reply fields that the server of this fleet is answered from.
-/// A lent chat or session as this computer runs it: the body without `runtime`, the computer's own name
-/// for the agent, and what goes to providers.
-fn lent(from: &str, grant: &str, path: &str, body: Value) -> Result<(Value, String, Value)> {
-    // `runtime` is the word of our own client of a machine of the fleet, at home: what a peer writes there is not forwarded.
-    let body = delegation::without_runtime(body);
-    let profile = field(&body, "expectedProfile")?;
-    // F91: a computer of the fleet runs its own ship's task in a copy of that task; a borrowed
-    // subscription's computer never does.
-    let ships = grant == delegation::FLEET;
-    delegation::validate_for(path, &body, ships)?;
-    let original = body["agentId"].as_str().unwrap_or("standalone");
-    let alias = delegation::local_id(from, grant, profile, original);
-    let mut private = delegation::lent_body(&body, &alias);
-    if ships && body.get("taskId").is_some() {
-        private["taskId"] = body["taskId"].clone();
+/// A chat or session of the server `from` as this computer runs it: the computer's own name for the agent, and what
+/// goes to providers.
+fn lent(from: &str, path: &str, body: &Value) -> Result<(String, Value)> {
+    let profile = field(body, "expectedProfile")?;
+    delegation::validate(path, body)?;
+    let alias = delegation::local_id(from, profile, field(body, "agentId")?);
+    let mut private = body.clone();
+    private["agentId"] = json!(alias);
+    // F91: the ship's task is worked on here in a copy of that task.
+    if body.get("taskId").is_some() {
         private["taskTurn"] = json!("work");
         private["received"] = json!(true);
     }
-    Ok((body, alias, private))
+    Ok((alias, private))
 }
 
-async fn profile_request(
-    port: &Port,
-    from: &str,
-    grant: &str,
-    path: &str,
-    body: Value,
-) -> Result<Value> {
+/// The limited local port and reply fields that the server of this fleet is answered from.
+async fn profile_request(port: &Port, from: &str, path: &str, body: Value) -> Result<Value> {
     Ok(match path {
         "rates" => {
             permitted(&["expectedProfile"], &body)?;
@@ -202,7 +191,7 @@ async fn profile_request(
             models(&invoke(port, path, Some(body)).await?)?
         }
         "chat" | "session" => {
-            let (body, alias, private) = lent(from, grant, path, body)?;
+            let (alias, private) = lent(from, path, &body)?;
             let answer = invoke(port, path, Some(private)).await?;
             if path == "chat" {
                 json!({"reply":field(&answer,"reply")?})
@@ -225,11 +214,7 @@ async fn profile_request(
             } else if body["action"] == "input" {
                 json!({"accepted":answer["accepted"].as_u64(),"seq":answer["seq"].as_u64()})
             } else {
-                let mut view = delegation::session_response(&answer, &body, &alias)?;
-                if grant == delegation::FLEET {
-                    view["write"] = json!(answer["write"] == true);
-                }
-                view
+                delegation::session_response(&answer, &body, &alias)?
             }
         }
         _ => return Err(Error::DENIED),
@@ -251,8 +236,7 @@ impl Directory {
     pub(super) async fn ship_turn(&self, server: &str, body: Value) -> (u16, Value) {
         let asked = async {
             let port = self.port().ok_or(Error::RUNTIME_NOT_READY)?;
-            field(&body, "agentId")?;
-            let (_, _, private) = lent(server, delegation::FLEET, "chat", body)?;
+            let (_, private) = lent(server, "chat", &body)?;
             port.call(
                 "shared/providers",
                 Method::POST,
@@ -317,7 +301,7 @@ impl Directory {
                 catalog(&port).await?
             } else {
                 match field(&body, "action")? {
-                    "add" => delegation::validate_add(&body, true)?,
+                    "add" => delegation::validate_add(&body)?,
                     "delete" | "sign-out" => only(&["action", "id"])?,
                     _ => return Err(Error::INVALID),
                 }
@@ -345,10 +329,7 @@ impl Directory {
                 ],
             ));
         }
-        if matches!(path, "chat" | "session") {
-            field(&body, "agentId")?;
-        }
-        profile_request(&port, server, delegation::FLEET, path, body).await
+        profile_request(&port, server, path, body).await
     }
 }
 

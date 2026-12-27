@@ -22,27 +22,6 @@ const CLEAN: &str = "clean";
 /// In the copy of a task of the ship's own repository: what stands in for it, the copy's `origin`.
 pub(super) const ORIGIN: &str = ".git/origin.git";
 
-/// Git's arguments bringing the base the turn pushed into its `origin` into the copy's base, forward only.
-/// Taken from the clone's own record of the push (`origin/<base>`): `origin` itself is written anew by any
-/// package, a turn torn before its hand-up and begun again included.
-fn pushed(base: &str) -> Vec<String> {
-    let spec = format!("refs/remotes/origin/{base}:refs/heads/{base}");
-    [
-        "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
-        "core.fsmonitor=false",
-        "fetch",
-        "--quiet",
-        "--no-tags",
-        "--update-head-ok",
-        ".",
-        spec.as_str(),
-    ]
-    .map(str::to_owned)
-    .to_vec()
-}
-
 /// In the copy, when the ship's repository is its own: the name of its base.
 const SHIP_BASE: &str = ".git/ship-base";
 /// The ref of the base as the ship last gave it: what it holds is no news from this computer.
@@ -72,6 +51,16 @@ fn lend(input: &Value, part: &str) -> Result<Lent, OperationError> {
     task_copy::copies_open(&service, "open_received", input)
 }
 
+/// What an earlier turn left in the mail goes.
+fn drop_stale(mail: &Lent) -> Result<(), &'static str> {
+    for stale in [BUNDLE, HEAD, CLEAN] {
+        if mail.exists(stale) {
+            mail.remove_file(stale).map_err(|_| "storage")?;
+        }
+    }
+    Ok(())
+}
+
 /// Before the turn: the ship's package goes into the copy.
 pub(in super::super) async fn take(
     copy: &Lent,
@@ -79,11 +68,7 @@ pub(in super::super) async fn take(
     home: &Path,
     task: &str,
 ) -> Result<(), &'static str> {
-    for stale in [BUNDLE, HEAD, CLEAN] {
-        if mail.exists(stale) {
-            mail.remove_file(stale).map_err(|_| "storage")?;
-        }
-    }
+    drop_stale(mail)?;
     let package = mail.read(PACKAGE).map_err(|_| "no_copy")?;
     apply(copy, home, task, &package).await
 }
@@ -135,11 +120,7 @@ async fn all_given(copy: &Lent, home: &Path, task: &str) -> Result<bool, &'stati
 pub(in super::super) async fn leave(task: &str) -> Result<(), &'static str> {
     let part = |part| lend(&json!({ "taskId": task }), part).map_err(|_| "copies_unavailable");
     let (copy, mail) = (part("copy")?, part("mail")?);
-    for stale in [BUNDLE, HEAD, CLEAN] {
-        if mail.exists(stale) {
-            mail.remove_file(stale).map_err(|_| "storage")?;
-        }
-    }
+    drop_stale(&mail)?;
     // Never made: nothing of anybody's is in it.
     if have(&copy).is_none() {
         return mail.write(CLEAN, b"", 0o600).map_err(|_| "storage");
@@ -245,6 +226,7 @@ fn named(commit: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// Git in the copy, inside the boundary.
 async fn git(
     copy: &Lent,
     home: &Path,
@@ -261,22 +243,12 @@ async fn git(
     .chain(args)
     .map(|piece| (*piece).to_owned())
     .collect::<Vec<_>>();
-    entered(copy, home, &line, input).await
-}
-
-/// Git in the copy, inside the boundary, with a whole line of arguments.
-async fn entered(
-    copy: &Lent,
-    home: &Path,
-    line: &[String],
-    input: Vec<u8>,
-) -> Result<Vec<u8>, &'static str> {
     let git = super::super::super::resources()
         .program(None, &GIT)
         .ok()
         .flatten()
         .ok_or("git_unavailable")?;
-    let (program, line) = line_of(copy.enter(&git, line))?;
+    let (program, line) = line_of(copy.enter(&git, &line))?;
     bundled(&program, &line, home, input, MAX_BUNDLE).await
 }
 
@@ -417,8 +389,19 @@ pub(in super::super) async fn hand_up(
     // With the base beside it the ship's head goes again, so that the bundle always names the task's branch.
     let not = match &base {
         Some(base) => {
-            // What the turn pushed into the base of its `origin` is the copy's base too, forward only.
-            let _ = entered(copy, home, &pushed(base), Vec::new()).await;
+            // What the turn pushed into the base of its `origin` is the copy's base too, forward only. Taken from
+            // the clone's own record of the push (`origin/<base>`): `origin` itself is written anew by any package,
+            // a turn torn before its hand-up and begun again included.
+            let spec = format!("refs/remotes/origin/{base}:refs/heads/{base}");
+            let fetch = [
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--update-head-ok",
+                ".",
+                &spec,
+            ];
+            let _ = git(copy, home, &fetch, Vec::new()).await;
             format!("^refs/ship/task-{task}^@")
         }
         None => format!("^refs/ship/task-{task}"),

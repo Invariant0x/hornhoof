@@ -139,7 +139,7 @@ fn chosen(member: &Value, key: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The member's raw choice of model and effort, as the crew record holds it ("auto" is none).
+/// The raw choice of model and effort of a member, as the crew record holds it, or of a chat request ("auto" is none).
 pub(crate) fn choice(member: &Value) -> (Option<String>, Option<String>) {
     (chosen(member, "model"), chosen(member, "effort"))
 }
@@ -211,11 +211,6 @@ pub(crate) fn catalog(profile: &str) -> Vec<Value> {
         .find(|(p, _)| p == profile)
         .map(|(_, m)| m.clone())
         .unwrap_or_default()
-}
-
-/// A chat request's own choice ("auto" and empty are none).
-pub(crate) fn request_choice(body: &Value) -> (Option<String>, Option<String>) {
-    choice(body)
 }
 
 /// F46 v2: the effort a chat request takes to the CLI is the assigned one (`effort_for`), so the

@@ -64,7 +64,8 @@ impl Turn {
     }
 
     /// New lines of the journal as `fold` takes them: our message, then its final answer and nothing else.
-    /// Inner fields (thinking, tool calls) are never read out. A line that is not a step is passed over.
+    /// Inner fields (thinking, tool calls) are never read out. A line that is not a step is passed over. Lines read
+    /// again give our message again: a turn left behind by its request is read from its start.
     pub(super) fn records(&mut self, lines: &[&str]) -> Vec<Record> {
         let mut records = Vec::new();
         let mut answer: Option<(u64, String)> = None;
@@ -72,13 +73,13 @@ impl Turn {
             .iter()
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         {
-            let Some(ours) = self.step else {
-                if let Some(index) = self.asked(&step) {
-                    self.step = Some(index);
-                    records.push(Record::User);
-                }
-                continue;
-            };
+            if let Some(index) = self.asked(&step)
+                && self.step.is_none_or(|ours| ours == index)
+            {
+                self.step = Some(index);
+                records.push(Record::User);
+            }
+            let Some(ours) = self.step else { continue };
             let Some((index, text)) = final_of(&step).filter(|(index, _)| *index > ours) else {
                 continue;
             };

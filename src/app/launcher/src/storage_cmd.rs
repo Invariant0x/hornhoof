@@ -1,6 +1,5 @@
 //! Storage ownership, quota, usage, and backup footprint inspection for an instance (I3).
 
-use crate::backup;
 use crate::docker::{self, Docker, SERVICE_RUN};
 use crate::lifecycle;
 use std::path::Path;
@@ -86,55 +85,11 @@ pub fn container_quota_bytes(d: &dyn Docker, container: &str) -> Option<u64> {
         .ok()
 }
 
-pub fn classify_pressure(quota_bytes: Option<u64>, used_bytes: u64) -> &'static str {
-    let Some(quota) = quota_bytes else {
-        return "unknown";
-    };
-    app_core::storage_pressure::classify_usage(quota, used_bytes)
-}
-
-fn parse_du_volumes(
-    out: &str,
-    data_volume: Option<&str>,
-    private_volume: Option<&str>,
-) -> crate::Result<(u64, u64)> {
-    let mut data_bytes: Option<u64> = None;
-    let mut private_bytes: Option<u64> = None;
-    for line in out.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        let mut parts = line.split_whitespace();
-        let bytes = parts
-            .next()
-            .and_then(|s| s.parse::<u64>().ok())
-            .ok_or_else(|| "Invalid size reported for Hornhoof volume.".to_string())?;
-        let target = parts
-            .next()
-            .ok_or_else(|| "Invalid size reported for Hornhoof volume.".to_string())?;
-        if parts.next().is_some() {
-            return Err("Unexpected trailing tokens in volume size output.".to_string());
-        }
-        match target {
-            "/vol-data" => {
-                if data_bytes.replace(bytes).is_some() {
-                    return Err("Duplicate size entry reported for data volume.".to_string());
-                }
-            }
-            "/vol-private" => {
-                if private_bytes.replace(bytes).is_some() {
-                    return Err("Duplicate size entry reported for private volume.".to_string());
-                }
-            }
-            _ => {}
-        }
-    }
-    let db = match data_volume {
-        Some(vol) => data_bytes.ok_or_else(|| format!("Cannot read size of volume {vol}."))?,
-        None => 0,
-    };
-    let pb = match private_volume {
-        Some(vol) => private_bytes.ok_or_else(|| format!("Cannot read size of volume {vol}."))?,
-        None => 0,
-    };
-    Ok((db, pb))
+/// What `du -sb` said of the folder a volume was put at.
+fn size_of(out: &str, at: &str, volume: &str) -> crate::Result<u64> {
+    out.lines()
+        .find_map(|line| line.trim().strip_suffix(at)?.trim_end().parse().ok())
+        .ok_or_else(|| format!("Cannot read size of volume {volume}."))
 }
 
 fn measure_volumes_bytes(
@@ -143,30 +98,26 @@ fn measure_volumes_bytes(
     data_volume: Option<&str>,
     private_volume: Option<&str>,
 ) -> crate::Result<(u64, u64)> {
-    let mut args: Vec<String> = SERVICE_RUN.map(String::from).to_vec();
-    args.extend(["--entrypoint".to_string(), "du".to_string()]);
-    let mut targets = Vec::new();
-    if let Some(v) = data_volume {
-        args.push("-v".to_string());
-        args.push(format!("{v}:/vol-data:ro"));
-        targets.push("/vol-data");
-    }
-    if let Some(v) = private_volume {
-        args.push("-v".to_string());
-        args.push(format!("{v}:/vol-private:ro"));
-        targets.push("/vol-private");
-    }
-    if targets.is_empty() {
-        return Ok((0, 0));
-    }
-    args.push(image_id.to_string());
-    args.push("-sb".to_string());
-    for t in &targets {
-        args.push((*t).to_string());
-    }
-    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let out = docker::exec(d, &refs)?;
-    parse_du_volumes(&out, data_volume, private_volume)
+    let volumes: Vec<(&str, &str)> = [("/vol-data", data_volume), ("/vol-private", private_volume)]
+        .into_iter()
+        .filter_map(|(at, volume)| Some((at, volume?)))
+        .collect();
+    let mounts: Vec<String> = volumes
+        .iter()
+        .map(|(at, volume)| format!("{volume}:{at}:ro"))
+        .collect();
+    let mut args = SERVICE_RUN.to_vec();
+    args.extend(["--entrypoint", "du"]);
+    args.extend(mounts.iter().flat_map(|mount| ["-v", mount]));
+    args.extend([image_id, "-sb"]);
+    args.extend(volumes.iter().map(|(at, _)| at));
+    let out = docker::exec(d, &args)?;
+    let size =
+        |at: &str, volume: Option<&str>| volume.map_or(Ok(0), |volume| size_of(&out, at, volume));
+    Ok((
+        size("/vol-data", data_volume)?,
+        size("/vol-private", private_volume)?,
+    ))
 }
 
 fn dir_size_bytes(dir: &Path) -> u64 {
@@ -178,9 +129,6 @@ fn dir_size_bytes(dir: &Path) -> u64 {
         let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
             continue;
         };
-        if meta.file_type().is_symlink() {
-            continue;
-        }
         if meta.is_file() {
             total = total.saturating_add(meta.len());
         } else if meta.is_dir() {
@@ -228,14 +176,16 @@ pub fn inspect_instance(d: &dyn Docker, root: &Path) -> crate::Result<StorageRep
         (0, 0)
     };
 
-    let backup_bytes = backup::default_backup_root(container)
-        .map(|p| dir_size_bytes(&p))
-        .unwrap_or(0);
-    let kits_bytes = crate::host_os::app_data_dir()
-        .map(|p| dir_size_bytes(&p.join("kits")))
-        .unwrap_or(0);
+    let (backup_bytes, kits_bytes) = crate::host_os::app_data_dir()
+        .map(|p| {
+            let backups = p.join("backups").join(container);
+            (dir_size_bytes(&backups), dir_size_bytes(&p.join("kits")))
+        })
+        .unwrap_or_default();
     let total_used = data_bytes.saturating_add(private_bytes);
-    let pressure = classify_pressure(quota_bytes, total_used);
+    let pressure = quota_bytes.map_or("unknown", |quota| {
+        app_core::storage_pressure::classify_usage(quota, total_used)
+    });
 
     Ok(StorageReport {
         instance: container.to_string(),
@@ -323,18 +273,6 @@ mod tests {
     }
 
     #[test]
-    fn pressure_classification_matches_platform_thresholds_without_overflow() {
-        assert_eq!(classify_pressure(None, 0), "unknown");
-        assert_eq!(classify_pressure(Some(0), 0), "critical");
-        assert_eq!(classify_pressure(Some(100), 84), "ok");
-        assert_eq!(classify_pressure(Some(100), 85), "warning");
-        assert_eq!(classify_pressure(Some(100), 94), "warning");
-        assert_eq!(classify_pressure(Some(100), 95), "critical");
-        assert_eq!(classify_pressure(Some(100), 120), "critical");
-        assert_eq!(classify_pressure(Some(u64::MAX), u64::MAX), "critical");
-    }
-
-    #[test]
     fn format_report_discloses_managed_quota_scope_clearly() {
         let rep = StorageReport {
             instance: "hornhoof-keel".into(),
@@ -368,38 +306,12 @@ mod tests {
     }
 
     #[test]
-    fn parse_du_volumes_requires_every_requested_volume_entry() {
-        // Positive: both requested volumes parsed accurately.
-        let (d, p) = parse_du_volumes(
-            "12345\t/vol-data\n678\t/vol-private\n",
-            Some("hornhoof-keel-data"),
-            Some("hornhoof-keel-data-private"),
-        )
-        .unwrap();
-        assert_eq!((d, p), (12345, 678));
-
-        // Negative: empty or partial output must error rather than silently returning 0.
-        assert!(parse_du_volumes("", Some("hornhoof-keel-data"), None).is_err());
-        assert!(
-            parse_du_volumes(
-                "12345\t/vol-data\n",
-                Some("hornhoof-keel-data"),
-                Some("hornhoof-keel-data-private"),
-            )
-            .is_err()
-        );
-        assert!(parse_du_volumes("99\t/other\n", Some("hornhoof-keel-data"), None).is_err());
-        // Duplicate volume entries and trailing garbage tokens must also fail closed.
-        assert!(
-            parse_du_volumes(
-                "10\t/vol-data\n20\t/vol-data\n",
-                Some("hornhoof-keel-data"),
-                None,
-            )
-            .is_err()
-        );
-        assert!(
-            parse_du_volumes("10\t/vol-data extra\n", Some("hornhoof-keel-data"), None).is_err()
-        );
+    fn a_size_du_did_not_say_is_an_error_and_not_zero() {
+        let said = "12345\t/vol-data\n678\t/vol-private\n";
+        assert_eq!(size_of(said, "/vol-data", "keel-data"), Ok(12345));
+        assert_eq!(size_of(said, "/vol-private", "keel-private"), Ok(678));
+        for said in ["", "99\t/other\n", "12345\t/vol-data\n"] {
+            assert!(size_of(said, "/vol-private", "keel-private").is_err());
+        }
     }
 }

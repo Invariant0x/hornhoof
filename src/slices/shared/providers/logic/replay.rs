@@ -216,10 +216,7 @@ impl Replays {
 
     /// `replies/<sha256 of the key>.json`, relative to [`Self::parent`].
     fn file(key: &str) -> PathBuf {
-        let hash: String = Sha256::digest(key.as_bytes())
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let hash = app_platform::ports::linking::hex(&Sha256::digest(key.as_bytes()));
         Path::new(FOLDER).join(format!("{hash}.json"))
     }
 

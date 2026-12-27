@@ -245,19 +245,6 @@ async function boxPage(
 /** The box as a member reads it: the server gives them their own letters only, the waiting ones too. */
 export const ownBox = { page: boxPage };
 
-function hasDisallowedControl(text: string): boolean {
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (
-      (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
-      code === 0x7f
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
 export function resolveBinding(
   directory: Directory,
   recipientId: string,
@@ -319,9 +306,6 @@ function senderFromDirectory(
 ): { party?: InboxParty; defaultSource: string } {
   const trimmed = senderId?.trim();
   if (trimmed) {
-    if (!isValidAgentId(trimmed)) {
-      throw new Error(told("Invalid sender id"));
-    }
     const member = directory.members.find((m) => m.id === trimmed);
     if (member) {
       return {
@@ -401,7 +385,6 @@ function letterInfoFor(letter: InboxLetter): { requestId: string; hasOverride?: 
 
 export function createInbox(options: InboxOptions): InboxController {
   const watchMs = options.pollMs ?? WATCH_MS;
-  const holder = `tab-${Math.random().toString(36).slice(2, 10)}`;
 
   let disposed = false;
   const disposeController = new AbortController();
@@ -652,11 +635,7 @@ export function createInbox(options: InboxOptions): InboxController {
     // is bound to another profile or machine (the server never moves it over by itself). Repeating
     // the claim cannot change that: end the loop with the server's reason and keep the letter queued.
     s.openConflicts += 1;
-    if (s.openConflicts >= 2 && status.pendingCount > 0) {
-      if (hasWaiters(recipientId)) rejectAllWaiters(recipientId, err);
-      notify(recipientId);
-      return "stop";
-    }
+    if (s.openConflicts >= 2 && status.pendingCount > 0) return stopWaiters(recipientId, err);
     const pending = await syncWaitersFromServer(recipientId);
     if (!pending && status.pendingCount === 0) {
       notify(recipientId);
@@ -683,7 +662,7 @@ export function createInbox(options: InboxOptions): InboxController {
     try {
       const claimed = await apiWrite<ClaimResponse>(recipientPath(recipientId, "/claim"), {
         method: "POST",
-        body: JSON.stringify({ binding: resolved.binding, holder, preferServer: true }),
+        body: JSON.stringify({ binding: resolved.binding, preferServer: true }),
       });
       // A durable letter stays with the server even if the tab closes before the reply.
       // Wait at the ordinary polling interval and stop as soon as its receipt is visible.
@@ -713,7 +692,8 @@ export function createInbox(options: InboxOptions): InboxController {
         : ["The agent's profile or machine changed before sending", "binding_changed_before_send"];
     await reportFail(recipientId, batch.claimId, reason, false, code);
     settleWaiters(recipientId, letterIds, { ok: false, error: aborted ? makeAbortError(reason) : new Error(told(reason)) });
-    await rejectRemaining(recipientId, new Error(told(reason)));
+    // A letter taken back says nothing of the others.
+    if (!aborted) await rejectRemaining(recipientId, new Error(told(reason)));
     return true;
   }
 
@@ -856,11 +836,13 @@ export function createInbox(options: InboxOptions): InboxController {
     }
     const history: readonly HistoryEntry[] = active.length > 0 ? (active[active.length - 1]?.history ?? []) : [];
     const abort = linkBatchAbort(disposeController.signal, batchWaiters, active);
-    if (await refusedBeforeSend(recipientId, batch, letterIds, abort)) return "stop";
+    // After a letter that came to nothing the others are still waited for.
+    const others = (): Step => (hasWaiters(recipientId) ? "next" : "stop");
+    if (await refusedBeforeSend(recipientId, batch, letterIds, abort)) return others();
     const asked = await askAgent(recipientId, batch, letterIds, history, abort);
     if (typeof asked === "string") return asked;
     const { reply } = asked;
-    if (await refusedAfterReply(recipientId, batch, letterIds, reply, abort.controller.signal)) return "stop";
+    if (await refusedAfterReply(recipientId, batch, letterIds, reply, abort.controller.signal)) return others();
     return completeBatch(recipientId, batch, letterIds, reply, abort.controller.signal);
   }
 
@@ -913,7 +895,7 @@ export function createInbox(options: InboxOptions): InboxController {
       throw new Error(told("Invalid recipient id"));
     }
     const entry = typeof request.entry === "string" ? request.entry.trim() : "";
-    if (!entry || entry.length > MAX_ENTRY_CHARS || hasDisallowedControl(entry)) {
+    if (!entry || entry.length > MAX_ENTRY_CHARS) {
       throw new Error(told("The letter's text must be a non-empty public message"));
     }
 
