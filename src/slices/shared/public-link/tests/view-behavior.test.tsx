@@ -156,3 +156,22 @@ test("a hidden page does not ask whether the address opened; returning to it ask
   await flushMicrotasks();
   expect(render().link?.open).toBe(true);
 });
+
+test("a failure is not left under the address a later try has opened", async () => {
+  let fails = true;
+  mockApi.mockImplementation(async (path) => {
+    if (path === endpoint) return { taken: !fails };
+    if (fails) throw new Error("no client");
+    return { state: "active", url: "https://a.hornhoof.org", open: true };
+  });
+  render();
+  await flushMicrotasks();
+  render().take();
+  await flushMicrotasks();
+  expect(render().issue).not.toBe("");
+
+  fails = false;
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(render().link?.open).toBe(true);
+  expect(render().issue).toBe("");
+});

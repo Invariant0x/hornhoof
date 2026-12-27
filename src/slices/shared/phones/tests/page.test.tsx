@@ -258,6 +258,54 @@ test("AddPhone passes an abort signal to QR polling and stops polling on the con
   }
 });
 
+test("an address that brings no phone is said, and a new code waits for the port to be mended", async () => {
+  type Node = { props: Record<string, unknown> };
+  const nodes = (tree: unknown): Node[] => {
+    if (Array.isArray(tree)) return tree.flatMap(nodes);
+    if (!tree || typeof tree !== "object" || !("props" in tree)) return [];
+    const node = tree as Node;
+    return [node, ...nodes(node.props.children)];
+  };
+  const page = () => nodes(render(() => AddPhone({ onDone: nothing })));
+  const type = (label: string, value: string) =>
+    (page().find((n) => n.props.label === label)!.props.onChange as (e: unknown) => void)({ target: { value } });
+  const press = () => (page().find((n) => n.props.onSubmit)!.props.onSubmit as (e: unknown) => void)({ preventDefault: nothing });
+  const said = () => page().find((n) => n.props.error)?.props.children;
+  const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
+  const t = copy.en;
+  vi.stubGlobal("document", { hidden: false });
+  vi.stubGlobal("window", { setTimeout: () => 1, clearTimeout: nothing });
+  hooks.on = true;
+  try {
+    nextApi.error = new ApiError(409, "not_seen");
+    type(t.codeLabel, "123456");
+    await settle();
+    expect(calls).toHaveLength(1);
+    nextApi.error = new ApiError(409, "code");
+    type(t.pairAddress, "192.0.2.7:37215");
+    press();
+    await settle();
+    expect(said()).toBe(t.code);
+    type(t.codeLabel, "654321");
+    await settle();
+    expect(calls).toHaveLength(2);
+
+    nextApi.error = new ApiError(409, "paired_unseen");
+    press();
+    await settle();
+    expect(said()).toBeFalsy();
+    nextApi.error = new ApiError(409, "paired_unseen");
+    type(t.connectAddress, "192.0.2.7:5555");
+    press();
+    await settle();
+    expect(calls).toHaveLength(4);
+    expect(said()).toBe(t.paired_unseen);
+  } finally {
+    cleanupHooks();
+    vi.unstubAllGlobals();
+  }
+});
+
 test("useShelf stops polling while off and reads again when turned back on", () => {
   hooks.on = true;
   try {

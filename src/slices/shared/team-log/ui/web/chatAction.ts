@@ -214,7 +214,7 @@ export function chatAnswer(parsed: ChatActionResult & { words?: string }, words:
 }
 
 /** A stored answer as the talk shows it, read as the live one was. A proposal is not raised again from a line, and
-    whom it named may have left since: only its words stay, or `silent` when it came with none. */
+    whom it named may have left since: only its words stay when it has any. */
 export function storedAnswer(
   raw: string,
   words: AnswerWords,
@@ -223,7 +223,8 @@ export function storedAnswer(
 ): string {
   if (!commandOf(plain(raw))) return raw;
   const parsed = read(raw);
-  return parsed.kind === "text" || parsed.kind === "to_person" ? chatAnswer(parsed, words).text : parsed.words || silent;
+  if (parsed.kind === "consent") return parsed.words || silent;
+  return parsed.words && (parsed.kind === "invalid" || parsed.kind === "refused") ? parsed.words : chatAnswer(parsed, words).text;
 }
 
 function answerTo(parsed: ChatActionResult, words: AnswerWords): { text: string; consent?: PendingConsent } {

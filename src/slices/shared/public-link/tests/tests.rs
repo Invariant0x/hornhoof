@@ -110,6 +110,7 @@ struct Example {
     registered: AtomicUsize,
     released: AtomicUsize,
     started: AtomicUsize,
+    closed: AtomicUsize,
     no_client: AtomicBool,
     /// The client program is not there (no frpc, or no CA bundle): `available` says so.
     unavailable: AtomicBool,
@@ -137,6 +138,7 @@ impl Gateway for Arc<Example> {
         }
         self.started.fetch_add(1, Ordering::Relaxed);
         let drops = self.drops.load(Ordering::Relaxed);
+        let fake = self.clone();
         Ok(Running::monitor(
             publication,
             binding.url(),
@@ -144,6 +146,7 @@ impl Gateway for Arc<Example> {
                 if !drops {
                     let _ = rx.await;
                 }
+                fake.closed.fetch_add(1, Ordering::Relaxed);
             },
         ))
     }
@@ -258,6 +261,33 @@ async fn a_team_gets_one_permanent_address_and_can_rename_the_site_without_cutti
     );
     assert_eq!(after.origin(), Some(fixture().url()));
     assert_eq!(after.transport().origin(), Some(fixed));
+}
+
+#[tokio::test]
+async fn a_rename_answers_before_the_old_name_closes() {
+    let (_data, publication, fake, app) = stand();
+    let change = |name: &str| {
+        let body = json!({ "name": name });
+        call(&app, "POST", "/", body, access(true, true))
+    };
+    assert_eq!(change("first").await.0, 200);
+    assert_eq!(change("team-8").await.0, 200);
+    tokio::time::pause();
+    // To another name, and back to the permanent one.
+    for (n, name) in ["other", "first"].into_iter().enumerate() {
+        let gone = || {
+            let count = |n: &AtomicUsize| n.load(Ordering::Relaxed);
+            (count(&fake.closed), count(&fake.released))
+        };
+        assert_eq!(change(name).await.0, 200);
+        assert_eq!(
+            publication.origin(),
+            Some(format!("https://{name}.hornhoof.org"))
+        );
+        assert_eq!(gone(), (n, n), "the answer may go through the old name");
+        tokio::time::sleep(LEAVE * 2).await;
+        assert_eq!(gone(), (n + 1, n + 1));
+    }
 }
 
 #[tokio::test]

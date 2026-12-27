@@ -126,6 +126,7 @@ export default function View({ onUrl }: Props) {
         : await api<Link>(endpoint, { method: "POST", body: JSON.stringify({ name }) });
       if (request !== revision.current) return false;
       setLink(next);
+      if (next?.open) fail("");
       // Links are built on it: an address that does not open yet is not given out.
       onUrl?.(next?.open ? next.url : undefined);
       return true;

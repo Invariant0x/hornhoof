@@ -76,9 +76,12 @@ function useCode(onDone: () => void) {
   const [issue, setIssue] = useState<Problem>();
   // What the person is asked for beside the code: the address under it, or, once paired, the address of the page.
   const [ask, setAsk] = useState<"pairing" | "connect">();
+  const step = useRef(ask);
+  step.current = ask;
   const failed = useCallback((why: Problem) => {
     if (why === "paired_unseen") {
-      setIssue(undefined);
+      // Just paired, the field itself asks for the address; an address that brought no phone is said.
+      setIssue(step.current === "connect" ? why : undefined);
       setAsk("connect");
       setAddress("");
     } else {
@@ -88,8 +91,6 @@ function useCode(onDone: () => void) {
     }
   }, []);
   // What the QR says after its wait covers no reason already shown, and nothing once the phone is paired.
-  const step = useRef(ask);
-  step.current = ask;
   const say = useCallback((why: Problem) => {
     if (step.current !== "connect") setIssue((old) => old ?? why);
   }, []);
@@ -108,7 +109,8 @@ function useCode(onDone: () => void) {
   function typed(value: string) {
     const digits = value.replace(/\D/g, "").slice(0, 6);
     setCode(digits);
-    if (digits.length === 6 && digits !== code) void send({ code: digits, address: address.trim() || undefined });
+    // A new code comes with a new port: with an address written, the person mends it and presses the button.
+    if (digits.length === 6 && digits !== code && !address.trim()) void send({ code: digits });
   }
   function submit() {
     if (waiting || !address.trim()) return;

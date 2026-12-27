@@ -8,7 +8,10 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::sync::{Arc, OnceLock};
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 use tokio::sync::Mutex;
 
 use app_platform::storage::Store;
@@ -71,7 +74,7 @@ impl IntoResponse for Failure {
 }
 
 struct Controller<G> {
-    gateway: G,
+    gateway: Arc<G>,
     vault: Arc<Vault>,
     clients: Mutex<Clients>,
 }
@@ -104,6 +107,9 @@ impl Status {
     }
 }
 
+/// How long the old name's tunnel stays after a rename.
+const LEAVE: Duration = Duration::from_secs(3);
+
 enum Action {
     Enable(String),
     Restore,
@@ -112,7 +118,7 @@ enum Action {
 impl<G: Gateway> Controller<G> {
     fn new(gateway: G, vault: Vault) -> Shared<G> {
         Arc::new(Self {
-            gateway,
+            gateway: Arc::new(gateway),
             vault: Arc::new(vault),
             clients: Mutex::default(),
         })
@@ -183,19 +189,19 @@ impl<G: Gateway> Controller<G> {
         }
         let current = alias.as_ref().unwrap_or(&primary);
         if let Some(name) = requested.filter(|name| *name != current.name) {
+            let left;
             if name == primary.name {
                 alias_vault.save(None)?;
                 publication.set_alias(None);
-                if let Some(old) = clients.alias.take() {
-                    old.shutdown().await;
-                }
+                left = clients.alias.take();
             } else {
                 let replacement = self.reserve(Some(name)).await?;
-                self.switch(&publication, &mut clients, &replacement, true)
+                left = self
+                    .switch(&publication, &mut clients, &replacement, true)
                     .await?;
             }
             if let Some(old) = alias {
-                let _ = self.gateway.release(&old).await;
+                self.leave(left, old);
             }
         } else if let Some(binding) = alias.as_ref()
             && !clients.alias.as_ref().is_some_and(Running::live)
@@ -226,14 +232,15 @@ impl<G: Gateway> Controller<G> {
         }
     }
 
-    // The permanent host keeps every already paired machine online. Replace only the web name.
+    // The permanent host keeps every already paired machine online. Replace only the web name; the tunnel it had
+    // comes back.
     async fn switch(
         &self,
         publication: &Publication,
         clients: &mut Clients,
         binding: &Binding,
         fresh: bool,
-    ) -> Result<()> {
+    ) -> Result<Option<Running>> {
         let site = Publication::new(publication.port, None);
         let next = match self.gateway.start(binding, site.clone()).await {
             Ok(next) => next,
@@ -249,10 +256,19 @@ impl<G: Gateway> Controller<G> {
             return Err(e);
         }
         publication.set_alias(Some(&site));
-        if let Some(old) = clients.alias.replace(next) {
-            old.shutdown().await;
-        }
-        Ok(())
+        Ok(clients.alias.replace(next))
+    }
+
+    /// The answer to a rename may be on its way through the old name's own tunnel: it closes a little later.
+    fn leave(&self, tunnel: Option<Running>, name: Binding) {
+        let gateway = self.gateway.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(LEAVE).await;
+            if let Some(tunnel) = tunnel {
+                tunnel.shutdown().await;
+            }
+            let _ = gateway.release(&name).await;
+        });
     }
 }
 
