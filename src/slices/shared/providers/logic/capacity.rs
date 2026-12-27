@@ -11,8 +11,11 @@ use std::{
 use tokio::sync::Mutex;
 
 /// The room one more line asks for. Lines measured at work on a ship: Claude Code 150-250 MB, Antigravity
-/// 300-420 MB. An OpenCode server with its client was measured at up to 710 MB and is the one above this.
-const LINE: u64 = 500 << 20;
+/// 300-420 MB.
+pub(super) const LINE: u64 = 500 << 20;
+/// An OpenCode server with its client was measured at up to 710 MB: asking for less starts so many at once
+/// that the kernel kills turns as they grow.
+pub(super) const OPENCODE_LINE: u64 = 700 << 20;
 /// What a start says when there is no room; a chat answers it as busy, so the letter waits.
 pub(super) const FULL: StatusCode = StatusCode::TOO_EARLY;
 /// A view has one word for a line that does not start now, whether for room, a pause or its end.
@@ -101,7 +104,7 @@ impl Drop for Told {
 
 /// The lines just started, one at a time: lines asked for at the same moment would each see the same room.
 pub(super) struct Starts {
-    started: Mutex<Vec<(Instant, Weak<Told>)>>,
+    started: Mutex<Vec<(Instant, u64, Weak<Told>)>>,
     /// When a person last found no room.
     person_waits: StdMutex<Option<Instant>>,
 }
@@ -120,11 +123,12 @@ impl Starts {
         &self,
         lines: &[Arc<dyn Lines>],
         free: impl Fn() -> Option<u64> + Send + Sync,
+        size: u64,
         for_person: bool,
     ) -> Option<Place> {
         let mut started = self.started.lock().await;
         // One that ended, or did not start after all, has given its place back.
-        started.retain(|(at, line)| at.elapsed() < GROWING && line.strong_count() > 0);
+        started.retain(|(at, _, line)| at.elapsed() < GROWING && line.strong_count() > 0);
         let growing = started.len() as u64;
         let waits = *self.person_waits.lock().unwrap_or_else(|e| e.into_inner());
         if !for_person
@@ -133,7 +137,8 @@ impl Starts {
         {
             return None;
         }
-        let fits = || free().is_none_or(|free| free >= LINE * (growing + 1));
+        let asked = size + started.iter().map(|(_, size, _)| size).sum::<u64>();
+        let fits = || free().is_none_or(|free| free >= asked);
         let made = make_room(lines, growing > 0, fits).await;
         if for_person {
             *self.person_waits.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -143,20 +148,20 @@ impl Starts {
             return None;
         }
         let place = Place::default();
-        started.push((Instant::now(), Arc::downgrade(&place)));
+        started.push((Instant::now(), size, Arc::downgrade(&place)));
         Some(place)
     }
 }
 
 /// [`Starts::take`] of this server's lines and this machine's memory. `for_person`: not a turn on a task.
-pub(super) async fn room(for_person: bool) -> Option<Place> {
+pub(super) async fn room(size: u64, for_person: bool) -> Option<Place> {
     // A test starts its lines whatever the machine that runs it has free.
     if cfg!(test) {
         return Some(Place::default());
     }
     static STARTS: Starts = Starts::new();
     STARTS
-        .take(&all(), app_platform::memory::free, for_person)
+        .take(&all(), app_platform::memory::free, size, for_person)
         .await
 }
 
