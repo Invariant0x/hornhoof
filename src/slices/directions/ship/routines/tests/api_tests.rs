@@ -259,6 +259,23 @@ fn a_moment_is_one_letter_asked_only_while_somebody_looks() {
 }
 
 #[test]
+fn a_pause_that_comes_between_the_letters_of_a_tick_holds_the_rest() {
+    let dir = Dir::new();
+    let (asked, calls) = fake_calls(json!({"state": "waiting"}));
+    let shared = service(&dir, calls);
+    let send = |who: &str| Effect::Send {
+        who: who.into(),
+        id: format!("aboard-{who}"),
+    };
+    // The captain stops everything while the first one is being put.
+    service::dispatch_unless(&shared, vec![send("m0"), send("m1")], || {
+        !asked.lock().unwrap().is_empty()
+    });
+    let sent = asked.lock().unwrap();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+}
+
+#[test]
 fn furniture_refused_by_decor_is_told_to_the_person() {
     let dir = Dir::new();
     let (asked, calls) = fake_calls(json!({"outcome": "refused", "message": "A wall."}));

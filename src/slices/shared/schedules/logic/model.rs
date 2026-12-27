@@ -66,6 +66,9 @@ pub struct Plan {
     pub last_letter: Option<String>,
     pub hold_reason: Option<HoldReason>,
     pub created_by_actor: Option<String>,
+    /// Gone with its one letter.
+    #[serde(default)]
+    pub once: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +110,8 @@ pub struct PlanView {
     pub at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_zone: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub once: bool,
     pub enabled: bool,
     pub worker_connected: bool,
     pub profile_changed: bool,
@@ -136,6 +141,8 @@ pub struct CreatePlanInput {
     pub minutes: Option<u32>,
     pub at: Option<String>,
     pub time_zone: Option<String>,
+    #[serde(default)]
+    pub once: bool,
     #[serde(skip)]
     pub created_by_actor: Option<String>,
 }
@@ -151,6 +158,8 @@ pub struct IntentInput {
     pub minutes: Option<u32>,
     pub at: Option<String>,
     pub time_zone: Option<String>,
+    #[serde(default)]
+    pub once: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -372,7 +381,8 @@ pub fn hold_excluded(
 pub fn skip_overdue_after_pause(store: &mut SchedulesStore, now_ms: i64) -> bool {
     let mut changed = false;
     for plan in &mut store.plans {
-        if !plan.enabled || plan.hold_reason.is_some() {
+        // A one-time plan is never skipped: a pause only puts it off.
+        if !plan.enabled || plan.hold_reason.is_some() || plan.once {
             continue;
         }
         if plan.next_due_at_ms <= now_ms
@@ -408,6 +418,7 @@ fn request_fingerprint(
     order: &str,
     schedule: &ScheduleSpec,
     created_by_actor: Option<&str>,
+    once: bool,
 ) -> String {
     let mut hasher = Sha256::new();
     hasher.update(agent_id.as_bytes());
@@ -429,6 +440,10 @@ fn request_fingerprint(
     hasher.update(b"\0");
     if let Some(actor) = created_by_actor {
         hasher.update(actor.as_bytes());
+    }
+    // Only when set: what was recorded before it stays the same request.
+    if once {
+        hasher.update(b"\0once");
     }
     format!("{:x}", hasher.finalize())
 }
@@ -454,6 +469,7 @@ pub fn create_task_plan(
         &order,
         &schedule,
         input.created_by_actor.as_deref(),
+        input.once,
     );
 
     if let Some(req_id) = request_id.as_deref()
@@ -499,6 +515,7 @@ pub fn create_task_plan(
         last_letter: None,
         hold_reason: None,
         created_by_actor: input.created_by_actor,
+        once: input.once,
     };
     store.plans.push(plan.clone());
     if let Some(req_id) = request_id {
@@ -550,6 +567,7 @@ pub fn apply_schedule_intent(
             minutes: intent.minutes,
             at: intent.at,
             time_zone: intent.time_zone,
+            once: intent.once,
             created_by_actor: Some(actor.id.clone()),
         },
         now_ms,
@@ -629,6 +647,7 @@ pub fn plan_to_view(plan: &Plan, staff: &[WorkerInfo], letter: Option<String>) -
         minutes,
         at,
         time_zone,
+        once: plan.once,
         enabled: plan.enabled,
         worker_connected,
         profile_changed,

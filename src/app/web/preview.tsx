@@ -708,6 +708,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
             minutes: consent.minutes,
             at: consent.at,
             timeZone: consent.timeZone,
+            once: consent.once,
           });
           done();
           inform("");
