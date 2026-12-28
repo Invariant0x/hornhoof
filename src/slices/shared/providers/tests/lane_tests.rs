@@ -119,7 +119,8 @@ while True:
         if "SLOW" in prompt:
             time.sleep(2)
         if "LIMIT" in prompt:
-            write({"type": "assistant", "isApiErrorMessage": True, "message": {"id": "e", "model": "<synthetic>", "role": "assistant", "content": [{"type": "text", "text": "Claude usage limit reached"}], "stop_reason": "stop_sequence"}})
+            # REFUSED: by the subscription's limit, told in the fields.
+            write({"type": "assistant", "apiError": "usage_limit_reached" if "REFUSED" in prompt else None, "isApiErrorMessage": True, "message": {"id": "e", "model": "<synthetic>", "role": "assistant", "content": [{"type": "text", "text": "Claude usage limit reached"}], "stop_reason": "stop_sequence"}})
             continue
         # As 2.1.355 writes a message: one line for each content block, the final stop_reason already on every one
         # of them, and after the turn the CLI's own record of it.
@@ -734,6 +735,19 @@ async fn a_limit_line_in_the_journal_is_reported_and_the_next_message_still_work
         Cli::Claude.says(Said::Limit)
     );
     assert_eq!(lane.ask("после").await.unwrap(), "ответ #2: после");
+}
+
+#[tokio::test]
+async fn a_line_refused_by_a_limit_ends_and_the_next_letter_gets_a_new_one() {
+    let rig = Rig::new("limit-ends");
+    let lanes = Lanes::default();
+    let (refused, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    assert!(refused.ask("LIMIT REFUSED").await.is_err());
+    assert!(refused.left().is_some_and(|since| since.until.is_some()));
+    assert!(!refused.alive().await);
+    let (next, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    assert!(!Arc::ptr_eq(&refused, &next));
+    assert_eq!(next.ask("после").await.unwrap(), "ответ #1: после");
 }
 
 /// A limit of a native line is its reason, told by the kind of the failure (`Said::Limit`), never by its words:
