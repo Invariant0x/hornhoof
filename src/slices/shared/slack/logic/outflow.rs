@@ -174,7 +174,6 @@ impl Engine {
         let (words, files) = incoming::trailing(&item.text);
         let mut parts: Vec<(String, Option<&str>)> = relay::split(words, MAX_TEXT, |_| 1)
             .into_iter()
-            .filter(|p| files.is_empty() || !p.trim().is_empty())
             .map(|p| (p, None))
             .collect();
         parts.extend(
