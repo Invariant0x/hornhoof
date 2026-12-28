@@ -106,6 +106,12 @@ const OPENCODE_SLOWEST: Duration = Duration::from_secs(30);
 /// How long one run of `session list` or `export` may take.
 pub(super) const OPENCODE_RUN: Duration = Duration::from_secs(20);
 const SETTLE: Duration = Duration::from_millis(300);
+/// Claude Code takes what is pasted into it for somebody else's words. A letter goes to it as what its
+/// "editor" wrote instead: Control and G, and the script [`EDITOR`] puts the file [`LETTER`] where the client
+/// reads it, and takes the file away: gone, the client has the words. In the line's own folder, whose path has
+/// no blanks: Claude Code 2.1.337 knows no quotes in this command.
+const EDITOR: &str = "editor.sh";
+const LETTER: &str = "letter";
 /// How long a paste may take to show on the screen of a loaded machine; short in tests, which wait it out.
 const SHOWN: Duration = Duration::from_secs(if cfg!(test) { 10 } else { 45 });
 const CAP: usize = 64 * 1024 * 1024;
@@ -1002,6 +1008,9 @@ impl NativeLane {
         match self.cli {
             Cli::Claude => {
                 v.push(("CLAUDE_CONFIG_DIR", home));
+                let editor = format!("/bin/sh {}", self.own.path().join(EDITOR).display());
+                v.push(("EDITOR", editor.clone()));
+                v.push(("VISUAL", editor));
                 v.extend(super::claude::imported_login(&self.home));
                 v.extend(super::claude::QUIET.map(|(k, x)| (k, x.to_owned())));
                 v.push(("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1".into()));
@@ -1781,6 +1790,10 @@ impl NativeLane {
     /// would go after them.
     async fn paste(&self, text: &str, entering: impl FnOnce()) -> Result<String, String> {
         let done = self.unless_cut(self.submit(text, entering)).await;
+        // A letter that did not get there is not left for a person's own Control and G.
+        if done.is_err() {
+            let _ = self.own.remove_file(LETTER);
+        }
         if done
             .as_ref()
             .is_err_and(|e| super::consent::refused(e).is_none())
@@ -1790,11 +1803,29 @@ impl NativeLane {
         done
     }
 
+    /// Lays the letter where the client's "editor" takes it from, and calls it. `[ -t 0 ]`: what the agent
+    /// itself runs has no terminal, so its `git commit` gets no letter.
+    async fn hand_over(&self, text: &str) -> Result<(), String> {
+        let letter = self.own.path().join(LETTER);
+        let script = format!(
+            "l='{}'\n[ -t 0 ] && [ -e \"$l\" ] && cat \"$l\" > \"$1\" && rm \"$l\"\n",
+            letter.display()
+        );
+        self.own
+            .write(EDITOR, script.as_bytes(), 0o600)
+            .and_then(|()| self.own.write(LETTER, text.as_bytes(), 0o600))
+            .map_err(|e| self.failed(&format!("the letter was not laid down: {e}")))?;
+        terminal::keys(self, b"\x07")
+            .await
+            .map_err(|why| self.failed(&format!("the letter did not go: {why}")))
+    }
+
     /// The text and its Enter. A CLI at its input draws the paste; a menu somebody left open ignores it, and the
     /// Enter would choose its marked line. So no Enter goes until the screen is another one: with the same
     /// screen the line waits for the owner (`other`). A window that changed its size meanwhile draws any screen
     /// anew, a menu too: nobody can tell whether the paste was taken. No Enter goes, so nothing was asked: `BUSY`.
-    /// `entering` is called just before the Enter. Returns the screen with the paste, as the Enter found it.
+    /// Claude Code's letter is not pasted ([`Self::hand_over`]): it is taken or it is not, whatever the screen
+    /// does. `entering` is called just before the Enter. Returns the screen with the words, as the Enter found it.
     async fn submit(&self, text: &str, entering: impl FnOnce()) -> Result<String, String> {
         // A tmux that does not tell the size or the screen has said nothing: it is asked again.
         let (size, before) = loop {
@@ -1833,7 +1864,12 @@ impl NativeLane {
     /// The paste of [`NativeLane::submit`], until the screen has drawn it and stands still: a CLI still taking the
     /// words in may drop the Enter, and what is on the screen then is no picture to know the lost Enter by.
     async fn show(&self, text: &str, size: (u16, u16), before: &str) -> Result<String, String> {
-        self.insert(text).await?;
+        let editor = self.cli == Cli::Claude;
+        if editor {
+            self.hand_over(text).await?;
+        } else {
+            self.insert(text).await?;
+        }
         let mut deadline = Instant::now() + SHOWN;
         let (mut shown, mut since) = (before.to_owned(), Instant::now());
         loop {
@@ -1852,12 +1888,22 @@ impl NativeLane {
                 (shown, since) = (now, Instant::now());
             }
             let late = Instant::now() >= deadline;
-            if shown == before {
+            let untaken = if editor {
+                self.own.stat(LETTER).is_ok()
+            } else {
+                shown == before
+            };
+            if untaken {
+                // The screen stands still from when the words are in, not from before.
+                since = Instant::now();
                 if late {
                     super::consent::ignored(self.dir().path(), before, size);
                     return Err(super::consent::refusal("other"));
                 }
             } else if late || since.elapsed() >= STILL {
+                if editor {
+                    return Ok(shown);
+                }
                 match super::consent::size(self).await {
                     // A size that tmux did not give says nothing, but is not waited for without end.
                     (0, 0) if !late => {}

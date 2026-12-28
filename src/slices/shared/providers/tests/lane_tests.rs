@@ -76,12 +76,22 @@ while True:
             os.remove(home + "/menu")
             put("\r\n(closed)\r\n")
         continue
+    # Control and G: the "editor" is run on a file, and what it wrote stands in the input, as Claude Code does.
+    if data == b"\x07":
+        with open(os.path.dirname(os.environ["VISUAL"].split(" ")[1]) + "/letter", "rb") as f:
+            letter = f.read()
+        # A busy computer: the client opens its editor seconds after it was asked to.
+        if b"DRAWSLATE" in letter:
+            time.sleep(3)
+        if b"DRAWLATE" in letter and not os.path.exists(home + "/late"):
+            open(home + "/late", "w").close()
+            time.sleep(12)
+        draft = home + "/draft-%d" % os.getpid()
+        open(draft, "w").close()
+        subprocess.run(os.environ["VISUAL"].split(" ") + [draft])
+        words = open(draft, "rb").read()
+        data = b"\x1b[200~" + words + b"\x1b[201~" if words else b""
     buf += data
-    if b"DRAWSLATE" in data:
-        time.sleep(3)
-    if b"DRAWLATE" in data and not os.path.exists(home + "/late"):
-        open(home + "/late", "w").close()
-        time.sleep(12)
     if b"DRAWN IN PARTS" in data:
         # The words are still being taken in: an Enter that comes meanwhile is lost.
         os.write(1, b"\r\nPasting...")
@@ -1001,9 +1011,9 @@ async fn a_size_that_is_never_said_does_not_hold_a_letter_for_ever() {
         alone_with(MARK, &[("HORNHOOF_TMUX_BIN", tmux.as_os_str())]);
         return;
     }
-    let rig = Rig::new("sizeless");
+    let rig = rig_for("sizeless", STAND_IN_KIMI, "kimi");
     let lanes = Lanes::default();
-    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", kimi(&rig)).await.unwrap();
     let answer = tokio::time::timeout(SHOWN + Duration::from_secs(20), lane.ask("первое")).await;
     assert!(matches!(answer, Ok(Err(_))), "{answer:?}");
 }
@@ -1188,10 +1198,7 @@ async fn a_lost_trust_mark_is_written_again_and_the_cli_started_once_more() {
     fs::write(&lose, "1").unwrap();
     let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
     assert_eq!(lane.ask("первое").await, Ok("ответ #1: первое".into()));
-    assert!(
-        keys(&rig).starts_with(b"\x1b[200~"),
-        "a key answered the dialog"
-    );
+    assert!(keys(&rig).starts_with(b"\x07"), "a key answered the dialog");
     lanes.revoke_profile(&rig.target.id).await;
 
     fs::write(&lose, "2").unwrap();
@@ -1238,9 +1245,9 @@ async fn a_paste_the_screen_ignores_gets_no_enter_and_goes_out_once_after_esc() 
     let typed = keys(&rig)[before..].to_vec();
     assert!(!typed.contains(&b'\r'), "an Enter went into the menu");
     assert_eq!(
-        typed.windows(6).filter(|w| *w == b"\x1b[200~").count(),
+        typed.iter().filter(|key| **key == 7).count(),
         1,
-        "nothing is pasted while the menu stands"
+        "nothing is handed over while the menu stands"
     );
     let open = json!({"agentId":"mira","action":"attach","cols":100,"rows":30,"expectedProfile":rig.target.id});
     let view = mirror::handle_for(&app, &rig.target, open).await.unwrap();
@@ -1256,10 +1263,10 @@ async fn a_paste_the_screen_ignores_gets_no_enter_and_goes_out_once_after_esc() 
     assert_eq!(rig.count(), 3);
 }
 
-/// A loaded computer draws the paste after the line was taken for one with an open menu: nobody would ever press
-/// a key there, so the next try ends that line and the letter goes out once, from a fresh one.
+/// A client that opens its "editor" after the letter's time gets nothing: no words stand in its input unasked, and
+/// the letter goes once when a key has been pressed, as after a menu.
 #[tokio::test]
-async fn a_paste_drawn_after_its_time_is_delivered_once_by_a_fresh_line() {
+async fn a_client_that_is_late_for_a_letter_gets_nothing_of_it() {
     use super::super::consent;
     let rig = rig_for("late", STAND_IN, "claude");
     let lanes = Lanes::default();
@@ -1269,13 +1276,9 @@ async fn a_paste_drawn_after_its_time_is_delivered_once_by_a_fresh_line() {
         Some(consent::refusal("other"))
     );
     tokio::time::sleep(Duration::from_secs(4)).await;
-    let (next, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
-    assert!(!Arc::ptr_eq(&lane, &next), "the deaf line stays");
-    assert_eq!(
-        next.ask("DRAWLATE письмо").await,
-        Ok("ответ #1: DRAWLATE письмо".into())
-    );
-    assert_eq!(rig.count(), 1);
+    assert!(!keys(&rig).contains(&b'\r'), "an Enter went");
+    assert!(lane.own.stat(LETTER).is_err(), "the letter was left behind");
+    assert_eq!(rig.count(), 0);
 }
 
 /// When memory runs out the kernel takes an agent's program, never the server or the tmux that holds it.
@@ -1472,7 +1475,7 @@ async fn a_tmux_that_does_not_answer_is_not_a_line_that_ended() {
 /// once. After the Enter a new size changes nothing.
 #[tokio::test]
 async fn a_letter_a_resized_window_did_not_take_goes_once_on_the_next_try() {
-    let rig = Rig::new("paste-resized");
+    let rig = rig_for("paste-resized", STAND_IN_KIMI, "kimi");
     let lanes = Lanes::default();
     let resize = async |lane: &NativeLane| {
         let window = [
@@ -1486,7 +1489,7 @@ async fn a_letter_a_resized_window_did_not_take_goes_once_on_the_next_try() {
         ];
         terminal::run(lane, &window, None).await.unwrap();
     };
-    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", kimi(&rig)).await.unwrap();
     lane.ask("первое").await.unwrap();
     let before = keys(&rig).len();
     let during = async {
@@ -1498,7 +1501,7 @@ async fn a_letter_a_resized_window_did_not_take_goes_once_on_the_next_try() {
     assert!(!keys(&rig)[before..].contains(&b'\r'), "an Enter went");
     assert_eq!(rig.count(), 1);
 
-    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", kimi(&rig)).await.unwrap();
     let before = keys(&rig).len();
     let after = async {
         while !keys(&rig)[before..].contains(&b'\r') {
@@ -1515,9 +1518,9 @@ async fn a_letter_a_resized_window_did_not_take_goes_once_on_the_next_try() {
 /// The window changes its size while the letter is pasted into an open menu: the menu drawn anew is not the paste.
 #[tokio::test]
 async fn a_window_resized_during_a_paste_sends_no_enter_into_a_menu() {
-    let rig = Rig::new("menu-resized");
+    let rig = rig_for("menu-resized", STAND_IN_KIMI, "kimi");
     let lanes = Lanes::default();
-    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", kimi(&rig)).await.unwrap();
     lane.ask("первое").await.unwrap();
     fs::write(rig.target.home.join("menu"), "").unwrap();
     let before = keys(&rig).len();
@@ -1543,6 +1546,14 @@ async fn a_window_resized_during_a_paste_sends_no_enter_into_a_menu() {
 
 // Stand-ins for the other two CLIs. Their journal shapes are the ones the adapters assume
 // (Kimi: from the CLI's own code; Antigravity: unknown, so a guess), not real recordings.
+/// The line of a rig with the stand-in of Kimi.
+fn kimi(rig: &Rig) -> Spec {
+    let mut spec = rig.spec();
+    spec.cli = Cli::Kimi;
+    spec.effort = None;
+    spec
+}
+
 const STAND_IN_KIMI: &str = r#"#!/usr/bin/python3
 import os, sys, json, time, tty
 home = os.environ["KIMI_CODE_HOME"]
@@ -1570,12 +1581,23 @@ journal = folder + "/wire.jsonl"
 def write(r):
     with open(journal, "a") as f:
         f.write(json.dumps(r, ensure_ascii=False) + "\n")
+import signal
+def redraw(*_):
+    # A picker is drawn anew when its window changes its size.
+    if os.path.exists(home + "/menu"):
+        put("\x1b[2J\x1b[HSelect model\r\n")
+signal.signal(signal.SIGWINCH, redraw)
 buf = b""
 count = 0
 while True:
     data = os.read(0, 65536)
     if not data:
         break
+    with open(home + "/keys", "ab") as f:
+        f.write(data)
+    # A picker somebody left open: it draws nothing for a paste.
+    if os.path.exists(home + "/menu"):
+        continue
     buf += data
     if b"\x1b[201~" in buf:
         os.write(1, b"\r\n[Pasted %s]" % os.urandom(3).hex().encode())
