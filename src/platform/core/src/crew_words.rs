@@ -39,9 +39,13 @@ pub const CANON_DIR: &str = "/tmp/hornhoof-canon";
 /// Where an agent finds what it reads only when a turn needs it.
 pub const DOCS_DIR: &str = "/tmp/hornhoof-docs";
 
-/// Writes one of those files, the same for every agent: at the program's start, before any turn.
+/// Writes one of those files, the same for every agent: at the program's start and wherever a turn that names it is
+/// put together, so that one gone from `/tmp` is back. A file that already says this is left alone.
 pub fn lay(name: &str, text: &str) {
     let dir = std::path::Path::new(DOCS_DIR);
+    if std::fs::read(dir.join(name)).is_ok_and(|held| held == text.as_bytes()) {
+        return;
+    }
     let laid = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(dir.join(name), text));
     if laid.is_err() {
         eprintln!("app-server: {DOCS_DIR}/{name} was not written");

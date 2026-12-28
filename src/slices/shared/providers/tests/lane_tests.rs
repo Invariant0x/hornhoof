@@ -1632,6 +1632,13 @@ async fn owner_presses_enter(lane: &NativeLane) {
     tokio::time::sleep(std::time::Duration::from_millis(400)).await;
 }
 
+/// A lane waits for its CLI's journal without end; a test does not.
+async fn answered(asked: impl std::future::Future<Output = Result<String, String>>) -> String {
+    let limit = Duration::from_secs(60);
+    let asked = tokio::time::timeout(limit, asked).await;
+    asked.expect("no reply was read").unwrap()
+}
+
 /// F46: the wire journal of Kimi is read as its answers.
 #[tokio::test]
 async fn kimi_lane_reads_the_wire_journal() {
@@ -1644,10 +1651,10 @@ async fn kimi_lane_reads_the_wire_journal() {
     assert!(fresh);
     let pid = lane.pid().await.unwrap();
     assert_eq!(
-        lane.ask("Привет, Кими").await.unwrap(),
+        answered(lane.ask("Привет, Кими")).await,
         "кими #1: Привет, Кими"
     );
-    assert_eq!(lane.ask("ещё").await.unwrap(), "кими #2: ещё");
+    assert_eq!(answered(lane.ask("ещё")).await, "кими #2: ещё");
     // F46: Kimi reports no model of its own, the setting is what is known.
     assert_eq!(
         lane.actual().await.to_json(),
@@ -1660,8 +1667,8 @@ async fn kimi_lane_reads_the_wire_journal() {
     assert_eq!(rig.count(), 2);
     // After `/new` the line follows Kimi into its new journal and stays there.
     fs::write(rig.target.home.join("new"), "").unwrap();
-    assert_eq!(lane.ask("заново").await.unwrap(), "кими #3: заново");
-    assert_eq!(lane.ask("дальше").await.unwrap(), "кими #4: дальше");
+    assert_eq!(answered(lane.ask("заново")).await, "кими #3: заново");
+    assert_eq!(answered(lane.ask("дальше")).await, "кими #4: дальше");
     // The home is shared and letters begin alike: only a journal with the whole letter is the line's, and of
     // two that hold it neither.
     let letter = "Two rules\n\t\"ours\" ";

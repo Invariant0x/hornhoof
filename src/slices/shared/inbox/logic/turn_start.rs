@@ -89,6 +89,8 @@ fn voice(member: &Value) -> String {
 
 /// The start of `member`'s turn.
 pub(super) fn start(member: &Value) -> String {
+    lay_files();
+    app_core::canon::lay_canon();
     let mut lines = vec![
         voice(member),
         ORIENTATION.to_owned(),
@@ -102,6 +104,15 @@ pub(super) fn start(member: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_gone_from_tmp_is_back_with_the_next_start() {
+        let file = std::path::Path::new(DOCS_DIR).join("commands.md");
+        lay_files();
+        std::fs::remove_file(&file).unwrap();
+        start(&json!({}));
+        assert!(file.is_file());
+    }
 
     #[test]
     fn an_agent_is_told_who_they_are() {

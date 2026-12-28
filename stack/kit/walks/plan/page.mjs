@@ -41,9 +41,9 @@ await say("MAKE-PLAN from this brief and the page https://example.org/brief");
 point("the officer got the letter with the link", await until(() => asked("MAKE-PLAN"), 90));
 const plan = () => js(`fetch("/api/shared/inbox/summary",{headers:{"x-hornhoof":"bridge"}}).then(r=>r.json()).then(s=>!!s.plan)`);
 point("the plan is shown", await until(plan, 90));
-await wait(3000);
 // The plan is a card to read: its words are in the talk, and nothing on it is pressed.
-const card = await js(`(()=>{const at=[...document.querySelectorAll("h2")].find(h=>h.textContent==="Brief summary")?.closest("div")?.parentElement; return at?{task:at.innerText.includes("Retell the brief"),pressed:at.querySelectorAll("button,input,select").length}:null})()`);
+let card;
+await until(async () => (card = await js(`(()=>{const at=[...document.querySelectorAll("h2")].find(h=>h.textContent==="Brief summary")?.closest("div")?.parentElement; return at?{task:at.innerText.includes("Retell the brief"),pressed:at.querySelectorAll("button,input,select").length}:null})()`)), 30);
 point("the plan is a card with its task and nothing to press", card?.task === true && card.pressed === 0);
 await page.screenshot({ path: path.join(out, "plan-card.png") });
 await say("Start the plan");

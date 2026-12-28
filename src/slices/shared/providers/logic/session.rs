@@ -93,6 +93,7 @@ pub(super) fn codex_work_dir() -> Result<PathBuf, String> {
     let failed = |_| MSG_PREPARE.to_string();
     let root = super::lane::lanes_root().map_err(failed)?;
     private_in(&root, Path::new("mira-empty"))?;
+    super::lane::used(&root.sub("mira-empty").map_err(failed)?);
     root.join("mira-empty").map_err(failed)
 }
 

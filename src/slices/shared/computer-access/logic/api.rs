@@ -91,6 +91,7 @@ fn ask(who: &Holder, ask: Ask) -> Said {
 
 /// What every turn of an agent is told while some computer has access; `None` while none has.
 fn told() -> Option<String> {
+    app_core::crew_words::lay("computers.md", HOW);
     let all = hub().list();
     let with: Vec<String> = all
         .iter()

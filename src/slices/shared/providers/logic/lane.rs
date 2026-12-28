@@ -612,6 +612,8 @@ pub(super) struct NativeLane {
     kept_report: Mutex<Option<(Option<String>, Option<String>)>>,
     /// Kimi: the letter being asked as its journal writes it, and what every journal held before the paste.
     kimi: Mutex<(String, HashMap<PathBuf, u64>)>,
+    /// When the lane started: an Antigravity conversation from before a memory reset is not taken up.
+    since: std::time::SystemTime,
     /// Turns true when the lane ends, so every viewer of it stops.
     life: tokio::sync::watch::Sender<bool>,
     /// The crew's line of the agent.
@@ -685,7 +687,7 @@ fn run_dir() -> std::io::Result<Dir> {
     return super::super::resources().scratch_short(&format!("t{}", std::process::id()));
 }
 
-/// The folder of the lanes' own folders in [`run_dir`]: what an earlier server left in it is removed at
+/// The folder of the lanes' own folders in [`run_dir`]. They outlive the server; one long out of use goes at a
 /// start ([`Runtime::sweep_left`]).
 pub(super) const LANES: &str = "lanes";
 
@@ -694,6 +696,13 @@ pub(super) fn lanes_root() -> std::io::Result<Dir> {
     let run = run_dir()?;
     run.create_dir_all(LANES, 0o700)?;
     run.sub(LANES)
+}
+
+/// A line starts at `folder`: its date, by which [`Runtime::sweep_left`] ages it, is now. Work deeper in it,
+/// and a start of another line at the same desk, would not change it.
+pub(super) fn used(folder: &Dir) {
+    let _ = folder.create_dir_all("used", 0o700);
+    let _ = folder.remove_dir_all("used");
 }
 
 /// One lane's folder, named inside the root. In tests each profile has a folder of its own, so a test removes
@@ -1162,6 +1171,10 @@ impl NativeLane {
         // The talk and the crew's line work at one desk: the folder of the talk's.
         let desk = lane_dir(&target.id, agent, spec.cli, name).join("work");
         private_in(&root, &desk)?;
+        if let Some(place) = desk.parent().and_then(|place| root.sub(place).ok()) {
+            used(&place);
+        }
+        used(&sockets);
         let work_dir = root.sub(&desk).map_err(|_| PREPARE.to_owned())?;
         let (home_dir, home_rel) = grant_of(&target.home).ok_or(PREPARE)?;
         private_in(&home_dir, &home_rel)?;
@@ -1277,6 +1290,7 @@ impl NativeLane {
             seen_status: Mutex::new(None),
             kept_report: Mutex::new(None),
             kimi: Mutex::default(),
+            since: std::time::SystemTime::now(),
             life: tokio::sync::watch::channel(false).0,
         };
         // F91 A: a task's CLI enters its lent copy as that very folder, or the lane does not start.

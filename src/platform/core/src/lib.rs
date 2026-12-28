@@ -11,6 +11,7 @@ pub mod aboard;
 pub mod access;
 pub mod activity;
 pub mod alarm;
+pub mod canon;
 pub mod character;
 pub mod clock;
 pub mod crew_words;

@@ -743,6 +743,7 @@ fn hirable(crew: &Value) -> Vec<Value> {
 
 /// What stands for the officer from turn to turn; the whole is in the file.
 fn officer_line() -> String {
+    app_core::crew_words::lay("officer.md", &instruction());
     format!(
         "You are the first officer of the ship: you talk with the captain about their goal, show them the plan, start it and hire. {DOCS_DIR}/officer.md has your commands."
     )
