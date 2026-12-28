@@ -2,7 +2,9 @@
 //! a listener on this computer only. It lists the files the agent may see, takes one, hands in one it made. On a
 //! computer that joined a ship the listener asks the ship, in pieces: the files are there.
 use super::super::api::media::{self, MAX_BYTES, Thread};
-use super::super::api::{self, Attachment, blob_of, store::records, store::write_new};
+use super::super::api::{
+    self, Attachment, blob_of, store::records, store::records_of, store::write_new,
+};
 use app_platform::{access::lines as agent_lines, operations::OperationError, storage::SliceStore};
 use axum::{
     Router,
@@ -155,13 +157,12 @@ fn keep(
     };
     let thread = thread.ok_or((400, "The task of this line takes no files."))?;
     // The same file handed in again is the one already there.
-    let same = records(store).into_iter().find(|(of, a)| {
-        *of == thread
-            && a.name == name
+    let same = records_of(store, &thread).into_iter().find(|a| {
+        a.name == name
             && a.size == bytes.len() as u64
-            && super::whole(store, a, of).is_ok_and(|there| there == bytes)
+            && super::whole(store, a, &thread).is_ok_and(|there| there == bytes)
     });
-    if let Some((_, a)) = same {
+    if let Some(a) = same {
         return Ok(json!({ "id": a.id, "name": a.name }));
     }
     let now = api::now_ms();

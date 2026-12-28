@@ -795,15 +795,14 @@ pub(in super::super) fn split(
         return Some(post);
     }
     // Asked by the board, or finishing what it asked: a word to the captain.
-    // The officer's words on a letter of the board reach the captain: nothing ends in silence.
-    let words = !answer.contains('{')
-        && (board || held)
-        && origin.as_ref().is_some_and(|id| of_the_officer(doc, id));
-    // An act that lacks what it needs is read as words, so that who waits still hears.
-    let said = if words {
-        plain(&Value::String(answer.to_owned()))
+    // The officer's words beside their acts on a letter of the board reach the captain: nothing ends in silence.
+    let officer = (board || held) && origin.as_ref().is_some_and(|id| of_the_officer(doc, id));
+    let (around, said) = if officer {
+        let words = if commands.is_empty() { answer } else { &around };
+        let said = after(words.trim(), &to_captain.unwrap_or_default());
+        (String::new(), plain(&said.into()))
     } else {
-        to_captain
+        (around, to_captain)
     };
     if said.is_some() || !questions.is_empty() || (vote.is_some() && !lounge) || shares {
         let mut shown = Vec::new();

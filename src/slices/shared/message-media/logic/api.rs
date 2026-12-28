@@ -730,15 +730,15 @@ async fn of_thread(
         Err(r) => return r,
     }
     let slice = state.store.clone();
-    let found = tokio::task::spawn_blocking(move || store::records(&slice)).await;
+    let found = tokio::task::spawn_blocking(move || store::records_of(&slice, &thread)).await;
     let Ok(mut found) = found else {
         return broken("Could not read the files");
     };
-    found.retain(|(of, a)| *of == thread && a.is_sent());
-    found.sort_by_key(|(_, a)| std::cmp::Reverse(a.created_at_ms));
+    found.retain(Attachment::is_sent);
+    found.sort_by_key(|a| std::cmp::Reverse(a.created_at_ms));
     let files: Vec<_> = found
         .iter()
-        .map(|(_, a)| {
+        .map(|a| {
             let from = if made(a) { "made" } else { "used" };
             json!({ "id": a.id, "name": a.name, "type": a.mime, "size": a.size, "from": from })
         })
