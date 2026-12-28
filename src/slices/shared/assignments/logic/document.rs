@@ -176,6 +176,9 @@ struct Output {
     text: String,
     agent_id: String,
     at: u64,
+    /// The name of the person whose work it is: it stays when they leave the crew. Server's own.
+    #[serde(default, rename = "name")]
+    _name: Option<String>,
 }
 
 fn valid_day(day: &str) -> bool {
@@ -237,13 +240,22 @@ struct Record {
     _look: Option<u64>,
 }
 
-/// A person of the crew, by id.
+/// A person of the crew, by id, also one who left.
+fn human<'a>(crew: &'a Value, id: &Value) -> Option<&'a Value> {
+    let mut members = crew["members"].as_array()?.iter();
+    members.find(|m| m["id"] == *id && m["kind"] == "human")
+}
+
+/// The id of a person who is in the crew.
 fn person<'a>(crew: &'a Value, id: &Value) -> Option<&'a str> {
-    crew["members"]
-        .as_array()?
-        .iter()
-        .find(|m| m["id"] == *id && m["kind"] == "human" && m["excluded"].is_null())?["id"]
+    human(crew, id).filter(|m| m["excluded"].is_null())?["id"].as_str()
+}
+
+/// The name of a person of the crew.
+fn person_name<'a>(crew: &'a Value, id: &Value) -> Option<&'a str> {
+    human(crew, id)?["name"]
         .as_str()
+        .filter(|name| !name.trim().is_empty())
 }
 
 /// F102: who answers for a task, always a person: the one named; else the person who does it; else whose
@@ -601,6 +613,8 @@ fn save_with(
             grants.push((format!("{}:{scope}:{}", scope.len(), task.id), 3));
         }
     }
+    // Asked only when there is a result to name.
+    let crew = std::cell::LazyCell::new(crew);
     for row in value["items"].as_array_mut().into_iter().flatten() {
         let was = row_of(old, &row["id"]);
         // F91: a hand-in tells of the result of the last turn: a new result or a new turn drops it (the
@@ -621,6 +635,17 @@ fn save_with(
                 true => Value::from(stamp),
                 false => was["output"]["at"].clone(),
             };
+            let name = match person_name(&crew, &output["agentId"]) {
+                Some(name) => Some(Value::from(name)),
+                None if new_result => None,
+                None => was["output"].get("name").cloned(),
+            };
+            if let Some(output) = output.as_object_mut() {
+                match name {
+                    Some(name) => drop(output.insert("name".into(), name)),
+                    None => drop(output.remove("name")),
+                }
+            }
         }
     }
     value["scope"] = Value::from(scope);
@@ -642,6 +667,11 @@ mod acceptance_tests;
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// With nobody in the crew.
+    fn save(actor: &Principal, old: &Value, value: Value) -> Result<Change, &'static str> {
+        save_with(actor, old, value, || Value::Null)
+    }
 
     fn user(owner: bool) -> Principal {
         Principal {
@@ -978,6 +1008,36 @@ mod tests {
         done["items"][0]["ownerIds"] = json!(["member", "anna"]);
         done["items"][0]["output"]["agentId"] = json!("member");
         assert!(save_with(&member, &theirs, done, || crew.clone()).is_err());
+    }
+
+    #[test]
+    fn a_result_keeps_the_name_of_the_person_who_left() {
+        let crew = |members: Value| move || json!({ "members": members });
+        let here = json!([{"id":"member","kind":"human","name":"Olga"}]);
+        let mut open = project();
+        open["items"][0]["ownerIds"] = json!(["member"]);
+        let mut done = open.clone();
+        done["items"][0]["status"] = json!("done");
+        done["items"][0]["output"] =
+            json!({"agentId": "member", "at": 5, "text": "Signed", "name": "Somebody"});
+        let name = |board: &Value| board["items"][0]["output"]["name"].clone();
+        let member = user(false);
+        let kept = save_with(&member, &open, done, crew(here.clone()))
+            .unwrap()
+            .value;
+        assert_eq!(name(&kept), "Olga");
+        // They left; a page that knows no name writes the board.
+        let mut stale = kept.clone();
+        stale["items"][0]["output"]
+            .as_object_mut()
+            .unwrap()
+            .remove("name");
+        let owner = user(true);
+        let later = save_with(&owner, &kept, stale.clone(), crew(json!([]))).unwrap();
+        assert_eq!(name(&later.value), "Olga");
+        // A result from before names were kept gets its name while the person is here.
+        let filled = save_with(&owner, &stale, stale.clone(), crew(here)).unwrap();
+        assert_eq!(name(&filled.value), "Olga");
     }
 
     #[test]

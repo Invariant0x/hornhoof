@@ -807,3 +807,15 @@ test("the form counts only who is on the list and saves an open task without who
   expect(savedForm(item, item, index).ownerIds).toEqual(["a", "hired"]);
   expect(savedForm({ ...item, status: "done" }, item, index).ownerIds).toEqual(item.ownerIds);
 });
+
+test("a finished task names whoever did it and left the crew; an open one has nobody", () => {
+  const work = (status: WorkItem["status"]): WorkItem => ({
+    ...task,
+    status,
+    ownerIds: ["gone"],
+    output: { text: "Signed", agentId: "gone", at: 1800000000000, name: "Ольга" },
+  });
+  const board = (item: WorkItem) => renderToStaticMarkup(<View directory={team} items={[item]} onSave={async () => true} />);
+  expect(board(work("done"))).toContain("Ольга");
+  expect(board(work("pending"))).not.toContain("Ольга");
+});

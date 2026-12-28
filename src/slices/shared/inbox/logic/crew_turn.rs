@@ -873,6 +873,11 @@ pub(in super::super) fn split(
             shown.push(text);
         }
         post.reply = after(words_before, &shown.join("\n\n"));
+        // What the page reads itself stays in the answer, a block at its end. A group is shown words only.
+        let page = |block: &&Value| !group && super::super::is_for_page(block);
+        for block in commands.iter().filter(page) {
+            post.reply = after(&post.reply, &block.to_string());
+        }
         if board {
             post.reply = tasks
                 .iter()
@@ -1379,6 +1384,23 @@ mod vote_tests {
             of(&format!("Agreed.\n{vote}")).is_none(),
             "alone it is read off the line"
         );
+    }
+    #[test]
+    fn a_block_for_the_page_stays_beside_a_word_to_the_captain() {
+        let meta = json!({"requestId": "r", "senderId": "captain", "source": "chat",
+            "scope": "direct:captain", "binding": {"subscriptionId": "s"}, "deliveryState": "claimed"});
+        let doc: MailboxFile = serde_json::from_value(json!({"meta": {"l-1": meta}})).unwrap();
+        let ask = r#"{"action":"ask","text":"Who?"}"#;
+        let captain = r#"{"action":"captain","text":"Come"}"#;
+        for answer in [
+            format!("Agreed.\n{ask}\n{captain}"),
+            format!("Agreed.\n{captain}\n{ask}"),
+        ] {
+            let post = split(&doc, &["l-1".to_owned()], &answer, &[]).unwrap();
+            let (words, commands) = commands_of(&post.reply);
+            assert_eq!(words, "Agreed.\n\nCome");
+            assert_eq!(commands, [serde_json::from_str::<Value>(ask).unwrap()]);
+        }
     }
     #[test]
     fn only_a_command_is_kept_from_the_group() {
