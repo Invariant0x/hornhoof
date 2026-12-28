@@ -1518,6 +1518,10 @@ while True:
         prompt = body.decode()
         count += 1
         open(home + "/requests", "w").write(str(count))
+        # As after `/new` typed in its terminal: another session, another journal.
+        if os.path.exists(home + "/new"):
+            journal = home + "/sessions/s-new/agents/main/wire.jsonl"
+            os.makedirs(os.path.dirname(journal), exist_ok=True)
         write({"type": "context.append_message", "agentId": "main", "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}})
         write({"type": "context.append_loop_event", "agentId": "main", "event": {"type": "step.begin", "uuid": "s%d" % count}})
         write({"type": "context.append_loop_event", "agentId": "main", "event": {"type": "content.part", "stepUuid": "s%d" % count, "part": {"type": "think", "think": "..."}}})
@@ -1654,6 +1658,26 @@ async fn kimi_lane_reads_the_wire_journal() {
     assert!(argv.contains("--auto") && argv.contains("\"-m\"") && argv.contains("sonnet"));
     assert!(!argv.contains("--agent-file") && !argv.contains("--prompt"));
     assert_eq!(rig.count(), 2);
+    // After `/new` the line follows Kimi into its new journal and stays there.
+    fs::write(rig.target.home.join("new"), "").unwrap();
+    assert_eq!(lane.ask("заново").await.unwrap(), "кими #3: заново");
+    assert_eq!(lane.ask("дальше").await.unwrap(), "кими #4: дальше");
+    // The home is shared and letters begin alike: only a journal with the whole letter is the line's, and of
+    // two that hold it neither.
+    let letter = "Two rules\n\t\"ours\" ";
+    lane.kimi_begin(letter);
+    let add = |session: &str, text: &str| {
+        let folder = rig.target.home.join("sessions").join(session);
+        fs::create_dir_all(&folder).unwrap();
+        let line = serde_json::json!({"text": text});
+        fs::write(folder.join("wire.jsonl"), format!("{line}\n")).unwrap();
+    };
+    add("s-other", "Two rules\n    theirs");
+    assert_eq!(lane.kimi_locate(), None);
+    add("s-ours", "Two rules\n    \"ours\"");
+    assert!(lane.kimi_locate().unwrap().ends_with("s-ours/wire.jsonl"));
+    add("s-twin", "Two rules\n    \"ours\"");
+    assert_eq!(lane.kimi_locate(), None);
     lanes.revoke_profile(&rig.target.id).await;
 }
 

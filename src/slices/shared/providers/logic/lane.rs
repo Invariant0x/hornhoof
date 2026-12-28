@@ -610,9 +610,8 @@ pub(super) struct NativeLane {
     seen_status: Mutex<Option<(Instant, RuntimeFacts)>>,
     /// The CLI's report (model, effort) last kept for a card (F46), so it is kept once a change.
     kept_report: Mutex<Option<(Option<String>, Option<String>)>>,
-    /// The start of the message being asked, to find a journal that is named by the CLI itself.
-    needle: Mutex<Option<String>>,
-    since: std::time::SystemTime,
+    /// Kimi: the letter being asked as its journal writes it, and what every journal held before the paste.
+    kimi: Mutex<(String, HashMap<PathBuf, u64>)>,
     /// Turns true when the lane ends, so every viewer of it stops.
     life: tokio::sync::watch::Sender<bool>,
     /// The crew's line of the agent.
@@ -1277,8 +1276,7 @@ impl NativeLane {
             seen_model: Mutex::new(None),
             seen_status: Mutex::new(None),
             kept_report: Mutex::new(None),
-            needle: Mutex::new(None),
-            since: std::time::SystemTime::now(),
+            kimi: Mutex::default(),
             life: tokio::sync::watch::channel(false).0,
         };
         // F91 A: a task's CLI enters its lent copy as that very folder, or the lane does not start.
@@ -1505,7 +1503,7 @@ impl NativeLane {
                     .find(|p| self.home_dir.stat(p).is_ok_and(|m| m.is_file()))?
             }
             // These CLIs name their own session: it is the new journal that holds our message.
-            Cli::Kimi => self.locate()?,
+            Cli::Kimi => self.kimi_locate()?,
             Cli::Antigravity => {
                 let path = self.agy_locate()?;
                 self.remember_agy(&path);
@@ -1518,31 +1516,55 @@ impl NativeLane {
         Some(found)
     }
 
-    /// The `wire.jsonl` under `sessions` written since the lane started that holds the message being
-    /// asked (its first line, as JSON text).
-    fn locate(&self) -> Option<PathBuf> {
-        let needle = locked(&self.needle).clone()?;
+    /// Every `wire.jsonl` of Kimi's home with its length now.
+    fn kimi_journals(&self) -> Vec<(PathBuf, u64)> {
         let home = &self.home_dir;
         let mut stack = vec![(self.home_rel.join("sessions"), 0u8)];
+        let mut found = Vec::new();
         while let Some((dir, depth)) = stack.pop() {
-            for entry in home.list(&dir).ok()? {
+            for entry in home.list(&dir).unwrap_or_default() {
                 let path = dir.join(&entry.name);
-                let meta = home.stat(&path).ok()?;
+                let Ok(meta) = home.stat(&path) else { continue };
                 if meta.kind == Kind::Dir && depth < 8 {
                     stack.push((path, depth + 1));
-                } else if meta.is_file()
-                    && entry.name == "wire.jsonl"
-                    && meta.modified.is_some_and(|m| m >= self.since)
-                    && meta.len < CAP as u64
-                    && home
-                        .read_to_string(&path)
-                        .is_ok_and(|t| t.contains(&needle))
-                {
-                    return Some(path);
+                } else if meta.is_file() && entry.name == "wire.jsonl" {
+                    found.push((path, meta.len));
                 }
             }
         }
-        None
+        found
+    }
+
+    /// Before the paste, as [`Self::agy_begin`]: the home is shared by the agents of a profile, their letters
+    /// begin alike and `/new` in the terminal opens another journal, so the whole letter is looked for in what
+    /// is written from now on. Kimi 2.10.0 writes a paste trimmed, a tab as four spaces and CR as LF.
+    fn kimi_begin(&self, letter: &str) {
+        let letter = letter
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .replace('\t', "    ");
+        let mark = serde_json::to_string(letter.trim()).unwrap_or_default();
+        let before = self.kimi_journals().into_iter().collect();
+        *locked(&self.kimi) = (mark, before);
+        *locked(&self.journal) = None;
+    }
+
+    /// The journal that took the letter being asked; none while two hold it.
+    fn kimi_locate(&self) -> Option<PathBuf> {
+        let journals = self.kimi_journals();
+        let turn = locked(&self.kimi);
+        let mut matches = journals.into_iter().map(|(path, _)| path).filter(|path| {
+            let mut new = Vec::new();
+            !turn.0.is_empty()
+                && self.home_dir.open_read(path).is_ok_and(|mut f| {
+                    let from = turn.1.get(path).copied().unwrap_or(0);
+                    f.seek(SeekFrom::Start(from)).is_ok()
+                        && f.take(CAP as u64).read_to_end(&mut new).is_ok()
+                })
+                && String::from_utf8_lossy(&new).contains(&turn.0)
+        });
+        let found = matches.next()?;
+        matches.next().is_none().then_some(found)
     }
 
     /// Antigravity's conversation journals of this home with their length now. One that cannot be read is passed
@@ -1604,9 +1626,10 @@ impl NativeLane {
         let Some(path) = self.journal_path() else {
             return (vec![], from);
         };
-        // Antigravity's journal may be found only now: nothing from before the letter is read.
+        // A journal the CLI names itself may be found only now: nothing from before the letter is read.
         let from = match self.cli {
             Cli::Antigravity => from.max(locked(&self.agy).before(&path)),
+            Cli::Kimi => from.max(locked(&self.kimi).1.get(&path).copied().unwrap_or(0)),
             _ => from,
         };
         let Ok(mut f) = self.home_dir.open_read(path) else {
@@ -1900,10 +1923,11 @@ impl NativeLane {
                 self.agy_begin(text);
                 0
             }
-            _ => {
-                self.remember_needle(text);
-                self.journal_len()
+            Cli::Kimi => {
+                self.kimi_begin(text);
+                0
             }
+            _ => self.journal_len(),
         };
         // Armed at the Enter: a turn dropped before it has submitted nothing.
         let mut abandon = Abandon {
@@ -2097,17 +2121,6 @@ impl NativeLane {
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true);
         opencode::output(cmd, &self.own, OPENCODE_RUN).await
-    }
-
-    /// The start of the message being asked, to find a journal that is named by the CLI itself.
-    fn remember_needle(&self, text: &str) {
-        let line = text
-            .lines()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or_default();
-        let snippet: String = line.chars().take(60).collect();
-        let quoted = serde_json::to_string(&snippet).unwrap_or_default();
-        *locked(&self.needle) = Some(quoted.trim_matches('"').to_owned());
     }
 
     /// Follows the CLI's journal from `start` until the reply is complete. A reply that ends the
