@@ -1,0 +1,9 @@
+# Executor: sees only the working folder of the project. No release, no approvals, no evidence, no secrets in this image.
+# Base image: node of the same major version as ours (22). The digest is pinned by the captain (we are offline): see README.md.
+FROM node:22-slim
+WORKDIR /app
+COPY standard/ /app/standard/
+COPY stack/docker/canon-check/scenarios.mjs stack/docker/canon-check/executor.mjs /app/stack/docker/canon-check/
+USER node
+ENV WORK_DIR=/work STANDARD_DIR=/app/standard
+CMD ["node", "/app/stack/docker/canon-check/executor.mjs"]

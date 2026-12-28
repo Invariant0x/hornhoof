@@ -1,0 +1,89 @@
+{
+  "holds_turn": {
+    "callers": [
+      "shared/inbox"
+    ],
+    "caller": "the inbox of this server, before it gives again a letter whose turn was lost on another computer",
+    "input": {
+      "machine": "the 64-hex id of the computer",
+      "agent": "the id of the agent"
+    },
+    "output": {
+      "holds": "true while the computer named a turn of this agent at its last poll"
+    },
+    "rule": "read only; the answer is null while the computer has not polled since this server started; a computer that is no machine of the fleet, or an ended one, holds nothing"
+  },
+  "turn_outcome": {
+    "callers": [
+      "shared/inbox"
+    ],
+    "caller": "the inbox of this server, about a letter whose turn ran on another computer and whose answer did not come back",
+    "input": {
+      "machine": "the 64-hex id of the computer",
+      "agent, profile, request, turn, letter, since": "as `turn_outcome` of shared/providers takes them"
+    },
+    "output": {
+      "outcome": "as `turn_outcome` of shared/providers on that computer says it, never not_sent",
+      "reply": "with answered only"
+    },
+    "rule": "read only; nothing is ever sent to a model. The answer is null when the computer does not answer within seconds, and unknown when it does not know the question or is no machine of the fleet any more"
+  },
+  "usage": {
+    "callers": [
+      "shared/crew"
+    ],
+    "caller": "the crew slice of this server, about once a minute, when it decides whether an agent moves to a reserve subscription of another computer or back",
+    "input": {
+      "machine": "the 64-hex id of the computer",
+      "subscriptions": "at most 150 of {profileId, provider}"
+    },
+    "output": {
+      "usage": "by profile id: {confirmed, figures, percent}, as `usage` of shared/providers tells for this computer"
+    },
+    "rule": "read only: the computer is asked its figures now; one that does not answer is left out, which is unknown"
+  },
+  "models": {
+    "callers": [
+      "shared/crew"
+    ],
+    "caller": "the crew slice of this server, when the officer configures a hire on a subscription of another computer",
+    "input": {
+      "machine": "the 64-hex id of the computer",
+      "profileId": "a profile of that computer"
+    },
+    "output": {
+      "models": "of {id, name, efforts, default}, as `models` of shared/providers tells for this computer; empty when the computer cannot be asked"
+    },
+    "rule": "read only: the computer is asked now; nothing is kept"
+  },
+  "fleet_machines": {
+    "callers": [
+      "shared/operations",
+      "shared/crew",
+      "shared/assignments"
+    ],
+    "caller": "the duty engineer (F73); the crew, for the computers of a person who saves their own subscriptions; assignments, for the tasks of a computer put out",
+    "input": {},
+    "output": {
+      "list of": "{id, name, owner, revoked}: every machine of the fleet, an ended one included"
+    },
+    "rule": "read only; nothing about a machine but these four fields is told; when the fleet cannot be read the operation fails, it does not answer an empty list"
+  },
+  "program": {
+    "callers": ["shared/inbox"],
+    "caller": "the inbox of this server, about a turn of the core's program on another computer",
+    "input": {
+      "machine": "the 64-hex id of the computer",
+      "request": "{method, path, body} of the program's protocol, about agents, turns or events",
+      "declare": "instead of request: the input of declare of shared/providers; the computer's copy also gets member, leads and profile",
+      "turn_ended": "instead of request: the input of turn_ended of shared/providers",
+      "known": "instead of request: only whether the ship still has this computer"
+    },
+    "output": {
+      "status, body": "of a request: the program's answer",
+      "...": "of declare and turn_ended: what that computer's providers says",
+      "known": "of known: false once the computer is disconnected"
+    },
+    "rule": "null when the computer does not answer or is of a version without the program: the letter waits"
+  }
+}

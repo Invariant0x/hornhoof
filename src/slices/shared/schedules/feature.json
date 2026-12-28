@@ -1,0 +1,10 @@
+{
+  "id": "shared/schedules",
+  "screen": true,
+  "title": "Give an employee a periodic or daily assignment",
+  "acceptance": [
+    "The captain gives an assignment to any hired employee in chat or profile. An employee can plan own work within its rights. Intervals and local time of day are supported.",
+    "Execution starts on the server without an open tab. Events from different tabs do not duplicate execution. The next due time and previous run status are visible.",
+    "Pause, busyness, profile change and lost connection do not move it to another subscription. Resuming does not repeat missed operations."
+  ]
+}

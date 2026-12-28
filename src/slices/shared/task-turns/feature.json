@@ -1,0 +1,11 @@
+{
+  "id": "shared/task-turns",
+  "title": "Task turns",
+  "acceptance": [
+    "Without an open tab a free agent gets a letter with its first task in board order; after a restart the same letter does not appear again.",
+    "The «Запустить» button puts the same letter. On pause letters do not go out.",
+    "The reply to the letter is written into the task; after three failed turns the task waits with a reason, the first officer gets one letter.",
+    "When no waiting or running tasks remain under approved subgoals, the first officer gets a letter about the board; its tasks reach the board once."
+  ],
+  "screen": false
+}

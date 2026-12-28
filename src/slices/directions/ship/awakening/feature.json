@@ -1,0 +1,9 @@
+{
+  "id": "directions/ship/awakening",
+  "screen": true,
+  "title": "Wake a new person from a cryo capsule",
+  "acceptance": [
+    "The player sees the candidate's file, checks free bunks and confirms waking. The new member starts at level 1, with clean memory and neutral relations.",
+    "A shared team handbook is available (base sections are protected from deletion, new sections raise the edition). Game automation does not suspend work tasks when the crew is exhausted."
+  ]
+}
