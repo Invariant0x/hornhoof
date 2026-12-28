@@ -90,6 +90,32 @@ test("a letter that was not saved leaves the log and goes back to the field", as
   expect(restore).toHaveBeenCalledWith("hello", refusalWords(undefined));
 });
 
+test("a letter that was not saved goes back to the field although its dialog is closed by then", async () => {
+  const l = log();
+  const restore = vi.fn();
+  await sendText("hello", () => Promise.reject(new Error("offline")), { ...l.port, alive: () => false, restore });
+  expect(restore).toHaveBeenCalledWith("hello", refusalWords(undefined));
+});
+
+test("the field shows what the bridge kept for this person", () => {
+  const out = renderToStaticMarkup(
+    createElement(Dialog, {
+      mode: "chat",
+      change: () => undefined,
+      portrait: "",
+      greeting: false,
+      notice: "",
+      reply: () => "",
+      person: { name: "Мира", role: "Координатор", subscription: "Claude", online: true },
+      floating: false,
+      messages: [],
+      add: () => undefined,
+      draft: "half a thought",
+    }),
+  );
+  expect(out).toContain("half a thought</textarea>");
+});
+
 test("an answer the history already brought while the call was open is not written a second time", async () => {
   let lines: Transcript = [];
   let reading = 0;

@@ -6,14 +6,14 @@ export const normals: Point[] = [
   [-1, 0],
   [0, -1],
 ];
-const titles = [tr("спереди"), tr("слева"), tr("сзади"), tr("справа")];
+/** The side a port looks to, in the language of the moment. */
+export const sideName = (direction: number) => tr((["спереди", "слева", "сзади", "справа"] as const)[direction]!);
 export type Port = {
   key: string;
   id: number;
   point: Point;
   direction: number;
   peer?: number;
-  title: string;
 };
 export type Attachment = Readonly<{
   id: number;
@@ -33,7 +33,7 @@ export type Placement = Readonly<{
   issue?: string;
 }>;
 function port(id: number, index: number, direction: number, point: Point, peer?: number): Port {
-  return { id, key: id + "." + index, direction, point, peer, title: titles[direction]! };
+  return { id, key: id + "." + index, direction, point, peer };
 }
 // Plates which meet an integral short antechamber are measured at the
 // habitable wall. The permanent pilot glazing has no forward connector.
@@ -63,7 +63,7 @@ export function relocate(room: Room, [x, y]: Point): Point {
 }
 export function worldPort(r: Room, port: Port): Port {
   const direction = (port.direction + (r.turn ?? 0)) % 4;
-  return { ...port, direction, title: titles[direction]!, point: relocate(r, port.point) };
+  return { ...port, direction, point: relocate(r, port.point) };
 }
 type Rect = [number, number, number, number];
 const bounds = (r: Room): Rect => [r.x - r.w / 2, r.y - r.d / 2, r.x + r.w / 2, r.y + r.d / 2];

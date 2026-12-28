@@ -227,6 +227,7 @@ export default function Bridge({
   const [floating, float] = useState(false);
   const [hint, hintAt] = useState("");
   const [mode, show] = useState<Mode>("note");
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const unread = unreadCount(inboxSummary?.unread);
   const incoming = availablePreview(inboxSummary?.latest, contacts);
   const [preset, setPreset] = useState<CameraPreset | null>("iso");
@@ -294,6 +295,7 @@ export default function Bridge({
   state.selected = controlled ?? (mode === "chat" ? activeId : undefined);
   const logs = conversation.messages;
   const initial = activeId && activeId === leadId ? notice : "";
+  const draftKey = JSON.stringify([channel, activeId]);
   function choosePerson(id: string) {
     showMap(false);
     if (!contacts[id] || isHumanContact(id, contacts[id])) return;
@@ -703,6 +705,8 @@ export default function Bridge({
             waitNote={waitNote?.(activeId)}
             writing={activeId === leadId && firstOfficer?.busy}
             closed={closedTo?.(activeId)}
+            draft={drafts[draftKey]}
+            setDraft={(change) => setDrafts((all) => ({ ...all, [draftKey]: change(all[draftKey] ?? "") }))}
             reply={send}
             Body={Body}
             agentId={activeId}
