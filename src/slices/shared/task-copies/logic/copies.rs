@@ -875,6 +875,14 @@ impl Place {
         Ok(())
     }
 
+    /// All the repository has, brought into the mirror to prove a copy by: what an agent fetched or sent itself. A
+    /// branch deleted there stays here. What does not come leaves the copy where it is. Outside a step.
+    pub(in super::super) fn fetch_all(&self, target: &Target) {
+        let _ = self.mirror(target).and_then(|mirror| {
+            self.remote(&mirror, target, &["fetch", "-q", "origin", ORIGIN_FETCH])
+        });
+    }
+
     /// Moves the local base forward to what [`Place::fetch`] brought, when nothing integrated here is
     /// waiting to be sent. In a step. Returns the mirror.
     fn refresh(&self, target: &Target) -> Result<PathBuf, Refusal> {
@@ -1019,7 +1027,10 @@ impl Place {
         }
         let branch = target.branch();
         let tracking = format!("refs/remotes/origin/{branch}");
-        Ok(self.commit_of(mirror, &tracking)?.as_deref() == Some(head))
+        match self.commit_of(mirror, &tracking)? {
+            Some(there) => self.is_ancestor(mirror, head, &there),
+            None => Ok(false),
+        }
     }
 
     /// Whether the task's work waits for its merge and the repository holds it under the task's branch.
