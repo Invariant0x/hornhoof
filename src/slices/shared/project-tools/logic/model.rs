@@ -1,6 +1,6 @@
 //! Domain model of shared/project-tools (F88).
 //! All tools live strictly inside one project (`state/project-tools.json`), never receive
-//! secrets or cross-project data, require explicit consent for officer initiative or new
+//! secrets or cross-project data, require explicit consent for new
 //! permissions, and support version comparison, rejection, disable, and rollback without
 //! mutating goals, plans, results, or previously working versions.
 use super::module::{STANDARD_PERMISSIONS, validate_request_id, validate_source};
@@ -42,13 +42,6 @@ pub(super) enum ToolKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Initiator {
-    Captain,
-    Officer,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub(super) enum VersionStatus {
     Draft,
     Tested,
@@ -85,7 +78,6 @@ pub(super) struct ToolVersion {
     pub version: u32,
     pub created_at: u64,
     pub created_by: String,
-    pub initiator: Initiator,
     pub purpose: String,
     pub inputs: Vec<String>,
     pub permissions: Vec<String>,
@@ -161,7 +153,6 @@ pub(super) struct CreateToolInput {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ProposeVersionInput {
-    pub initiator: Initiator,
     pub purpose: String,
     pub inputs: Vec<String>,
     pub permissions: Vec<String>,
@@ -304,12 +295,11 @@ fn compute_added_permissions(granted: &[String], requested: &[String]) -> Vec<St
 }
 
 fn compute_consent_required(
-    initiator: Initiator,
     granted: &[String],
     requested: &[String],
     disabled: bool,
 ) -> bool {
-    if initiator == Initiator::Officer || disabled {
+    if disabled {
         return true;
     }
     requested
@@ -347,7 +337,6 @@ fn draft_version(
         permissions.sort();
     }
     let consent_required = compute_consent_required(
-        input.initiator,
         &tool.granted_permissions,
         &permissions,
         tool.disabled_at.is_some(),
@@ -357,7 +346,6 @@ fn draft_version(
         version: number,
         created_at: now,
         created_by: actor.to_owned(),
-        initiator: input.initiator,
         purpose,
         inputs,
         permissions,
@@ -515,7 +503,7 @@ fn reconcile_version_consent(tool: &mut ProjectTool) {
     let disabled = tool.disabled_at.is_some();
     for v in &mut tool.versions {
         v.consent_required =
-            compute_consent_required(v.initiator, &granted, &v.permissions, disabled);
+            compute_consent_required(&granted, &v.permissions, disabled);
     }
 }
 
@@ -640,7 +628,6 @@ pub(super) fn activate_version(
     let added =
         compute_added_permissions(&tool.granted_permissions, &tool.versions[idx].permissions);
     let needs_consent = compute_consent_required(
-        tool.versions[idx].initiator,
         &tool.granted_permissions,
         &tool.versions[idx].permissions,
         tool.disabled_at.is_some(),
@@ -651,9 +638,6 @@ pub(super) fn activate_version(
                 "The owner's explicit consent is needed before connecting (new permissions: {})",
                 added.join(", ")
             )
-        } else if tool.versions[idx].initiator == Initiator::Officer {
-            "The owner's explicit consent is needed before connecting (the first officer's initiative)"
-                .to_owned()
         } else {
             "The owner's explicit consent is needed before connecting (turning it on again)"
                 .to_owned()

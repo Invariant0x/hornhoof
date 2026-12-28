@@ -8,7 +8,6 @@ import {
   rejectToolVersion,
   activateToolVersion,
   runToolTrial,
-  type Initiator,
   type ProjectTool,
   type SandboxSnapshot,
   type ToolKind,
@@ -70,7 +69,6 @@ export type ParseProjectToolResult =
 export type PendingProjectToolProposal = {
   tool: ProjectTool;
   version: number;
-  initiator: Initiator;
   /** Why the trial, the activation or the rejection did not happen. */
   error?: string;
 };
@@ -347,13 +345,13 @@ function storedOutcome(
 
 /** Turned on at once: only by the captain's word, after a passed trial, with no extra consent needed. */
 export function shouldAutoActivateProposal(
-  initiator: Initiator,
+  go: boolean,
   paused: boolean,
   trialError: string | undefined,
   version: { consentRequired: boolean; lastTrial?: { passed: boolean } } | undefined,
 ): boolean {
   return Boolean(
-    initiator === "captain" &&
+    go &&
       !paused &&
       !trialError &&
       version &&
@@ -372,23 +370,23 @@ export type UseProjectToolChatOptions = {
 
 const messageOf = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 
-/** Store the model's module as a draft of its target. One the captain asked for is tried at once on the project's data;
- * the officer's own waits for the button: its code may send that data out. */
+/** Store the model's module as a draft of its target. With the captain's word it is tried at once on the project's data;
+ * without it, it waits for the button: its code may send that data out. */
 async function draftAndTry(
   proposal: ProjectToolProposal,
   target: Extract<ProjectToolTargetResult, { ok: true }>,
-  { initiator, requestId, expected }: { initiator: Initiator; requestId: string; expected: number },
+  { go, requestId, expected }: { go: boolean; requestId: string; expected: number },
   { snapshot, failed }: { snapshot: SandboxSnapshot; failed: string },
 ) {
   const { name, kind, purpose, inputs, permissions, verificationHint, source } = proposal;
-  const fields = { initiator, purpose, inputs, permissions, verificationHint, source, requestId };
+  const fields = { purpose, inputs, permissions, verificationHint, source, requestId };
   let { tool, revision } =
     target.operation === "version"
       ? await proposeToolVersion(target.toolId, expected, fields)
       : await createProjectTool(expected, { name, kind, ...fields });
   const version = tool.versions[tool.versions.length - 1]!.version;
   let trialError: string | undefined;
-  if (initiator === "captain") {
+  if (go) {
     try {
       ({ tool, revision } = await runToolTrial(tool.id, version, revision, snapshot));
     } catch (err) {
@@ -504,7 +502,6 @@ export function useProjectToolChat({
           return { handled: true, text: stored };
         }
         const p = parsed.proposal;
-        const initiator: Initiator = p.go ? "captain" : "officer";
         const target = resolveProjectToolTarget(p, synced.tools);
         if (!target.ok) {
           const refusalText = targetRefusalText(target.reason, p.name, t);
@@ -514,13 +511,13 @@ export function useProjectToolChat({
         const draft = await draftAndTry(
           p,
           target,
-          { initiator, requestId: parsed.requestId, expected: synced.revision },
+          { go: p.go, requestId: parsed.requestId, expected: synced.revision },
           { snapshot, failed: t.failed },
         );
         const { version, trialError } = draft;
         let { tool, revision } = draft;
         const tried = tool.versions.find((item) => item.version === version);
-        const activate = shouldAutoActivateProposal(initiator, paused, trialError, tried);
+        const activate = shouldAutoActivateProposal(p.go, paused, trialError, tried);
         // The draft exists on the server even if its activation is then refused.
         applyTool(revision, tool);
         if (activate) {
@@ -538,7 +535,7 @@ export function useProjectToolChat({
             ? formatProjectToolOutcome({ kind, name: tool.name, version, trial, trialError }, t, language)
             : fillTemplate(t.proposalChat, { name: tool.name });
         seenRequests.current.set(parsed.requestId, text);
-        setPending(activate ? null : { tool, version, initiator, error: trialError });
+        setPending(activate ? null : { tool, version, error: trialError });
         return { handled: true, text };
       } catch (err) {
         seenRequests.current.delete(parsed.requestId);

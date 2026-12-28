@@ -146,10 +146,9 @@ pub(super) fn build_filtered_input(
 
     let mut map = serde_json::Map::new();
     if can_goals {
-        map.insert(
-            "goalTitle".into(),
-            Value::String(snapshot.goal_title.clone()),
-        );
+        for name in ["goals", "goalTitle"] {
+            map.insert(name.into(), Value::String(snapshot.goal_title.clone()));
+        }
     }
     if can_subgoals {
         map.insert("subgoals".into(), json!(snapshot.subgoals));
@@ -173,8 +172,9 @@ pub(super) fn build_filtered_input(
             })
             .collect();
         map.insert("tasks".into(), Value::Array(tasks));
-    } else if can_results {
-        // Without read:tasks, expose only anonymized non-empty result strings.
+    }
+    if can_results {
+        // Anonymized non-empty result strings, with or without read:tasks.
         let results: Vec<Value> = snapshot
             .tasks
             .iter()

@@ -234,37 +234,37 @@ test("resolveProjectToolTarget handles name-based updates, optional mode/toolId 
 
 test("shouldAutoActivateProposal enables direct captain auto-activation only when safe", () => {
   expect(
-    shouldAutoActivateProposal("captain", false, undefined, {
+    shouldAutoActivateProposal(true, false, undefined, {
       consentRequired: false,
       lastTrial: { passed: true },
     }),
   ).toBe(true);
   expect(
-    shouldAutoActivateProposal("officer", false, undefined, {
+    shouldAutoActivateProposal(false, false, undefined, {
       consentRequired: false,
       lastTrial: { passed: true },
     }),
   ).toBe(false);
   expect(
-    shouldAutoActivateProposal("captain", false, undefined, {
+    shouldAutoActivateProposal(true, false, undefined, {
       consentRequired: true,
       lastTrial: { passed: true },
     }),
   ).toBe(false);
   expect(
-    shouldAutoActivateProposal("captain", true, undefined, {
+    shouldAutoActivateProposal(true, true, undefined, {
       consentRequired: false,
       lastTrial: { passed: true },
     }),
   ).toBe(false);
   expect(
-    shouldAutoActivateProposal("captain", false, "boom", {
+    shouldAutoActivateProposal(true, false, "boom", {
       consentRequired: false,
       lastTrial: { passed: true },
     }),
   ).toBe(false);
   expect(
-    shouldAutoActivateProposal("captain", false, undefined, {
+    shouldAutoActivateProposal(true, false, undefined, {
       consentRequired: false,
       lastTrial: { passed: false },
     }),
@@ -294,7 +294,7 @@ test("formatModuleOutput handles rich rows, arbitrary JSON and keeps HTML safe a
   expect(raw.rawJson).toContain('"alpha"');
 });
 
-test("ProposalDialog and ToolCard honor captain consentless JS activation vs officer consent across locales", () => {
+test("ProposalDialog and ToolCard ask for consent only where the version requires it, across locales", () => {
   const captainJsTool: ProjectTool = {
     id: "web-mod",
     name: "Web digest",
@@ -317,7 +317,6 @@ test("ProposalDialog and ToolCard honor captain consentless JS activation vs off
         version: 1,
         createdAt: 1,
         createdBy: "captain",
-        initiator: "captain",
         purpose: "Digest",
         inputs: ["tasks"],
         permissions: ["read:tasks", "web:read"],
@@ -345,7 +344,6 @@ test("ProposalDialog and ToolCard honor captain consentless JS activation vs off
           proposal={{
             tool: captainJsTool,
             version: 1,
-            initiator: "captain",
           }}
           paused={false}
           busy={false}
@@ -356,23 +354,21 @@ test("ProposalDialog and ToolCard honor captain consentless JS activation vs off
         />
       </LocaleProvider>,
     );
-    expect(dialogHtml).toContain(copy[lang].captainRequestBadge);
     expect(dialogHtml).toContain(copy[lang].noConsentNeeded);
     expect(dialogHtml).not.toContain(copy[lang].consentLabel);
     expect(dialogHtml).not.toContain("<script>");
     expect(dialogHtml).toContain("&lt;script&gt;");
 
-    const officerTool: ProjectTool = {
+    const newRightsTool: ProjectTool = {
       ...captainJsTool,
-      versions: [{ ...captainJsTool.versions[0]!, initiator: "officer", consentRequired: true }],
+      versions: [{ ...captainJsTool.versions[0]!, consentRequired: true }],
     };
-    const officerHtml = renderToStaticMarkup(
+    const newRightsHtml = renderToStaticMarkup(
       <LocaleProvider initial={lang}>
         <ProjectToolProposalDialog
           proposal={{
-            tool: officerTool,
+            tool: newRightsTool,
             version: 1,
-            initiator: "officer",
           }}
           paused={false}
           busy={false}
@@ -383,8 +379,7 @@ test("ProposalDialog and ToolCard honor captain consentless JS activation vs off
         />
       </LocaleProvider>,
     );
-    expect(officerHtml).toContain(copy[lang].officerProposalBadge);
-    expect(officerHtml).toContain(copy[lang].consentLabel);
+    expect(newRightsHtml).toContain(copy[lang].consentLabel);
 
     const cardHtml = renderToStaticMarkup(
       <LocaleProvider initial={lang}>
@@ -429,7 +424,7 @@ test("ProposalDialog and ToolCard honor captain consentless JS activation vs off
     const brokenDialog = renderToStaticMarkup(
       <LocaleProvider initial={lang}>
         <ProjectToolProposalDialog
-          proposal={{ tool: brokenTool, version: 1, initiator: "captain" }}
+          proposal={{ tool: brokenTool, version: 1 }}
           paused={false}
           busy={false}
           onRetryTrial={() => {}}

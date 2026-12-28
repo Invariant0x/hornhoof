@@ -45,7 +45,6 @@ const tool: ProjectTool = {
       version: 1,
       createdAt: 1,
       createdBy: "captain",
-      initiator: "captain",
       purpose: "Digest",
       inputs: ["tasks"],
       permissions: ["web:read"],

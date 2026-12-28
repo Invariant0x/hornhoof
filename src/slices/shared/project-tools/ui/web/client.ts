@@ -6,7 +6,6 @@ const REQUEST_TIMEOUT_MS = 15_000;
 const RUN_TIMEOUT_MS = 30_000;
 
 export type ToolKind = "tool" | "extension" | "dashboard";
-export type Initiator = "captain" | "officer";
 export type VersionStatus = "draft" | "tested" | "active" | "rejected" | "disabled" | "rolled_back";
 export type TrialRow = { label: string; value: string };
 
@@ -24,7 +23,6 @@ export type ToolVersion = {
   version: number;
   createdAt: number;
   createdBy: string;
-  initiator: Initiator;
   purpose: string;
   inputs: string[];
   permissions: string[];
@@ -98,7 +96,6 @@ export type VersionDiff = {
 export type VersionSource = { source: string };
 
 export type ProposeVersionPayload = {
-  initiator: Initiator;
   purpose: string;
   inputs: string[];
   permissions: string[];

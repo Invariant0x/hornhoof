@@ -65,7 +65,6 @@ const version = (n: number, extra: Partial<ProjectTool["versions"][number]> = {}
   version: n,
   createdAt: n,
   createdBy: "captain",
-  initiator: "officer" as const,
   purpose: "Digest",
   inputs: ["tasks"],
   permissions: ["read:tasks", "web:read"],
@@ -132,23 +131,22 @@ test("a module lost with a reload is said to be unsaved once the server is asked
 });
 
 test("a module with the captain's word is tried and turned on at once", async () => {
-  const ready = tool([version(1, { initiator: "captain", consentRequired: false })]);
+  const ready = tool([version(1, { consentRequired: false })]);
   vi.mocked(runToolTrial).mockResolvedValue({ revision: 3, tool: ready, trial: version(1).lastTrial });
-  const on = tool([version(1, { initiator: "captain", consentRequired: false, status: "active" })]);
+  const on = tool([version(1, { consentRequired: false, status: "active" })]);
   vi.mocked(activateToolVersion).mockResolvedValue({ revision: 4, tool: on });
   await chat().handleAssistantReply(go);
-  expect(vi.mocked(createProjectTool).mock.calls[0]![1].initiator).toBe("captain");
   expect(activateToolVersion).toHaveBeenCalledTimes(1);
   expect(chat().pending).toBeNull();
 });
 
-test("the officer's own module is tried by the button only", async () => {
+test("a module without the captain's word is tried by the button only", async () => {
   const untried = tool([version(1, { status: "draft", lastTrial: undefined })]);
   vi.mocked(createProjectTool).mockResolvedValue({ revision: 2, tool: untried });
   const { text } = await chat().handleAssistantReply(reply);
   expect(text).toBe('The first officer prepared module "Release tracker".');
   expect(runToolTrial).not.toHaveBeenCalled();
-  expect(chat().pending).toMatchObject({ initiator: "officer", tool: untried });
+  expect(chat().pending).toMatchObject({ tool: untried });
   await chat().retryTrial();
   expect(runToolTrial).toHaveBeenCalledTimes(1);
   expect(activateToolVersion).not.toHaveBeenCalled();
@@ -222,7 +220,7 @@ test("an answer that comes after the window was closed neither reopens it nor re
 });
 
 test("the overview learns of a draft even when its activation is refused", async () => {
-  const captain = tool([version(1, { initiator: "captain", consentRequired: false })]);
+  const captain = tool([version(1, { consentRequired: false })]);
   vi.mocked(runToolTrial).mockResolvedValue({ revision: 3, tool: captain, trial: version(1).lastTrial });
   vi.mocked(activateToolVersion).mockRejectedValue(new Error("refused"));
   expect((await chat().handleAssistantReply(go)).text).toBe("refused");
