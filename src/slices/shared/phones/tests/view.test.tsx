@@ -12,14 +12,14 @@ import viewSrc from "../ui/web/view.tsx?raw";
 import Phones from "../ui/web/view";
 
 // The one way to see the Draft panel after its review without a browser: its states are seeded in order
-// (text, photo, loading, failed, review). Off, `useState` is React's own.
+// (photo, loading, failed, review). Off, `useState` is React's own.
 const seed = vi.hoisted(() => ({ on: false, calls: 0 }));
 vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react")>();
   const useState = ((initial: unknown) => {
     if (!seed.on) return actual.useState(initial);
     seed.calls += 1;
-    return actual.useState(seed.calls === 2 ? "QUJD" : seed.calls === 5 ? true : initial);
+    return actual.useState(seed.calls === 1 ? "QUJD" : seed.calls === 4 ? true : initial);
   }) as typeof actual.useState;
   return { ...actual, useState };
 });
@@ -79,7 +79,7 @@ test("Draft disables review when text contains disallowed C0 or C1 control chara
   for (const sample of ["Hello\u0007World", "Hello\u0085World"]) {
     const html = renderToStaticMarkup(
       <LocaleProvider initial="en">
-        <Draft initial={sample} send={async () => false} disabled={false} />
+        <Draft text={sample} edit={() => {}} send={async () => false} disabled={false} />
       </LocaleProvider>,
     );
     expect(html).toMatch(new RegExp(`<button[^>]*disabled[^>]*>${copy.en.review}</button>`));
@@ -90,7 +90,7 @@ const draftHtml = (reviewed: boolean) => {
   seed.on = reviewed;
   seed.calls = 0;
   try {
-    return renderToStaticMarkup(<Draft initial="A note" send={async () => false} disabled={false} />);
+    return renderToStaticMarkup(<Draft text="A note" edit={() => {}} send={async () => false} disabled={false} />);
   } finally {
     seed.on = false;
   }
@@ -122,8 +122,8 @@ test("after the review the text is read-only, the photo cannot be changed and on
 
 test("the draft panel is offered only when the task gave a non-blank draft", () => {
   // The panel is on the screen of an opened phone, which a static render does not reach: pin its two conditions.
-  expect(viewSrc).toContain("draft={draft?.trim() ? draft : undefined}");
-  expect(screenSrc).toContain("{draft !== undefined && (");
+  expect(viewSrc).toContain("draft={draft?.trim() ? { text, edit } : undefined}");
+  expect(screenSrc).toContain("{draft && (");
   expect(viewSrc).toContain("open(device, !!draft?.trim(), ctrl.signal)");
 });
 

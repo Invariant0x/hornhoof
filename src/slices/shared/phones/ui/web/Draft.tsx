@@ -44,16 +44,18 @@ function hasDisallowedControl(text: string): boolean {
   return false;
 }
 
+/** The text as the person left it: it is kept outside the screen of the phone, which ends with any break. */
+export type Words = { text: string; edit: (text: string) => void };
+
 export function Draft({
-  initial,
+  text,
+  edit,
   send,
   disabled,
-}: {
-  initial: string;
+}: Words & {
   send: (op: Operation) => Promise<boolean>;
   disabled: boolean;
 }) {
-  const [text, edit] = useState(initial);
   const [photo, setPhoto] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [failed, fail] = useState(false);

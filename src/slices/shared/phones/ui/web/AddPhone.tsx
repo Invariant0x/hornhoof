@@ -107,12 +107,11 @@ function useCode(onDone: () => void) {
     // A new code comes with a new port: with an address written, the person mends it and presses the button.
     if (digits.length === 6 && digits !== code && !address.trim()) void send({ code: digits });
   }
+  const ready = !waiting && !!address.trim() && (ask === "connect" || code.length === 6);
   function submit() {
-    if (waiting || !address.trim()) return;
-    if (ask === "connect") void send({ address: address.trim() });
-    else if (code.length === 6) void send({ code, address: address.trim() });
+    if (ready) void send({ code: ask === "connect" ? undefined : code, address: address.trim() });
   }
-  return { code, address, setAddress, waiting, issue, say, ask, typed, submit, failed };
+  return { code, address, setAddress, waiting, issue, say, ask, typed, ready, submit, failed };
 }
 
 export function AddPhone({ onDone }: { onDone: () => void }) {
@@ -158,7 +157,7 @@ export function AddPhone({ onDone }: { onDone: () => void }) {
               disabled={by.waiting}
               onChange={(e) => by.setAddress(e.target.value)}
             />
-            <Button type="submit" variant="primary" disabled={by.waiting || !by.address.trim()}>
+            <Button type="submit" variant="primary" disabled={!by.ready}>
               {t.connect}
             </Button>
           </>
