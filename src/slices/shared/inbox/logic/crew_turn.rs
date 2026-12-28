@@ -1403,6 +1403,7 @@ mod vote_tests {
             command.to_owned(),
             format!("```json\n{command}\n```"),
             format!("```text\n{command}\n```"),
+            format!("`{command}`"),
         ] {
             for (answer, words) in [
                 (format!("Looked.\n\n{block}"), "Looked."),
@@ -1429,16 +1430,18 @@ mod vote_tests {
             assert_eq!(public_answer(&words), words);
         }
     }
-    /// The answer of a task manager, all of it in a fence that names text.
+    /// The answer of a task manager, all of it in a fence that names text, or in backticks.
     #[test]
     fn a_letter_in_a_text_fence_goes() {
         let meta = json!({"requestId": "r", "senderId": "task-turns", "source": "system",
             "scope": "system:task-turns", "binding": {"subscriptionId": "s"}, "deliveryState": "claimed"});
         let doc: MailboxFile = serde_json::from_value(json!({"meta": {"l-1": meta}})).unwrap();
-        let answer = "```text\n{\"action\":\"direct\",\"to\":\"Alex\",\"text\":\"Decide\"}\n```";
-        let post = split(&doc, &["l-1".to_owned()], answer, &["alex".to_owned()]).unwrap();
-        assert_eq!(post.letters.len(), 1);
-        assert_eq!(post.letters[0].to, "Alex");
+        let command = r#"{"action":"direct","to":"Alex","text":"Decide"}"#;
+        for answer in [format!("```text\n{command}\n```"), format!("`{command}`")] {
+            let post = split(&doc, &["l-1".to_owned()], &answer, &["alex".to_owned()]).unwrap();
+            assert_eq!(post.letters.len(), 1, "{answer}");
+            assert_eq!(post.letters[0].to, "Alex");
+        }
     }
 
     #[test]
