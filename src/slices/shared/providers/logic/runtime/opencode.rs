@@ -434,6 +434,8 @@ impl Session {
         text: &str,
         system: Option<&str>,
     ) -> Result<Option<String>> {
+        // Known limit: a subagent takes none of the session's allow rules, so an `ask` rule of the workspace's
+        // own config holds its turn here, with nobody to answer.
         let mut body = json!({"messageID": msg_id, "parts": [{"type": "text", "text": text}]});
         if let Some(system) = system {
             body["system"] = json!(system);

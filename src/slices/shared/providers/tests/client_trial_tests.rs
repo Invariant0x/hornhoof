@@ -121,7 +121,10 @@ async fn a_trial_starts_a_client_as_its_lane_does() {
     assert!(lane_args(Client::Claude).contains(&"--dangerously-skip-permissions".to_owned()));
     assert_eq!(lane_args(Client::Kimi), ["--auto"]);
     assert!(lane_args(Client::Codex).contains(&"approval_policy=\"never\"".to_owned()));
-    assert_eq!(lane_args(Client::OpenCode), ["--model", "project/trial"]);
+    assert_eq!(
+        lane_args(Client::OpenCode),
+        ["--model", "project/trial", "--auto"]
+    );
     let temp = resources().temp_short("bare").unwrap();
     let shelf = Shelf::new(temp.try_clone().unwrap());
     let script =

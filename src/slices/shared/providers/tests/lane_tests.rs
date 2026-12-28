@@ -5949,6 +5949,16 @@ async fn a_lane_asks_the_owner_nothing() {
         .filter_map(|a| serde_json::from_str::<Value>(a).ok())
         .any(|v| v["skipDangerousModePermissionPrompt"] == true && v["statusLine"].is_object());
     assert!(skips, "{line:?}");
+    // What the workspace's settings would still wait for at the screen is answered, whatever they say of hooks.
+    let answers = line
+        .iter()
+        .filter_map(|a| serde_json::from_str::<Value>(a).ok())
+        .any(|v| {
+            v["enableAllProjectMcpServers"] == true
+                && v["disableAllHooks"] == false
+                && v["hooks"]["PermissionRequest"].is_array()
+        });
+    assert!(answers, "{line:?}");
     let unsigned = line
         .iter()
         .filter_map(|a| serde_json::from_str::<Value>(a).ok())
