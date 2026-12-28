@@ -144,7 +144,9 @@ pub(super) fn config(gateway: &Gateway) -> Value {
         "model": model, "small_model": model,
         "enabled_providers": ["project"], "default_agent": "task",
         "share": "disabled", "autoupdate": false, "snapshot": false,
-        "permission": {"*": "allow", "external_directory": "allow"},
+        // Said here too: a subagent does not take the rules of the agent that calls it, and its question
+        // would wait in the terminal.
+        "permission": {"*": "allow", "external_directory": "allow", "question": "deny"},
         "provider": {"project": {"npm": sdk, "name": "Project",
             // An agent has no time limit for thinking: OpenCode's 5 minutes for the headers and between chunks go.
             "options": {"baseURL": gateway.url, "apiKey": gateway.token,

@@ -361,6 +361,8 @@ fn the_config_allows_everything_and_knows_no_server_or_snapshot() {
     let c = config(&gateway);
     assert_eq!(c["permission"]["*"], "allow");
     assert_eq!(c["permission"]["external_directory"], "allow");
+    // A subagent has these rules and none of the calling agent's: no question for it either.
+    assert_eq!(c["permission"]["question"], "deny");
     assert_eq!(c["snapshot"], false);
     assert_eq!(c["share"], "disabled");
     assert_eq!(c["autoupdate"], false);
