@@ -100,12 +100,8 @@ impl Job {
                 Some(Err(why().to_owned()))
             } else if body["done"] != true {
                 None
-            } else if let Some(code) = body["code"].as_i64() {
-                Some(Ok(code))
-            } else if body["error"].is_string() {
-                Some(Err(why().to_owned()))
             } else {
-                Some(Ok(0))
+                Some(body["code"].as_i64().ok_or_else(|| why().to_owned()))
             };
             self.over = end.is_some();
             if end.is_some() || !data.is_empty() {
