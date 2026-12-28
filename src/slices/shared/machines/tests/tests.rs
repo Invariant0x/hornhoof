@@ -1979,48 +1979,31 @@ async fn a_failed_sign_in_on_a_machine_of_the_fleet_says_why() {
     assert_eq!(told, Ok(json!({"status":"failed","reason":"refused"})));
 }
 
-#[tokio::test]
-async fn opening_there_names_the_assigned_model_and_a_computer_without_start_is_asked_without_it() {
+#[test]
+fn opening_there_names_the_assigned_model() {
     let mut crew = crew_source(&[]).read().unwrap();
     crew.members = vec![json!({"id":"mine","model":"opus","effort":"auto"})];
-    let asked = Arc::new(Mutex::new(Vec::new()));
-    // A computer not updated yet: the whole call is refused for the field it does not know.
-    let old = |body: Value| {
-        asked.lock().unwrap().push(body.clone());
-        let status = match body.get("start") {
-            Some(_) => StatusCode::FORBIDDEN,
-            None => StatusCode::OK,
-        };
-        async move { Ok((status, Json(json!({"state":"no-lane"})))) }
-    };
-    let body = json!({"action":"attach","start":true,"agentId":"mine"});
-    let (status, _) = ask_to_open(&crew, "mine", false, body, old).await.unwrap();
-    assert_eq!(status, StatusCode::OK);
+    let mut body = json!({"action":"attach","start":true,"agentId":"mine"});
+    name_assigned(&crew, "mine", false, &mut body);
     assert_eq!(
-        *asked.lock().unwrap(),
-        [
-            json!({"action":"attach","start":true,"agentId":"mine","model":"opus"}),
-            json!({"action":"attach","agentId":"mine"}),
-        ]
+        body,
+        json!({"action":"attach","start":true,"agentId":"mine","model":"opus"})
     );
+    // A look at the terminal names nothing.
+    let look = json!({"action":"attach","agentId":"mine"});
+    let mut body = look.clone();
+    name_assigned(&crew, "mine", true, &mut body);
+    assert_eq!(body, look);
 }
 
-#[tokio::test]
-async fn the_first_officers_terminal_opens_there_at_its_level_unless_a_person_chose_one() {
+#[test]
+fn the_first_officers_terminal_opens_there_at_its_level_unless_a_person_chose_one() {
     for (chosen, sent) in [("auto", "xhigh"), ("high", "high")] {
         let mut crew = crew_source(&[]).read().unwrap();
         crew.members = vec![json!({"id":"mine","effort":chosen})];
-        let asked = Arc::new(Mutex::new(Value::Null));
-        let computer = |body: Value| {
-            *asked.lock().unwrap() = body;
-            async move { Ok((StatusCode::OK, Json(json!({})))) }
-        };
-        let body = json!({"action":"attach","start":true,"agentId":"mine"});
-        let (status, _) = ask_to_open(&crew, "mine", true, body, computer)
-            .await
-            .unwrap();
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(asked.lock().unwrap()["effort"], sent);
+        let mut body = json!({"action":"attach","start":true,"agentId":"mine"});
+        name_assigned(&crew, "mine", true, &mut body);
+        assert_eq!(body["effort"], sent);
     }
 }
 
