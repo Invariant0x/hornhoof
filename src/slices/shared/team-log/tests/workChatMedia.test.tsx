@@ -84,8 +84,9 @@ test.each([
   const refresh = store.load(key);
   expect(show()).not.toContain("<figure");
   await refresh;
-  expect(show()).toContain("Переписка не загрузилась.");
-  expect(show()).not.toContain("<figure");
+  // What was read stays, and the lost line to the server is said once, above the chat.
+  expect(show()).not.toContain("Переписка не загрузилась.");
+  expect(show()).toContain("<figure");
   await store.load(key);
   store.draft(key, "Привет!");
   await store.send(key);

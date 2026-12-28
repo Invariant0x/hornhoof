@@ -1316,7 +1316,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
               onConnect={owner ? () => go("add") : undefined}
               loadConversation={loadConversation}
               {...comms.workChat}
-              revision={(comms.workChat.revision ?? "") + resetVersion}
+              // The line to the server is part of it: once it is back, a history that did not load is read again.
+              revision={(comms.workChat.revision ?? "") + resetVersion + (server?.lost ?? "")}
               waitNote={waitNote}
               meeting={meeting ? (
                 <TeamLog
