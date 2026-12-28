@@ -328,7 +328,8 @@ export type HandIn = {
 export type WorkItem = {
   id: string;
   goalId?: string;
-  output?: { text: string; agentId: string; at: number };
+  /** `name`: the person whose work it is, kept by the server for when they have left. */
+  output?: { text: string; agentId: string; at: number; name?: string };
   /** Only for the current result of a development task. Absent for existing tasks and ordinary messages. */
   handIn?: HandIn;
   /** What the result was returned with; gone with the next one. */

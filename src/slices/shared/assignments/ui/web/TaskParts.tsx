@@ -105,11 +105,14 @@ export function Avatar({ person }: { person?: Member }) {
 }
 export function Who({ row, assign }: { row: Row; assign?: (item: WorkItem) => void }) {
   const t = useCopy(copy);
-  const names = row.owners.map((m) => m.name);
+  const { output, status } = row.item;
+  // Whoever did it and left the crew is on no list any more: the result has their name.
+  const left = !row.owners.length && status === "done" ? output?.name : undefined;
+  const names = left ? [left] : row.owners.map((m) => m.name);
   const label = names.join(", ") || t.unassigned;
   const body = (
     <>
-      {row.owners.length ? <Avatar person={row.owners[0]} /> : <UserRoundPlus />}
+      {names.length ? <Avatar person={row.owners[0]} /> : <UserRoundPlus />}
       <span>{names.length ? names.slice(0, 2).join(", ") : assign ? t.assign : label}</span>
       {names.length > 2 && <small>+{names.length - 2}</small>}
     </>

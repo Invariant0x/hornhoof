@@ -98,7 +98,7 @@ export default function TaskRun({
         <section className={s.output} aria-label={t.result}>
           <div className={s.outputHead}>
             <strong>{t.result}</strong>
-            <span>{index.people.get(output.agentId)?.name || output.agentId}</span>
+            <span>{index.people.get(output.agentId)?.name || output.name || output.agentId}</span>
             {date && Number.isFinite(date.getTime()) && (
               <time dateTime={date.toISOString()}>
                 {date.toLocaleString(language, { dateStyle: "short", timeStyle: "short" })}

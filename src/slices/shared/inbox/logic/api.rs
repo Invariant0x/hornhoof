@@ -643,6 +643,14 @@ fn is_action(text: &str) -> bool {
     command_of(text).is_some()
 }
 
+/// A command the page carries out itself, off the answer it is shown.
+fn is_for_page(command: &Value) -> bool {
+    matches!(
+        command["action"].as_str(),
+        Some("gather" | "invite" | "ask" | "decision" | "project_tool")
+    )
+}
+
 /// What a failed or expired try leaves on a letter that goes back to its queue.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
