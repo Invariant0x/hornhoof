@@ -104,6 +104,8 @@ let relay;
 const relayOn = () => (relay = spawn(process.env.RELAY, [], { stdio: "inherit" }));
 const relayOff = () => relay?.kill();
 if (windows) {
+  // The runner does not always have its own engine up.
+  await run("powershell", ["-NoProfile", "-Command", "Start-Service docker"]);
   const engine = await kit(["status"]);
   point("Windows containers: the installer says to switch to Linux containers", engine.code !== 0 && /Switch to Linux containers/.test(engine.text), engine.text);
   await run("powershell", ["-NoProfile", "-Command", "Stop-Service -Force docker"]);
