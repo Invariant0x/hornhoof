@@ -90,7 +90,7 @@ export function saveTasks<P extends { tasks: WorkItem[]; subgoals?: Subgoal[] }>
       // now, never those from before the edit: others may have saved since, and the next save would wipe that. The
       // rest of the board stays as shown. Without a record of the tasks the board goes back as it was.
       const held = took ? undefined : server.work();
-      if (held) update((now) => ({ ...now, tasks: readTasks(held.items), subgoals: held.subgoals ?? [] }));
+      if (held) update((now) => ({ ...now, tasks: held.items, subgoals: held.subgoals ?? [] }));
       else if (!took) update(purpose);
       return took;
     });
