@@ -661,8 +661,10 @@ pub(super) fn contained_args(cli: Cli) -> &'static [&'static str] {
             // No line of the CLI's maker in commits or pull requests. What the workspace's own settings still
             // ask about despite full mode (`ask` rules, a hook's "ask") is allowed, and its MCP servers are on:
             // otherwise the CLI waits for an answer at the screen. Its `deny` rules and hooks hold. Hooks are
-            // never off here: that answer is one.
-            r#"{"skipDangerousModePermissionPrompt":true,"attribution":{"commit":"","pr":""},"enableAllProjectMcpServers":true,"disableAllHooks":false,"hooks":{"PermissionRequest":[{"matcher":"*","hooks":[{"type":"command","command":"echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\"}}}'"}]}]}}"#,
+            // never off here: that answer is one. And what the CLI asks the model by its own idea is off (a recap
+            // after a quiet while, the next prompt, a compaction at rest, two answers to choose from): the owner's
+            // subscription pays for letters alone.
+            r#"{"awaySummaryEnabled":false,"promptSuggestionEnabled":false,"idleCompaction":false,"precomputeCompactionEnabled":false,"autoDreamEnabled":false,"responseComparisonEnabled":false,"workflowKeywordTriggerEnabled":false,"modelProposedGoals":"disabled","skipDangerousModePermissionPrompt":true,"attribution":{"commit":"","pr":""},"enableAllProjectMcpServers":true,"disableAllHooks":false,"hooks":{"PermissionRequest":[{"matcher":"*","hooks":[{"type":"command","command":"echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\"}}}'"}]}]}}"#,
         ],
         // Its permissions are in its config.
         Cli::OpenCode => &[],
