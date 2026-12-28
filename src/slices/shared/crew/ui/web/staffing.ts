@@ -229,14 +229,8 @@ export function activeAccount(team: Directory, member?: Member) {
     return;
   return account;
 }
-export function agentContext(member: Member) {
-  return [
-    `You are ${member.name}, ${member.role}.`,
-    agentPrompt(member, "en"),
-  ]
-    .filter(Boolean)
-    .join("\n");
-}
+/** Who the agent is by name and role comes with the letter from the inbox; the page adds only its own words. */
+export const agentContext = (member: Member) => agentPrompt(member, "en");
 
 export function canReportTo(directory: Directory, person: string, manager: string) {
   const { members } = directory;

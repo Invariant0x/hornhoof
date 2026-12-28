@@ -2058,9 +2058,17 @@ esac
             .unwrap();
         let talk = run_dir.join("lanes/0123456789ab");
         fs::create_dir_all(talk.join("work/project")).unwrap();
+        fs::write(talk.join("work/project/draft"), "not in git").unwrap();
         fs::write(talk.join("tmux.sock"), b"").unwrap();
+        let unused = run_dir.join("lanes/ba9876543210");
+        fs::create_dir_all(unused.join("work")).unwrap();
+        fs::File::open(&unused)
+            .and_then(|folder| folder.set_modified(month_ago))
+            .unwrap();
         Runtime::with_test_roots(&base, None).sweep_left();
-        assert!(!run_dir.join("lanes").exists(), "a line's talk stayed");
+        let draft = fs::read_to_string(talk.join("work/project/draft"));
+        assert_eq!(draft.ok().as_deref(), Some("not in git"), "work was lost");
+        assert!(!unused.exists(), "a folder of a month ago stayed");
         assert!(!temp.exists(), "a line's temporary folder stayed");
         assert!(!stale.exists(), "a block of a month ago stayed");
         assert_eq!(fs::read_dir(&kept).unwrap().count(), 1);

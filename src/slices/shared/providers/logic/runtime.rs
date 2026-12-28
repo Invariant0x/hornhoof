@@ -1031,7 +1031,7 @@ impl Runtime {
 
     /// What an earlier server left of its OpenCode sessions: their terminals and their folders, which hold
     /// the conversation in plain text; and the lines' temporary folders. No other server uses them
-    /// (`claim_server`). Of a line's folder the constant block of its letters stays
+    /// (`claim_server`). Of a line's temporary folder the constant block of its letters stays
     /// ([`super::lane::STANDING`]): a line opened from its terminal has no letter to take it from. One not
     /// written for 30 days goes with its folder.
     pub(super) fn sweep_left(&self) {
@@ -1039,16 +1039,23 @@ impl Runtime {
         let Ok((_, work)) = self.open_store() else {
             return;
         };
-        // The lines' own folders ([`super::lane::lanes_root`]): their talk's files go with the server.
+        // The lines' own folders ([`super::lane::lanes_root`]) stay: what an agent made there and has not put in
+        // git is all there is of it, and a letter asked again goes on in that folder. Their terminals end, and a
+        // folder no line has started in for 30 days goes.
         if let Ok(lanes) = work.sub(super::lane::LANES) {
             for line in lanes.list("").unwrap_or_default() {
-                if let Ok(folder) = lanes.sub(&line.name)
-                    && folder.stat("tmux.sock").is_ok()
-                {
+                let Ok(folder) = lanes.sub(&line.name) else {
+                    continue;
+                };
+                // Read before the terminal ends and takes its socket along.
+                let started = folder.stat("").ok().and_then(|folder| folder.modified);
+                if folder.stat("tmux.sock").is_ok() {
                     terminal::kill_left(&folder);
                 }
+                if started.is_some_and(|at| at.elapsed().is_ok_and(|age| age >= KEPT_FOR)) {
+                    let _ = lanes.remove_dir_all(&line.name);
+                }
             }
-            let _ = work.remove_dir_all(super::lane::LANES);
         }
         for entry in work.list("").unwrap_or_default() {
             let name = entry.name.to_string_lossy();

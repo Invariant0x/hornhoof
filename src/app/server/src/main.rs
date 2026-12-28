@@ -310,32 +310,6 @@ fn newer_version() -> io::Result<()> {
     Ok(())
 }
 
-/// The canon of new projects lies packed beside the web client, so a downloaded version brings its own; agents
-/// read it from one folder.
-fn lay_out_canon() {
-    let to = std::path::Path::new(app_core::crew_words::CANON_DIR);
-    let dist = env::var_os("APP_DIST").map_or_else(|| PathBuf::from("dist"), PathBuf::from);
-    let packed = dist.join("canon.tgz");
-    if !packed.is_file() {
-        return;
-    }
-    let _ = std::fs::remove_dir_all(to);
-    let laid = std::fs::create_dir_all(to).is_ok()
-        && std::process::Command::new("tar")
-            .arg("-xzf")
-            .arg(packed)
-            .arg("-C")
-            .arg(to)
-            .status()
-            .is_ok_and(|s| s.success());
-    if !laid {
-        eprintln!(
-            "app-server: the project canon was not laid out in {}",
-            to.display()
-        );
-    }
-}
-
 async fn run_server() -> io::Result<()> {
     install_catalog();
     if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("owner-link")) {
@@ -393,7 +367,9 @@ async fn run_server() -> io::Result<()> {
     }
     update::watch_trial();
     let _exclusive_project = storage::Store::try_configured()?.claim_server()?;
-    lay_out_canon();
+    // One left by an earlier version goes first.
+    let _ = std::fs::remove_dir_all(app_core::crew_words::CANON_DIR);
+    app_core::canon::lay_canon();
     let addr = listen_addr()?;
     let listener = tokio::net::TcpListener::bind(addr)
         .await

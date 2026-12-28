@@ -25,6 +25,7 @@ doing and manner are in the captain's language; for: minutes until a moment of y
 }
 
 fn how(p: &Person) -> String {
+    app_core::crew_words::lay("aboard.md", &aboard());
     let [chrono, _, habits] = character::ways(p, 0);
     format!(
         "Aboard the ship you have a body and a life of your own beside your work. Who you are: someone who {voice}. \
