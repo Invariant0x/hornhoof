@@ -5995,6 +5995,25 @@ async fn a_lane_asks_the_owner_nothing() {
                 && v["hooks"]["PermissionRequest"].is_array()
         });
     assert!(answers, "{line:?}");
+    // Between letters the client asks the model for nothing by its own idea.
+    let quiet = line
+        .iter()
+        .filter_map(|a| serde_json::from_str::<Value>(a).ok())
+        .any(|v| {
+            [
+                "awaySummaryEnabled",
+                "promptSuggestionEnabled",
+                "idleCompaction",
+                "precomputeCompactionEnabled",
+                "autoDreamEnabled",
+                "responseComparisonEnabled",
+                "workflowKeywordTriggerEnabled",
+            ]
+            .iter()
+            .all(|k| v[k] == false)
+                && v["modelProposedGoals"] == "disabled"
+        });
+    assert!(quiet, "{line:?}");
     let unsigned = line
         .iter()
         .filter_map(|a| serde_json::from_str::<Value>(a).ok())
