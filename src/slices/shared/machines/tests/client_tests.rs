@@ -792,9 +792,13 @@ async fn a_joined_machine_serves_its_server_the_subscriptions_window_and_keeps_i
         (status, ids(&list)),
         (200, vec!["main".into(), "p02".into()])
     );
-    // What this version refuses is not told as an earlier version of the machine.
+    // Another computer's selection is its owner's: the server does not carry the word over.
     let select = json!({"action":"select","id":"p02"});
     let (status, told) = request("profiles", "", Some(select)).await;
+    assert_eq!((status, told["error"].as_str()), (403, Some("denied")));
+    // What this version refuses is not told as an earlier version of the machine.
+    let extra = json!({"action":"delete","id":"p02","all":true});
+    let (status, told) = request("profiles", "", Some(extra)).await;
     assert_eq!((status, told["error"].as_str()), (400, Some("invalid")));
     assert_eq!(
         request("rates", "main", None).await.1["windows"][0]["percent"],
