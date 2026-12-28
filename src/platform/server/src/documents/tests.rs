@@ -1,10 +1,7 @@
 use super::*;
-use crate::sessions::{self, Gate, Sessions};
-use app_core::access::Publication;
 use axum::{
     body::{Body, to_bytes},
-    http::{Request as HttpRequest, header},
-    middleware::from_fn_with_state,
+    http::Request as HttpRequest,
     routing::{get, post, put},
 };
 use std::{
@@ -173,19 +170,16 @@ fn test_router(store: Store) -> Router {
             })
             .post(
                 move |Extension(access): Extension<Access>,
-                      headers: HeaderMap,
                       Json(updates): Json<BTreeMap<String, Update>>| {
                     let s = s_tx.clone();
-                    async move { transaction_in(s, resolve_test_rule, access, headers, updates).await }
+                    async move { transaction_in(s, resolve_test_rule, access, updates).await }
                 },
             ),
         )
         .route(
             "/api/shared/a/state",
             put(
-                move |Extension(access): Extension<Access>,
-                      headers: HeaderMap,
-                      Json(update): Json<Update>| {
+                move |Extension(access): Extension<Access>, Json(update): Json<Update>| {
                     let s = s_a.clone();
                     async move {
                         change_in(
@@ -195,7 +189,6 @@ fn test_router(store: Store) -> Router {
                                 rule: counted_rule,
                             },
                             access,
-                            headers,
                             update,
                         )
                         .await
@@ -206,9 +199,7 @@ fn test_router(store: Store) -> Router {
         .route(
             "/api/shared/b/state",
             put(
-                move |Extension(access): Extension<Access>,
-                      headers: HeaderMap,
-                      Json(update): Json<Update>| {
+                move |Extension(access): Extension<Access>, Json(update): Json<Update>| {
                     let s = s_b.clone();
                     async move {
                         change_in(
@@ -218,7 +209,6 @@ fn test_router(store: Store) -> Router {
                                 rule: counted_rule,
                             },
                             access,
-                            headers,
                             update,
                         )
                         .await
@@ -233,15 +223,11 @@ async fn call_json(
     method: &str,
     path: &str,
     user: Option<Principal>,
-    headers: &[(&str, &str)],
     body: Option<&str>,
 ) -> (StatusCode, Value) {
     let mut builder = HttpRequest::builder().method(method).uri(path);
     if body.is_some() {
         builder = builder.header("content-type", "application/json");
-    }
-    for (name, value) in headers {
-        builder = builder.header(*name, *value);
     }
     let mut req = builder
         .body(body.map_or_else(Body::empty, |raw| Body::from(raw.to_owned())))
@@ -465,7 +451,6 @@ fn command_retry_and_two_window_race_prevent_lost_updates_and_double_spend() {
             },
         )],
         &owner,
-        None,
     )
     .unwrap();
     assert_eq!((first.revisions["shared/a"], first.credits), (1, 6));
@@ -480,7 +465,6 @@ fn command_retry_and_two_window_race_prevent_lost_updates_and_double_spend() {
             },
         )],
         &owner,
-        None,
     );
     let (status, Json(refused)) = replay.err().unwrap();
     assert_eq!(status, StatusCode::CONFLICT);
@@ -510,7 +494,6 @@ fn command_retry_and_two_window_race_prevent_lost_updates_and_double_spend() {
                         },
                     )],
                     &o,
-                    None,
                 )
             })
         })
@@ -562,7 +545,6 @@ fn transaction_rolls_back_atomically_and_recovers_after_quota_error() {
             ),
         ],
         &owner,
-        None,
     );
     assert_eq!(rollback.err().unwrap().0, StatusCode::CONFLICT);
     assert!(
@@ -583,7 +565,6 @@ fn transaction_rolls_back_atomically_and_recovers_after_quota_error() {
             },
         )],
         &owner,
-        None,
     )
     .unwrap();
     assert_eq!(written.revisions["shared/b"], 1);
@@ -659,7 +640,6 @@ fn documents_lock_recovers_after_validator_panic() {
                 },
             )],
             &owner,
-            None,
         );
     }));
     assert!(panicked.is_err());
@@ -674,7 +654,6 @@ fn documents_lock_recovers_after_validator_panic() {
             },
         )],
         &owner,
-        None,
     )
     .expect("documents LOCK must recover cleanly after a validator panic");
     assert_eq!(recovered.revisions["directions/ship/counter"], 1);
@@ -692,7 +671,6 @@ async fn http_change_and_transaction_reject_crew_and_unauthorized_callers() {
             "PUT",
             "/doc/state",
             user,
-            &[],
             Some(r#"{"revision":0,"value":{}}"#),
         )
         .await;
@@ -709,22 +687,13 @@ async fn http_change_and_transaction_reject_crew_and_unauthorized_callers() {
             "POST",
             "/tx",
             user,
-            &[],
             Some(r#"{"shared/a":{"revision":0,"value":{}}}"#),
         )
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
 
-    let (status, _) = call_json(
-        &app,
-        "POST",
-        "/tx",
-        Some(owner_principal()),
-        &[],
-        Some("{}"),
-    )
-    .await;
+    let (status, _) = call_json(&app, "POST", "/tx", Some(owner_principal()), Some("{}")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
@@ -754,7 +723,6 @@ async fn scope_upgrade_preserves_revisions_and_values_and_never_leaks_a_legacy_p
         "PUT",
         "/api/shared/a/state",
         Some(owner_principal()),
-        &[],
         Some(r#"{"revision":2,"value":{"x":4}}"#),
     )
     .await;
@@ -792,62 +760,19 @@ fn colliding_scope_names_refuse_to_load_without_replacing_either_document() {
 }
 
 #[tokio::test]
-async fn earlier_journal_receipt_is_replayed_with_the_current_public_id() {
-    let dir = TempDir::new();
-    let store = Store::new(dir.dir.clone(), 4 * 1024 * 1024);
-    let owner = counted_owner("scope-retry");
-    let key = "before-the-move";
-    let request = journal::build_request(
-        &owner,
-        "put:workspace/a",
-        &app_core::protocol::CommandId::parse(key).unwrap(),
-        &[("workspace/a", 0, &json!({"x":2}))],
-    );
-    let before = json!({"revision":1,"records":{"workspace/a":{"revision":1,"value":{"x":2}}},
-        "journal_seq":1,"journal":[{"seq":1,"scope_hash":request.scope_hash,
-        "request_hash":request.request_hash,"project_revision":1,
-        "receipt":{"revisions":{"workspace/a":1},"credits":0,"milestones":0}}]});
-    store.write_json(PATH, &before).unwrap();
-    let app = test_router(store.clone());
-    let calls = calls_for(&owner);
-    let (status, receipt) = call_json(
-        &app,
-        "PUT",
-        "/api/shared/a/state",
-        Some(owner.clone()),
-        &[("Idempotency-Key", key)],
-        Some(r#"{"revision":0,"value":{"x":2}}"#),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(receipt["revision"], 1);
-    assert_eq!(calls_for(&owner), calls);
-    assert_eq!(store.read_json::<Value>(PATH).unwrap().unwrap(), before);
-    let (status, _) = call_json(
-        &app,
-        "PUT",
-        "/api/shared/a/state",
-        Some(owner),
-        &[("Idempotency-Key", key)],
-        Some(r#"{"revision":0,"value":{"x":7}}"#),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CONFLICT);
-}
-
-#[tokio::test]
 async fn legacy_project_reads_without_extra_fields_and_first_write_stamps_schema_version() {
     let dir = TempDir::new();
     let store = Store::new(dir.dir.clone(), 4 * 1024 * 1024);
     store
         .write_json(
             PATH,
-            &json!({ "revision": 2, "records": { "shared/a": { "revision": 1, "value": { "x": 1 } } } }),
+            &json!({ "revision": 2, "journal_seq": 1, "journal": [{ "seq": 1 }],
+                "records": { "shared/a": { "revision": 1, "value": { "x": 1 } } } }),
         )
         .unwrap();
     let app = test_router(store.clone());
 
-    let (status, snap) = call_json(&app, "GET", "/api/project", None, &[], None).await;
+    let (status, snap) = call_json(&app, "GET", "/api/project", None, None).await;
     assert_eq!(status, StatusCode::OK);
     let obj = snap.as_object().unwrap();
     assert!(!obj.contains_key("schema_version"));
@@ -860,7 +785,6 @@ async fn legacy_project_reads_without_extra_fields_and_first_write_stamps_schema
         "PUT",
         "/api/shared/a/state",
         Some(owner_principal()),
-        &[],
         Some(r#"{"revision":1,"value":{"x":2}}"#),
     )
     .await;
@@ -869,8 +793,8 @@ async fn legacy_project_reads_without_extra_fields_and_first_write_stamps_schema
 
     let raw: Value = store.read_json(PATH).unwrap().unwrap();
     assert_eq!(raw["schema_version"], "1.0");
-    assert!(raw.get("journal").is_none());
-    let (status, after) = call_json(&app, "GET", "/api/project", None, &[], None).await;
+    assert!(raw.get("journal").is_none() && raw.get("journal_seq").is_none());
+    let (status, after) = call_json(&app, "GET", "/api/project", None, None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(after.get("schema_version").is_none());
     assert!(after.get("journal").is_none());
@@ -904,6 +828,8 @@ async fn incompatible_or_malformed_schema_version_fails_closed_without_touching_
         "future-shape-v2".to_owned(),
         json!({ "schema_version": "2.0", "documents": {} }),
     ));
+    // Not an object: never read field by field.
+    payloads.push(("array".to_owned(), json!(["2.0", 1, {}])));
     let owner = counted_owner("schema");
     for (label, payload) in payloads {
         let dir = TempDir::new();
@@ -915,14 +841,13 @@ async fn incompatible_or_malformed_schema_version_fails_closed_without_touching_
         let app = test_router(store.clone());
 
         let before = calls_for(&owner);
-        let (get_status, _) = call_json(&app, "GET", "/api/project", None, &[], None).await;
+        let (get_status, _) = call_json(&app, "GET", "/api/project", None, None).await;
         assert_eq!(get_status, StatusCode::CONFLICT, "GET {label}");
         let (put_status, _) = call_json(
             &app,
             "PUT",
             "/api/shared/a/state",
             Some(owner.clone()),
-            &[("Idempotency-Key", "cmd-schema-1")],
             Some(r#"{"revision":1,"value":{"x":2}}"#),
         )
         .await;
@@ -932,7 +857,6 @@ async fn incompatible_or_malformed_schema_version_fails_closed_without_touching_
             "POST",
             "/api/project",
             Some(owner.clone()),
-            &[("Idempotency-Key", "cmd-schema-2")],
             Some(r#"{"shared/a":{"revision":1,"value":{"x":2}}}"#),
         )
         .await;
@@ -965,591 +889,6 @@ async fn incompatible_or_malformed_schema_version_fails_closed_without_touching_
             "disk mutated for {label}"
         );
     }
-}
-
-#[tokio::test]
-async fn idempotency_rejects_invalid_and_duplicate_headers_without_calling_validator() {
-    let dir = TempDir::new();
-    let store = Store::new(dir.dir.clone(), 4 * 1024 * 1024);
-    let app = test_router(store.clone());
-    let owner = counted_owner("invalid-hdr");
-    let before = calls_for(&owner);
-
-    for bad_key in ["", "   ", "../evil", "bad key", "a..b", "-leading"] {
-        let (status, _) = call_json(
-            &app,
-            "PUT",
-            "/api/shared/a/state",
-            Some(owner.clone()),
-            &[("Idempotency-Key", bad_key)],
-            Some(r#"{"revision":0,"value":{"x":1}}"#),
-        )
-        .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "bad key {bad_key:?}");
-    }
-    let mut non_utf8_req = HttpRequest::put("/api/shared/a/state")
-        .header("content-type", "application/json")
-        .header(
-            "Idempotency-Key",
-            axum::http::HeaderValue::from_bytes(&[0xff, 0xfe]).unwrap(),
-        )
-        .body(Body::from(r#"{"revision":0,"value":{"x":1}}"#))
-        .unwrap();
-    non_utf8_req
-        .extensions_mut()
-        .insert(make_access(Some(owner.clone())));
-    assert_eq!(
-        app.clone().oneshot(non_utf8_req).await.unwrap().status(),
-        StatusCode::BAD_REQUEST
-    );
-    let (dup_status, _) = call_json(
-        &app,
-        "POST",
-        "/api/project",
-        Some(owner.clone()),
-        &[("Idempotency-Key", "cmd-1"), ("Idempotency-Key", "cmd-2")],
-        Some(r#"{"shared/a":{"revision":0,"value":{"x":1}}}"#),
-    )
-    .await;
-    assert_eq!(dup_status, StatusCode::BAD_REQUEST);
-    assert_eq!(calls_for(&owner), before);
-    assert!(!dir.dir.join(PATH).exists());
-}
-
-#[tokio::test]
-async fn idempotency_replays_across_restart_and_json_key_reordering_and_rejects_mismatch() {
-    let dir = TempDir::new();
-    let store = Store::new(dir.dir.clone(), 4 * 1024 * 1024);
-    let app = test_router(store.clone());
-    let owner = counted_owner("replay");
-    let start_calls = calls_for(&owner);
-
-    let (status1, first) = call_json(
-        &app,
-        "PUT",
-        "/api/shared/a/state",
-        Some(owner.clone()),
-        &[("Idempotency-Key", "put-key-1")],
-        Some(r#"{"revision":0,"value":{"b":2,"a":1}}"#),
-    )
-    .await;
-    assert_eq!(status1, StatusCode::OK);
-    assert_eq!(first["revision"], 1);
-    let after_first = fs::read(dir.dir.join(PATH)).unwrap();
-    let calls_after_first = calls_for(&owner);
-    assert_eq!(calls_after_first, start_calls + 1);
-
-    // Reopen fresh Store to simulate process restart; JSON keys reordered.
-    let restarted = test_router(Store::new(dir.dir.clone(), 4 * 1024 * 1024));
-    let (status2, replay) = call_json(
-        &restarted,
-        "PUT",
-        "/api/shared/a/state",
-        Some(owner.clone()),
-        &[("Idempotency-Key", "put-key-1")],
-        Some(r#"{"revision":0,"value":{"a":1,"b":2}}"#),
-    )
-    .await;
-    assert_eq!(status2, StatusCode::OK);
-    assert_eq!(replay, first);
-    assert_eq!(calls_for(&owner), calls_after_first);
-    assert_eq!(fs::read(dir.dir.join(PATH)).unwrap(), after_first);
-
-    // Mismatched value or revision with same key -> 409 without disk mutation.
-    for body in [
-        r#"{"revision":0,"value":{"a":1,"b":3}}"#,
-        r#"{"revision":1,"value":{"a":1,"b":2}}"#,
-    ] {
-        let (st, _) = call_json(
-            &restarted,
-            "PUT",
-            "/api/shared/a/state",
-            Some(owner.clone()),
-            &[("Idempotency-Key", "put-key-1")],
-            Some(body),
-        )
-        .await;
-        assert_eq!(st, StatusCode::CONFLICT, "mismatch {body}");
-    }
-    assert_eq!(calls_for(&owner), calls_after_first);
-    assert_eq!(fs::read(dir.dir.join(PATH)).unwrap(), after_first);
-
-    // POST /api/project replay and slice-set mismatch.
-    let (tx_st1, tx_first) = call_json(
-        &restarted,
-        "POST",
-        "/api/project",
-        Some(owner.clone()),
-        &[("Idempotency-Key", "tx-key-1")],
-        Some(r#"{"shared/a":{"revision":1,"value":{"k":1}},"shared/b":{"revision":0,"value":{"k":2}}}"#),
-    )
-    .await;
-    assert_eq!(tx_st1, StatusCode::OK);
-    let calls_after_tx = calls_for(&owner);
-    assert_eq!(calls_after_tx, calls_after_first + 2);
-    let file_after_tx = fs::read(dir.dir.join(PATH)).unwrap();
-
-    let (tx_st2, tx_replay) = call_json(
-        &test_router(Store::new(dir.dir.clone(), 4 * 1024 * 1024)),
-        "POST",
-        "/api/project",
-        Some(owner.clone()),
-        &[("Idempotency-Key", "tx-key-1")],
-        Some(r#"{"shared/b":{"revision":0,"value":{"k":2}},"shared/a":{"revision":1,"value":{"k":1}}}"#),
-    )
-    .await;
-    assert_eq!(tx_st2, StatusCode::OK);
-    assert_eq!(tx_replay, tx_first);
-    assert_eq!(calls_for(&owner), calls_after_tx);
-    assert_eq!(fs::read(dir.dir.join(PATH)).unwrap(), file_after_tx);
-
-    let (tx_mismatch, _) = call_json(
-        &restarted,
-        "POST",
-        "/api/project",
-        Some(owner),
-        &[("Idempotency-Key", "tx-key-1")],
-        Some(r#"{"shared/a":{"revision":1,"value":{"k":1}}}"#),
-    )
-    .await;
-    assert_eq!(tx_mismatch, StatusCode::CONFLICT);
-    assert_eq!(fs::read(dir.dir.join(PATH)).unwrap(), file_after_tx);
-}
-
-#[tokio::test]
-async fn idempotency_isolates_auth_users_roles_ops_projects_and_respects_session_logout() {
-    let dir1 = TempDir::new();
-    let dir2 = TempDir::new();
-    let store1 = Store::new(dir1.dir.clone(), 4 * 1024 * 1024);
-    let store2 = Store::new(dir2.dir.clone(), 4 * 1024 * 1024);
-    let app1 = test_router(store1.clone());
-    let app2 = test_router(store2.clone());
-    let owner = owner_principal();
-    let mut demoted = owner_principal();
-    demoted.owner = false;
-    let other_user = member_principal("u2");
-
-    // Seed shared/a with shared key.
-    let (st, r1) = call_json(
-        &app1,
-        "PUT",
-        "/api/shared/a/state",
-        Some(owner.clone()),
-        &[("Idempotency-Key", "shared-key")],
-        Some(r#"{"revision":0,"value":{"n":1}}"#),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK);
-    assert_eq!(r1["revision"], 1);
-
-    // Auth runs before idempotency checks.
-    let (unauth, _) = call_json(
-        &app1,
-        "PUT",
-        "/api/shared/a/state",
-        None,
-        &[("Idempotency-Key", "shared-key")],
-        Some(r#"{"revision":0,"value":{"n":1}}"#),
-    )
-    .await;
-    assert_eq!(unauth, StatusCode::UNAUTHORIZED);
-    let (forbid, _) = call_json(
-        &app1,
-        "POST",
-        "/api/project",
-        Some(other_user.clone()),
-        &[("Idempotency-Key", "shared-key")],
-        Some(r#"{"shared/a":{"revision":0,"value":{"n":1}}}"#),
-    )
-    .await;
-    assert_eq!(forbid, StatusCode::FORBIDDEN);
-
-    // Different user, demoted role, different op, and different project do not replay r1.
-    let (st_demoted, _) = call_json(
-        &app1,
-        "PUT",
-        "/api/shared/a/state",
-        Some(demoted),
-        &[("Idempotency-Key", "shared-key")],
-        Some(r#"{"revision":0,"value":{"n":1}}"#),
-    )
-    .await;
-    assert_eq!(st_demoted, StatusCode::CONFLICT);
-    let (st_user, _) = call_json(
-        &app1,
-        "PUT",
-        "/api/shared/a/state",
-        Some(other_user),
-        &[("Idempotency-Key", "shared-key")],
-        Some(r#"{"revision":0,"value":{"n":1}}"#),
-    )
-    .await;
-    assert_eq!(st_user, StatusCode::CONFLICT);
-    let (st_b, rb) = call_json(
-        &app1,
-        "PUT",
-        "/api/shared/b/state",
-        Some(owner.clone()),
-        &[("Idempotency-Key", "shared-key")],
-        Some(r#"{"revision":0,"value":{"n":1}}"#),
-    )
-    .await;
-    assert_eq!(st_b, StatusCode::OK);
-    assert_eq!(rb["revision"], 1);
-    let (st_tx, _) = call_json(
-        &app1,
-        "POST",
-        "/api/project",
-        Some(owner.clone()),
-        &[("Idempotency-Key", "shared-key")],
-        Some(r#"{"shared/b":{"revision":1,"value":{"n":2}}}"#),
-    )
-    .await;
-    assert_eq!(st_tx, StatusCode::OK);
-    let (st_p2, rp2) = call_json(
-        &app2,
-        "PUT",
-        "/api/shared/a/state",
-        Some(owner.clone()),
-        &[("Idempotency-Key", "shared-key")],
-        Some(r#"{"revision":0,"value":{"n":1}}"#),
-    )
-    .await;
-    assert_eq!(st_p2, StatusCode::OK);
-    assert_eq!(rp2["revision"], 1);
-
-    // Real sessions::guard (external listener): machine-policy test login issues a genuine cookie,
-    // logout revokes it (replay with same Idempotency-Key -> 401), and re-login replays cleanly
-    // without re-running the validator.
-    let guarded_dir = TempDir::new();
-    let guard_owner = counted_owner("guard");
-    let guard_owner_login = guard_owner.clone();
-    let guard_calls_before = calls_for(&guard_owner);
-    let guarded_app = Router::new()
-        .route(
-            "/api/shared/machines/inbound",
-            post(move |Extension(access): Extension<Access>| {
-                let p = guard_owner_login.clone();
-                async move {
-                    let cookie = (access.begin)(p).unwrap();
-                    ([(header::SET_COOKIE, cookie)], StatusCode::OK)
-                }
-            }),
-        )
-        .route(
-            "/api/test/logout",
-            post(|Extension(access): Extension<Access>| async move {
-                let _ = (access.end)();
-                StatusCode::OK
-            }),
-        )
-        .merge(test_router(Store::new(
-            guarded_dir.dir.clone(),
-            4 * 1024 * 1024,
-        )))
-        .layer(from_fn_with_state(
-            Gate {
-                sessions: Sessions::default(),
-                external: true,
-                publication: Publication::new(443, Some("https://example.test".into())),
-            },
-            sessions::guard,
-        ));
-    let issue_cookie = || async {
-        let login = guarded_app
-            .clone()
-            .oneshot(
-                HttpRequest::post("/api/shared/machines/inbound")
-                    .header(header::HOST, "example.test")
-                    .header("x-hornhoof", "machine/1")
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from("{}"))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(login.status(), StatusCode::OK);
-        login.headers()[header::SET_COOKIE]
-            .to_str()
-            .unwrap()
-            .split(';')
-            .next()
-            .unwrap()
-            .to_owned()
-    };
-    let send_put = |cookie: Option<&str>| {
-        let mut builder = HttpRequest::put("/api/shared/a/state")
-            .header(header::HOST, "example.test")
-            .header(header::ORIGIN, "https://example.test")
-            .header("x-hornhoof", "bridge")
-            .header(header::CONTENT_TYPE, "application/json")
-            .header("Idempotency-Key", "session-cmd-1");
-        if let Some(c) = cookie {
-            builder = builder.header(header::COOKIE, c);
-        }
-        builder
-            .body(Body::from(r#"{"revision":0,"value":{"n":1}}"#))
-            .unwrap()
-    };
-
-    // No cookie / bogus cookie -> 401.
-    assert_eq!(
-        guarded_app
-            .clone()
-            .oneshot(send_put(None))
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::UNAUTHORIZED
-    );
-    assert_eq!(
-        guarded_app
-            .clone()
-            .oneshot(send_put(Some(
-                "__Host-hh_session=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-            )))
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::UNAUTHORIZED
-    );
-
-    let cookie1 = issue_cookie().await;
-    let first_res = guarded_app
-        .clone()
-        .oneshot(send_put(Some(&cookie1)))
-        .await
-        .unwrap();
-    assert_eq!(first_res.status(), StatusCode::OK);
-    let first_bytes = to_bytes(first_res.into_body(), 1 << 20).await.unwrap();
-    let first_json: Value = serde_json::from_slice(&first_bytes).unwrap();
-    assert_eq!(calls_for(&guard_owner), guard_calls_before + 1);
-
-    let logout_res = guarded_app
-        .clone()
-        .oneshot(
-            HttpRequest::post("/api/test/logout")
-                .header(header::HOST, "example.test")
-                .header(header::ORIGIN, "https://example.test")
-                .header("x-hornhoof", "bridge")
-                .header(header::COOKIE, &cookie1)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    // `(access.end)()` revokes the token in-handler, so `dispatch_guarded` sees `!is_live`
-    // and answers 401 on the way out (confirming revocation took effect immediately).
-    assert_eq!(logout_res.status(), StatusCode::UNAUTHORIZED);
-
-    // Revoked cookie + same Idempotency-Key -> 401 (auth runs before replay).
-    assert_eq!(
-        guarded_app
-            .clone()
-            .oneshot(send_put(Some(&cookie1)))
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::UNAUTHORIZED
-    );
-
-    // Fresh login for same user + same Idempotency-Key -> 200 cached receipt, validator not re-run.
-    let cookie2 = issue_cookie().await;
-    let replay_res = guarded_app.oneshot(send_put(Some(&cookie2))).await.unwrap();
-    assert_eq!(replay_res.status(), StatusCode::OK);
-    let replay_bytes = to_bytes(replay_res.into_body(), 1 << 20).await.unwrap();
-    let replay_json: Value = serde_json::from_slice(&replay_bytes).unwrap();
-    assert_eq!(replay_json, first_json);
-    assert_eq!(calls_for(&guard_owner), guard_calls_before + 1);
-}
-
-#[tokio::test]
-async fn journal_omits_secrets_and_is_bounded_with_monotonic_seq() {
-    let dir = TempDir::new();
-    let store = Store::new(dir.dir.clone(), 4 * 1024 * 1024);
-    let s_put = store.clone();
-    let app = Router::new().route(
-        "/api/shared/a/state",
-        put(
-            move |Extension(access): Extension<Access>,
-                  headers: HeaderMap,
-                  Json(update): Json<Update>| {
-                let s = s_put.clone();
-                async move {
-                    change_in(
-                        s,
-                        Record {
-                            key: "shared/a",
-                            rule: plain_rule,
-                        },
-                        access,
-                        headers,
-                        update,
-                    )
-                    .await
-                }
-            },
-        ),
-    );
-    let owner = owner_principal();
-    let secret = "super-secret-payload-xyz";
-    let raw_key = "raw-idempotency-key-token-99";
-
-    let total = (journal::MAX_JOURNAL_ENTRIES + 10) as u64;
-    for rev in 0..total {
-        let key = if rev == 0 {
-            raw_key.to_owned()
-        } else {
-            format!("cmd-{rev}")
-        };
-        let (st, _) = call_json(
-            &app,
-            "PUT",
-            "/api/shared/a/state",
-            Some(owner.clone()),
-            &[("Idempotency-Key", &key)],
-            Some(&format!(
-                r#"{{"revision":{rev},"value":{{"secret":"{secret}","n":{rev}}}}}"#
-            )),
-        )
-        .await;
-        assert_eq!(st, StatusCode::OK, "step {rev}");
-    }
-
-    let raw: Value = store.read_json(PATH).unwrap().unwrap();
-    let journal = raw["journal"].as_array().unwrap();
-    assert_eq!(journal.len(), journal::MAX_JOURNAL_ENTRIES);
-    assert_eq!(raw["journal_seq"], total);
-    assert_eq!(journal.first().unwrap()["seq"], 11);
-    assert_eq!(journal.last().unwrap()["seq"], total);
-    let journal_text = serde_json::to_string(journal).unwrap();
-    assert!(!journal_text.contains(secret));
-    assert!(!journal_text.contains(raw_key));
-    assert!(!journal_text.contains(&owner.email));
-
-    // If `journal_seq` is missing from disk, the next seq still advances past existing entries.
-    let mut seq = 0u64;
-    let mut entries = vec![JournalEntry {
-        seq: 42,
-        scope_hash: "s0".into(),
-        request_hash: "r0".into(),
-        project_revision: 1,
-        receipt: StoredReceipt {
-            revisions: BTreeMap::new(),
-            credits: 0,
-            values: BTreeMap::new(),
-        },
-    }];
-    journal::record(
-        &mut seq,
-        &mut entries,
-        IdempotencyRequest {
-            scope_hash: "s1".into(),
-            request_hash: "r1".into(),
-        },
-        2,
-        StoredReceipt {
-            revisions: BTreeMap::new(),
-            credits: 0,
-            values: BTreeMap::new(),
-        },
-    );
-    assert_eq!(seq, 43);
-    assert_eq!(entries.last().unwrap().seq, 43);
-}
-
-#[test]
-fn concurrent_race_with_distinct_and_identical_idempotency_keys() {
-    // (a) Two distinct keys at revision 0 -> 1 ok, 1 conflict, 1 journal entry.
-    let dir_a = TempDir::new();
-    let store_a = Store::new(dir_a.dir.clone(), 4 * 1024 * 1024);
-    let owner = owner_principal();
-    let rec = Record {
-        key: "shared/a",
-        rule: counted_rule,
-    };
-    let barrier = Arc::new(Barrier::new(2));
-    let handles: Vec<_> = ["k1", "k2"]
-        .into_iter()
-        .map(|k| {
-            let (s, o, b) = (store_a.clone(), owner.clone(), barrier.clone());
-            std::thread::spawn(move || {
-                let cmd = app_core::protocol::CommandId::parse(k).unwrap();
-                let val = json!({"k": k});
-                let idem =
-                    journal::build_request(&o, "put:shared/a", &cmd, &[("shared/a", 0, &val)]);
-                b.wait();
-                apply(
-                    &s,
-                    vec![(
-                        rec,
-                        Update {
-                            revision: 0,
-                            value: val,
-                        },
-                    )],
-                    &o,
-                    Some(idem),
-                )
-            })
-        })
-        .collect();
-    let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
-    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
-    assert_eq!(
-        results
-            .iter()
-            .filter(|r| matches!(r, Err((StatusCode::CONFLICT, _))))
-            .count(),
-        1
-    );
-    let raw_a: Value = store_a.read_json(PATH).unwrap().unwrap();
-    assert_eq!(raw_a["journal"].as_array().unwrap().len(), 1);
-
-    // (b) Two concurrent identical retries -> validator runs once, both receive same receipt, rev = 1.
-    let dir_b = TempDir::new();
-    let store_b = Store::new(dir_b.dir.clone(), 4 * 1024 * 1024);
-    let owner_b = counted_owner("race-b");
-    let calls_before = calls_for(&owner_b);
-    let barrier_b = Arc::new(Barrier::new(2));
-    let handles_b: Vec<_> = (0..2)
-        .map(|_| {
-            let (s, o, b) = (store_b.clone(), owner_b.clone(), barrier_b.clone());
-            std::thread::spawn(move || {
-                let cmd = app_core::protocol::CommandId::parse("same-k").unwrap();
-                let val = json!({"n": 7});
-                let idem =
-                    journal::build_request(&o, "put:shared/a", &cmd, &[("shared/a", 0, &val)]);
-                b.wait();
-                apply(
-                    &s,
-                    vec![(
-                        rec,
-                        Update {
-                            revision: 0,
-                            value: val,
-                        },
-                    )],
-                    &o,
-                    Some(idem),
-                )
-            })
-        })
-        .collect();
-    let res_b: Vec<_> = handles_b
-        .into_iter()
-        .map(|h| h.join().unwrap().unwrap())
-        .collect();
-    assert_eq!(res_b[0], res_b[1]);
-    assert_eq!(res_b[0].revisions["shared/a"], 1);
-    let raw_b: Value = store_b.read_json(PATH).unwrap().unwrap();
-    assert_eq!(raw_b["revision"], 1);
-    assert_eq!(raw_b["journal"].as_array().unwrap().len(), 1);
-    assert_eq!(
-        calls_for(&owner_b),
-        calls_before + 1,
-        "validator must run exactly once for concurrent identical keys"
-    );
 }
 
 // The parsed project kept in memory.
@@ -1814,9 +1153,7 @@ fn stamping_rule(_: &Principal, _: &Value, mut value: Value) -> Result<Change, &
 async fn a_receipt_names_the_stored_value_only_when_it_differs_from_the_sent_one() {
     let dir = TempDir::new();
     let store = Store::new(dir.dir.clone(), 4 * 1024 * 1024);
-    let put = |revision: u64, value: Value, key: &'static str| {
-        let mut headers = HeaderMap::new();
-        headers.insert(journal::IDEMPOTENCY_HEADER, key.parse().unwrap());
+    let put = |revision: u64, value: Value| {
         let record = Record {
             key: "shared/a",
             rule: stamping_rule,
@@ -1825,24 +1162,13 @@ async fn a_receipt_names_the_stored_value_only_when_it_differs_from_the_sent_one
             store.clone(),
             record,
             make_access(Some(owner_principal())),
-            headers,
             Update { revision, value },
         )
     };
-    let Json(kept) = put(0, json!({"stamp": false}), "cmd-kept").await.unwrap();
+    let Json(kept) = put(0, json!({"stamp": false})).await.unwrap();
     assert!(kept.get("value").is_none());
-    let Json(changed) = put(1, json!({"stamp": true}), "cmd-changed").await.unwrap();
+    let Json(changed) = put(1, json!({"stamp": true})).await.unwrap();
     assert_eq!(changed["value"], json!({"stamp": true, "at": 42}));
-    // The same command again answers the same, and the value is not kept in the journal.
-    let Json(replayed) = put(1, json!({"stamp": true}), "cmd-changed").await.unwrap();
-    assert_eq!(replayed, changed);
-    let project = read(&store).unwrap();
-    assert!(
-        project
-            .journal
-            .iter()
-            .all(|entry| entry.receipt.values.is_empty())
-    );
 }
 
 #[test]

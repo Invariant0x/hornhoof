@@ -130,17 +130,6 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-function isDocumentWrite(path: string, method: string): boolean {
-  const cleanPath = path.split(/[?#]/, 1)[0] ?? path;
-  return (
-    (method === "POST" && cleanPath === "/api/project") ||
-    (method === "PUT" &&
-      cleanPath.startsWith("/api/") &&
-      cleanPath.endsWith("/state") &&
-      cleanPath.length > "/api//state".length)
-  );
-}
-
 /** A new random id. A page opened over plain http has no `randomUUID`. */
 export function randomId(): string {
   return (
@@ -150,23 +139,15 @@ export function randomId(): string {
 }
 
 // Only a real 507 on a known state write is retried, with the identical
-// string body (carrying its revision) and Idempotency-Key. Everything else fails at once.
+// string body (carrying its revision). Everything else fails at once.
 export async function apiWrite<T>(path: string, init: RequestInit): Promise<T> {
   const method = (init.method ?? "GET").toUpperCase();
-  let requestInit = init;
-  if (isDocumentWrite(path, method)) {
-    const headers = new Headers(init.headers);
-    if (!headers.has("Idempotency-Key")) {
-      headers.set("Idempotency-Key", `cmd-${randomId()}`);
-    }
-    requestInit = { ...init, headers };
-  }
   const retry =
     typeof init.body === "string" && (method === "POST" || method === "PUT") && !!storageWrites?.test(path);
   let delay = 1000;
   for (;;) {
     try {
-      return await api<T>(path, requestInit);
+      return await api<T>(path, init);
     } catch (error) {
       if (!retry || !(error instanceof ApiError) || error.status !== 507) throw error;
     }
