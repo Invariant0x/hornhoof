@@ -319,6 +319,16 @@ fn a_choice_from_the_list_makes_the_member_once() {
     assert_eq!(approve(&next, pending, &person), None);
 }
 
+/// The choice is read as every block of an answer is: with words around it, and with nothing to add to the role.
+#[test]
+fn a_choice_with_words_around_it_makes_the_member() {
+    let crew = staged();
+    let models = [json!({ "id": "actual", "efforts": ["medium", "high"] })];
+    let choice = "This one fits:\n```json\n{\"model\":\"actual\",\"effort\":\"high\"}\n```\nDone.";
+    let person = chosen(&crew["hiring"][0], &models, choice).expect("chosen");
+    assert_eq!(person["model"], "actual");
+}
+
 /// A long brief is cut to what a member takes, never a reason to leave the newcomer out.
 #[test]
 fn a_long_brief_still_makes_the_member() {

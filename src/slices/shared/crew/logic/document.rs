@@ -38,7 +38,7 @@ pub(super) mod reserve;
 #[path = "group.rs"]
 mod group;
 
-fn text(value: &Value, limit: usize) -> Option<&str> {
+pub(super) fn text(value: &Value, limit: usize) -> Option<&str> {
     value.as_str().filter(|s| {
         s.encode_utf16().count() <= limit
             && !s

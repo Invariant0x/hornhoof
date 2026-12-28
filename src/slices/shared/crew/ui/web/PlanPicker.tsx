@@ -22,7 +22,7 @@ type Props = {
   onBack: () => void;
   /** Opens the computers, where one's own is added. */
   onComputers?: () => void;
-  busy: boolean;
+  locked: boolean;
   failure?: ErrorKey;
 };
 
@@ -34,7 +34,7 @@ export function PlanPicker({
   onSkip,
   onBack,
   onComputers,
-  busy,
+  locked,
   failure,
 }: Props) {
   const t = useCopy(connectionCopy);
@@ -44,8 +44,6 @@ export function PlanPicker({
   const [edited, rename] = useState<string>();
   const [machineId, setMachine] = useState(initialMachine);
   const [error, setError] = useState<ErrorKey>();
-  const [pending, setPending] = useState(false);
-  const locked = busy || pending;
   const machine = machines.find((m) => m.id === (machineId ?? initialMachine));
   const showMachine = !onSkip && (machines.length > 1 || !machine);
   const name = edited ?? (picked ? suggestedName(data, picked, t.localModel) : "");
@@ -61,9 +59,7 @@ export function PlanPicker({
     e.preventDefault();
     e.stopPropagation();
     if (locked || !picked || !machine || failure) return;
-    const problem = onPick(picked, name, onSkip ? undefined : machine.id);
-    setError(problem);
-    if (!problem) setPending(true);
+    setError(onPick(picked, name, onSkip ? undefined : machine.id));
   }
 
   function choices(group: "personal" | "models", ids: readonly ProviderId[]) {
@@ -153,7 +149,6 @@ export function PlanPicker({
           <Button
             variant="primary"
             type="submit"
-            aria-busy={locked}
             disabled={locked || !picked || !machine}
           >
             {t.live}

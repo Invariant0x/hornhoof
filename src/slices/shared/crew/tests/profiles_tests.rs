@@ -132,23 +132,8 @@ fn an_old_crew_migrated_by_the_client_is_saved_as_it_is() {
             "managerId",
             "profiles",
             "skillsetVersion",
-            "skillsetFrom",
         ] {
             assert_eq!(before[field], after[field], "{} {field}", before["id"]);
         }
-    }
-}
-
-#[test]
-fn the_version_before_the_migration_is_a_known_small_number_or_nothing() {
-    for bad in [json!("1"), json!(-1), json!(3), json!(1.5)] {
-        let mut crew = with_profiles(2, Value::Null);
-        crew["members"][2]["skillsetFrom"] = bad.clone();
-        assert!(save(&owner(), &Value::Null, crew).is_err(), "{bad}");
-    }
-    for good in [0, 1, 2] {
-        let mut crew = with_profiles(2, Value::Null);
-        crew["members"][2]["skillsetFrom"] = json!(good);
-        assert!(save(&owner(), &Value::Null, crew).is_ok(), "{good}");
     }
 }

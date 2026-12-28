@@ -42,16 +42,8 @@ fn catalog() -> &'static HashMap<String, Profile> {
     })
 }
 
-/// The member's profiles as saved: catalog ids, each once, the coordination only on the first officer, none on a person;
-/// `skillsetFrom`, when present, is a known earlier version.
+/// The member's profiles as saved: catalog ids, each once, the coordination only on the first officer, none on a person.
 pub(crate) fn check(member: &Value, officer: bool) -> Result<(), &'static str> {
-    // The version before the client's profiles migration (0 = none), kept only to undo it.
-    if member
-        .get("skillsetFrom")
-        .is_some_and(|v| v.as_u64().is_none_or(|n| n > 2))
-    {
-        return Err("The skill set version before the migration is invalid");
-    }
     let Some(list) = member.get("profiles").filter(|v| !v.is_null()) else {
         return Ok(());
     };

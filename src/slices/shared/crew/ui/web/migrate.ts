@@ -8,8 +8,7 @@ import { isPrivilegedSkillId, resolveCatalogSkillId } from "./skills";
  * - Only an unambiguous match: every skill of the agent, past the privileged ones, is a catalog skill of one profile.
  *   Mixed areas, unknown names, own skills, a hand-written prompt or no skills: no profile, the owner chooses.
  * - Nothing is written to people, the first officer (its coordination is fixed) or an excluded member.
- * - Every migrated agent is marked `skillsetVersion: 3` with `skillsetFrom` (the version before, 0 = none), so a
- *   repeat changes nothing and `revertProfiles` gives the stored document back byte for byte.
+ * - Every migrated agent is marked `skillsetVersion: 3`, so a repeat changes nothing.
  */
 const VERSION = 3;
 const profileOfSkill = new Map(catalog.filter((p) => !p.officerOnly).flatMap((p) => p.skills.map((id) => [id, p.id] as const)));
@@ -34,19 +33,7 @@ export function migrateProfiles(data: Directory): Directory {
   const members = data.members.map((m) => {
     if (!migrates(m)) return m;
     const profile = matchOf(m);
-    return { ...m, ...(profile ? { profiles: [profile] } : {}), skillsetVersion: VERSION, skillsetFrom: m.skillsetVersion ?? 0 };
-  });
-  return { ...data, members };
-}
-
-export function revertProfiles(data: Directory): Directory {
-  const members = data.members.map((m) => {
-    if (m.skillsetFrom === undefined) return m;
-    const { profiles: _added, skillsetFrom: _from, ...rest } = m;
-    // The old version goes back to its own place; an agent that had none loses the mark.
-    if (m.skillsetFrom) return { ...rest, skillsetVersion: m.skillsetFrom };
-    const { skillsetVersion: _marked, ...before } = rest;
-    return before;
+    return { ...m, ...(profile ? { profiles: [profile] } : {}), skillsetVersion: VERSION };
   });
   return { ...data, members };
 }
