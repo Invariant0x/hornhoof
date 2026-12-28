@@ -806,7 +806,7 @@ export function Panel({
                 runningTask={runningTask}
                 failure={failure}
               />
-              <TaskFiles key={item.id} taskId={item.id} changed={item.output?.at} canAttach={!!canAttach && canWrite} />
+              <TaskFiles key={item.id} taskId={item.id} changed={item.output?.at} canAttach={(!!canAttach || (!!viewer && item.ownerIds.includes(viewer))) && canWrite} />
               <HandInStatus item={item} retry={handIn} locked={!!paused || runningTask === item.id || !canWrite} />
             </div>
             {error && (

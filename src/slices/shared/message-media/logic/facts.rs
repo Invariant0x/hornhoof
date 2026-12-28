@@ -1,6 +1,6 @@
 //! What this slice tells the platform: attachments are the owner's and closed to outsiders, except that a task's
-//! files are read by any member and a person brings files of their own to a direct talk (the handler asks whose
-//! agent it is before it shows another's). A company pause holds a new upload; viewing a file and removing a draft
+//! files are read by any member, whoever does the task puts files of their own on it, and a person brings files of
+//! their own to a direct talk (the handler asks whose agent it is before it shows another's). A company pause holds a new upload; viewing a file and removing a draft
 //! (which frees space) go on.
 use app_platform::facts::{Facts, Methods, Pause, Route, Sub, Who};
 use axum::http::Method;
@@ -22,8 +22,7 @@ pub(super) const FACTS: Facts = Facts {
             Sub::Pattern("/*/media/*/keep"),
             Methods::Only(&[Method::POST]),
         )
-        .who(Who::Owner)
-        .closed()
+        .who(Who::Member)
         .pause(Pause::Hold),
         Route::new(
             Sub::Pattern("/*/media/*"),

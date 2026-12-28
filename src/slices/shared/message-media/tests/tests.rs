@@ -31,12 +31,14 @@ fn rig_with_quota(quota: u64) -> Rig {
         Store::new(dir.join("data"), quota),
         Arc::new(|t: &Thread| {
             matches!(t, Thread::Direct(a) if a == "mira" || a == "lev")
-                || matches!(t, Thread::Meeting(s) if s == "task/t1")
+                || matches!(t, Thread::Meeting(s) if s == "task/t1" || s == "task/t2")
         }),
         Arc::new(|| 1_000_000),
     );
     // "lev" is the guest's own agent, "mira" the captain's.
     state.mine = Arc::new(|person, agent| person == "guest" && agent == "lev");
+    // The guest does the task "t2".
+    state.does = Arc::new(|person, task| person == "guest" && task == "t2");
     let store = state.store.clone();
     Rig {
         tmp: Tmp(dir),
@@ -298,6 +300,46 @@ async fn a_member_reads_the_files_of_a_task_and_not_of_a_talk() {
         let res = call(&rig, get(path), Some(access(false, false))).await;
         assert_eq!(res.status(), status);
     }
+}
+
+#[tokio::test]
+async fn whoever_does_a_task_puts_their_own_file_on_it_and_nobody_else() {
+    let rig = rig();
+    let guest = || Some(access(false, true));
+    let upload = |task: &str| post(task, PNG, "a.png", "image/png");
+    let keep = |task: &str, id: &str| {
+        Request::post(format!("/{task}/media/{id}/keep"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    let (theirs, other) = ("meeting:task%2Ft2", "meeting:task%2Ft1");
+    let sent = call(&rig, upload(theirs), guest()).await;
+    assert_eq!(sent.status(), StatusCode::CREATED);
+    let id = json_of(sent).await["id"].as_str().unwrap().to_owned();
+    // The answer may be lost on its way: the same again is the same.
+    for _ in 0..2 {
+        let kept = call(&rig, keep(theirs, &id), guest()).await;
+        assert_eq!(kept.status(), StatusCode::NO_CONTENT);
+    }
+    let list = Request::get(format!("/{theirs}/media"))
+        .body(Body::empty())
+        .unwrap();
+    let listed = json_of(call(&rig, list, guest()).await).await;
+    assert_eq!(listed["files"][0]["id"], id.as_str());
+    // A draft of the captain's on it is not theirs to keep, and another task takes nothing from them.
+    for (task, status) in [
+        (theirs, StatusCode::NOT_FOUND),
+        (other, StatusCode::FORBIDDEN),
+    ] {
+        let draft = json_of(call(&rig, upload(task), Some(access(true, false))).await).await;
+        let draft = draft["id"].as_str().unwrap();
+        assert_eq!(
+            call(&rig, keep(task, draft), guest()).await.status(),
+            status
+        );
+    }
+    let refused = call(&rig, upload(other), guest()).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

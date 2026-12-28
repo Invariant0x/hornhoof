@@ -48,6 +48,8 @@ use serde_json::json;
 use store::{Part, Pending, write_new};
 
 const SLICE_ID: &str = "shared/message-media";
+/// The board: who does a task.
+const TASKS: &str = "shared/assignments";
 
 type Known = Arc<dyn Fn(&Thread) -> bool + Send + Sync>;
 type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
@@ -62,6 +64,8 @@ struct MediaState {
     now: Clock,
     /// Whether this agent is this person's own.
     mine: Mine,
+    /// Whether this person does this task.
+    does: Mine,
 }
 
 impl MediaState {
@@ -81,6 +85,17 @@ impl MediaState {
                     .flatten()
                     .is_some_and(own)
         });
+        state.does = Arc::new(|person, task| {
+            app_platform::documents::read_records(&[TASKS])
+                .and_then(|mut records| records.values.remove(TASKS))
+                .is_some_and(|board| {
+                    let mut tasks = board["items"].as_array().into_iter().flatten();
+                    tasks
+                        .find(|row| row["id"] == task)
+                        .and_then(|row| row["ownerIds"].as_array())
+                        .is_some_and(|who| who.iter().any(|id| id == person))
+                })
+        });
         state
     }
 
@@ -90,6 +105,7 @@ impl MediaState {
             known,
             now,
             mine: Arc::new(|_, _| false),
+            does: Arc::new(|_, _| false),
         }
     }
 }
@@ -384,8 +400,8 @@ fn of_task(thread: &Thread) -> bool {
 #[derive(PartialEq)]
 enum Viewer {
     Captain,
-    /// Whoever sees the task reads its files (any signed-in member).
-    Task,
+    /// Whoever sees the task reads its files (any signed-in member); the person who does it puts theirs on it.
+    Task(Option<String>),
     /// A person in a direct talk: their own files, and with `true` (their own agent) all that was sent there.
     /// A file of theirs reaches the agent only with a letter, which the mailbox takes or refuses.
     Talk(String, bool),
@@ -400,7 +416,11 @@ fn viewer(
     let member = user.map(|u| u.id.clone());
     match (owner(access), member, thread) {
         (Ok(()), ..) => Ok(Viewer::Captain),
-        (Err(_), Some(_), task) if of_task(task) => Ok(Viewer::Task),
+        (Err(_), Some(id), Thread::Meeting(scope)) if of_task(thread) => {
+            let task = scope.trim_start_matches("task/");
+            let does = !app_core::exclusion::is_excluded(&id) && (state.does)(&id, task);
+            Ok(Viewer::Task(does.then_some(id)))
+        }
         (Err(_), Some(id), Thread::Direct(agent)) if !app_core::exclusion::is_excluded(&id) => {
             let own = (state.mine)(&id, agent);
             Ok(Viewer::Talk(id, own))
@@ -457,7 +477,7 @@ fn admit(
 ) -> Result<(Thread, Viewer), Response> {
     let thread = thread_of(state, raw, true)?;
     let who = viewer(state, access, &thread)?;
-    if who == Viewer::Task {
+    if who == Viewer::Task(None) {
         return Err(denied());
     }
     let declared_len = headers
@@ -521,7 +541,7 @@ async fn upload(
         None,
     );
     // A person's file is theirs alone to send, as one brought through a messenger.
-    if let Viewer::Talk(person, _) = who {
+    if let Viewer::Talk(person, _) | Viewer::Task(Some(person)) = who {
         attachment.by = Some(person);
     }
     save(&state, thread, attachment, bytes).await
@@ -584,7 +604,7 @@ async fn remove(
         Err(r) => return r,
     };
     let who = match viewer(&state, access, &thread) {
-        Ok(Viewer::Task) => return denied(),
+        Ok(Viewer::Task(_)) => return denied(),
         Ok(who) => who,
         Err(r) => return r,
     };
@@ -630,7 +650,7 @@ fn shown(who: &Viewer, attachment: &Attachment) -> bool {
     match who {
         Viewer::Captain => true,
         // A draft is still its own person's: the conversation does not have it yet.
-        Viewer::Task => attachment.is_sent(),
+        Viewer::Task(_) => attachment.is_sent(),
         Viewer::Talk(person, own) => {
             (*own && attachment.is_sent())
                 || attachment.by.as_ref() == Some(person)
@@ -733,18 +753,21 @@ pub(crate) fn made(a: &Attachment) -> bool {
         .is_some_and(|m| m.starts_with(lines::MADE))
 }
 
-/// `POST /{thread}/media/{id}/keep`: a draft the owner put on a task stays with it.
+/// `POST /{thread}/media/{id}/keep`: a draft put on a task stays with it: the owner's any, a person's their own.
 async fn keep(
     State(state): State<MediaState>,
     access: Option<Extension<Access>>,
     Path((raw, id)): Path<(String, String)>,
 ) -> Response {
-    if let Err(r) = owner(access) {
-        return r;
-    }
     let thread = match thread_of(&state, &raw, false) {
         Ok(thread) if of_task(&thread) => thread,
         Ok(_) => return not_found(),
+        Err(r) => return r,
+    };
+    let person = match viewer(&state, access, &thread) {
+        Ok(Viewer::Captain) => None,
+        Ok(Viewer::Task(Some(person))) => Some(person),
+        Ok(_) => return denied(),
         Err(r) => return r,
     };
     let id = match id_of(&id) {
@@ -758,6 +781,11 @@ async fn keep(
             return Ok(false);
         };
         if a.attached_to.is_none() {
+            if person.is_some() && a.by != person {
+                return Ok(false);
+            }
+            // From here on it is the task's, not one person's.
+            a.by = None;
             a.attached_to = Some("task".to_owned());
             slice.write_json(&paths(&thread, &id).1, &a)?;
         }
@@ -783,7 +811,7 @@ async fn delivery(
         Err(r) => return r,
     };
     let who = match viewer(&state, access, &thread) {
-        Ok(Viewer::Task) => return denied(),
+        Ok(Viewer::Task(_)) => return denied(),
         Ok(who) => who,
         Err(r) => return r,
     };
