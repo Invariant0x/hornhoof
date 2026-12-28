@@ -72,9 +72,7 @@ export type InboxLetter = {
   instruction?: unknown;
   binding: Binding;
   responseText: string | null;
-  responseCompacted?: boolean;
   completedAtMs: number | null;
-  abandonedAtMs?: number | null;
   /** §29: the stable code of why it waits or was closed. */
   errorCode?: string;
   attempts: number;
@@ -82,10 +80,7 @@ export type InboxLetter = {
 
 export type ActiveLeaseSummary = {
   letterIds: string[];
-  binding: Binding;
-  scope: string;
   claimedAtMs: number;
-  expiresAtMs: number;
 };
 
 export type InboxPage = {
@@ -152,7 +147,6 @@ export type ResolvedBinding =
 type SendResponse = {
   created: boolean;
   letter: InboxLetter;
-  mailboxStatus: MailboxStatus;
 };
 
 type ClaimBatch = {
@@ -183,7 +177,6 @@ type LetterStatusResponse = {
   id: string;
   deliveryState: DeliveryState;
   responseText: string | null;
-  mailboxStatus: MailboxStatus;
 };
 
 type Waiter = {

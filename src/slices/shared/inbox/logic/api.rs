@@ -728,8 +728,6 @@ struct LetterMeta {
     /// What a work turn on a task handed in, beside its answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hand_in: Option<Value>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    response_compacted: bool,
     /// Written by the signed-in captain as themselves into their own direct talk. Only an answer to such
     /// words takes the captain's yes to a plan.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -853,16 +851,6 @@ impl ActiveLease {
     fn under_way(&self, now: u64) -> bool {
         !self.over(now) && self.parked_response.is_none()
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PublicLease {
-    letter_ids: Vec<String>,
-    binding: Binding,
-    scope: String,
-    claimed_at_ms: u64,
-    expires_at_ms: u64,
 }
 
 /// The block of an older version: read, never written.
@@ -1122,20 +1110,9 @@ impl MailboxFile {
         held.any(|lease| lease.under_way(now) && lease.scope == scope)
     }
 
-    fn effective_status(&self, now: u64) -> (&'static str, Option<PublicLease>) {
-        match &self.lease {
-            Some(lease) if !lease.over(now) => (
-                "busy",
-                Some(PublicLease {
-                    letter_ids: lease.letter_ids.clone(),
-                    binding: lease.binding.clone(),
-                    scope: lease.scope.clone(),
-                    claimed_at_ms: lease.claimed_at_ms,
-                    expires_at_ms: lease.expires_at_ms,
-                }),
-            ),
-            _ => ("open", None),
-        }
+    /// The turn of the talk, while it lasts: the agent is busy with it.
+    fn talk_turn(&self, now: u64) -> Option<&ActiveLease> {
+        self.lease.as_ref().filter(|lease| !lease.over(now))
     }
 
     /// Confirms the leased letters with the answer: the agent receipt and the stored text together.
@@ -1168,7 +1145,6 @@ impl MailboxFile {
                     m.public = Some(false);
                 }
                 m.response_text = Some(text.to_owned());
-                m.response_compacted = false;
                 m.completed_at_ms = Some(now);
                 m.batch_id = Some(lease.claim_id.clone());
                 m.error_code = None;
@@ -1268,7 +1244,7 @@ impl MailboxFile {
             let Some(meta) = self.meta.get(&letter.id) else {
                 continue;
             };
-            if meta.delivery_state != DeliveryState::Completed || meta.response_compacted {
+            if meta.delivery_state != DeliveryState::Completed {
                 continue;
             }
             if letter.sender.kind != "person"
@@ -1422,9 +1398,7 @@ impl MailboxFile {
                 instruction: None,
                 binding: meta.binding.clone(),
                 response_text: meta.response_text.clone(),
-                response_compacted: meta.response_compacted,
                 completed_at_ms: meta.completed_at_ms,
-                abandoned_at_ms: meta.abandoned_at_ms,
                 error_code: meta.error_code.clone(),
                 attempts: meta.attempts,
             }
@@ -1456,9 +1430,7 @@ impl MailboxFile {
                     machine_id: None,
                 },
                 response_text: None,
-                response_compacted: false,
                 completed_at_ms: None,
-                abandoned_at_ms: None,
                 error_code: None,
                 attempts: 0,
             }
@@ -1486,9 +1458,7 @@ pub(super) struct EnrichedLetter {
     pub(super) instruction: Option<Value>,
     binding: Binding,
     response_text: Option<String>,
-    response_compacted: bool,
     completed_at_ms: Option<u64>,
-    abandoned_at_ms: Option<u64>,
     /// §29: the stable code of why, for the client's own words.
     #[serde(skip_serializing_if = "Option::is_none")]
     error_code: Option<String>,
@@ -1773,7 +1743,6 @@ fn pending_meta(letter: &Delivery, instruction: Option<Value>, public: bool) -> 
         plan: None,
         plan_started: false,
         hand_in: None,
-        response_compacted: false,
         completed_at_ms: None,
         received_ms: None,
         batch_id: None,
@@ -1842,17 +1811,12 @@ async fn deliver(
         StatusCode::OK
     };
     let enriched = doc.enrich_at(stored, now);
-    let (mailbox_status, _) = doc.effective_status(now);
     if created {
         state.save_doc(recipient, doc).await?;
     }
     Ok((
         status,
-        Json(json!({
-            "created": created,
-            "letter": enriched,
-            "mailboxStatus": mailbox_status,
-        })),
+        Json(json!({ "created": created, "letter": enriched })),
     ))
 }
 
@@ -3225,7 +3189,7 @@ async fn page(
     let mailbox_page = mailbox
         .page_where(before, limit, shown)
         .map_err(|_| fail(StatusCode::BAD_REQUEST, "Invalid cursor or limit"))?;
-    let (status, active_lease) = doc.effective_status(now);
+    let turn = doc.talk_turn(now);
     let pending_count = doc.counts_at(mailbox_page.total, now, only);
     let letters: Vec<EnrichedLetter> = mailbox_page
         .letters
@@ -3239,12 +3203,12 @@ async fn page(
     };
     let mut payload = json!({
         "recipientId": recipient,
-        "status": status,
+        "status": if turn.is_some() { "busy" } else { "open" },
         "letters": letters,
         "total": mailbox_page.total,
         "pendingCount": pending_count,
         "more": mailbox_page.more,
-        "activeLease": active_lease,
+        "activeLease": turn.map(|t| json!({ "letterIds": t.letter_ids, "claimedAtMs": t.claimed_at_ms })),
         "conversation": conversation,
     });
     if only.is_some() {
@@ -3322,7 +3286,6 @@ async fn letter_status(
     let Some(meta) = doc.meta.get(&letter_id) else {
         return Err(fail(StatusCode::NOT_FOUND, "Letter not found"));
     };
-    let (mailbox_status, _) = doc.effective_status(now);
     let delivery_state = doc.shown_state(&letter_id, meta, now);
     Ok(Json(json!({
         "id": letter_id,
@@ -3335,12 +3298,9 @@ async fn letter_status(
         "deliveryKind": meta.effective_kind(),
         "hasOverride": meta.has_override,
         "responseText": meta.response_text,
-        "responseCompacted": meta.response_compacted,
         "completedAtMs": meta.completed_at_ms,
-        "abandonedAtMs": meta.abandoned_at_ms,
         "errorCode": meta.error_code,
         "attempts": meta.attempts,
-        "mailboxStatus": mailbox_status,
     })))
 }
 
