@@ -1468,6 +1468,51 @@ async fn a_tmux_that_does_not_answer_is_not_a_line_that_ended() {
     lanes.revoke_profile(&rig.target.id).await;
 }
 
+/// Nothing was submitted to a window that changed its size: the next try, on a line of its own, gives the letter
+/// once. After the Enter a new size changes nothing.
+#[tokio::test]
+async fn a_letter_a_resized_window_did_not_take_goes_once_on_the_next_try() {
+    let rig = Rig::new("paste-resized");
+    let lanes = Lanes::default();
+    let resize = async |lane: &NativeLane| {
+        let window = [
+            "resize-window",
+            "-t",
+            terminal::SESSION,
+            "-x",
+            "90",
+            "-y",
+            "30",
+        ];
+        terminal::run(lane, &window, None).await.unwrap();
+    };
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    lane.ask("первое").await.unwrap();
+    let before = keys(&rig).len();
+    let during = async {
+        typed_since(&rig, before, 1).await;
+        resize(lane.as_ref()).await;
+    };
+    let (answer, ()) = tokio::join!(lane.ask("письмо"), during);
+    assert_eq!(answer, Err(BUSY.to_owned()));
+    assert!(!keys(&rig)[before..].contains(&b'\r'), "an Enter went");
+    assert_eq!(rig.count(), 1);
+
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    let before = keys(&rig).len();
+    let after = async {
+        while !keys(&rig)[before..].contains(&b'\r') {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        resize(lane.as_ref()).await;
+    };
+    let (answer, ()) = tokio::join!(lane.ask("письмо"), after);
+    assert!(answer.is_ok(), "{answer:?}");
+    // The stand-in of the new line counts its own.
+    assert_eq!(rig.count(), 1);
+    lanes.revoke_profile(&rig.target.id).await;
+}
+
 /// The window changes its size while the letter is pasted into an open menu: the menu drawn anew is not the paste.
 #[tokio::test]
 async fn a_window_resized_during_a_paste_sends_no_enter_into_a_menu() {
@@ -1491,7 +1536,7 @@ async fn a_window_resized_during_a_paste_sends_no_enter_into_a_menu() {
         terminal::run(lane.as_ref(), &window, None).await.unwrap();
     };
     let (answer, ()) = tokio::join!(lane.ask("письмо"), resize);
-    assert_eq!(answer, Err(lane.cli.says(Said::Failed)));
+    assert_eq!(answer, Err(BUSY.to_owned()));
     let typed = keys(&rig)[before..].to_vec();
     assert!(!typed.contains(&b'\r'), "an Enter went into the menu");
     assert_eq!(rig.count(), 1);

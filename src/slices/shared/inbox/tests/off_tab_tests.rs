@@ -1982,6 +1982,40 @@ async fn a_busy_agent_is_told_of_after_a_quarter_of_a_minute() {
     }
 }
 
+/// A letter the line did not take goes again in seconds, once, and is not said to have been here before.
+#[tokio::test]
+async fn a_letter_a_busy_line_did_not_take_goes_again_as_a_new_one() {
+    let mut fx = TestFixture::new("busy-again");
+    fx.set_crew(
+        vec![json!({ "id": "mira", "subscriptionId": "sub-1", "machineId": "local" })],
+        vec![json!({ "id": "sub-1", "profileId": "prof-1" })],
+    );
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let first = asked.clone();
+    let runner = MockRunner::new(&[("mira", binding_a())], move |_, _| {
+        let busy = first.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+        Box::pin(async move {
+            if busy {
+                Err(DeliveryError::Busy)
+            } else {
+                Ok("Done".to_owned())
+            }
+        })
+    });
+    fx.send_plain("mira", "a", "One", binding_a()).await;
+    run_tick(&fx, runner.clone()).await;
+    fx.advance(5_000);
+    run_tick(&fx, runner.clone()).await;
+    run_tick(&fx, runner.clone()).await;
+    assert_eq!(runner.count(), 2);
+    let contexts = runner.contexts.lock().unwrap();
+    assert!(
+        !contexts[1].contains("may have reached you"),
+        "{}",
+        contexts[1]
+    );
+}
+
 /// A start that keeps failing with no reason is told to the officer once, after ten minutes.
 #[tokio::test]
 async fn a_start_failing_without_a_reason_is_told_after_ten_minutes() {

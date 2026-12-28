@@ -612,7 +612,7 @@ impl Hub {
         for computer in lost {
             state.fail(
                 &computer,
-                "the connection was lost, the command may still be running there",
+                "the connection was lost, the command may still run",
             );
         }
         let unread: Vec<String> = state
