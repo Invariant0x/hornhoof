@@ -1,6 +1,7 @@
 import { CutFrame } from "#controls";
 import { tr } from "./labels";
 import { RotateCw, Move, Check, X, Plus, Link2, Unlink2 } from "lucide-react";
+import { sideName } from "./docking";
 import type { Yard } from "./orbit";
 import s from "./Dock.module.css";
 export default function Dock({ yard, paused }: { yard: Yard; paused: boolean }) {
@@ -54,8 +55,8 @@ export default function Dock({ yard, paused }: { yard: Yard; paused: boolean }) 
               key={out.key}
               type="button"
               data-port={out.key}
-              aria-label={tr("Шлюз · ") + name + " · " + out.title}
-              title={name + " · " + out.title}
+              aria-label={tr("Шлюз · ") + name + " · " + sideName(out.direction)}
+              title={name + " · " + sideName(out.direction)}
               onClick={() => placement.latch(out.key)}
             >
               <Plus />

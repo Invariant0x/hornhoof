@@ -51,7 +51,8 @@ export async function sendVoiceReply(voice: Pick<DialogVoice, "send">, file: Fil
   if (sink.alive()) sink.show("", false);
 }
 
-/** A typed letter is a line of the log at once, so the field is free for the next one. */
+/** A typed letter is a line of the log at once, so the field is free for the next one. One not saved goes back to
+    the field even when the dialog is closed by then. */
 export async function sendText(
   body: string,
   reply: (message: string, told?: (r: Receipt) => void) => string | Promise<string>,
@@ -63,8 +64,8 @@ export async function sendText(
     const answer = await reply(body, line.told);
     if (sink.alive()) line.came(() => sink.add([...sink.transcript(), { who: "mira", body: answer, at: Date.now() }]));
   } catch (error) {
-    if (wasSaved(error) || !sink.alive()) return;
-    line.drop();
+    if (wasSaved(error)) return;
+    if (sink.alive()) line.drop();
     sink.restore(body, refusalWords(mediaCode(error)));
   }
 }
@@ -100,6 +101,8 @@ export function Dialog({
   readOnly = false,
   closed = false,
   greeting,
+  draft = "",
+  setDraft = () => undefined,
   tools,
   actionBar,
   messages,
@@ -127,6 +130,9 @@ export function Dialog({
   /** The history is read, nothing is written here. */
   closed?: boolean;
   greeting: boolean;
+  /** What is typed and not sent: the bridge keeps it while another person's chat is open. A guest has no field to fill. */
+  draft?: string;
+  setDraft?: (change: (typed: string) => string) => void;
   tools?: ReactNode;
   actionBar?: ReactNode;
   messages: Transcript;
@@ -144,7 +150,6 @@ export function Dialog({
   mode: Mode;
   change: (mode: Mode) => void;
 }) {
-  const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   // Typed letters that wait for their answer.
   const [waiting, setWaiting] = useState(0);
@@ -194,7 +199,7 @@ export function Dialog({
     const body = draft.trim();
     if (!body || sending) return;
     setFailure("");
-    setDraft("");
+    setDraft(() => "");
     setWaiting((n) => n + 1);
     // Not saved: the text is back in the field, with why it did not go.
     const restore = (text: string, why: string) => {
@@ -319,7 +324,7 @@ export function Dialog({
               maxLength={4000}
               placeholder={tr("Сообщение · ") + person.name + "…"}
               aria-label={tr("Сообщение · ") + person.name}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => setDraft(() => e.target.value)}
               send={() => void submit()}
               voice={
                 voice && showsMicrophone(voice, expanded, draft, held) ? (
