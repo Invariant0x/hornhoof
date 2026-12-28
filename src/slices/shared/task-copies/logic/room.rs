@@ -8,6 +8,7 @@ use super::target::task_of;
 use super::*;
 use app_platform::documents::crew_principal;
 use app_platform::storage::OverLimit;
+use std::path::Path;
 use tokio::sync::watch::Receiver;
 
 /// Whether the company is paused now (`app_core::pause::is_paused`).
@@ -19,6 +20,8 @@ enum Tried {
     Paused,
     /// The copy stays: something keeps it; asked again at the next pass.
     Kept,
+    /// Nothing keeps it but commits the mirror does not know: the repository may have them.
+    Unknown(Target),
     /// Removed, with the bytes let go.
     Removed(u64),
 }
@@ -81,9 +84,17 @@ pub(super) fn free(
         if freed >= need {
             break;
         }
-        match record_step(store, place, |data| {
-            Ok(try_one(asked, place, data, &task, paused))
-        }) {
+        let step = || {
+            record_step(store, place, |data| {
+                Ok(try_one(asked, place, data, &task, paused))
+            })
+        };
+        let mut tried = step();
+        if let Ok(Tried::Unknown(target)) = &tried {
+            place.fetch_all(target);
+            tried = step();
+        }
+        match tried {
             Ok(Tried::Removed(bytes)) => {
                 eprintln!(
                     "task-copies: removed the copy of task {task} to free space, {bytes} bytes"
@@ -93,7 +104,7 @@ pub(super) fn free(
                     break;
                 }
             }
-            Ok(Tried::Kept) => {}
+            Ok(Tried::Kept | Tried::Unknown(_)) => {}
             // Paused, or the record cannot be had or written.
             Ok(Tried::Paused) | Err(_) => break,
         }
@@ -122,6 +133,12 @@ fn try_one(
                 entry.removed_why = Some(Why::Space);
             }
             (Tried::Removed(removed.bytes), true)
+        }
+        Err(kept)
+            if !kept.files.is_empty()
+                && kept.files.iter().all(|f| Path::new(f).starts_with(".git")) =>
+        {
+            (Tried::Unknown(data.copies[task].target.clone()), false)
         }
         Err(_) => (Tried::Kept, false),
     }

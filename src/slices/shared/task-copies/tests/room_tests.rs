@@ -591,6 +591,19 @@ async fn a_commit_the_clone_names_and_no_ref_of_the_mirror_reaches_keeps_the_cop
     room.only_the_other_goes().await;
 }
 
+/// What the agent fetched itself the mirror asks for before the copy goes.
+#[tokio::test]
+async fn a_copy_that_fetched_a_branch_the_mirror_has_not_seen_goes() {
+    let room = Room::new("room-fetched", &[("t1", 1)]);
+    let other = &room.rig.world.other;
+    sh(other, &["switch", "-q", "-c", "theirs"]);
+    commit(other, "theirs.txt", "theirs\n", "Another's branch");
+    sh(other, &["push", "-q", "origin", "theirs"]);
+    sh(&room.copy("t1"), &["fetch", "-q", "origin"]);
+    room.make(u64::MAX).await;
+    assert!(!room.here("t1"));
+}
+
 // ── What stays after ─────────────────────────────────────────────────────────────────────────────────────────
 
 #[tokio::test]

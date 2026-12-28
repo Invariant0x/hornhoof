@@ -328,6 +328,77 @@ fn a_clone_holding_only_what_comes_back_by_itself_is_removed() {
     assert!(!copy.exists());
 }
 
+/// What an agent's `git fetch` brought is the repository's, not work: others' branches, a base that moved
+/// on, the tags. A tag made in the clone alone is work.
+#[test]
+fn a_clone_that_fetched_from_the_repository_is_removed() {
+    let w = World::new("keep-fetched");
+    let t = w.target("t1");
+    sh(&w.other, &["tag", "-a", "v1", "-m", "First"]);
+    sh(&w.other, &["push", "-q", "origin", "v1"]);
+    let (copy, _) = w.place.prepare(&t).unwrap();
+    commit(&w.other, "next.txt", "next\n", "The base moves on");
+    sh(&w.other, &["push", "-q", "origin", "main"]);
+    sh(&w.other, &["switch", "-q", "-c", "theirs"]);
+    commit(&w.other, "theirs.txt", "theirs\n", "Another's branch");
+    sh(&w.other, &["push", "-q", "origin", "theirs"]);
+    sh(&copy, &["fetch", "-q", "origin"]);
+    sh(&copy, &["branch", "-q", "-f", "main", "origin/main"]);
+    commit(&copy, "a.txt", "a\n", "Work");
+    hand_in(&w, &t);
+    w.place.push_task(&t);
+    w.place.fetch_all(&t);
+    assert_eq!(sh(&copy, &["tag"]), "v1");
+    sh(&copy, &["tag", "-a", "mine", "-m", "Mine"]);
+    let refused = w.place.remove(&t).unwrap_err();
+    assert_eq!(
+        (refused.code, refused.files),
+        ("copy_has_work", vec![".git/refs/tags/mine".to_owned()])
+    );
+    sh(&copy, &["tag", "-d", "mine"]);
+    w.place.remove(&t).unwrap();
+    assert!(!copy.exists());
+}
+
+/// What the clone says the repository holds is asked of the repository: a branch sent and then deleted there
+/// stands in the copy alone.
+#[test]
+fn a_clone_whose_sent_branch_was_deleted_in_the_repository_is_kept() {
+    let w = World::new("keep-unsent");
+    let t = w.target("t1");
+    let (copy, _) = w.place.prepare(&t).unwrap();
+    sh(&copy, &["switch", "-q", "-c", "side"]);
+    commit(&copy, "side.txt", "side\n", "Aside");
+    sh(&copy, &["push", "-q", "origin", "side"]);
+    sh(&copy, &["switch", "-q", "task-t1"]);
+    sh(&copy, &["branch", "-q", "-D", "side"]);
+    sh(&w.remote, &["update-ref", "-d", "refs/heads/side"]);
+    w.place.fetch_all(&t);
+    assert_eq!(
+        w.place.remove(&t).err().map(|r| r.code),
+        Some("copy_has_work")
+    );
+    assert!(copy.exists());
+}
+
+/// Another's commit on top of the task's branch leaves the task's work in the repository.
+#[test]
+fn work_stays_sent_when_its_branch_moves_on_in_the_repository() {
+    let w = World::new("sent-moved");
+    let t = w.target("t1");
+    let (copy, _) = w.place.prepare(&t).unwrap();
+    commit(&copy, "a.txt", "a\n", "Work");
+    hand_in(&w, &t);
+    assert!(w.place.try_push_task(&t).unwrap());
+    sh(&w.other, &["fetch", "-q", "origin"]);
+    sh(&w.other, &["switch", "-q", "task-t1"]);
+    commit(&w.other, "b.txt", "b\n", "On top");
+    sh(&w.other, &["push", "-q", "origin", "task-t1"]);
+    w.place.fetch_all(&t);
+    assert!(w.place.waits_in_repository(&t).unwrap());
+    assert!(!w.place.try_push_task(&t).unwrap());
+}
+
 /// R1, R2: build output is let go only as a real folder at the top, and only what the commit does not
 /// hold: `target` as a link is work, and a file of the commit under `target/` is checked like any other.
 #[test]
