@@ -946,6 +946,32 @@ async fn a_slow_tmux_kills_neither_a_start_nor_a_letter() {
     lanes.revoke_profile(&rig.target.id).await;
 }
 
+/// tmux that says no size once a letter was pasted.
+const SIZELESS_TMUX: &str = r#"#!/bin/sh
+case " $* " in
+  *" paste-buffer "*) : > "$0.pasted" ;;
+  *history_size*) if [ -e "$0.pasted" ]; then exit 1; fi ;;
+esac
+exec "@TMUX@" "$@"
+"#;
+
+#[tokio::test]
+async fn a_size_that_is_never_said_does_not_hold_a_letter_for_ever() {
+    const MARK: &str = "HORNHOOF_SIZELESS_TMUX_CHILD";
+    if std::env::var_os(MARK).is_none() {
+        let dir = super::super::staging::Scratch::temporary().unwrap();
+        let tmux = tmux_script(&dir.0, SIZELESS_TMUX);
+        alone_with(MARK, &[("HORNHOOF_TMUX_BIN", tmux.as_os_str())]);
+        return;
+    }
+    let rig = Rig::new("sizeless");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    let answer = tokio::time::timeout(SHOWN + Duration::from_secs(20), lane.ask("первое")).await;
+    assert!(matches!(answer, Ok(Err(_))), "{answer:?}");
+    lanes.revoke_profile(&rig.target.id).await;
+}
+
 /// tmux that never comes back from a paste.
 const SILENT_TMUX: &str = r#"#!/bin/sh
 case " $* " in

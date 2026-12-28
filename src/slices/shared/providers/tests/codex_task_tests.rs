@@ -269,7 +269,7 @@ fn line(mgr: &Manager, agent: &str, task: Option<&str>) -> (u32, PathBuf) {
         .expect("a live line");
     (
         server.pid().expect("a server process"),
-        server.socket_dir.clone(),
+        server.socket.path().to_path_buf(),
     )
 }
 

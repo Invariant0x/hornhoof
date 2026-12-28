@@ -631,7 +631,7 @@ pub(super) fn stand(profile: &str, agent: &str, cli: Cli, task: Option<&str>, te
 }
 
 /// A panic elsewhere while it was held does not take the value away.
-fn locked<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn locked<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -1818,8 +1818,8 @@ impl NativeLane {
                 }
             } else if late || since.elapsed() >= STILL {
                 match super::consent::size(self).await {
-                    // A size that tmux did not give says nothing.
-                    (0, 0) => {}
+                    // A size that tmux did not give says nothing, but is not waited for without end.
+                    (0, 0) if !late => {}
                     after if after != size => {
                         return Err(self.failed("the window changed its size during the paste"));
                     }

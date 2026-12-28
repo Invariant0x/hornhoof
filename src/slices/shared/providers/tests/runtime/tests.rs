@@ -3365,6 +3365,23 @@ async fn f96_whether_a_profile_is_set_up_is_said_while_its_rooms_are_held() {
     assert_eq!(rt.connected(&target).await, Ok(false));
 }
 
+/// A slow computer starts OpenCode for a terminal as long as it does for a letter.
+#[tokio::test(start_paused = true)]
+async fn a_terminal_being_opened_waits_for_a_slow_client() {
+    let base = resources().temp("slow-open").unwrap();
+    Roots::under(&base).unwrap();
+    let rt = Runtime::with_test_roots(&base, None);
+    let target = target_for(&base.path().join("private"), "local_model", "p097");
+    let (store, _work) = rt.open_store().unwrap();
+    let entry = rt.profile_entry(store.location(&target, "mira").unwrap().profile());
+    let held = entry.rooms.lock().await;
+    let mut opening = std::pin::pin!(rt.open_lane(&target, "mira", None));
+    let early = tokio::time::timeout(super::super::lane::CLIENT_START, &mut opening).await;
+    assert!(early.is_err(), "given up: {early:?}");
+    drop(held);
+    assert_eq!(opening.await, Err(StatusCode::UNAUTHORIZED));
+}
+
 /// A2: every program started for an agent is told where the vault is, an ordinary OpenCode turn too; its
 /// token ends with the session.
 #[tokio::test]

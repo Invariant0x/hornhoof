@@ -12,7 +12,7 @@ use super::{
     attachments::Image,
     console,
     console::Turn,
-    lane::COPY_MOVED,
+    lane::{COPY_MOVED, locked},
     profiles::Target,
     runtime::{
         filters::Redactor,
@@ -69,6 +69,7 @@ const MOVED: StatusCode = StatusCode::PRECONDITION_FAILED;
 /// The home of a line with a gateway, in its own folder: empty at the start (no sign-in), and nothing comes back.
 const LINE_HOME: &str = "home";
 const LINE_TMP: &str = "tmp";
+const APP_SOCK: &str = "app.sock";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Setting {
@@ -271,6 +272,13 @@ fn through_gateway(base_url: &str) -> Vec<String> {
     args
 }
 
+/// What a line's TUI is started with: the thread of its own server.
+fn resume(listen_uri: &str, thread_id: &str) -> Vec<String> {
+    ["resume", "--remote", listen_uri, thread_id]
+        .map(str::to_owned)
+        .to_vec()
+}
+
 /// A task line's TUI: only `resume --remote <uri> <thread>`, entered into the copy. Codex 0.175.0 refuses any
 /// override on a remote resume: every setting is the server's. It holds no key.
 fn tui_line(
@@ -279,13 +287,7 @@ fn tui_line(
     listen_uri: &str,
     thread_id: &str,
 ) -> Result<(PathBuf, Vec<String>), String> {
-    let args = [
-        "resume".to_owned(),
-        "--remote".to_owned(),
-        listen_uri.to_owned(),
-        thread_id.to_owned(),
-    ];
-    let mut line = server_line(&task.dir, bin, &args)?
+    let mut line = server_line(&task.dir, bin, &resume(listen_uri, thread_id))?
         .into_iter()
         .map(|piece| piece.into_string().map_err(|_| COPY_MOVED.to_owned()));
     let program = line.next().ok_or(COPY_MOVED)??;
@@ -333,7 +335,7 @@ impl TaskLine {
     /// H2b: a later turn goes on in this line under its own token: the line takes it first, and the
     /// earlier mark is given back to be ended (never the new one). One mark per line, not one per turn.
     fn adopt(&self, token: &str) -> Option<String> {
-        let mut held = self.token.lock().unwrap_or_else(|e| e.into_inner());
+        let mut held = locked(&self.token);
         match held.replace(token.to_owned()) {
             Some(old) if old != token => Some(old),
             _ => None,
@@ -342,16 +344,12 @@ impl TaskLine {
 
     /// The line holds the mark of `token`.
     fn holds(&self, token: &str) -> bool {
-        self.token
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_deref()
-            == Some(token)
+        locked(&self.token).as_deref() == Some(token)
     }
 
     /// The line's mark, taken to be ended: only once.
     fn take_mark(&self) -> Option<String> {
-        self.token.lock().unwrap_or_else(|e| e.into_inner()).take()
+        locked(&self.token).take()
     }
 
     /// task-copies ends the mark of `token`, off the async workers.
@@ -535,10 +533,8 @@ struct Server {
     tui: Option<(PathBuf, Vec<String>)>,
     /// F91 K2: a task line's git ceiling (the copy's parent); `None` for a line without a task.
     git_ceiling: Option<PathBuf>,
-    /// The sockets' folder as granted ([`PaneTarget::dir`]); `socket_dir` is its path.
+    /// The sockets' folder as granted ([`PaneTarget::dir`]).
     socket: Folder,
-    socket_dir: PathBuf,
-    sock_path: PathBuf,
     listen_uri: String,
     thread_id: String,
     /// What the thread was started with: Codex takes no new instructions on a thread it has.
@@ -596,7 +592,8 @@ impl PaneTarget for Server {
             ),
             (
                 "TMPDIR".to_string(),
-                self.socket_dir
+                self.socket
+                    .path()
                     .join(LINE_TMP)
                     .to_string_lossy()
                     .into_owned(),
@@ -621,15 +618,7 @@ impl PaneTarget for Server {
         if let Some(line) = &self.tui {
             return line.clone();
         }
-        (
-            self.bin.clone(),
-            vec![
-                "resume".to_string(),
-                "--remote".to_string(),
-                self.listen_uri.clone(),
-                self.thread_id.clone(),
-            ],
-        )
+        (self.bin.clone(), resume(&self.listen_uri, &self.thread_id))
     }
 }
 
@@ -637,16 +626,13 @@ impl Server {
     /// The server process's id while it runs.
     #[cfg(test)]
     fn pid(&self) -> Option<u32> {
-        self.child
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .and_then(Child::id)
+        locked(&self.child).as_ref().and_then(Child::id)
     }
 
     fn redactor(&self) -> Redactor {
-        let dir = self.socket_dir.to_string_lossy();
-        let sock = self.sock_path.to_string_lossy();
+        let dir = self.socket.path().to_string_lossy();
+        let sock = self.socket.path().join(APP_SOCK);
+        let sock = sock.to_string_lossy();
         let home = self.codex_home.to_string_lossy();
         let work = self.work_dir.to_string_lossy();
         Redactor::with_token_scrub(&[dir.as_ref(), sock.as_ref(), home.as_ref(), work.as_ref()])
@@ -654,9 +640,7 @@ impl Server {
 
     /// The server's exit code once it has ended.
     fn exit_code(&self) -> Option<i32> {
-        self.child
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        locked(&self.child)
             .as_mut()
             .and_then(|c| c.try_wait().ok().flatten())
             .and_then(|status| status.code())
@@ -671,12 +655,7 @@ impl Server {
         if self.dead.load(Ordering::SeqCst) || *self.life.borrow() {
             return true;
         }
-        match self
-            .child
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_mut()
-        {
+        match locked(&self.child).as_mut() {
             Some(c) => !matches!(c.try_wait(), Ok(None)),
             None => true,
         }
@@ -689,13 +668,13 @@ impl Server {
     async fn stop(&self) {
         self.dead.store(true, Ordering::SeqCst);
         self.life.send_replace(true);
-        if let Some(handle) = self.task.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        if let Some(handle) = locked(&self.task).take() {
             handle.abort();
         }
         if self.has_tmux() {
             terminal::kill_server(self).await;
         }
-        let child = self.child.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let child = locked(&self.child).take();
         if let Some(mut c) = child {
             let _ = c.kill().await;
         }
@@ -705,13 +684,13 @@ impl Server {
     fn stop_sync(&self) {
         self.dead.store(true, Ordering::SeqCst);
         self.life.send_replace(true);
-        if let Some(handle) = self.task.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        if let Some(handle) = locked(&self.task).take() {
             handle.abort();
         }
         if self.has_tmux() {
             terminal::kill_server_sync(self);
         }
-        let child = self.child.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let child = locked(&self.child).take();
         if let Some(mut c) = child {
             let _ = c.start_kill();
             reap_child_sync(&mut c, Duration::from_millis(500));
@@ -800,8 +779,7 @@ impl Server {
         }
         let socket = Folder::make()?;
         let socket_dir = socket.path().to_path_buf();
-        let sock_path = socket_dir.join("app.sock");
-        let listen_uri = format!("unix://{}", sock_path.display());
+        let listen_uri = format!("unix://{}", socket_dir.join(APP_SOCK).display());
         let mut args = server_args(&listen_uri);
         let mut key = None;
         // With a gateway the line has a home of its own that holds no sign-in; else the profile's.
@@ -818,12 +796,12 @@ impl Server {
             None => target.home.clone(),
         };
 
-        let (mut cmd, work_dir, codex_home, git_ceiling) = match task {
+        let (mut cmd, work_dir, git_ceiling) = match task {
             None => {
                 let work_dir = session::codex_work_dir()?;
                 let mut cmd = session::cli_of(&bin, &home)?;
                 cmd.args(&args);
-                (cmd, work_dir, home, None)
+                (cmd, work_dir, None)
             }
             Some(task) => {
                 probe(&task.dir).await?;
@@ -838,7 +816,7 @@ impl Server {
                 let mut cmd = session::cli_of(Path::new(program), &home)?;
                 cmd.args(rest).env("GIT_CEILING_DIRECTORIES", &ceiling);
                 let work_dir = task.dir.path().to_path_buf();
-                (cmd, work_dir, home, Some(ceiling))
+                (cmd, work_dir, Some(ceiling))
             }
         };
         cmd.env("TMPDIR", socket_dir.join(LINE_TMP));
@@ -863,7 +841,7 @@ impl Server {
             .into_iter()
             .for_each(app_platform::processes::expendable);
 
-        let (life_tx, life_rx) = watch::channel(false);
+        let (life_tx, mut pump_life) = watch::channel(false);
         let (out_tx, mut out_rx) = mpsc::channel::<Message>(64);
         let (ev_tx, ev_rx) = mpsc::channel::<RpcEvent>(64);
         let dead = Arc::new(AtomicBool::new(false));
@@ -873,14 +851,12 @@ impl Server {
         // From here on, Drop owns cleanup of the child process and private socket dir.
         let server = Server {
             bin,
-            codex_home,
-            work_dir: work_dir.clone(),
+            codex_home: home,
+            work_dir,
             pane_cwd,
             tui: None,
             git_ceiling,
             socket,
-            socket_dir: socket_dir.clone(),
-            sock_path: sock_path.clone(),
             listen_uri,
             thread_id: String::new(),
             standing: String::new(),
@@ -912,7 +888,7 @@ impl Server {
                 }
                 return Err(MSG_START_FAILED.to_string());
             }
-            if let Some((path, uid)) = checked_socket(&server.socket, "app.sock", &codex_daemon)
+            if let Some((path, uid)) = checked_socket(&server.socket, APP_SOCK, &codex_daemon)
                 && let Ok(stream) = UnixStream::connect(&path).await
             {
                 if !peer_ok(stream.peer_cred().map(|c| c.uid()), uid) {
@@ -926,7 +902,7 @@ impl Server {
         let mut ws_cfg = WebSocketConfig::default();
         ws_cfg.max_message_size = Some(MAX_WS_FRAME);
         ws_cfg.max_frame_size = Some(MAX_WS_FRAME);
-        let (ws_stream, _) = timeout(
+        let (mut ws, _) = timeout(
             super::lane::CLIENT_START,
             client_async_with_config("ws://localhost/", stream, Some(ws_cfg)),
         )
@@ -934,12 +910,7 @@ impl Server {
         .map_err(|_| MSG_START_FAILED.to_string())?
         .map_err(|_| MSG_START_FAILED.to_string())?;
 
-        let mut ws = ws_stream;
-        let mut pump_life = life_rx;
         let mut pump_lane_life = lane_life.clone();
-        let pump_dead = dead.clone();
-        let pump_turn_active = turn_active.clone();
-
         let handle = tokio::spawn(async move {
             'run: loop {
                 tokio::select! {
@@ -980,7 +951,7 @@ impl Server {
                                 if let Some(turn @ ("turn/started" | "turn/completed")) = method {
                                     at_turn.store(turn == "turn/started", Ordering::SeqCst);
                                 }
-                                if !pump_turn_active.load(Ordering::SeqCst) {
+                                if !turn_active.load(Ordering::SeqCst) {
                                     continue;
                                 }
                                 let params = &v["params"];
@@ -1036,16 +1007,15 @@ impl Server {
                                 break;
                             }
                         }
-                        Some(Ok(Message::Pong(_))) | Some(Ok(Message::Binary(_))) => {}
                         Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                         _ => {}
                     }
                 }
             }
             let _ = ws.send(Message::Close(None)).await;
-            pump_dead.store(true, Ordering::SeqCst);
+            dead.store(true, Ordering::SeqCst);
         });
-        *server.task.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
+        *locked(&server.task) = Some(handle);
 
         // Initialize with experimentalApi: true so thread/inject_items is enabled.
         server
@@ -1212,13 +1182,7 @@ impl Server {
                     self.server.dead.store(true, Ordering::SeqCst);
                     self.server.life.send_replace(true);
                     // A server still alive could start something after the sweep below; `stop` reaps it.
-                    if let Some(child) = self
-                        .server
-                        .child
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .as_mut()
-                    {
+                    if let Some(child) = locked(&self.server.child).as_mut() {
                         let _ = child.start_kill();
                     }
                     // The turn was stopped: its server is not used again, and what the turn started goes too.
@@ -1425,11 +1389,11 @@ impl Lane {
     }
 
     fn touch(&self) {
-        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        *locked(&self.last) = Instant::now();
     }
 
     fn last_used(&self) -> Instant {
-        *self.last.lock().unwrap_or_else(|e| e.into_inner())
+        *locked(&self.last)
     }
 
     fn is_busy(&self) -> bool {
@@ -1437,11 +1401,11 @@ impl Lane {
     }
 
     fn prefs(&self) -> Prefs {
-        self.prefs.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        locked(&self.prefs).clone()
     }
 
     fn update_prefs(&self, prefs: Prefs) {
-        *self.prefs.lock().unwrap_or_else(|e| e.into_inner()) = prefs;
+        *locked(&self.prefs) = prefs;
     }
 
     /// The server running now; `None` also while one is being started or stopped.
@@ -1627,6 +1591,9 @@ impl Drop for Lane {
 /// CLI fixed.
 type Key = (String, String, Option<String>);
 
+/// The lines of a manager.
+type Lanes = StdMutex<HashMap<Key, Arc<Lane>>>;
+
 fn key(profile: &str, agent: &str, task: Option<&str>) -> Key {
     (
         profile.to_owned(),
@@ -1728,10 +1695,10 @@ fn idlest_of(map: &HashMap<Key, Arc<Lane>>, task: bool) -> (bool, Option<(Durati
     super::capacity::idlest(asked.map(|(key, lane)| (lane.open_idle(), key.clone())))
 }
 
-impl super::capacity::Lines for StdMutex<HashMap<Key, Arc<Lane>>> {
+impl super::capacity::Lines for Lanes {
     fn look(&self, task: bool) -> super::capacity::Step<'_, (bool, Option<Duration>)> {
         Box::pin(async move {
-            let map = self.lock().unwrap_or_else(|e| e.into_inner());
+            let map = locked(self);
             let (runs, idlest) = idlest_of(&map, task);
             (runs, idlest.map(|(idle, _)| idle))
         })
@@ -1740,7 +1707,7 @@ impl super::capacity::Lines for StdMutex<HashMap<Key, Arc<Lane>>> {
     fn end_idlest(&self, task: bool) -> super::capacity::Step<'_, bool> {
         Box::pin(async move {
             let found = {
-                let mut map = self.lock().unwrap_or_else(|e| e.into_inner());
+                let mut map = locked(self);
                 let (_, idlest) = idlest_of(&map, task);
                 idlest.and_then(|(_, key)| map.remove(&key))
             };
@@ -1757,13 +1724,13 @@ impl super::capacity::Lines for StdMutex<HashMap<Key, Arc<Lane>>> {
 }
 
 pub(super) struct Manager {
-    lanes: Arc<StdMutex<HashMap<Key, Arc<Lane>>>>,
+    lanes: Arc<Lanes>,
     /// The gateway of a `codex_api` task's line; by default none.
     access: Access,
     /// How a task's line ends its copy's mark (task-copies' `end_turn`; tests give theirs).
     marks: super::task_copy::Call,
     /// What these lines' servers start is marked with.
-    tags: Tags<(String, String, Option<String>)>,
+    tags: Tags<Key>,
 }
 
 impl Default for Manager {
@@ -1775,7 +1742,7 @@ impl Default for Manager {
 impl Manager {
     /// A manager whose `codex_api` task lines get their gateway from `access`.
     pub(super) fn with_access(access: Access) -> Self {
-        let lanes: Arc<StdMutex<HashMap<Key, Arc<Lane>>>> = Arc::default();
+        let lanes: Arc<Lanes> = Arc::default();
         let held = Arc::downgrade(&lanes);
         super::capacity::register(move || Some(held.upgrade()?));
         Self {
@@ -1796,19 +1763,15 @@ impl Manager {
     /// Seam 3: a live task's line of `agent` on `task` holds the copy's mark of `token`, so the chat
     /// turn that opened the copy leaves the mark to it ([`super::lane::Opening`]).
     pub(super) fn holds_mark(&self, agent: &str, task: &str, token: &str) -> bool {
-        self.lanes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .any(|((_, a, t), lane)| {
-                a == agent && t.as_deref() == Some(task) && lane.holds_mark(token)
-            })
+        locked(&self.lanes).iter().any(|((_, a, t), lane)| {
+            a == agent && t.as_deref() == Some(task) && lane.holds_mark(token)
+        })
     }
 
     /// The lines to end: those nobody has used or watched for long, and at once those on another file than
     /// `current`, the one a new line would start (F94), when their turn is over. Never one starting or ending.
     fn collect_reapable(&self, now: Instant, current: &Path) -> Vec<Arc<Lane>> {
-        let mut map = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = locked(&self.lanes);
         map.extract_if(|_, lane| {
             if lane.is_busy() {
                 return false;
@@ -1837,7 +1800,7 @@ impl Manager {
 
     /// Takes the lines `pick` names out of the map.
     fn take(&self, pick: impl Fn(&Key) -> bool) -> Vec<(Key, Arc<Lane>)> {
-        let mut map = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = locked(&self.lanes);
         map.extract_if(|key, _| pick(key)).collect()
     }
 
@@ -1875,10 +1838,7 @@ impl Manager {
         task: &str,
         copies: super::task_copy::Copies,
     ) -> Option<Value> {
-        let lane = self
-            .lanes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        let lane = locked(&self.lanes)
             .iter()
             .find(|((_, a, t), _)| a == agent && t.as_deref() == Some(task))
             .map(|(_, lane)| lane.clone())?;
@@ -1915,10 +1875,7 @@ impl Manager {
     }
 
     fn lane_of(&self, profile: &str, agent: &str, task: Option<&str>) -> Option<Arc<Lane>> {
-        let lane = self
-            .lanes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        let lane = locked(&self.lanes)
             .get(&key(profile, agent, task))
             .cloned()?;
         let live = !*lane.life.borrow();
@@ -1963,7 +1920,7 @@ impl Manager {
         task: Option<TaskLine>,
         mut prefs: Prefs,
     ) -> Result<Selected, StatusCode> {
-        let mut map = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = locked(&self.lanes);
         let key = key(profile_id, agent, name);
         if let Some(existing) = map.get(&key) {
             let alive = !*existing.life.borrow()
@@ -2125,7 +2082,7 @@ impl Manager {
     /// F94: the file the agent's running line was started with, a line on another file than `current`
     /// before the others.
     pub(super) fn line(&self, agent: &str, current: &Path) -> Option<PathBuf> {
-        let lanes = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
+        let lanes = locked(&self.lanes);
         let mut running = None;
         for lane in lanes.values().filter(|lane| lane.agent == agent) {
             if let Some(server) = lane.running()
@@ -2146,10 +2103,7 @@ impl Manager {
         agent: &str,
         tasks: bool,
     ) -> Option<super::mirror::Pane> {
-        let names: Vec<Option<String>> = self
-            .lanes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        let names: Vec<Option<String>> = locked(&self.lanes)
             .keys()
             .filter(|(p, a, _)| p == profile && a == agent)
             .map(|(_, _, line)| line.clone())
@@ -2199,7 +2153,7 @@ impl Manager {
     /// The server stops: every line ends, all at once.
     pub(super) async fn end_all(&self) {
         let mut ending = tokio::task::JoinSet::new();
-        for (_, lane) in self.lanes.lock().unwrap_or_else(|e| e.into_inner()).drain() {
+        for (_, lane) in locked(&self.lanes).drain() {
             ending.spawn(async move { lane.stop().await });
         }
         while ending.join_next().await.is_some() {}
@@ -2220,14 +2174,13 @@ impl Manager {
         age: Duration,
     ) -> bool {
         let lane = {
-            let map = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
+            let map = locked(&self.lanes);
             map.get(&key(profile, agent, None)).cloned()
         };
         let Some(lane) = lane else {
             return false;
         };
-        *lane.last.lock().unwrap_or_else(|e| e.into_inner()) =
-            Instant::now().checked_sub(age).unwrap_or_else(Instant::now);
+        *locked(&lane.last) = Instant::now().checked_sub(age).unwrap_or_else(Instant::now);
         if let Some(server) = &lane.live.lock().await.server {
             terminal::look_away_for_test(server.as_ref());
         }
@@ -2236,15 +2189,12 @@ impl Manager {
 
     #[cfg(test)]
     pub(super) fn has_lane(&self, profile: &str, agent: &str) -> bool {
-        self.lanes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains_key(&key(profile, agent, None))
+        locked(&self.lanes).contains_key(&key(profile, agent, None))
     }
 
     #[cfg(test)]
     pub(super) fn lane_count(&self) -> usize {
-        self.lanes.lock().unwrap_or_else(|e| e.into_inner()).len()
+        locked(&self.lanes).len()
     }
 }
 
@@ -2283,7 +2233,7 @@ mod tests {
     #[tokio::test]
     async fn a_line_that_is_starting_alone_does_not_keep_itself_out() {
         use super::super::capacity::{Lines, make_room};
-        let lanes: Arc<StdMutex<HashMap<Key, Arc<Lane>>>> = Arc::default();
+        let lanes: Arc<Lanes> = Arc::default();
         let lane = Arc::new(Lane::new("mira".to_owned(), Prefs::default()));
         lanes
             .lock()
@@ -3287,7 +3237,7 @@ esac
         assert_ne!(conn3, conn2);
         // The owner left the TUI in the console: its server still runs, so the next look brings the TUI back.
         let server = app.codex.server_for_test("main", "mira", None).unwrap();
-        let session = server.socket_dir.join("tmux.started");
+        let session = server.socket.path().join("tmux.started");
         drop(server);
         fs::remove_file(&session).unwrap();
         let back = ask(
