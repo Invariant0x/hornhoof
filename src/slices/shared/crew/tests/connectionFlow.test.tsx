@@ -175,4 +175,8 @@ test("a person with no computer of their own is told to add one, not to check th
   const html = renderToStaticMarkup(<LocaleProvider initial="en"><Connect {...props} viewer="liza" /></LocaleProvider>);
   expect(html).toContain(connectionCopy.en.noComputer);
   expect(html).not.toContain(connectionCopy.en.noInstallation);
+  // With a way to the computers, a button takes them there.
+  const led = renderToStaticMarkup(<LocaleProvider initial="en"><Connect {...props} viewer="liza" onComputers={() => {}} /></LocaleProvider>);
+  expect(led).toContain("Add computer");
+  expect(html).not.toContain("Add computer");
 });

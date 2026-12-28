@@ -829,7 +829,11 @@ export default function View({
                     cancel={back}
                   />
                 ) : choosing ? (
-                  <Connect onLive={onLive} canLink={canLink} data={data} locked={locked} cancel={back} viewer={viewer} />
+                  <Connect
+                    {...{ onLive, canLink, data, locked, viewer }}
+                    cancel={back}
+                    onComputers={() => navigate("machines", "", "list")}
+                  />
                 ) : editing && current && !("kind" in current) ? (
                   <Editor
                     key={tab + ":" + screen + ":" + selected}

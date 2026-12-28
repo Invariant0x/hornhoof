@@ -8,6 +8,7 @@ import { useCopy } from "#locale";
 import { PLAN_PROVIDERS } from "./personal-plans";
 import { suggestedName, MODEL_PROVIDERS, PROVIDER_NAMES, providerLabel, type ProviderId } from "./catalog";
 import { connectionCopy } from "./connectCopy";
+import { useCrewCopy } from "./crewCopy";
 import type { ErrorKey } from "./connectionFlow";
 import { ProviderMark } from "./ProviderMark";
 import s from "./connect.module.css";
@@ -19,6 +20,8 @@ type Props = {
   onPick: (provider: ProviderId, name: string, machineId?: string) => ErrorKey | undefined;
   onSkip?: () => void;
   onBack: () => void;
+  /** Opens the computers, where one's own is added. */
+  onComputers?: () => void;
   busy: boolean;
   failure?: ErrorKey;
 };
@@ -30,10 +33,12 @@ export function PlanPicker({
   onPick,
   onSkip,
   onBack,
+  onComputers,
   busy,
   failure,
 }: Props) {
   const t = useCopy(connectionCopy);
+  const words = useCrewCopy();
   const prefix = useId();
   const [picked, select] = useState<ProviderId>();
   const [edited, rename] = useState<string>();
@@ -137,6 +142,11 @@ export function PlanPicker({
         {onSkip && (
           <Button onClick={onSkip} disabled={locked}>
             {t.skip}
+          </Button>
+        )}
+        {failure === "noComputer" && onComputers && (
+          <Button variant="primary" onClick={onComputers}>
+            {words.addMachine}
           </Button>
         )}
         {!failure && (
