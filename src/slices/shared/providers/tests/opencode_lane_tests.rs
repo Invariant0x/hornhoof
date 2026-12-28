@@ -378,6 +378,7 @@ fn the_config_allows_everything_and_knows_no_server_or_snapshot() {
     assert_eq!(agent["permission"]["*"], "allow");
     // A question in the terminal would hold the turn until someone looks there.
     assert_eq!(agent["permission"]["question"], "deny");
+    assert_eq!(c["agent"]["title"]["disable"], true);
     assert_eq!(agent["tools"]["*"], true);
     // The gateway is the only provider, with the lane's token: never the provider's key.
     assert_eq!(c["enabled_providers"], json!(["project"]));

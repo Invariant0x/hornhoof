@@ -47,7 +47,10 @@ fn bad(m: &str) -> String {
 }
 
 pub(super) fn session_rules() -> Value {
-    json!([{"permission":"*","pattern":"*","action":"allow"}])
+    // The last rule wins: without the second one the first gives the agent the question tool back, and its
+    // question waits in a terminal nobody may be watching.
+    json!([{"permission":"*","pattern":"*","action":"allow"},
+        {"permission":"question","pattern":"*","action":"deny"}])
 }
 
 pub(super) fn config(m: &ClientModel) -> Value {
