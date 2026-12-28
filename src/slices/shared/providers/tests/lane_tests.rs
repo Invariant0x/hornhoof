@@ -5777,6 +5777,54 @@ async fn antigravity_reopens_only_this_agents_chat_once_without_pasting_a_messag
     app.lanes.revoke_profile(&rig.target.id).await;
 }
 
+/// A sign-in with a year-long token is a file of the profile: every line of Claude starts with it.
+#[tokio::test]
+async fn a_claude_line_starts_with_the_year_long_token_of_its_profile() {
+    let script = STAND_IN.replace(
+        "args = sys.argv[1:]\n",
+        "args = sys.argv[1:]\njson.dump(dict(os.environ), open(os.environ['CLAUDE_CONFIG_DIR'] + '/standin.env', 'w'))\n",
+    );
+    let rig = rig_for("own-token", &script, "claude");
+    fs::create_dir_all(&rig.target.home).unwrap();
+    let token = rig.target.home.join("claude-oauth-token");
+    fs::write(&token, "sk-ant-oat01-fixture").unwrap();
+    fs::set_permissions(&token, fs::Permissions::from_mode(0o600)).unwrap();
+    let lanes = Lanes::default();
+    lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    let env: Value = serde_json::from_str(&rig.file_text("standin.env").unwrap()).unwrap();
+    assert_eq!(env["CLAUDE_CODE_OAUTH_TOKEN"], "sk-ant-oat01-fixture");
+    lanes.revoke_profile(&rig.target.id).await;
+}
+
+/// The agent's memory was reset: the conversation from before is neither kept by the line that was
+/// already running nor taken up by the next one.
+#[tokio::test]
+async fn antigravity_takes_up_no_conversation_from_before_a_memory_reset() {
+    let script = STAND_IN_AGY.replace(
+        "home = os.environ[\"HOME\"]",
+        "home = os.environ[\"HOME\"]\njson.dump(sys.argv[1:], open(home + '/argv', 'w'))",
+    );
+    let rig = rig_for("agy-reset", &script, "antigravity");
+    fs::create_dir_all(&rig.target.home).unwrap();
+    fs::write(rig.target.home.join("signed-in"), "1").unwrap();
+    let spec = || Spec {
+        cli: Cli::Antigravity,
+        ..rig.spec()
+    };
+    let lanes = Lanes::default();
+    let (running, _) = lanes.ensure(&rig.target, "kira", spec()).await.unwrap();
+    assert_eq!(running.ask("First").await.unwrap(), "agy #1");
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+    app_core::exclusion::publish_resets([("kira".to_owned(), now)].into());
+    running.ask("Still the line from before").await.unwrap();
+    lanes.revoke_profile(&rig.target.id).await;
+    let (_, fresh) = lanes.ensure(&rig.target, "kira", spec()).await.unwrap();
+    let args = rig.file_text("argv").unwrap();
+    assert!(fresh && !args.contains("--conversation"), "{args}");
+    lanes.revoke_profile(&rig.target.id).await;
+}
+
 /// F64: on a joined computer the ship's agent comes as `peer_…`, which has no seat in that computer's crew.
 /// Its line works in full like any other, and stays.
 #[tokio::test]

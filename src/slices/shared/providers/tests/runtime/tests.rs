@@ -3471,6 +3471,35 @@ async fn a_rooms_request_for_a_gone_profile_does_not_go_up() {
     assert_eq!(sent.load(Ordering::SeqCst), 0);
 }
 
+/// A long conversation is megabytes: the gateway takes it, the model's context ends it first.
+#[tokio::test]
+async fn a_gateway_takes_a_request_of_several_megabytes() {
+    let mut ep = Endpoint {
+        model: String::new(),
+        protocol: Protocol::OpenAi,
+        base_url: String::new(),
+        key: Secret::new(TEST_KEY.into()),
+        revision: String::new(),
+        served: String::new(),
+    };
+    endpoint::normalize(Kind::Glm, &mut ep).unwrap();
+    let gw = Gateway::start(Upstream::Mock(mock_ok("OK")), ep.clone(), "site")
+        .await
+        .unwrap();
+    let model = gw.model_for("mira");
+    let res = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .post(format!("{}/messages", model.url))
+        .header("x-api-key", gw.token())
+        .body(json!({ "model": ep.model, "system": "x".repeat(3 << 20) }).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+}
+
 /// A pause stops what was typed in the terminal too, not only the first such request.
 #[tokio::test]
 async fn a_pause_refuses_typed_requests_after_one_has_passed() {

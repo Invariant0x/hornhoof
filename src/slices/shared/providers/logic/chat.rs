@@ -491,6 +491,14 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn a_turn_sent_to_another_computer_names_no_language_nobody_chose() {
+        let (prompt, standing) = fleet_prompts(&json!({ "message": "Привет", "history": [] }));
+        assert!(standing.contains("in their language,"), "{standing}");
+        let told = format!("{standing}{prompt}");
+        assert!(!told.contains("The captain's language"), "{told}");
+    }
+
+    #[test]
     fn an_opencode_chat_names_only_a_model_the_member_chose() {
         // Nothing chosen, or "auto": no model, the line runs with its profile's (never "gpt-5").
         for body in [json!({}), json!({"model": "auto"}), json!({"model": ""})] {
