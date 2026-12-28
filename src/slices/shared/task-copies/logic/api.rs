@@ -241,8 +241,9 @@ pub(super) async fn follow_unsent() {
 }
 
 /// A task's branch that did not reach its repository when its work or result was kept: no later turn may come
-/// for it, so it is sent until the repository holds it, told apart by the refs alone. Why it does not go stands
-/// with the repository, and is taken back once no branch is refused, whoever sent it. `true` when one did not go.
+/// for it, so it is sent until the repository holds it, told apart by the refs alone, and so is what was put
+/// aside of the task. Why a task's branch does not go stands with the repository, and is taken back once no
+/// branch is refused, whoever sent it. `true` when one did not go.
 fn push_unsent() -> bool {
     let Ok((store, place, _)) = configured_step() else {
         return false;
@@ -250,8 +251,20 @@ fn push_unsent() -> bool {
     let Ok(data) = load(&store) else {
         return false;
     };
+    let (failed, said) = unsent_in(&place, &data);
+    for (target, refused) in said.into_values() {
+        target::told_task(target, refused.as_deref());
+    }
+    failed
+}
+
+/// What the repository of each address says of the branches sent to it.
+type Said<'a> = BTreeMap<&'a str, (&'a Target, Option<String>)>;
+
+/// One sending of [`push_unsent`]: whether one did not go, and what is to be told.
+fn unsent_in<'a>(place: &Place, data: &'a Copies) -> (bool, Said<'a>) {
     let mut failed = false;
-    let mut said: BTreeMap<&str, (&Target, Option<String>)> = BTreeMap::new();
+    let mut said = Said::new();
     // While an address is being taken up, the adoption sends every branch and says why one does not go.
     let named = data
         .copies
@@ -270,11 +283,9 @@ fn push_unsent() -> bool {
                 }
             }
         }
+        failed |= !place.push_aside(&entry.target);
     }
-    for (target, refused) in said.into_values() {
-        target::told_task(target, refused.as_deref());
-    }
-    failed
+    (failed, said)
 }
 
 fn adopted(
