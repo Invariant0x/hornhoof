@@ -109,6 +109,7 @@ export default function Phones({ paused = false, draft }: PhoneProps) {
   const { selected, opening, failure, choose, end } = useScreen(paused, draft, reread);
   const shelf = useShelf(paused || !!selected, attempt, reread);
   const [adding, setAdding] = useState(false);
+  const [text, edit] = useState(draft ?? "");
   const added = useCallback(() => {
     setAdding(false);
     reread();
@@ -141,7 +142,7 @@ export default function Phones({ paused = false, draft }: PhoneProps) {
       {paused ? (
         <Notice>{t.paused}</Notice>
       ) : selected ? (
-        <PhoneScreen key={selected.session} phone={selected} onEnd={end} draft={draft?.trim() ? draft : undefined} />
+        <PhoneScreen key={selected.session} phone={selected} onEnd={end} draft={draft?.trim() ? { text, edit } : undefined} />
       ) : (
         <>
           <Notice error>{failure && t[failure]}</Notice>

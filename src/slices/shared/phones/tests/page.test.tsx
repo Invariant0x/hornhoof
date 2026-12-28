@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { Children, isValidElement, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ApiError } from "#api";
 import { LocaleProvider, type Language } from "#locale";
@@ -7,6 +8,8 @@ import { useShelf } from "../ui/web/book";
 import { add, lend, offered, pair, problem, registered, type Offered, type Registered } from "../ui/web/client";
 import { copy } from "../ui/web/copy";
 import { Shelf, type ShelfProps } from "../ui/web/Phones";
+import { PhoneScreen } from "../ui/web/PhoneScreen";
+import Phones from "../ui/web/view";
 
 // Made-up phones: nothing here names a real phone or person.
 const connected: Registered = {
@@ -333,5 +336,36 @@ test("a list that could not be read says why, until it is read", async () => {
     expect(render(() => useShelf(false, 0, nothing))).toMatchObject({ read: false, unread: "unavailable" });
   } finally {
     cleanupHooks();
+  }
+});
+
+/** The props of the first `type` in what a component returned. */
+function part<P>(node: ReactNode, type: ComponentType<P>): P | undefined {
+  for (const child of Children.toArray(node)) {
+    if (!isValidElement<{ children?: ReactNode }>(child)) continue;
+    const found = child.type === type ? (child.props as P) : part(child.props.children, type);
+    if (found) return found;
+  }
+}
+
+test("an edited draft outlives the screen of the phone it was edited on", async () => {
+  hooks.on = true;
+  vi.stubGlobal("document", { hidden: false, addEventListener: nothing, removeEventListener: nothing });
+  vi.stubGlobal("window", { addEventListener: nothing, removeEventListener: nothing, setTimeout, clearTimeout });
+  try {
+    const page = () => render(() => Phones({ draft: "From the task" }));
+    const opened = async (): Promise<ComponentProps<typeof PhoneScreen>> => {
+      part(page(), Shelf)!.onOpen(connected);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return part(page(), PhoneScreen)!;
+    };
+    const screen = await opened();
+    expect(screen.draft?.text).toBe("From the task");
+    screen.draft?.edit("Mended by hand");
+    screen.onEnd("changed");
+    expect((await opened()).draft?.text).toBe("Mended by hand");
+  } finally {
+    cleanupHooks();
+    vi.unstubAllGlobals();
   }
 });

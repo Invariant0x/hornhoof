@@ -27,11 +27,11 @@ import {
   type Point,
   type Problem,
 } from "./client";
-import { Draft } from "./Draft";
+import { Draft, type Words } from "./Draft";
 import { draw } from "./video";
 import s from "./phones.module.css";
 
-type Props = { phone: Opened; onEnd: (reason?: Problem) => void; draft?: string };
+type Props = { phone: Opened; onEnd: (reason?: Problem) => void; draft?: Words };
 type Size = { width: number; height: number };
 type Send = (op: Operation) => Promise<boolean>;
 /** The video is drawn on the canvas; a browser or a phone that cannot do it gets pictures. */
@@ -221,9 +221,9 @@ export function PhoneScreen({ phone, onEnd, draft }: Props) {
         >
           {t.enter}
         </Button>
-        {draft !== undefined && (
+        {draft && (
           <Draft
-            initial={draft}
+            {...draft}
             disabled={drafting}
             send={async (op) => {
               setDrafting(true);
