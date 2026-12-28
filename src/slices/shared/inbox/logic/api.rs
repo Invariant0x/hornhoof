@@ -625,22 +625,79 @@ fn looks_like_model_json(text: &str) -> bool {
     model_json(text).is_some()
 }
 
-/// An answer as the words and the command it ends with: a JSON object with an `action`, bare or fenced, that begins
-/// a line and ends the answer. An agent that works first says a few words before it. JSON with words after it, or
-/// inside a line, is words. Every reader of an answer's command takes it from here.
-fn command_of(answer: &str) -> Option<(&str, Value)> {
-    let answer = answer.trim();
-    let lines = answer.match_indices('\n').map(|(at, _)| at + 1);
-    std::iter::once(0).chain(lines).find_map(|at| {
-        let value = model_json(&answer[at..]).filter(|v| v["action"].is_string())?;
-        Some((answer[..at].trim_end(), value))
-    })
+/// The commands `line` begins with, one bare or a fence of them, and the bytes it takes: an object without an
+/// `action` is taken whole and commands nothing.
+fn block(line: &str) -> Option<(Vec<Value>, usize)> {
+    let first = |text: &str| {
+        let mut values = serde_json::Deserializer::from_str(text).into_iter::<Value>();
+        let value = values.next()?.ok()?;
+        Some((value, values.byte_offset()))
+    };
+    let start = line.trim_start_matches([' ', '\t', '\r']);
+    let taken = |rest: &str| line.len() - rest.len();
+    if let Some(open) = start.strip_prefix("```") {
+        let mut rest = open.split_once('\n')?.1.trim_start();
+        let mut commands = Vec::new();
+        loop {
+            if let Some(after) = rest.strip_prefix("```")
+                && after.chars().next().is_none_or(char::is_whitespace)
+            {
+                return (!commands.is_empty()).then(|| (commands, taken(after)));
+            }
+            let (value, len) = first(rest).filter(|(v, _)| v["action"].is_string())?;
+            commands.push(value);
+            rest = rest[len..].trim_start();
+        }
+    }
+    if !start.starts_with('{') {
+        return None;
+    }
+    let (value, len) = first(start)?;
+    let end = taken(&start[len..]);
+    let command = value["action"].is_string().then_some(value);
+    Some((command.into_iter().collect(), end))
+}
+
+/// An answer as its words and its commands: a JSON object with an `action`, bare or fenced, that begins a line is a
+/// command, wherever it stands. The rest, a block inside a line too, is words: all of them, before and after. Every
+/// reader of an answer's commands takes it from here.
+fn commands_of(answer: &str) -> (String, Vec<Value>) {
+    let (mut words, mut commands) = (Vec::new(), Vec::new());
+    let (mut said, mut at) = (0, 0);
+    while at < answer.len() {
+        let line = &answer[at..];
+        let next = |from: usize| line[from..].find('\n').map_or(line.len(), |i| from + i + 1);
+        match block(line) {
+            Some((found, end)) if !found.is_empty() => {
+                words.push(&answer[said..at]);
+                commands.extend(found);
+                at += end;
+                said = at;
+            }
+            // Nothing within another object begins a command.
+            Some((_, end)) => at += next(end),
+            None => at += next(0),
+        }
+    }
+    // With no command there is nothing to stand beside.
+    if commands.is_empty() {
+        return (String::new(), commands);
+    }
+    words.push(&answer[said..]);
+    let words: Vec<&str> = words
+        .iter()
+        .map(|w| w.trim())
+        .filter(|w| !w.is_empty())
+        .collect();
+    // A model that repeats its block means it once.
+    commands.dedup();
+    (words.join("\n\n"), commands)
 }
 
 /// A command for the server. A group line or a letter to a colleague that is one is not words to show; any other
 /// text is the agent's to say.
 fn is_action(text: &str) -> bool {
-    command_of(text).is_some()
+    !commands_of(text).1.is_empty()
 }
 
 /// A command the page carries out itself, off the answer it is shown.
@@ -1138,9 +1195,7 @@ impl MailboxFile {
                 m.instruction = None;
                 // Judged once, with the answer: a suggestion in JSON is not public talk. A command is: the
                 // chat reads it out in words.
-                if m.public == Some(true)
-                    && looks_like_model_json(text.trim())
-                    && command_of(text).is_none()
+                if m.public == Some(true) && looks_like_model_json(text.trim()) && !is_action(text)
                 {
                     m.public = Some(false);
                 }
@@ -2885,7 +2940,7 @@ async fn settle_complete(
     }
     // A plan shown in a moment of one's own goes where a word to the captain goes: the letter itself is hidden.
     let moment = said["plan"].is_string()
-        && command_of(text).is_none()
+        && !is_action(text)
         && leased.iter().any(|id| doc.of_the_world(id));
     let told = moment.then(|| json!({ "action": "captain", "text": text }).to_string());
     let crew = (state.seats)().map(|crew| json!({ "members": crew.members }));
