@@ -738,12 +738,13 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
           if (!canLink || !subscription || (officerBusyRef.current && !confirmed)) return hold(input);
           const attempt = { kind: "mission" as const, recipient: mira.id, scope: heldAtRef.current };
           const turnKey = attemptTurnKey({ read, save }, { ...attempt, text: input }, nextTurnKey);
-          return askOfficer(
+          const answer = await askOfficer(
             input,
             (visible) => stableRequestId("mission", mira.id, turnKey, visible),
             told,
             () => attemptAnswered({ read, save }, attempt),
           );
+          return readLine(mira.id, answer);
         }
       : undefined;
   function applyQueue(state: QueueState) {
