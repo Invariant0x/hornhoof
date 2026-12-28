@@ -221,13 +221,17 @@ export function answerObjects(answer: string) {
 }
 
 /** An answer as its words and its command: an object with an `action`, wherever it stands outside the words. A
-    fence that held nothing else goes with it. Of several commands the last is the page's. `undefined`: it has none. */
-export function commandOf(raw: string): { words: string; command: string } | undefined {
+    fence that held nothing else goes with it. Of several commands the last is the page's. `undefined`: it has none.
+    With `mine` only the commands it picks are taken out, and the others stay among the words. */
+export function commandOf(
+  raw: string,
+  mine = (value: Record<string, unknown>) => typeof value.action === "string",
+): { words: string; command: string } | undefined {
   const answer = raw.replace(/\r\n?/g, "\n");
   let command: string | undefined;
   const places: { start: number; end: number }[] = [];
   for (const { start, end, text, value } of answerObjects(answer)) {
-    if (typeof value?.action !== "string") continue;
+    if (!value || !mine(value)) continue;
     command = text;
     const last = places.at(-1);
     if (last && !answer.slice(last.end, start).trim()) last.end = end;
