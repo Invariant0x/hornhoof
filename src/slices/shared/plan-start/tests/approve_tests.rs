@@ -20,6 +20,16 @@ fn input() -> Value {
     json!({ "plan": PLAN, "id": "letter-0001" })
 }
 
+/// The criteria the captain said yes to reach the board whole.
+#[test]
+fn criteria_go_to_the_board_as_long_as_it_takes() {
+    let mut plan: Value = serde_json::from_str(PLAN).unwrap();
+    let long = "ъ".repeat(2001);
+    plan["branches"][0]["tasks"][0]["criteria"] = json!(long);
+    let planned = planned(&plan, &crew(), "mira", "x");
+    assert_eq!(planned.tasks[0]["acceptanceCriteria"], "ъ".repeat(2000));
+}
+
 /// Who is aboard takes their work by name; a role nobody has is one newcomer however often it is named.
 #[test]
 fn people_aboard_are_used_and_a_new_role_is_one_newcomer() {

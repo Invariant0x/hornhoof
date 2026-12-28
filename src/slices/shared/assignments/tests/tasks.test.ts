@@ -161,7 +161,8 @@ function project(start: WorkItem[]) {
 const start = (): WorkItem[] => [task(), task({ id: "t2" })];
 const meanwhile = (): { items: WorkItem[]; subgoals: Subgoal[] } => ({
   items: [
-    task({ output: { agentId: "a", text: "A result saved meanwhile", at: 1 } }),
+    // The first officer may write criteria longer than the form takes: the next edit does not wipe them.
+    task({ acceptanceCriteria: "c".repeat(2001), output: { agentId: "a", text: "A result saved meanwhile", at: 1 } }),
     task({ id: "t2", detail: "Another's edit" }),
   ],
   subgoals: [{ id: "g1", title: "Saved meanwhile", reason: "" }],

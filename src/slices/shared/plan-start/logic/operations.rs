@@ -209,7 +209,8 @@ fn planned(plan: &Value, crew: &Value, officer: &str, seed: &str) -> Planned {
                 "ownerIds": [owner],
                 "status": "pending",
             });
-            let criteria = clipped(&task["criteria"], 1200);
+            // As much as the board takes: a longer one would keep the whole plan from starting.
+            let criteria = clipped(&task["criteria"], 2000);
             if !criteria.is_empty() {
                 row["acceptanceCriteria"] = json!(criteria);
             }
