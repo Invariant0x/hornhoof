@@ -163,8 +163,8 @@ fn row_id(stamp: u64, number: usize) -> String {
     format!("officer-{stamp}-{number}")
 }
 
-/// The files the reply sets on its tasks: `(task id, ids or names)`.
-pub(super) fn files(reply: &str, stamp: u64) -> Vec<(String, Vec<String>)> {
+/// The files the reply sets on its tasks: `(task id, ids or names)`. A task `board` did not take keeps none.
+pub(super) fn files(reply: &str, board: &Value, stamp: u64) -> Vec<(String, Vec<String>)> {
     let answer = answered(reply).unwrap_or_default();
     let changed = answer.change.into_iter().filter_map(|row| {
         let named: Vec<String> = serde_json::from_value(row["files"].clone()).ok()?;
@@ -174,6 +174,7 @@ pub(super) fn files(reply: &str, stamp: u64) -> Vec<(String, Vec<String>)> {
     added
         .map(|(number, add)| (row_id(stamp, number), add.files))
         .chain(changed)
+        .filter(|(task, _)| super::super::document::row_of(board, &json!(task)).is_object())
         .collect()
 }
 
