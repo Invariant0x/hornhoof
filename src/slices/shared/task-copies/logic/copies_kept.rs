@@ -60,16 +60,14 @@ pub(super) fn seam(name: &str) {
 
 #[cfg(test)]
 impl Place {
-    /// The tests' seam `name` (`before_try_step`, `after_init`, `before_fetch`, `before_branch_move`):
-    /// `seam` runs on this thread once, where the code reaches it. `before_try_step` is reached after a reader outside
-    /// a step found the mirror's config not as kept and before it tries step.lock (a step through meanwhile).
+    /// The tests' seam `name` (`before_fetch`, `before_branch_move`): `seam` runs on this thread once, where
+    /// the code reaches it.
     pub(in super::super) fn at_seam(&self, name: &'static str, seam: impl FnOnce() + 'static) {
         SEAMS.with(|seams| seams.borrow_mut().push((name, Box::new(seam))));
     }
 }
 
-/// Whether this thread is inside a step (holds step.lock): only there is the mirror's seal or alarm
-/// written (F65); outside, the mirror's config is only looked at.
+/// Whether this thread is inside a step (holds step.lock).
 pub(super) fn in_step() -> bool {
     IN_STEP.with(|inside| inside.get())
 }
@@ -85,8 +83,7 @@ fn invalid() -> Refusal {
 
 impl Place {
     /// The step's lock (T4, F65): every step that writes the mirror, a quarantine or the record takes it.
-    /// While it is held, this thread is inside the step ([`in_step`]): only there are the mirror's seal and
-    /// alarm written.
+    /// While it is held, this thread is inside the step ([`in_step`]).
     pub(in super::super) fn step_lock(&self) -> Result<Stepping, Refusal> {
         let lock = self
             .root
@@ -94,17 +91,6 @@ impl Place {
             .map_err(|_| refuse("storage", "the step's lock cannot be taken"))?;
         IN_STEP.with(|inside| inside.set(true));
         Ok(Stepping {
-            _lock: lock,
-            _this_thread: PhantomData,
-        })
-    }
-
-    /// step.lock taken without waiting, for a reader outside a step (G1b, Mac, F65): `None` while a step
-    /// holds it (or it cannot be taken); otherwise this thread is inside a step of its own until dropped.
-    pub(super) fn try_step(&self) -> Option<Stepping> {
-        let lock = self.root.try_lock(STEP_FILE).ok()?;
-        IN_STEP.with(|inside| inside.set(true));
-        Some(Stepping {
             _lock: lock,
             _this_thread: PhantomData,
         })
@@ -137,13 +123,11 @@ impl Place {
             from.take(MAX_BUNDLE + 1).read_to_end(&mut all).map(|_| all)
         };
         let git = |args: &[&str], input: Vec<u8>| {
-            self.guarded(mirror_rel, || {
-                let (got, ok) = git_mirror_stream(&mirror, self.transports, args, input, bytes)
-                    .map_err(|why| failed(&why))?;
-                got.ok()
-                    .filter(|got| ok || got.len() as u64 > MAX_BUNDLE)
-                    .ok_or_else(|| failed("the package cannot be made"))
-            })
+            let (got, ok) = git_mirror_stream(&mirror, self.transports, args, input, bytes)
+                .map_err(|why| failed(&why))?;
+            got.ok()
+                .filter(|got| ok || got.len() as u64 > MAX_BUNDLE)
+                .ok_or_else(|| failed("the package cannot be made"))
         };
         let objects = git(list, Vec::new())?;
         git(&["pack-objects", "-q", "--stdout"], objects)
@@ -190,7 +174,7 @@ impl Place {
     }
 
     /// `export_bundle`: the task's branch `task-<id>` of the mirror, for a computer without the mirror
-    /// (F91), at `exports/<task>/task-<id>.bundle` (Git under the mirror's guard, G1b), and that folder lent
+    /// (F91), at `exports/<task>/task-<id>.bundle`, and that folder lent
     /// for one read: the head on the first line, then a pack of what the head holds and `have` does not
     /// (`have` unknown here or empty: the head alone, without its history). KP4: what an earlier export of the
     /// task left goes first, so a repeat never finds an old file. Past 256 MiB: `too_large`, and nothing

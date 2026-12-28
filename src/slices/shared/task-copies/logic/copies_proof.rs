@@ -431,7 +431,7 @@ impl Place {
         Ok(())
     }
 
-    /// Git on the mirror, local, held to its config being the server's (G1b), its output read by `read`;
+    /// Git on the mirror, local, its output read by `read`;
     /// `None` when Git did not end well or `read` could not make sense of it.
     fn on_mirror<T>(
         &self,
@@ -441,11 +441,9 @@ impl Place {
         read: impl FnOnce(&mut dyn BufRead) -> Option<T>,
     ) -> Result<Option<T>, Refusal> {
         let mirror = self.abs(mirror_rel)?;
-        self.guarded(mirror_rel, || {
-            let (got, ok) = git_mirror_stream(&mirror, self.transports, args, input, read)
-                .map_err(|m| refuse("git", m))?;
-            Ok(got.filter(|_| ok))
-        })
+        let (got, ok) = git_mirror_stream(&mirror, self.transports, args, input, read)
+            .map_err(|m| refuse("git", m))?;
+        Ok(got.filter(|_| ok))
     }
 }
 

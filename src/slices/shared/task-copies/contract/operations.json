@@ -43,7 +43,7 @@
       "Invalid(\"storage\")": "the copy could not be looked at just now; ask again",
       "Invalid(\"removed\")": "the task's copy was removed",
       "Invalid(\"too_large\")": "what the copy of the ship's own repository lacks is past 256 MiB",
-      "Invalid(\"unsafe_path\")": "what stands in the copy's place is not the agent's own clone (a link, a file, a `.git` that is not a folder, or a worktree of the mirror made by an earlier version), or the repository's shared Git config changed outside the server (G1b: every task of the repository is refused until the owner looks), or the copy is not on the task's own branch task-<taskId>",
+      "Invalid(\"unsafe_path\")": "what stands in the copy's place is not the agent's own clone (a link, a file, a `.git` that is not a folder, or a worktree of the mirror made by an earlier version), or the copy is not on the task's own branch task-<taskId>",
       "Invalid(\"no_task\")": "the board has no such task",
       "Forbidden": "the caller is neither the local owner nor a crew member the task is assigned to",
       "Internal": "the copies or the board cannot be read"
@@ -125,7 +125,7 @@
       "Invalid(\"git\")": "Git could not pack the branch on the mirror",
       "Internal": "the record, the board or the copies' folder cannot be read or written"
     },
-    "rule": "Git on the mirror only, under its guard (G1b), never in the agent's clone, under the step's lock (step.lock of the grant); KP4: a task has one export, the next one takes it away, and so does the removal of the task's copy; exports/ is never lent to an agent or a lane"
+    "rule": "Git on the mirror only, never in the agent's clone, under the step's lock (step.lock of the grant); KP4: a task has one export, the next one takes it away, and so does the removal of the task's copy; exports/ is never lent to an agent or a lane"
   },
   "open_kept_slot": {
     "callers": ["shared/machines"],
