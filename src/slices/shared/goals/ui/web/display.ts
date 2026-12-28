@@ -105,7 +105,8 @@ function normalizeProposal(board: unknown): unknown {
 
 /** The proposal an answer's object holds. One that fails never overwrites the accepted board. */
 export function decodeBoard(value: unknown): { answer: string; board: Board } | undefined {
-  if (!object(value, ["action", "answer", "board"]) || !plain(value.answer, limits.answer)) return;
+  // The answer is a message of the chat like any other: the rules of a label are not for it.
+  if (!object(value, ["action", "answer", "board"]) || typeof value.answer !== "string" || !value.answer.trim()) return;
   const board = normalizeProposal(value.board);
   return validBoard(board) ? { answer: value.answer, board } : undefined;
 }

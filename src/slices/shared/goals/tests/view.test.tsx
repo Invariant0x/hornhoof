@@ -165,6 +165,12 @@ test("a board is proposed as every command is, with words around it or in a fenc
   expect(boardReply(command.slice(0, -1), "bad")).toEqual({ text: "bad" });
 });
 
+test("the words beside a proposed board are any message of the chat", () => {
+  for (const answer of ["Собрала сводку:\n\n- `results`: готовое\n- <b> не трогаю", "Готово 👨\u200d💻", "Да. ".repeat(300).trim()])
+    expect(boardReply(JSON.stringify({ action: "board", answer, board }), "bad")).toEqual({ text: answer, board });
+  expect(boardReply(JSON.stringify({ action: "board", answer: " ", board }), "bad")).toEqual({ text: "bad" });
+});
+
 test("a reply whose JSON only has a board of its own stays as it is", () => {
   const reply = 'Put this in the settings:\n```json\n{"board":"arduino:uno"}\n```';
   expect(boardReply(reply, "bad")).toEqual({ text: reply });
