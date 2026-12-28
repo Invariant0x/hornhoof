@@ -78,6 +78,18 @@ fn a_failed_look_at_the_copy_is_not_no_copy() {
     assert_eq!(answer, Err("storage"));
 }
 
+/// Git that cannot read the mirror says nothing of its branches: the work in it is not gone.
+#[test]
+fn a_mirror_git_cannot_read_is_not_an_empty_one() {
+    let d = desk("d-audit-unread");
+    let mirror = d.w.place.root().join("mirrors/dept-1/shop.git");
+    assert!(d.w.place.status(&d.t).is_ok());
+    std::fs::rename(mirror.join("objects"), mirror.join("objects-away")).unwrap();
+    let status = d.w.place.status(&d.t).map(|s| s.tip);
+    std::fs::rename(mirror.join("objects-away"), mirror.join("objects")).unwrap();
+    assert_eq!(status.map_err(|r| r.code), Err("git"));
+}
+
 /// A task's exports do not outlive its copy.
 #[test]
 fn a_removed_copy_takes_its_exports_with_it() {
