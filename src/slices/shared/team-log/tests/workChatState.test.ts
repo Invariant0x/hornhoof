@@ -494,3 +494,17 @@ test("a refused recording kept as a chip goes again as the same letter", async (
   expect(ids).toHaveLength(2);
   expect(ids[1]).toBe(ids[0]);
 });
+
+test("a history that did not load is read again when the revision changes, as it does when the server is back", async () => {
+  const load = vi
+    .fn<ChatPorts["load"]>(async () => [{ who: "mira", body: "back" }])
+    .mockRejectedValueOnce(new Error("no server"));
+  const store = new ChatStore({ load, send: async () => [], paused: () => false });
+  const key = "direct:mira";
+  store.open(key, "1The connection to the server is lost");
+  await flush();
+  expect(store.thread(key).error).toBe("load");
+  store.open(key, "1");
+  await flush();
+  expect(store.thread(key)).toMatchObject({ error: undefined, messages: [{ who: "mira", body: "back" }] });
+});

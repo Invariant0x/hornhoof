@@ -213,10 +213,10 @@ function Feed({ id, store, whose, contacts, media, marks, notes, waiting, writin
   const days = dayStarts(thread.messages ?? []);
   return (
     <div {...box} className={s.feed} role="log" aria-live="polite">
-      {(thread.error === "load" || (!thread.messages && (thread.loading || !thread.error))) && (
+      {!thread.messages && thread.error !== "send" && (
         <Loading text={t.loading} error={thread.error === "load" && t.loadError} onRetry={() => void store.load(id)} />
       )}
-      {thread.messages?.length === 0 && !thread.loading && !thread.error && (
+      {thread.messages?.length === 0 && !thread.loading && thread.error !== "send" && (
         <figure className={s.welcome}>
           <img src={conversation} alt="" draggable={false} />
           {field && <figcaption>{t.empty}</figcaption>}

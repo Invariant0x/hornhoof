@@ -163,9 +163,9 @@ describe("useCommsHost: the messenger's host", () => {
     expect(bridge).toContain("{...comms.bridge}");
     expect(previewSrc).toMatch(/<WorldlessNav[\s\S]*?unread=\{comms\.unread\}[\s\S]*?\/>/);
     const chat = previewSrc.slice(previewSrc.indexOf("<WorkChat"), previewSrc.indexOf("meeting={", previewSrc.indexOf("<WorkChat")));
-    // A reset memory reads the thread again and keeps every draft.
+    // A reset memory, or a server that is back, reads the thread again and keeps every draft.
     expect(chat).toContain("key={comms.key}");
-    expect(chat).toContain('revision={(comms.workChat.revision ?? "") + resetVersion}');
+    expect(chat).toContain('revision={(comms.workChat.revision ?? "") + resetVersion + (server?.lost ?? "")}');
     expect(chat).not.toContain("selectedId=");
     expect(chat).toContain("{...comms.workChat}");
     expect(chat).not.toContain("onSend=");
