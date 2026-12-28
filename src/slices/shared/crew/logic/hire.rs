@@ -13,8 +13,6 @@ use rand_core::{OsRng, RngCore};
 use serde_json::{Value, json};
 
 const KEY: &str = "shared/crew";
-/// The most an agent's compiled instructions may take (`maxAgentPrompt` of the page).
-const MAX_AGENT_PROMPT: usize = 12_000;
 /// The names and the standing duties the page hires with too (`ui/web/avatars.ts`, `duties.ts`).
 const NAMES: &str = include_str!("../contract/names.json");
 const DUTIES: &str = include_str!("../contract/duties.json");
@@ -576,16 +574,6 @@ fn word(english: &str, locale: &str, values: &[&str]) -> String {
     app_platform::words::said_from(table, english, locale, values)
 }
 
-/// The one JSON object of an answer, fenced or not; talk is no choice of a model.
-fn object(answer: &str) -> Option<Value> {
-    let text = answer.trim();
-    let text = text
-        .strip_prefix("```")
-        .map_or(text, |t| t.strip_prefix("json").unwrap_or(t).trim_start());
-    let text = text.strip_suffix("```").map_or(text, str::trim_end);
-    serde_json::from_str(text).ok().filter(Value::is_object)
-}
-
 fn list<'a>(crew: &'a Value, key: &str) -> &'a [Value] {
     crew[key].as_array().map_or(&[], Vec::as_slice)
 }
@@ -1047,8 +1035,9 @@ fn instructions(pending: &Value, account: &Value, models: &[Value]) -> String {
 
 /// The member the officer's choice makes, or None: nothing is substituted for a choice outside the list.
 fn chosen(pending: &Value, models: &[Value], answer: &str) -> Option<Value> {
-    let choice = object(answer)?;
-    let extra = choice["instructions"].as_str()?.trim();
+    let blocks = cut(answer, |v| v["model"].is_string(), &[])?.1;
+    let choice = blocks.into_iter().find_map(Result::ok)?;
+    let extra = choice["instructions"].as_str().unwrap_or_default().trim();
     let model = models.iter().find(|m| m["id"] == choice["model"])?;
     let efforts = list(model, "efforts");
     let effort = efforts.iter().find(|e| **e == choice["effort"]);
@@ -1075,8 +1064,9 @@ fn chosen(pending: &Value, models: &[Value], answer: &str) -> Option<Value> {
         person.insert("prompt".into(), json!(prompt));
     }
     let person = Value::Object(person);
-    let compiled = super::super::instructions::compile(&person).ok()?;
-    (compiled.encode_utf16().count() <= MAX_AGENT_PROMPT).then_some(person)
+    // What the instructions of an agent cannot take is refused by whoever compiles them.
+    super::super::instructions::compile(&person).ok()?;
+    Some(person)
 }
 
 /// The crew after the officer's choice for the hire at `pending`, as it waits now: its manager or department may have

@@ -127,7 +127,7 @@ test("F45-a: the provider choice of the add form and the lists never show the En
     const html = renderToStaticMarkup(
       createElement(
         LocaleProvider,
-        { initial: lang, children: createElement(PlanPicker, { data: directory, machines: directory.machines, onPick: () => undefined, onBack: () => undefined, busy: false }) },
+        { initial: lang, children: createElement(PlanPicker, { data: directory, machines: directory.machines, onPick: () => undefined, onBack: () => undefined, locked: false }) },
       ),
     );
     expect(html, lang).toContain(`aria-label="${word}"`);

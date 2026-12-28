@@ -33,8 +33,7 @@
         "Оценка рисков",
         "Контроль качества"
       ],
-      "skillsetVersion": 3,
-      "skillsetFrom": 0
+      "skillsetVersion": 3
     },
     {
       "id": "cook",
@@ -46,8 +45,7 @@
         "Интерфейсы",
         "Вёрстка"
       ],
-      "skillsetVersion": 3,
-      "skillsetFrom": 0
+      "skillsetVersion": 3
     },
     {
       "id": "botanist",
@@ -77,8 +75,7 @@
       "profiles": [
         "software"
       ],
-      "skillsetVersion": 3,
-      "skillsetFrom": 0
+      "skillsetVersion": 3
     },
     {
       "id": "dev-1",
@@ -95,8 +92,7 @@
       "managerId": "mira",
       "profiles": [
         "software"
-      ],
-      "skillsetFrom": 1
+      ]
     },
     {
       "id": "watch-1",
@@ -109,8 +105,7 @@
         "ops-task-watch"
       ],
       "department": "Operations",
-      "managerId": "mira",
-      "skillsetFrom": 1
+      "managerId": "mira"
     },
     {
       "id": "mixed-1",
@@ -122,8 +117,7 @@
       "skills": [
         "user-research",
         "product-metrics"
-      ],
-      "skillsetFrom": 1
+      ]
     },
     {
       "id": "own-1",
@@ -147,8 +141,7 @@
       ],
       "model": "gpt",
       "effort": "high",
-      "avatar": 7,
-      "skillsetFrom": 2
+      "avatar": 7
     }
   ],
   "subscriptions": [

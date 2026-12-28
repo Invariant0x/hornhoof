@@ -65,7 +65,6 @@
   "A profile is selected more than once": { "ru": "Профиль выбран несколько раз", "pt-BR": "Um perfil foi escolhido mais de uma vez" },
   "Only an agent has a profile": { "ru": "Профиль бывает только у агента", "pt-BR": "Só um agente tem perfil" },
   "The agent's profiles must be a list from the catalog": { "ru": "Профили агента — список из каталога", "pt-BR": "Os perfis do agente devem ser uma lista do catálogo" },
-  "The skill set version before the migration is invalid": { "ru": "Неверная версия набора навыков до миграции", "pt-BR": "Versão do conjunto de habilidades anterior à migração inválida" },
   "The goal is marked as failed.": { "ru": "Цель отмечена как проваленная.", "pt-BR": "O objetivo foi marcado como fracassado." },
   "Here we go.": { "ru": "Стартуем.", "pt-BR": "Vamos começar." },
   "The board is changed.": { "ru": "Доска изменена.", "pt-BR": "O quadro foi alterado." },

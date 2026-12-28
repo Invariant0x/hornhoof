@@ -4,7 +4,7 @@
 //! from sibling slices.
 
 // F06: each chosen profile puts one short instruction into the prompt (the profiles module of document.rs).
-use super::document::profiles;
+use super::document::{profiles, text};
 use app_core::fold::fold;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -76,15 +76,6 @@ fn folded(s: &str) -> String {
         })
         .collect();
     fold(&mapped)
-}
-
-fn text(value: &Value, limit: usize) -> Option<&str> {
-    value.as_str().filter(|s| {
-        s.encode_utf16().count() <= limit
-            && !s
-                .chars()
-                .any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t'))
-    })
 }
 
 fn load() -> Option<Catalog> {
