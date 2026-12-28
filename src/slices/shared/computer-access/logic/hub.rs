@@ -24,6 +24,8 @@ pub const PIECE: usize = 128 * 1024;
 /// The most `carry` gives at once.
 const CARRIED: usize = 512 * 1024;
 const MAX_LOG: usize = 5000;
+/// What the record says of a command until its computer, back again, tells how it ended.
+const LOST: &str = "the connection was lost, the command may still run";
 /// Seconds after the switch: by then a launcher that looks would have been answered.
 const LATE: u64 = 120;
 pub const COMMAND_MAX: usize = 64 * 1024;
@@ -184,14 +186,11 @@ impl State {
         let Some(job) = self.jobs.get_mut(id).filter(|j| j.end.is_none()) else {
             return;
         };
-        let ended = match &end {
-            Ok(code) => format!("exit {code}"),
-            Err(why) => why.clone(),
-        };
+        let how = ended(&end);
         job.end = Some(end);
         let taken = self.book.log.iter_mut().rev().find(|t| t.run == id);
         if let Some(taken) = taken {
-            taken.ended = Some(ended);
+            taken.ended = Some(how);
         }
     }
 
@@ -222,6 +221,14 @@ impl State {
             self.finish(id, Err(why.to_owned()));
         }
         self.jobs.remove(id);
+    }
+}
+
+/// How a command ended, as the record has it.
+fn ended(end: &Result<i64, String>) -> String {
+    match end {
+        Ok(code) => format!("exit {code}"),
+        Err(why) => why.clone(),
     }
 }
 
@@ -405,11 +412,16 @@ impl Hub {
                 }
             }
             Some("done") => {
-                if state.jobs.get(id).is_some_and(|j| j.computer == computer) {
-                    let end = match line["code"].as_i64() {
-                        Some(code) if line["error"].is_null() => Ok(code),
-                        _ => Err(word(line, "error")),
-                    };
+                let end = match line["code"].as_i64() {
+                    Some(code) if line["error"].is_null() => Ok(code),
+                    _ => Err(word(line, "error")),
+                };
+                let mut log = state.book.log.iter_mut().rev();
+                let late = log.find(|t| t.run == id && t.machine == computer);
+                if let Some(late) = late.filter(|t| t.ended.as_deref() == Some(LOST)) {
+                    late.ended = Some(ended(&end));
+                    (self.save)(&state.book);
+                } else if state.jobs.get(id).is_some_and(|j| j.computer == computer) {
                     state.finish(id, end);
                     (self.save)(&state.book);
                 }
@@ -610,10 +622,7 @@ impl Hub {
             .collect();
         let mut changed = !lost.is_empty();
         for computer in lost {
-            state.fail(
-                &computer,
-                "the connection was lost, the command may still run",
-            );
+            state.fail(&computer, LOST);
         }
         let unread: Vec<String> = state
             .jobs
