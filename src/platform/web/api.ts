@@ -156,20 +156,63 @@ export async function apiWrite<T>(path: string, init: RequestInit): Promise<T> {
   }
 }
 
-/** An answer as the words and the command it ends with, as the inbox's `command_of` splits it: a JSON object with
-    an `action`, bare or fenced, that begins a line and ends the answer. `undefined`: it ends with none. */
-export function commandOf(raw: string): { words: string; command: string } | undefined {
-  const answer = raw.replace(/\r\n?/g, "\n").trim();
-  for (const { index } of answer.matchAll(/^/gm)) {
-    const tail = answer.slice(index).trim();
-    const command = /^```(?:json)?\n([\s\S]*?)\n?```$/i.exec(tail)?.[1]?.trim() ?? tail;
-    if (!command.startsWith("{")) continue;
+/** The commands `rest` begins with, one bare or a fence of them, and the length taken: an object without an `action`
+    is taken whole and commands nothing. The inbox's `block`. */
+function block(rest: string): { commands: string[]; length: number } | undefined {
+  const first = (from: number) => {
+    const found = rest[from] === "{" ? balancedObjects(rest.slice(from)).next().value : undefined;
+    if (!found) return;
     try {
-      if (typeof JSON.parse(command).action === "string") return { words: answer.slice(0, index).trim(), command };
+      const command = typeof JSON.parse(found.text).action === "string";
+      return { text: found.text, command, end: from + found.end };
     } catch {
-      /* Not a command from here on. */
+      return;
     }
+  };
+  const past = (pattern: RegExp, from: number) => {
+    pattern.lastIndex = from;
+    return pattern.test(rest) ? pattern.lastIndex : undefined;
+  };
+  const start = past(/[ \t]*/y, 0)!;
+  let at = past(/```[^\n]*\n\s*/y, start);
+  if (at === undefined) {
+    const one = first(start);
+    return one && { commands: one.command ? [one.text] : [], length: one.end };
   }
+  const commands: string[] = [];
+  for (;;) {
+    const closed = past(/```(?=\s|$)/y, at);
+    if (closed !== undefined) return commands.length ? { commands, length: closed } : undefined;
+    const one = first(at);
+    if (!one?.command) return;
+    commands.push(one.text);
+    at = past(/\s*/y, one.end)!;
+  }
+}
+
+/** An answer as its words and its command, read as the inbox's `commands_of` reads it: a JSON object with an
+    `action`, bare or fenced, that begins a line is a command, wherever it stands; the rest is words, all of them. Of
+    several commands the last is the page's. `undefined`: it has none. */
+export function commandOf(raw: string): { words: string; command: string } | undefined {
+  const answer = raw.replace(/\r\n?/g, "\n");
+  const words: string[] = [];
+  let command: string | undefined;
+  let said = 0;
+  for (let at = 0; at < answer.length; ) {
+    const found = block(answer.slice(at));
+    let end = at + (found?.length ?? 0);
+    if (found?.commands.length) {
+      words.push(answer.slice(said, at));
+      command = found.commands.at(-1);
+      said = at = end;
+      continue;
+    }
+    const line = answer.indexOf("\n", end);
+    at = line < 0 ? answer.length : line + 1;
+  }
+  if (command === undefined) return;
+  words.push(answer.slice(said));
+  return { words: words.map((w) => w.trim()).filter(Boolean).join("\n\n"), command };
 }
 
 /** One `{…}` found in a text: where it starts, where it ends (exclusive) and its text. */

@@ -1,7 +1,9 @@
 //! A private chat turn can carry one explicitly authored public note. The inbox keeps the reply
 //! in the private thread and publishes only the note after the letter has been durably settled.
 use super::super::off_tab::Seat;
-use super::super::{ClaimedBatch, DeliveryKind, InboxState, MailboxFile, is_public_direct_source};
+use super::super::{
+    ClaimedBatch, DeliveryKind, InboxState, MailboxFile, commands_of, is_public_direct_source,
+};
 use super::{CREW_ID, PostBody, group, post_as};
 use app_core::{access::Principal, standing};
 use app_platform::documents::crew_principal;
@@ -360,20 +362,20 @@ pub(super) async fn lounge_answer(raw: &str, agent: &str, at: u64) -> String {
             Some("recorded" | "reset" | "exclude" | "unchanged")
         )
     }) {
-        after(words, v.text.trim())
+        after(&words, v.text.trim())
     } else {
-        words.to_owned()
+        words
     }
 }
 
-/// A group reply may only show plain public text. Never display a direct reply or a tool payload: of an answer that
-/// ends with a command, the words before it and a crew note's own line.
+/// A group reply may only show plain public text. Never display a direct reply or a tool payload: of an answer with
+/// a command, the words beside it and a crew note's own line.
 pub(super) fn public_answer(text: &str) -> String {
     let (words, commands) = commands_of(text);
     if commands.is_empty() {
         return text.trim().to_owned();
     }
-    let mut said = words.to_owned();
+    let mut said = words;
     for command in commands.iter().filter(|c| c["action"] == "crew") {
         let note = command["text"].as_str().unwrap_or_default().trim();
         let private = command["reply"].as_str().is_some_and(|s| s.trim() == note)
@@ -385,20 +387,6 @@ pub(super) fn public_answer(text: &str) -> String {
     said
 }
 
-/// Every command an answer ends with, in the order they were written, and the words before the first.
-fn commands_of(answer: &str) -> (&str, Vec<Value>) {
-    let (mut words, mut commands) = ("", Vec::new());
-    let mut rest = answer;
-    while let Some((before, command)) = super::super::command_of(rest) {
-        commands.insert(0, command);
-        (words, rest) = (before, before);
-    }
-    // A model that repeats its block means it once.
-    commands.dedup();
-    (words, commands)
-}
-
-/// What people read of an answer: the words before its command, then what the command says to them.
 fn after(words: &str, said: &str) -> String {
     let parts = [words, said].into_iter().filter(|part| !part.is_empty());
     parts.collect::<Vec<_>>().join("\n\n")
@@ -670,7 +658,7 @@ pub(in super::super) fn split(
     // The talk was begun by a letter of the board, which waits for what comes of it.
     let held = colleague && origin.as_ref().is_some_and(|id| of_the_board(doc, id));
     let heard_back = colleague && step.is_multiple_of(2);
-    let (words_before, commands) = commands_of(answer);
+    let (around, commands) = commands_of(answer);
     let of = |act: &'static str| commands.iter().filter(move |c| c["action"] == act);
     let plain = |v: &Value| match v {
         Value::String(s) if !s.trim().is_empty() && !super::has_disallowed_control(s) => {
@@ -702,9 +690,9 @@ pub(in super::super) fn split(
     // With no reply, what is there answers: the words before the blocks, else the text.
     let reply = joined(crew.iter().filter_map(|c| plain(&c["reply"])).collect()).or_else(|| {
         text.clone()
-            .filter(|_| words_before.is_empty() && questions.is_empty())
+            .filter(|_| around.is_empty() && questions.is_empty())
     });
-    let shares = !crew.is_empty() && (reply.is_some() || !words_before.is_empty());
+    let shares = !crew.is_empty() && (reply.is_some() || !around.is_empty());
     let files: Vec<String> = commands.iter().flat_map(files).collect();
     let note = text.map(|text| {
         let files = crew.iter().flat_map(|c| self::files(c)).collect();
@@ -767,15 +755,15 @@ pub(in super::super) fn split(
         // Silence: its block is cut out before, so the answer comes empty.
         let quiet = answer.trim().is_empty();
         let (mut back, mut mine) = (back.join("\n\n"), mine.join("\n\n"));
-        // With one of these the words before go to the sender's line; `public_answer` has them in already.
+        // With one of these the words beside it go to the sender's line; `public_answer` has them in already.
         if back.is_empty() {
             back = match shares {
-                true => words_before.to_owned(),
+                true => around.clone(),
                 false => public_answer(answer),
             };
             mine.clone_from(&back);
         } else {
-            mine = after(words_before, &mine);
+            mine = after(&around, &mine);
         }
         // Beside what answers the colleague, never instead of it.
         if let Some(said) = said {
@@ -834,7 +822,7 @@ pub(in super::super) fn split(
                 }
                 post.conclusion = held.then(|| said.clone());
                 // Another person who asked reads what was said to them.
-                let answered = !words_before.is_empty()
+                let answered = !around.is_empty()
                     || reply.is_some()
                     || questions.iter().any(|(to, ..)| asked(to));
                 if !own || sender == "captain" || !answered {
@@ -843,7 +831,7 @@ pub(in super::super) fn split(
             }
         }
         if shares {
-            let told = reply.clone().unwrap_or_else(|| words_before.to_owned());
+            let told = reply.clone().unwrap_or_else(|| around.clone());
             post.conclusion = post.conclusion.or_else(|| heard_back.then_some(told));
             post.origin = origin.clone();
             shown.extend(reply);
@@ -871,7 +859,7 @@ pub(in super::super) fn split(
             post.vote = Some(raw.to_string());
             shown.push(text);
         }
-        post.reply = after(words_before, &shown.join("\n\n"));
+        post.reply = after(&around, &shown.join("\n\n"));
         // What the page reads itself stays in the answer, a block at its end. A group is shown words only.
         let page = |block: &&Value| !group && super::super::is_for_page(block);
         for block in commands.iter().filter(page) {
@@ -1409,20 +1397,48 @@ mod vote_tests {
         assert_eq!(public_answer(r#"{"action":"hire","role":"Cook"}"#), "");
     }
     #[test]
-    fn a_command_at_the_end_of_an_answer_is_read_behind_its_words() {
+    fn a_command_that_begins_a_line_is_read_wherever_it_stands() {
         let command = r#"{"action":"hire","role":"Cook"}"#;
-        for tail in [command.to_owned(), format!("```json\n{command}\n```")] {
-            let answer = format!("Looked.\n\n{{\"a\":1}}\n\nDone.\n\n{tail}");
-            let said = "Looked.\n\n{\"a\":1}\n\nDone.";
-            assert_eq!(public_answer(&answer), said);
+        let value: Value = serde_json::from_str(command).unwrap();
+        for block in [command.to_owned(), format!("```json\n{command}\n```")] {
+            for (answer, words) in [
+                (format!("Looked.\n\n{block}"), "Looked."),
+                (format!("{block}\nThat is all."), "That is all."),
+                (
+                    format!("Now:\n{block}\nOne.\n\nTwo."),
+                    "Now:\n\nOne.\n\nTwo.",
+                ),
+                (format!("{{\"a\":1}}\n{block}"), "{\"a\":1}"),
+            ] {
+                assert_eq!(
+                    commands_of(&answer),
+                    (words.to_owned(), vec![value.clone()])
+                );
+                assert_eq!(public_answer(&answer), words);
+            }
         }
+        // Inside a line, or inside another object, it is words.
         for words in [
-            format!("Like this:\n```json\n{command}\n```\nThat is all."),
-            format!("{command}\nThat is all."),
             format!("Send {command}"),
+            format!("Send {command} to him."),
+            format!("{{\"example\":\n{command}\n}}"),
         ] {
             assert_eq!(public_answer(&words), words);
         }
+    }
+    #[test]
+    fn words_after_a_letter_do_not_keep_it_from_going() {
+        let meta = json!({"requestId": "r", "senderId": "captain", "source": "chat", "public": true,
+            "scope": "direct:captain", "binding": {"subscriptionId": "s"}, "deliveryState": "claimed"});
+        let doc: MailboxFile = serde_json::from_value(json!({"meta": {"l-1": meta}})).unwrap();
+        let answer = "Writing:\n```json\n{\"action\":\"direct\",\"to\":\"Olga\",\"text\":\"Thanks\"}\n```\n\nShe left.\n\nSaving is unchecked.";
+        let post = split(&doc, &["l-1".to_owned()], answer, &["olga".to_owned()]).unwrap();
+        assert_eq!(post.letters.len(), 1);
+        assert_eq!(post.letters[0].to, "Olga");
+        assert_eq!(
+            post.reply,
+            "Writing:\n\nShe left.\n\nSaving is unchecked.\n\n@Olga: Thanks"
+        );
     }
 }
 
