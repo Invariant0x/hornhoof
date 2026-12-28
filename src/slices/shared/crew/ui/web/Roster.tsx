@@ -186,7 +186,7 @@ function Windows({ limits, caption, state, threshold, note, signIn }: WindowsPro
   const { window, week, windowReset, weekReset, windowMinutes, weekMinutes } = limits;
   const periodLabel = useContext(PeriodLabel);
   const shortName = windowMinutes && periodLabel ? periodLabel(windowMinutes, language) : words.hours;
-  const longName = weekMinutes && periodLabel ? periodLabel(weekMinutes, language) : words.days;
+  const longName = weekMinutes && periodLabel ? periodLabel(weekMinutes, language) : words.week;
   const short = usedPercent(window);
   const long = usedPercent(week);
   // The counted figure stands on its own only where no window can be drawn.
