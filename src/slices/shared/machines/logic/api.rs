@@ -124,7 +124,6 @@ impl Error {
     const UNAVAILABLE: Self = Self(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
     /// What a machine said to a call is not an answer of the kind a server passes on (see `answer_of`).
     const BAD_REPLY: Self = Self(StatusCode::BAD_GATEWAY, "bad-reply");
-    /// A reply of a machine is more than a reply may carry: said to the machine, and to the caller as 502.
     /// The task has a live call already: a task's copy is worked on by one session of a machine at a time.
     const TASK_BUSY: Self = Self(StatusCode::CONFLICT, "task-busy");
     /// The copies of the tasks are not at hand (task-copies is not connected to this slice): nothing is made up.
@@ -146,6 +145,7 @@ impl Error {
     const OUT_OF_ORDER: Self = Self(StatusCode::CONFLICT, "out-of-order");
     /// The package of this session is complete (or has failed at its end): no more chunks.
     const PACKAGE_DONE: Self = Self(StatusCode::CONFLICT, "package-done");
+    /// A reply of a machine is more than a reply may carry: said to the machine, and to the caller as 502.
     const REPLY_TOO_LARGE: Self = Self(StatusCode::PAYLOAD_TOO_LARGE, "reply-too-large");
     /// What the host publishes of the door is wrong (an address, a port or a filter that is not one): the door is not chosen.
     const HOST_DOOR: Self = Self(StatusCode::SERVICE_UNAVAILABLE, "host-door");
@@ -295,31 +295,28 @@ pub(super) async fn keep_client(port: Port) {
     };
     client::keep(operating, source, port).await;
 }
+/// One question to the work slice, for the person or the agent who asks.
+fn work_slice(
+    who: &Principal,
+    operation: &str,
+    input: Value,
+) -> std::result::Result<Value, fleet::NoRuntime> {
+    let resources = super::resources();
+    app_platform::operations::call("shared/providers", who, operation, input, resources)
+        .map_err(|_| fleet::NoRuntime)
+}
 /// What an agent runs on, asked of the work slice (`fleet_lane` of `shared/providers`) for the person who asks: see `lane_of_answer`.
 fn lane_from_the_work_slice() -> fleet::LaneOf {
     fleet::LaneOf(std::sync::Arc::new(|user, agent, message, letter| {
-        let answer = app_platform::operations::call(
-            "shared/providers",
-            user,
-            "fleet_lane",
-            lane_input(agent, message, letter),
-            super::resources(),
-        )
-        .map_err(|_| fleet::NoLane::Runtime)?;
+        let answer = work_slice(user, "fleet_lane", lane_input(agent, message, letter))
+            .map_err(|_| fleet::NoLane::Runtime)?;
         lane_of_answer(&answer)
     }))
 }
 /// The files of a letter put into its text, asked of the work slice (`letter_files` of `shared/providers`).
 fn files_from_the_work_slice() -> fleet::LetterFiles {
     fleet::LetterFiles(std::sync::Arc::new(|who, input| {
-        app_platform::operations::call(
-            "shared/providers",
-            who,
-            "letter_files",
-            input,
-            super::resources(),
-        )
-        .map_err(|_| fleet::NoRuntime)
+        work_slice(who, "letter_files", input)
     }))
 }
 /// The input of `fleet_lane`: the agent, the text of the letter and its number only when there is one.
@@ -484,14 +481,7 @@ fn put_files(
 /// Where the end of a numbered letter is told (`fleet_done` of `shared/providers`): nowhere when it is not connected.
 fn work_slice_done() -> fleet::LetterDone {
     fleet::LetterDone(std::sync::Arc::new(|who, input| {
-        app_platform::operations::call(
-            "shared/providers",
-            who,
-            "fleet_done",
-            input,
-            super::resources(),
-        )
-        .map_err(|_| fleet::NoRuntime)
+        work_slice(who, "fleet_done", input)
     }))
 }
 /// The command of the owner of this installation that the host runs (`app-server machines door|join`), for the slice's facts.
@@ -524,14 +514,7 @@ fn task_copies_keeper() -> std::sync::Arc<dyn package::Keeper> {
 /// The model gateway of the work slice (`relay_model` of `shared/providers`): none when it is not connected.
 fn work_slice_relay() -> fleet::ModelRelay {
     fleet::ModelRelay(std::sync::Arc::new(|who, input| {
-        app_platform::operations::call(
-            "shared/providers",
-            who,
-            "relay_model",
-            input,
-            super::resources(),
-        )
-        .map_err(|_| fleet::NoRuntime)
+        work_slice(who, "relay_model", input)
     }))
 }
 /// The vault of this installation as a ship (`agent` of `shared/vault`).
@@ -1353,12 +1336,6 @@ async fn through_the_fleet(dir: &Shared, call: FleetThrough<'_>) -> DataResult {
     let agent = agent.ok_or(Error::DENIED)?;
     let crew = crew.and_then(|source| source.read()).ok_or(Error::DENIED)?;
     let mut request = body.ok_or(Error::INVALID)?;
-    // A machine of another version refuses a field it does not know: there the crew's letter is an ordinary turn.
-    if !same_version(dir, id)?
-        && let Some(fields) = request.as_object_mut()
-    {
-        fields.remove("line");
-    }
     fleet::runs_on(&crew, agent, id)?;
     dir.at_hand(id)?;
     let node_profile = uses_node_profile(&crew, id, agent, &request)?;
@@ -1378,12 +1355,8 @@ async fn through_the_fleet(dir: &Shared, call: FleetThrough<'_>) -> DataResult {
         {
             return answer;
         }
-        let send = |body| ask_node(dir, id, path, body);
-        return newer(
-            dir,
-            id,
-            ask_to_open(&crew, agent, leads, request, send).await,
-        );
+        name_assigned(&crew, agent, leads, &mut request);
+        return ask_newer(dir, id, path, request).await;
     }
     if path != "chat" {
         return Err(Error::CALL_NOT_CONNECTED);
@@ -1483,42 +1456,27 @@ impl Drop for CallGuard {
     }
 }
 
-/// A session call to a machine of the fleet. An attach that opens the terminal (`start`) also names the model
-/// and effort its agent is assigned: that machine's crew does not know the agent. A machine not updated yet
-/// refuses the whole call for `start`, so it is asked once more without it.
-async fn ask_to_open<F>(
+/// An attach that opens the terminal (`start`) also names the model and effort its agent is assigned: that
+/// machine's crew does not know the agent.
+fn name_assigned(
     crew: &app_platform::documents::CrewSnapshot,
     agent: &str,
     leads: bool,
-    body: Value,
-    send: impl Fn(Value) -> F,
-) -> DataResult
-where
-    F: std::future::Future<Output = DataResult>,
-{
+    body: &mut Value,
+) {
     if body.get("start").is_none() {
-        return send(body).await;
+        return;
     }
-    let mut opening = body.clone();
     if leads {
-        opening["effort"] = json!(app_core::OFFICER_EFFORT);
+        body["effort"] = json!(app_core::OFFICER_EFFORT);
     }
     if let Some(member) = crew.members.iter().find(|m| m["id"] == agent) {
         for key in ["model", "effort"] {
             if named(&member[key]) {
-                opening[key] = member[key].clone();
+                body[key] = member[key].clone();
             }
         }
     }
-    let first = send(opening).await;
-    if !matches!(&first, Ok((status, _)) if matches!(status.as_u16(), 400 | 403)) {
-        return first;
-    }
-    let mut plain = body;
-    if let Some(fields) = plain.as_object_mut() {
-        fields.remove("start");
-    }
-    send(plain).await
 }
 
 async fn proxy(
