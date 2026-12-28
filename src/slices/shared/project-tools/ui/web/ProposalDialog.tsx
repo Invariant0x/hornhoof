@@ -50,9 +50,6 @@ export function ProjectToolProposalDialog({
           </strong>
           <p className={s.sub}>{ver.purpose}</p>
         </div>
-        <span className={s.badge} data-active={proposal.initiator === "captain"}>
-          {proposal.initiator === "captain" ? t.captainRequestBadge : t.officerProposalBadge}
-        </span>
       </div>
 
       <p className={s.sub}>

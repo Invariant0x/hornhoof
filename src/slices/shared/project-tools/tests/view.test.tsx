@@ -13,7 +13,6 @@ const version = (n: number, status: Version["status"], extra?: Partial<Version>)
   version: n,
   createdAt: n,
   createdBy: "captain",
-  initiator: "captain",
   purpose: `v${n}`,
   inputs: ["tasks"],
   permissions: ["read:tasks"],
@@ -72,7 +71,6 @@ test("ToolCard hides rollback for never-activated version and keeps disable/reje
   const shown = tool([
     version(1, "active", { activatedAt: 10 }),
     version(2, "tested", {
-      initiator: "officer",
       permissions: ["read:tasks", "export:local-report"],
       consentRequired: true,
       lastTrial: {
@@ -123,7 +121,7 @@ test("ToolCard hides trial button for immutable versions and hides rollback for 
     tool([
       version(1, "active", { activatedAt: 10 }),
       version(2, "disabled", { activatedAt: 20 }),
-      version(3, "rolled_back", { activatedAt: 30, initiator: "officer", consentedAt: 30 }),
+      version(3, "rolled_back", { activatedAt: 30, consentedAt: 30 }),
       version(4, "rejected", { activatedAt: 40 }),
       version(5, "draft", { lastTrial: undefined }),
       version(6, "tested"),

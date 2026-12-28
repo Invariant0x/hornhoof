@@ -24,7 +24,6 @@ async function nextVersion(
   signal: AbortSignal,
 ): Promise<ProposeVersionPayload> {
   return {
-    initiator: "captain",
     purpose: latest.purpose,
     inputs: latest.inputs,
     permissions: latest.permissions,

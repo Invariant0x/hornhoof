@@ -374,3 +374,19 @@ async fn subprocess_executes_await_and_blocks_await_web_policy_urls() {
     .unwrap_err();
     assert!(err.contains("forbidden"), "{err}");
 }
+
+#[test]
+fn what_the_input_holds_is_there_under_its_own_name_too() {
+    let input = serde_json::json!({ "tasks": [1, 2], "goals": "g" });
+    let run =
+        |source| super::js::run_script(source, &input, std::time::Duration::from_secs(5)).unwrap();
+    assert_eq!(
+        run("return [tasks.length, goals];"),
+        serde_json::json!([2, "g"])
+    );
+    // A module that names its own stays valid.
+    assert_eq!(
+        run("const tasks = input.tasks; return tasks;"),
+        serde_json::json!([1, 2])
+    );
+}

@@ -105,7 +105,7 @@ fn sample_snapshot() -> Value {
 }
 
 #[tokio::test]
-async fn clean_project_starts_empty_and_requires_trial_and_consent_before_activation() {
+async fn clean_project_starts_empty_and_requires_trial_before_activation() {
     let rig = Rig::new("lifecycle");
     let owner = make_access("captain", true);
 
@@ -114,7 +114,7 @@ async fn clean_project_starts_empty_and_requires_trial_and_consent_before_activa
     assert_eq!(st, StatusCode::OK);
     assert_eq!(initial["tools"].as_array().unwrap().len(), 0);
 
-    // Officer initiative creates draft v1.
+    // A new tool is a draft v1.
     let (st, created) = rig
         .call(
             Method::POST,
@@ -123,7 +123,6 @@ async fn clean_project_starts_empty_and_requires_trial_and_consent_before_activa
                 "expectedRevision": 0,
                 "name": "Контроль прогресса",
                 "kind": "dashboard",
-                "initiator": "officer",
                 "purpose": "Показать процент выполнения задач по цели",
                 "inputs": ["goals", "tasks"],
                 "permissions": ["read:goals", "read:tasks", "render:summary"],
@@ -164,24 +163,12 @@ async fn clean_project_starts_empty_and_requires_trial_and_consent_before_activa
     assert!(trial["trial"]["summary"].as_str().unwrap().contains("50%"));
     rev = trial["revision"].as_u64().unwrap();
 
-    // Activating without explicit consent fails (consent_required).
-    let (st, need_consent) = rig
-        .call(
-            Method::POST,
-            &format!("/{id}/versions/1/activate"),
-            Some(json!({ "expectedRevision": rev, "consentGranted": false })),
-            owner.clone(),
-        )
-        .await;
-    assert_eq!(st, StatusCode::CONFLICT);
-    assert_eq!(need_consent["code"], "consent_required");
-
-    // Activating with explicit consent promotes v1 to Active.
+    // Standard permissions need no consent: who asked for the module changes nothing.
     let (st, active) = rig
         .call(
             Method::POST,
             &format!("/{id}/versions/1/activate"),
-            Some(json!({ "expectedRevision": rev, "consentGranted": true })),
+            Some(json!({ "expectedRevision": rev, "consentGranted": false })),
             owner,
         )
         .await;
@@ -203,7 +190,6 @@ async fn compare_reject_disable_rollback_and_captain_same_permissions_flow() {
                 "expectedRevision": 0,
                 "name": "Сводка задач",
                 "kind": "tool",
-                "initiator": "captain",
                 "purpose": "Подсчёт статусов задач",
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks", "render:summary"],
@@ -242,7 +228,6 @@ async fn compare_reject_disable_rollback_and_captain_same_permissions_flow() {
             &format!("/{id}/versions"),
             Some(json!({
                 "expectedRevision": rev,
-                "initiator": "captain",
                 "purpose": "Фильтр заблокированных задач",
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks", "render:summary"],
@@ -297,7 +282,6 @@ async fn compare_reject_disable_rollback_and_captain_same_permissions_flow() {
             &format!("/{id}/versions"),
             Some(json!({
                 "expectedRevision": rev,
-                "initiator": "captain",
                 "purpose": "Дайджест результатов",
                 "inputs": ["tasks", "results"],
                 "permissions": ["read:tasks", "read:results", "export:local-report"],
@@ -366,7 +350,6 @@ async fn sandbox_blocks_secrets_other_projects_non_owner_pause_and_stale_revisio
                 "expectedRevision": 0,
                 "name": "Чужой",
                 "kind": "tool",
-                "initiator": "captain",
                 "purpose": "Попытка участника",
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks"],
@@ -394,7 +377,6 @@ async fn sandbox_blocks_secrets_other_projects_non_owner_pause_and_stale_revisio
                     "expectedRevision": 0,
                     "name": "Опасный",
                     "kind": "extension",
-                    "initiator": "officer",
                     "purpose": "Проверка границ песочницы",
                     "inputs": ["tasks"],
                     "permissions": [bad_perm],
@@ -422,7 +404,6 @@ async fn sandbox_blocks_secrets_other_projects_non_owner_pause_and_stale_revisio
                 "expectedRevision": 0,
                 "name": "На паузе",
                 "kind": "tool",
-                "initiator": "captain",
                 "purpose": "Проверка паузы",
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks"],
@@ -445,7 +426,6 @@ async fn sandbox_blocks_secrets_other_projects_non_owner_pause_and_stale_revisio
                 "expectedRevision": 99,
                 "name": "Конфликт",
                 "kind": "tool",
-                "initiator": "captain",
                 "purpose": "Проверка CAS",
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks"],
@@ -473,7 +453,6 @@ async fn rollback_blocks_unactivated_version_and_pause_allows_teardown() {
                 "expectedRevision": 0,
                 "name": "Контроль статуса",
                 "kind": "tool",
-                "initiator": "captain",
                 "purpose": "Статусы задач",
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks", "render:summary"],
@@ -513,7 +492,6 @@ async fn rollback_blocks_unactivated_version_and_pause_allows_teardown() {
             &format!("/{id}/versions"),
             Some(json!({
                 "expectedRevision": rev,
-                "initiator": "officer",
                 "purpose": "Экспорт отчёта",
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks", "render:summary", "export:local-report"],
@@ -553,7 +531,6 @@ async fn rollback_blocks_unactivated_version_and_pause_allows_teardown() {
             &format!("/{id}/versions"),
             Some(json!({
                 "expectedRevision": rev,
-                "initiator": "captain",
                 "purpose": "Статусы v3",
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks", "render:summary"],
@@ -664,7 +641,6 @@ async fn a_module_of_results_alone_gets_no_titles_or_owners() {
                 "expectedRevision": 0,
                 "name": "Только результаты",
                 "kind": "tool",
-                "initiator": "captain",
                 "purpose": "Сводка текстов результатов",
                 "inputs": ["results"],
                 "permissions": ["read:results"],
@@ -720,7 +696,6 @@ async fn rollback_and_disable_revoke_permissions_block_failed_re_rollback_and_is
                 "expectedRevision": 0,
                 "name": "Расширение релиза",
                 "kind": "extension",
-                "initiator": "captain",
                 "purpose": "Срез статусов задач",
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks"],
@@ -775,7 +750,6 @@ async fn rollback_and_disable_revoke_permissions_block_failed_re_rollback_and_is
             &format!("/{id}/versions"),
             Some(json!({
                 "expectedRevision": rev,
-                "initiator": "captain",
                 "purpose": "Экспорт сводки",
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks", "export:local-report"],
@@ -927,7 +901,6 @@ async fn retrial_on_active_rolled_back_or_disabled_version_is_refused_without_ov
                 "expectedRevision": 0,
                 "name": "Сводка",
                 "kind": "dashboard",
-                "initiator": "captain",
                 "purpose": "Проверка неизменяемости пробы",
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks"],
@@ -985,7 +958,6 @@ async fn retrial_on_active_rolled_back_or_disabled_version_is_refused_without_ov
             &format!("/{id}/versions"),
             Some(json!({
                 "expectedRevision": rev,
-                "initiator": "captain",
                 "purpose": "v2",
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks"],
@@ -1082,7 +1054,6 @@ async fn activate_active_version_returns_conflict_without_mutating_history() {
                 "expectedRevision": 0,
                 "name": "Сводка",
                 "kind": "dashboard",
-                "initiator": "captain",
                 "purpose": "Проверка повторной активации",
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks"],
@@ -1152,7 +1123,6 @@ async fn control_characters_are_rejected_in_tool_and_rejection_text_fields() {
         "expectedRevision": 0,
         "name": "Инструмент",
         "kind": "tool",
-        "initiator": "captain",
         "purpose": "Описание",
         "inputs": ["tasks"],
         "permissions": ["read:tasks"],
@@ -1207,7 +1177,6 @@ async fn create_js_tool(
                 "expectedRevision": 0,
                 "name": name,
                 "kind": "dashboard",
-                "initiator": "captain",
                 "purpose": "JS module test",
                 "inputs": inputs,
                 "permissions": permissions,
@@ -1241,7 +1210,6 @@ async fn js_module_artifact_storage_source_compare_and_orphan_cleanup() {
                 "expectedRevision": 0,
                 "name": "Custom Dashboard",
                 "kind": "dashboard",
-                "initiator": "captain",
                 "purpose": "Track tasks in JS",
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks", "render:summary"],
@@ -1281,7 +1249,6 @@ async fn js_module_artifact_storage_source_compare_and_orphan_cleanup() {
             &format!("/{id}/versions"),
             Some(json!({
                 "expectedRevision": rev,
-                "initiator": "captain",
                 "purpose": "Updated JS",
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks", "render:summary"],
@@ -1336,7 +1303,6 @@ async fn js_module_limits_web_read_consent_and_request_id_dedup() {
                 "expectedRevision": 0,
                 "name": "Huge",
                 "kind": "tool",
-                "initiator": "captain",
                 "purpose": "Too big",
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks"],
@@ -1353,7 +1319,6 @@ async fn js_module_limits_web_read_consent_and_request_id_dedup() {
         "expectedRevision": 0,
         "name": "Web Digest",
         "kind": "dashboard",
-        "initiator": "captain",
         "purpose": "Read public page",
         "inputs": ["tasks"],
         "permissions": ["read:tasks", "web:read"],
@@ -1398,14 +1363,13 @@ async fn js_module_limits_web_read_consent_and_request_id_dedup() {
     assert_eq!(st, StatusCode::OK);
     rev = act["revision"].as_u64().unwrap();
 
-    // Extra permission (export:local-report) or officer initiator MUST require consent.
+    // Extra permission (export:local-report) MUST require consent.
     let (st, p2) = rig
         .call(
             Method::POST,
             &format!("/{id}/versions"),
             Some(json!({
                 "expectedRevision": rev,
-                "initiator": "captain",
                 "purpose": "Export file",
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks", "export:local-report"],
@@ -1418,26 +1382,6 @@ async fn js_module_limits_web_read_consent_and_request_id_dedup() {
     assert_eq!(st, StatusCode::CREATED);
     assert_eq!(p2["tool"]["versions"][1]["consentRequired"], true);
     rev = p2["revision"].as_u64().unwrap();
-
-    let (st, p3) = rig
-        .call(
-            Method::POST,
-            &format!("/{id}/versions"),
-            Some(json!({
-                "expectedRevision": rev,
-                "initiator": "officer",
-                "purpose": "Officer idea",
-                "inputs": ["tasks"],
-                "permissions": ["read:tasks", "web:read"],
-                "verificationHint": "Check idea",
-                "source": "return { summary: 'idea', rows: [] };"
-            })),
-            owner.clone(),
-        )
-        .await;
-    assert_eq!(st, StatusCode::CREATED);
-    assert_eq!(p3["tool"]["versions"][2]["consentRequired"], true);
-    rev = p3["revision"].as_u64().unwrap();
 
     // Disable revokes permissions -> re-activating captain v1 now requires fresh consent.
     let (_, dis) = rig
@@ -1563,7 +1507,6 @@ async fn real_module_runner_executes_js_persists_across_reopen_and_preserves_las
                     "expectedRevision": 0,
                     "name": "Raw Array",
                     "kind": "tool",
-                    "initiator": "captain",
                     "purpose": "Arbitrary JSON",
                     "inputs": ["results"],
                     "permissions": ["read:results"],
@@ -1621,7 +1564,6 @@ async fn real_module_runner_executes_js_persists_across_reopen_and_preserves_las
             &format!("/{id}/versions"),
             Some(json!({
                 "expectedRevision": rev,
-                "initiator": "captain",
                 "purpose": "Crash on run",
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks"],
@@ -1834,7 +1776,6 @@ async fn rich_and_arbitrary_json_outputs_and_legacy_manifest_compatibility() {
                 "version": 1,
                 "createdAt": 1,
                 "createdBy": "captain",
-                "initiator": "captain",
                 "purpose": "Old format",
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks"],
@@ -1955,7 +1896,6 @@ async fn web_only_js_module_auto_grants_web_read_exposes_web_helpers_and_isolate
             &format!("/{id}/versions"),
             Some(json!({
                 "expectedRevision": rev,
-                "initiator": "captain",
                 "purpose": "Broken update",
                 "inputs": ["web"],
                 "permissions": ["render:summary"],
@@ -2000,7 +1940,6 @@ async fn web_only_js_module_auto_grants_web_read_exposes_web_helpers_and_isolate
             &format!("/{id}/versions"),
             Some(json!({
                 "expectedRevision": rev,
-                "initiator": "captain",
                 "purpose": "Fixed update",
                 "inputs": ["web"],
                 "permissions": ["web:read", "render:summary"],
@@ -2077,7 +2016,6 @@ async fn js_module_does_not_receive_task_subgoal_without_read_subgoals() {
             &format!("/{id}/versions"),
             Some(json!({
                 "expectedRevision": rev,
-                "initiator": "captain",
                 "purpose": "Include subgoals",
                 "inputs": ["tasks", "subgoals"],
                 "permissions": ["read:tasks", "read:subgoals"],

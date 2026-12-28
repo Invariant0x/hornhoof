@@ -112,6 +112,15 @@ fn evaluate_in_context(
         .call(("input", "web", wrapped_body))
         .map_err(|err| format_js_error(ctx, err, deadline, timed_out))?;
 
+    // What the input holds is there under its own name too.
+    if let Some(map) = input_val.as_object() {
+        for entry in map.props::<String, JsValue>() {
+            entry
+                .and_then(|(name, value)| ctx.globals().set(name, value))
+                .map_err(|err| format_js_error(ctx, err, deadline, timed_out))?;
+        }
+    }
+
     let promise: Promise<'_> = user_fn
         .call((input_val, web_obj))
         .map_err(|err| format_js_error(ctx, err, deadline, timed_out))?;
