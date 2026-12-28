@@ -1,8 +1,7 @@
 //! F05. A small personal journal travels with the mailbox, not the model account.
 //! The journal is committed with the answer. Its contents never become a chat message.
 use super::{
-    ActiveLease, DeliveryKind, DeliveryState, Mailbox, MailboxFile, line_of, looks_like_model_json,
-    off_tab::Seat,
+    ActiveLease, DeliveryKind, DeliveryState, Mailbox, MailboxFile, line_of, off_tab::Seat,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -26,11 +25,7 @@ struct Note {
 }
 
 fn excerpt(text: &str, max: usize) -> String {
-    let value = text.trim();
-    if looks_like_model_json(value) {
-        return String::new();
-    }
-    value.chars().take(max).collect()
+    text.trim().chars().take(max).collect()
 }
 
 impl MailboxFile {

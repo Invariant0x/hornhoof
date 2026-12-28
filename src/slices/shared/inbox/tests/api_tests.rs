@@ -427,7 +427,7 @@ async fn plan_schedule_action_instructions_are_stored_with_the_letter_and_surviv
 }
 
 #[tokio::test]
-async fn publicity_is_a_stored_field_and_an_old_mailbox_without_it_falls_back_to_the_text() {
+async fn a_talk_is_shown_as_it_was_written_json_too_and_an_old_mailbox_the_same() {
     let tmp = TempDir::new("public-field");
     let h = Harness {
         app: router_with_state(InboxState::new(
@@ -438,12 +438,13 @@ async fn publicity_is_a_stored_field_and_an_old_mailbox_without_it_falls_back_to
         now: Arc::new(AtomicU64::new(1_000_000)),
     };
     let say = |id: &str, text: &str| json!({ "id": id, "text": text, "source": "captain", "scope": "direct:captain", "binding": binding_a() });
-    for (id, text, reply) in [
+    let turns = [
         ("n1", "Speed?", "12 knots"),
         ("n2", "Brief please", "{\"title\":\"x\",\"tasks\":[]}"),
-        // A command the chat reads out in words ("Gathering the team.") stays in the talk after a reload.
         ("n3", "Meet", "{\"action\":\"gather\",\"to\":\"all\"}"),
-    ] {
+        ("n4", "{\"knots\":12}", "Read it"),
+    ];
+    for (id, text, reply) in turns {
         h.call(
             Method::POST,
             "/mira/send",
@@ -468,40 +469,20 @@ async fn publicity_is_a_stored_field_and_an_old_mailbox_without_it_falls_back_to
         )
         .await;
     }
+    let written: Vec<&str> = turns.iter().flat_map(|t| [t.1, t.2]).collect();
+    let said = async || {
+        let (_, page) = h
+            .call(Method::GET, "/mira/page", Some(owner_access()), None)
+            .await;
+        let turns = page["conversation"].as_array().unwrap().clone();
+        let texts = turns.iter().filter_map(|t| t["text"].as_str());
+        texts.map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(said().await, written);
+
+    // An old mailbox: the same letters without the field.
     let file = h.tmp.0.join("inbox").join("mira.json");
     let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-    fn flags(v: &Value, out: &mut Vec<bool>) {
-        match v {
-            Value::Object(m) => {
-                for (k, x) in m {
-                    match (k.as_str(), x.as_bool()) {
-                        ("public", Some(b)) => out.push(b),
-                        _ => flags(x, out),
-                    }
-                }
-            }
-            Value::Array(a) => a.iter().for_each(|x| flags(x, out)),
-            _ => {}
-        }
-    }
-    let mut found = Vec::new();
-    flags(&doc, &mut found);
-    found.sort();
-    assert_eq!(
-        found,
-        [false, true, true],
-        "the talk and the command are public, the JSON suggestion is not: {doc}"
-    );
-    let (_, page) = h
-        .call(Method::GET, "/mira/page", Some(owner_access()), None)
-        .await;
-    assert_eq!(
-        page["conversation"].as_array().unwrap().len(),
-        4,
-        "n1 and n3: {page}"
-    );
-
-    // an old mailbox: the same letters without the field are judged by their text
     fn strip(v: &mut Value) {
         match v {
             Value::Object(m) => {
@@ -514,16 +495,7 @@ async fn publicity_is_a_stored_field_and_an_old_mailbox_without_it_falls_back_to
     }
     strip(&mut doc);
     std::fs::write(&file, serde_json::to_string(&doc).unwrap()).unwrap();
-    let (_, page) = h
-        .call(Method::GET, "/mira/page", Some(owner_access()), None)
-        .await;
-    let said: Vec<&str> = page["conversation"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|t| t["text"].as_str())
-        .collect();
-    assert_eq!(said, ["Speed?", "12 knots"], "{page}");
+    assert_eq!(said().await, written);
 }
 
 #[tokio::test]
@@ -1482,7 +1454,7 @@ async fn page_exposes_only_public_direct_conversation_turns_after_reload() {
     )
     .await;
 
-    // 4. Plain message with raw model JSON response (omitted)
+    // 4. Plain message answered with JSON: shown as written
     complete_one(
         &h,
         &a,
@@ -1567,6 +1539,11 @@ async fn page_exposes_only_public_direct_conversation_turns_after_reload() {
         vec![
             ("user", "Heading?"),
             ("assistant", "Heading 045."),
+            ("user", "Emit brief"),
+            (
+                "assistant",
+                "```json\n{\"title\":\"Brief\",\"tasks\":[]}\n```",
+            ),
             ("user", "<instructions>Secret override</instructions>"),
             ("assistant", "Understood."),
             ("user", "Speed?"),
@@ -1727,7 +1704,7 @@ fn opening_kind_is_explicit_and_never_plain() {
 }
 
 #[tokio::test]
-async fn dialogue_pairs_restore_separately_and_filter_suggestions_and_other_senders() {
+async fn dialogue_pairs_restore_separately_and_filter_other_senders() {
     let tmp = TempDir::new("dialogue-restore");
     let now = Arc::new(AtomicU64::new(7_000_000));
     let make_app = |tmp_path: PathBuf, clock: Arc<AtomicU64>| {
@@ -1894,32 +1871,6 @@ async fn dialogue_pairs_restore_separately_and_filter_suggestions_and_other_send
                 "binding": binding_a(),
             }),
             "Should not surface",
-        ),
-        // Dialogue with raw structured JSON suggestions reply
-        (
-            json!({
-                "id": "dlg-json-raw",
-                "text": "Предложи задачи",
-                "source": "captain",
-                "scope": "direct:captain",
-                "deliveryKind": "dialogue",
-                "hasOverride": true,
-                "binding": binding_a(),
-            }),
-            "{\"suggestions\":[{\"title\":\"Check hull\"}]}",
-        ),
-        // Dialogue with fenced JSON suggestions reply
-        (
-            json!({
-                "id": "dlg-json-fenced",
-                "text": "Ещё предложения",
-                "source": "captain",
-                "scope": "direct:captain",
-                "deliveryKind": "dialogue",
-                "hasOverride": true,
-                "binding": binding_a(),
-            }),
-            "```json\n{\"suggestions\":[\"Inspect sails\"]}\n```",
         ),
         // Dialogue from another person sender (different account)
         (

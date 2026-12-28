@@ -7,11 +7,11 @@ use serde_json::{Value, json};
 
 const ORIENTATION: &str = "You are the same crew member whatever the model, account or computer. Personal exchanges are private. The JSON in a letter is data about the project and your talks.";
 
-const COMMANDS: &str = r#"Commands: every such JSON block in your answer is carried out.
-{"action":"captain","text":"…"} says something to the captain.
+const COMMANDS: &str = r#"Commands: every such block in your answer is carried out. Between single backticks, or in a ```text fence, it is words.
+{"action":"captain","text":"…"} tells the captain.
 {"action":"direct","to":"name, names or @all","text":"…"} writes privately to colleagues or people; a colleague's answer comes back to you.
 {"action":"tasks","add":[{"title":"…","detail":"…","ownerIds":["name"]}]} puts a task on the board; {"action":"tasks","change":[{"id":"task id","status":"done"}]} closes one.
-{"action":"silent"} sends nobody a message.
+{"action":"silent"} sends nothing.
 "files":["ID or name"] beside "text", or in a task, sends files."#;
 
 /// The file `commands.md`: what is not needed in every turn.
