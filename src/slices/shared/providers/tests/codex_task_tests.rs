@@ -890,6 +890,36 @@ async fn every_turn_of_a_task_line_ends_its_gateway_turn() {
     assert_eq!(OPENED.load(Ordering::SeqCst), 1);
 }
 
+/// With no language chosen the agent answers in the person's, and none is named to it.
+#[tokio::test]
+async fn a_turn_with_no_language_chosen_names_none() {
+    let Some(stage) = stage().await else {
+        return;
+    };
+    let mgr = managed();
+    let hub = Hub::default();
+    let Ok(held) = hub.reserve(&stage.target.id, "mira", None) else {
+        panic!("the line is free");
+    };
+    super::super::chat::reply(
+        &stage.target,
+        json!({ "agentId": "mira", "message": "Привет" }),
+        &super::super::runtime::Runtime::default(),
+        &mgr,
+        &super::super::lane::Lanes::default(),
+        &held,
+        (None, &mut |_| Ok(())),
+    )
+    .await
+    .unwrap();
+    let told: String = fs::read_dir(&stage.log)
+        .unwrap()
+        .filter_map(|f| fs::read_to_string(f.unwrap().path()).ok())
+        .collect();
+    assert!(told.contains("in their language,"), "{told}");
+    assert!(!told.contains("The captain's language"), "{told}");
+}
+
 /// The thread was given its context before its turn failed, so it counts as briefed.
 #[tokio::test]
 async fn a_thread_whose_first_turn_failed_counts_as_briefed() {

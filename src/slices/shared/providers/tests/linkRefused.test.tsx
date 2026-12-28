@@ -48,9 +48,11 @@ afterEach(() => {
 test.each([
   ["at once", "connected"],
   ["after waiting for the code", "waiting"],
+  ["on a page opened over plain http, with no randomUUID,", "plain http"],
 ])("a sign-in that ended %s says that the profile was not assigned", async (_name, first) => {
   Object.assign(hooks, { slots: [], effects: [], said: [] });
   vi.useFakeTimers();
+  if (first === "plain http") vi.stubGlobal("crypto", { getRandomValues: (bytes: Uint8Array) => bytes });
   vi.stubGlobal("window", { addEventListener() {}, removeEventListener() {}, setTimeout, clearTimeout });
   const catalog = { active: "p1", profiles: [{ id: "p1", name: "Codex", kind: "plan" as const }] };
   vi.stubGlobal("fetch", async (url: string) =>
