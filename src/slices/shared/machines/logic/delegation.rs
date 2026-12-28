@@ -52,6 +52,13 @@ fn hidden(c: char) -> bool {
 fn bounded(s: &str, n: usize) -> bool {
     !s.trim().is_empty() && s.chars().count() <= n && !s.chars().any(hidden)
 }
+/// A letter as a person writes it: emoji are joined by characters that are not seen, so only control ones are refused.
+fn written(s: &str) -> bool {
+    !s.trim().is_empty()
+        && !s
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\t' | '\r' | '\n'))
+}
 fn id(s: &str, max: usize) -> bool {
     (1..=max).contains(&s.len())
         && s.bytes()
@@ -192,18 +199,13 @@ pub(super) fn validate(path: &str, body: &Value) -> Result<()> {
         "chat" => {
             permitted(&chat_fields(), body)?;
             let message = field(body, "message")?;
-            if message.trim().is_empty()
-                || message.len() > app_platform::TEXT_BYTES
-                || message
-                    .chars()
-                    .any(|c| c.is_control() && !matches!(c, '\t' | '\r' | '\n'))
-            {
+            if !written(message) || message.len() > app_platform::TEXT_BYTES {
                 return Err(Error::INVALID);
             }
             if let Some(text) = body.get("displayMessage")
                 && !text
                     .as_str()
-                    .is_some_and(|s| bounded(s, app_platform::TEXT_BYTES))
+                    .is_some_and(|s| written(s) && s.chars().count() <= app_platform::TEXT_BYTES)
             {
                 return Err(Error::INVALID);
             }
@@ -509,6 +511,22 @@ mod tests {
         sample.sort_unstable();
         contract.sort_unstable();
         assert_eq!(sample, contract);
+    }
+
+    #[test]
+    fn a_letter_goes_with_joined_emoji_and_pasted_marks() {
+        let mut body = client_chat();
+        for text in [
+            "\u{1f937}\u{200d}\u{2642}\u{fe0f} no idea",
+            "co\u{ad}pied\u{200b} text",
+            "a\r\nb",
+        ] {
+            body["message"] = json!(text);
+            body["displayMessage"] = json!(text);
+            assert!(validate("chat", &body).is_ok(), "{text:?}");
+        }
+        body["displayMessage"] = json!("bell\u{7}");
+        assert!(validate("chat", &body).is_err());
     }
 
     #[test]
