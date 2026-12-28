@@ -103,26 +103,16 @@ function normalizeProposal(board: unknown): unknown {
   return next;
 }
 
-export function decodeBoard(text: string): { answer: string; board: Board } {
-  if (text.length <= 16_000) {
-    const raw = text.trim();
-    const fenced = /^\x60{3}(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n?\x60{3}$/i.exec(raw);
-    try {
-      const value: unknown = JSON.parse(fenced?.[1] ?? raw);
-      if (object(value, ["answer", "board"]) && plain(value.answer, limits.answer)) {
-        const board = normalizeProposal(value.board);
-        if (validBoard(board)) return { answer: value.answer, board };
-      }
-    } catch {
-      /* A failed proposal never overwrites the currently accepted board. */
-    }
-  }
-  throw new Error("Invalid board proposal");
+/** The proposal an answer's object holds. One that fails never overwrites the accepted board. */
+export function decodeBoard(value: unknown): { answer: string; board: Board } | undefined {
+  if (!object(value, ["action", "answer", "board"]) || !plain(value.answer, limits.answer)) return;
+  const board = normalizeProposal(value.board);
+  return validBoard(board) ? { answer: value.answer, board } : undefined;
 }
 
 export function boardInstructions(): string {
   return [
-    "Ordinary messages are answered in plain text. A dashboard or a revision of one is one JSON object with keys answer and board, no markdown.",
+    "Ordinary messages are answered in plain text. A dashboard or a revision of one is the command {\"action\":\"board\",\"answer\":string,\"board\":Board}.",
     "answer: the message the user reads. The change applies after their approval.",
     "board: {v:2,label:string,glyph:string,primary?:string,blocks:Block[]}. Block: {id:string,title:string,kind:string,source:string,description?:string,caption?:string}. Required: v, label, glyph, blocks, and in every block id, title, kind, source. No other keys.",
     "Allowed source → kinds: " + JSON.stringify(schema.sources) + ".",
