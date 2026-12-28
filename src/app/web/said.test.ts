@@ -18,7 +18,7 @@ const rust = import.meta.glob<string>(["../../{slices,platform}/**/*.rs", "../se
 });
 /** Sentences no person reads on a screen: where they stand, and why. */
 const unseen: readonly [RegExp, string][] = [
-  [/^platform\/core\/src\/(\w+_words|ship_crew)\.rs|^slices\/shared\/inbox\/logic\/(crew_turn|memory|turn_start)\.rs|^slices\/shared\/crew\/logic\/hire\.rs/, "what an agent is told"],
+  [/^platform\/core\/src\/(\w+_words|ship_crew)\.rs|^slices\/shared\/inbox\/logic\/(crew_turn|memory|turn_start)\.rs|^slices\/shared\/crew\/logic\/hire\.rs|^slices\/shared\/project-tools\/logic\/instructions\.rs/, "what an agent is told"],
   [/^slices\/shared\/inbox\/logic\/(api|port|off_tab_worker)\.rs: (This letter|A restart|The board did|A block of|About your|The start|A word for)|^slices\/shared\/inbox\/logic\/groups\.rs: (A repository block|The address for)|^slices\/shared\/inbox\/logic\/reminders\.rs: A schedule block/, "what an agent is told"],
   [/^slices\/shared\/(assignments\/logic\/(officer_board\.rs|document\.rs: The text or the criteria|turns\.rs: (A part|A result|Another|You keep the|Write \{\} in|The ship's branch|Do the|It is returned|This was added|Result so|No result|The task "|What you asked|Nobody (?:here|can)|It is the time|The sub-goals now|\{\} \{\}\. Their open|\{\} "\{\}", answered))|operations\/logic\/api\.rs: \{\} is stopped|goals\/logic\/operations\.rs: There is no confirmed|providers\/logic\/chat\.rs: The (ship|computer)'s disk|task-copies\/logic\/api\.rs: Task)/, "what an agent is told"],
   [/^slices\/directions\/ship\/(shipyard|decor)\/logic\/operations\.rs/, "what an agent is told"],
@@ -76,5 +76,5 @@ test("the texts for models do not grow", () => {
     for (const [, raw, text = raw!] of code.matchAll(/r#"([\s\S]*?)"#|"((?:[^"\\]|\\.)*)"/g))
       if (unseen.find(([at]) => at.test(file) || at.test(`${file}: ${text}`))?.[1] === "what an agent is told") told.push(text!);
   }
-  expect(told.join(" ").split(/\\n|\s+/).filter(Boolean).length).toBeLessThanOrEqual(8799);
+  expect(told.join(" ").split(/\\n|\s+/).filter(Boolean).length).toBeLessThanOrEqual(8837);
 });

@@ -95,7 +95,7 @@ export function VersionRow({
 
       {ver.lastTrial && <TrialSummary trial={ver.lastTrial} t={t} withSources />}
 
-      {owner && ver.status !== "rejected" && ver.status !== "active" && (
+      {owner && ver.sourceFile && ver.status !== "rejected" && ver.status !== "active" && (
         <div className={s.row}>
           {(ver.status === "draft" || ver.status === "tested") && (
             <Button
@@ -118,7 +118,7 @@ export function VersionRow({
               {t.consentLabel}
             </Checkbox>
           ) : (
-            ver.sourceFile && <span className={s.sub}>{t.noConsentNeeded}</span>
+            <span className={s.sub}>{t.noConsentNeeded}</span>
           )}
           <Button
             type="button"

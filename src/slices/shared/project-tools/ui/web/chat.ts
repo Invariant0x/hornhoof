@@ -40,7 +40,7 @@ const BASE_KEYS = [
   "source",
   "answer",
 ];
-const OPTIONAL_KEYS = ["mode", "toolId"];
+const OPTIONAL_KEYS = ["mode", "toolId", "go"];
 
 export type ProjectToolProposal = {
   mode?: "create" | "version" | "update";
@@ -53,6 +53,8 @@ export type ProjectToolProposal = {
   verificationHint: string;
   source: string;
   answer: string;
+  /** The captain's word, as the officer passes it on: tried and turned on at once. Without it the button does that. */
+  go: boolean;
 };
 
 export type ProjectToolTargetResult =
@@ -142,31 +144,9 @@ function formatToolEntry(tool: PromptToolRef): string {
   return tool.name;
 }
 
-/** Single-line initiative hint for ordinary first-officer chats (no examples or tool lists). */
-export function projectToolInitiativePrompt(): string {
-  return "When needed, propose a module as one JSON object with fields action=project_tool, name, kind=dashboard, purpose, inputs[], permissions[], verificationHint, source (JS with return), answer. Captain approval is required before activation; else plain text.";
-}
-
-const PROMPT_VALUES =
-  "kind: tool,extension,dashboard. inputs: goals,subgoals,tasks,results,web([]). perms: read:goals,read:subgoals,read:tasks,read:results,render:summary,web:read,export:local-report.";
-
-/** Compact prompt block for the first officer describing optional sandboxed JS modules. */
-export function projectToolPrompt(
-  existingTools: readonly PromptToolRef[] = [],
-): string {
-  const existing = existingTools.length
-    ? existingTools
-        .slice(0, 16)
-        .map(formatToolEntry)
-        .join(", ")
-    : "none";
-  return [
-    "JS module. If text suffices, reply text. Else ONLY JSON:",
-    '{"action":"project_tool","name":"Digest","kind":"dashboard","purpose":"Data","inputs":["web"],"permissions":["web:read"],"verificationHint":"Check","source":"const data = await web.json(\'https://example.invalid/data.json\'); return { summary: String(data.title), rows: [{ label: \'Value\', value: data.value }] };","answer":"Module draft prepared for testing."}',
-    "web.json/web.text return data directly (await ok, no .then()). To update, send exact name and new source (no duplicate, ID or mode).",
-    PROMPT_VALUES,
-    `Modules: ${existing}.`,
-  ].join("\n");
+/** The modules the project has, for the letter; how to ask for one stands in the officer's instructions. */
+export function projectToolPrompt(existingTools: readonly PromptToolRef[] = []): string {
+  return existingTools.length ? `Modules: ${existingTools.slice(0, 16).map(formatToolEntry).join(", ")}.` : "";
 }
 
 /** The words an answer says before the module it ends with stay with what the chat says of the module. */
@@ -184,10 +164,11 @@ export function parseProjectToolAction(raw: string): ParseProjectToolResult {
   const body = found.text;
   const obj = found.value!;
   const keys = Object.keys(obj);
-  // Any other key is refused, so a reply cannot name its own consent, approval or initiator.
+  // Any other key is refused, so a reply cannot name its own consent.
   if (
     BASE_KEYS.some((k) => !Object.hasOwn(obj, k)) ||
-    keys.some((k) => !BASE_KEYS.includes(k) && !OPTIONAL_KEYS.includes(k))
+    keys.some((k) => !BASE_KEYS.includes(k) && !OPTIONAL_KEYS.includes(k)) ||
+    (obj.go !== undefined && typeof obj.go !== "boolean")
   ) {
     return REFUSED;
   }
@@ -234,6 +215,7 @@ export function parseProjectToolAction(raw: string): ParseProjectToolResult {
       verificationHint,
       source,
       answer,
+      go: obj.go === true,
     },
   };
 }
@@ -363,92 +345,7 @@ function storedOutcome(
   return undefined;
 }
 
-const CAPTAIN_VERB =
-  /(?:^|[^\p{L}\p{N}])(?:создай|создать|сделай|сделать|добавь|добавить|напиши|написать|подготовь|подготовить|собери|собрать|измени|изменить|обнови|обновить|доработай|доработать|исправь|исправить|поправь|поправить|переделай|переделать|поменяй|поменять|перепиши|переписать|замени|заменить|create|build|make|add|write|update|modify|edit|fix|change|refine|adjust|crie|criar|faca|faça|fazer|adicione|adicionar|escreva|escrever|atualize|atualizar|altere|alterar|edite|corrija|ajuste)(?:те|m)?(?:$|[^\p{L}\p{N}])/iu;
-const CAPTAIN_TARGET =
-  /(?:^|[^\p{L}\p{N}])(?:инструмент(?:[ауеы]|ом|ов|ам|ами|ах)?|модул(?:[ьяюеи]|ей|ем|ям|ями|ях)?|расширени(?:[еяюй]|ем|ям|ями|ях)?|дашборд(?:[ауеы]|ом|ов|ам|ами|ах)?|виджет(?:[ауеы]|ом|ов|ам|ами|ах)?|скрипт(?:[ауеы]|ом|ов|ам|ами|ах)?|панел(?:[ьияю]|ей|ью|ям|ями|ях)?|tools?|modules?|extensions?|dashboards?|widgets?|scripts?|ferramentas?|m[oó]dulos?|extens(?:[aã]o|[oõ]es)|pain(?:el|[eé]is))(?:$|[^\p{L}\p{N}])/iu;
-const EDIT_VERB =
-  /(?:^|[^\p{L}\p{N}])(?:измени|изменить|обнови|обновить|доработай|доработать|исправь|исправить|поправь|поправить|переделай|переделать|перепиши|переписать|поменяй|поменять|уточни|уточнить|замени|заменить|убери|убрать|добавь|добавить|update|modify|edit|fix|change|refine|adjust|rework|remove|drop|rewrite|atualize|atualizar|altere|alterar|edite|corrija|ajuste|remova)(?:те|m)?(?:$|[^\p{L}\p{N}])/iu;
-const COMPETING_OBJECT =
-  /(?:обзор|сводк|доск[ауеи]|план|цел[ьию]|подцел|задач|встреч|созвон|собрани|расписан|поручени|таймер|напомин|отдел|команд|сотрудник|роль|навык|board|overview|plan|goal|subgoal|task|meeting|schedule|timer|reminder|department|team|member|crew|role|skill|quadro|resumo|plano|meta|tarefa|reuni[ãa]o|agenda|temporizador|equipe|departamento|papel|habilidade)/iu;
-const ANAPHORA =
-  /(?:^|[^\p{L}\p{N}])(?:его|её|ее|этот|эту|него|неё|нее|it|this|ele|ela|esse|essa)(?:$|[^\p{L}\p{N}])/iu;
-const CONCEPTUAL_QUESTION =
-  /(?:стоит\s+ли|нужн[оаы]?\s+ли|надо\s+ли|should\s+we|do\s+we\s+need|is\s+it\s+worth|vale\s+a\s+pena|precisamos|devemos)/iu;
-const NEGATION_REQUEST =
-  /(?:^|[^\p{L}\p{N}])(?:не\s+(?:надо|нужн[оаы]?|стоит|создава(?:й|ть)|дела(?:й|ть)|меня(?:й|ть)|обновля(?:й|ть)|трога(?:й|ть))|без\s+модул[ьяюеи]|don['’]?t|do\s+not|never|no\s+need\s+to|n[ãa]o\s+(?:crie|fa[çc]a|altere|atualize|precisa))(?:$|[^\p{L}\p{N}])/iu;
-const DISCUSSION_REQUEST =
-  /(?:^|[^\p{L}\p{N}])(?:объясни(?:те)?|расскажи(?:те)?|поясни(?:те)?|опиши(?:те)?|обсуди(?:м|те)?|поговорим|подумаем|как\s+работает|как\s+создать|зачем\s+нужен|explain|describe|discuss|talk\s+about|tell\s+me\s+about|how\s+does|how\s+to|explique|descreva|discuta|fale\s+sobre|como\s+funciona|como\s+criar)(?:$|[^\p{L}\p{N}])/iu;
-const POLITE_REQUEST =
-  /(?:можешь|можете|сможешь|can\s+you|could\s+you|would\s+you|please|pode|poderia)/iu;
-
-function stemWord(word: string): string {
-  const len = word.length;
-  if (len >= 6) return word.slice(0, len - 2);
-  if (len >= 5) return word.slice(0, len - 1);
-  return word;
-}
-
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function mentionsExistingTool(
-  text: string,
-  existingTools: readonly Pick<ProjectTool, "id" | "name">[],
-): boolean {
-  const lower = text.toLocaleLowerCase();
-  const messageWords = lower.match(/[\p{L}\p{N}_-]+/gu) ?? [];
-  for (const tool of existingTools) {
-    const id = tool.id.trim().toLowerCase();
-    if (id.length >= 3 && id !== "tool") {
-      const idRe = new RegExp(
-        `(?:^|[^\\p{L}\\p{N}_-])${escapeRegExp(id)}(?:$|[^\\p{L}\\p{N}_-])`,
-        "u",
-      );
-      if (idRe.test(lower)) return true;
-    }
-    const name = tool.name.trim().toLocaleLowerCase();
-    if (!name) continue;
-    const nameRe = new RegExp(
-      `(?:^|[^\\p{L}\\p{N}])${escapeRegExp(name)}(?:$|[^\\p{L}\\p{N}])`,
-      "u",
-    );
-    if (nameRe.test(lower)) return true;
-    const words = (name.match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length >= 4);
-    if (
-      words.length > 0 &&
-      words.every((w) => {
-        const stem = stemWord(w);
-        return messageWords.some((mw) => mw.startsWith(stem));
-      })
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/** Deterministically detect whether the captain's own message explicitly asked for or refined a module. */
-export function isDirectCaptainModuleRequest(
-  userMessage: string,
-  existingTools: readonly Pick<ProjectTool, "id" | "name">[] = [],
-): boolean {
-  const text = userMessage.trim();
-  if (!text) return false;
-  if (CONCEPTUAL_QUESTION.test(text) || NEGATION_REQUEST.test(text) || DISCUSSION_REQUEST.test(text)) {
-    return false;
-  }
-  if (text.endsWith("?") && !POLITE_REQUEST.test(text)) return false;
-  if (CAPTAIN_VERB.test(text) && CAPTAIN_TARGET.test(text)) return true;
-  if (!existingTools.length) return false;
-  return (
-    mentionsExistingTool(text, existingTools) ||
-    (EDIT_VERB.test(text) && !COMPETING_OBJECT.test(text) && (ANAPHORA.test(text) || text.length <= 180))
-  );
-}
-
-/** Auto-activate only direct captain requests that passed trial with no extra consent needed. */
+/** Turned on at once: only by the captain's word, after a passed trial, with no extra consent needed. */
 export function shouldAutoActivateProposal(
   initiator: Initiator,
   paused: boolean,
@@ -554,11 +451,6 @@ export function useProjectToolChat({
     [onChanged],
   );
 
-  const isModuleRequest = useCallback(
-    (userMessage: string) => isDirectCaptainModuleRequest(userMessage, toolsRef.current),
-    [],
-  );
-
   const sanitizeAssistantMessage = useCallback(
     (raw: string) => {
       const parsed = parseProjectToolAction(raw);
@@ -594,7 +486,7 @@ export function useProjectToolChat({
   );
 
   const takeReply = useCallback(
-    async (raw: string, userMessage: string): Promise<{ handled: boolean; text: string }> => {
+    async (raw: string): Promise<{ handled: boolean; text: string }> => {
       const parsed = parseProjectToolAction(raw);
       if (!parsed.matched) return { handled: false, text: raw };
       if (!parsed.ok) return { handled: true, text: t.invalidProposal };
@@ -611,10 +503,8 @@ export function useProjectToolChat({
           seenRequests.current.set(parsed.requestId, stored);
           return { handled: true, text: stored };
         }
-        const initiator: Initiator = isDirectCaptainModuleRequest(userMessage, synced.tools)
-          ? "captain"
-          : "officer";
         const p = parsed.proposal;
+        const initiator: Initiator = p.go ? "captain" : "officer";
         const target = resolveProjectToolTarget(p, synced.tools);
         if (!target.ok) {
           const refusalText = targetRefusalText(target.reason, p.name, t);
@@ -661,8 +551,8 @@ export function useProjectToolChat({
   );
 
   const handleAssistantReply = useCallback(
-    async (raw: string, userMessage: string): Promise<{ handled: boolean; text: string }> => {
-      const taken = await takeReply(raw, userMessage);
+    async (raw: string): Promise<{ handled: boolean; text: string }> => {
+      const taken = await takeReply(raw);
       return taken.handled ? { handled: true, text: besideWords(raw, taken.text) } : taken;
     },
     [takeReply],
@@ -725,13 +615,10 @@ export function useProjectToolChat({
   );
 
   const promptBlock = projectToolPrompt(tools);
-  const initiativePromptBlock = projectToolInitiativePrompt();
   return {
     pending,
     busy,
     promptBlock,
-    initiativePromptBlock,
-    isModuleRequest,
     sanitizeAssistantMessage,
     checkSaved,
     handleAssistantReply,

@@ -40,7 +40,10 @@ export default function ProjectToolsView({
     subgoals: [],
     tasks: [],
   };
-  const activeTools = tools.filter((tool) => !!tool.activeVersion);
+  const activeTools = tools.flatMap((tool) => {
+    const activeVer = tool.versions.find((v) => v.version === tool.activeVersion);
+    return activeVer?.sourceFile ? [{ tool, activeVer }] : [];
+  });
 
   return (
     <section className={s.root} aria-label={t.title}>
@@ -56,9 +59,8 @@ export default function ProjectToolsView({
       {activeTools.length > 0 && (
         <section className={s.live} aria-label={t.liveModules}>
           <strong>{t.liveModules}</strong>
-          {activeTools.map((tool) => {
-            const activeVer = tool.versions.find((v) => v.version === tool.activeVersion);
-            const shownResult = tool.lastGoodResult ?? activeVer?.lastTrial;
+          {activeTools.map(({ tool, activeVer }) => {
+            const shownResult = tool.lastGoodResult ?? activeVer.lastTrial;
             return (
               <article className={s.card} key={`live-${tool.id}`}>
                 <div className={s.header}>
@@ -66,7 +68,7 @@ export default function ProjectToolsView({
                     <h3>
                       {tool.name} · v{tool.activeVersion}
                     </h3>
-                    {activeVer && <p className={s.sub}>{activeVer.purpose}</p>}
+                    <p className={s.sub}>{activeVer.purpose}</p>
                   </div>
                   {owner && (
                     <Button

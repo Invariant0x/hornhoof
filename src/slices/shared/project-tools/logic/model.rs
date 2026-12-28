@@ -1,4 +1,4 @@
-//! Domain model and deterministic sandbox evaluator for shared/project-tools (F88).
+//! Domain model of shared/project-tools (F88).
 //! All tools live strictly inside one project (`state/project-tools.json`), never receive
 //! secrets or cross-project data, require explicit consent for officer initiative or new
 //! permissions, and support version comparison, rejection, disable, and rollback without
@@ -7,13 +7,11 @@ use super::module::{STANDARD_PERMISSIONS, validate_request_id, validate_source};
 use app_core::slug::Slug;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 pub(super) const MAX_TOOLS: usize = 32;
 pub(super) const MAX_VERSIONS: usize = 32;
 pub(super) const MAX_HISTORY: usize = 120;
-/// Rows a built-in preview shows.
-const MAX_ROWS: usize = 20;
 
 const ALLOWED_SOURCES: &[&str] = &["goals", "subgoals", "tasks", "results", "web"];
 const ALLOWED_PERMISSIONS: &[&str] = &[
@@ -60,23 +58,6 @@ pub(super) enum VersionStatus {
     RolledBack,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum SandboxMetric {
-    CompletionRate,
-    StatusCounts,
-    OwnerWorkload,
-    ResultDigest,
-    BlockedItems,
-    SubgoalProgress,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct ToolSpec {
-    pub metric: SandboxMetric,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct TrialRow {
@@ -109,8 +90,7 @@ pub(super) struct ToolVersion {
     pub inputs: Vec<String>,
     pub permissions: Vec<String>,
     pub verification_hint: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spec: Option<ToolSpec>,
+    /// None: a version of the former built-in previews. It is kept to be seen and deleted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_file: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -186,10 +166,7 @@ pub(super) struct ProposeVersionInput {
     pub inputs: Vec<String>,
     pub permissions: Vec<String>,
     pub verification_hint: String,
-    #[serde(default)]
-    pub spec: Option<ToolSpec>,
-    #[serde(default)]
-    pub source: Option<String>,
+    pub source: String,
     #[serde(default)]
     pub request_id: Option<String>,
 }
@@ -225,10 +202,6 @@ pub(super) struct VersionDiff {
     pub to_version: u32,
     pub added_permissions: Vec<String>,
     pub removed_permissions: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from_metric: Option<SandboxMetric>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub to_metric: Option<SandboxMetric>,
     pub source_changed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_source_bytes: Option<usize>,
@@ -298,30 +271,6 @@ fn slug_id(name: &str, existing: &[ProjectTool]) -> String {
     TOOL_ID.free_id(name, |id| existing.iter().any(|t| t.id == id))
 }
 
-fn validate_metric_access(
-    metric: SandboxMetric,
-    inputs: &[String],
-    permissions: &[String],
-) -> Result<(), ModelError> {
-    let has = |src: &str, perm: &str| {
-        inputs.iter().any(|s| s == src) && permissions.iter().any(|p| p == perm)
-    };
-    let (req_src, req_perm) = match metric {
-        SandboxMetric::CompletionRate
-        | SandboxMetric::StatusCounts
-        | SandboxMetric::OwnerWorkload
-        | SandboxMetric::BlockedItems => ("tasks", "read:tasks"),
-        SandboxMetric::SubgoalProgress => ("subgoals", "read:subgoals"),
-        SandboxMetric::ResultDigest => ("results", "read:results"),
-    };
-    if !has(req_src, req_perm) {
-        return Err(ModelError::SandboxViolation(format!(
-            "The chosen sandbox mode needs the source “{req_src}” and the permission “{req_perm}”"
-        )));
-    }
-    Ok(())
-}
-
 /// Closes a change of `tool`: the next revision of the store, and a line of the tool's history of that number.
 fn record(
     revision: &mut u64,
@@ -356,18 +305,11 @@ fn compute_added_permissions(granted: &[String], requested: &[String]) -> Vec<St
 
 fn compute_consent_required(
     initiator: Initiator,
-    is_js_module: bool,
     granted: &[String],
     requested: &[String],
     disabled: bool,
 ) -> bool {
-    if initiator == Initiator::Officer {
-        return true;
-    }
-    if !is_js_module {
-        return !compute_added_permissions(granted, requested).is_empty();
-    }
-    if disabled {
+    if initiator == Initiator::Officer || disabled {
         return true;
     }
     requested
@@ -377,45 +319,12 @@ fn compute_consent_required(
 
 pub(super) struct PreparedSource {
     pub source: String,
-    pub bytes: usize,
     pub sha256: String,
-}
-
-fn validate_spec_and_source(
-    raw_spec: Option<&ToolSpec>,
-    raw_source: Option<&str>,
-    inputs: &[String],
-    permissions: &[String],
-) -> Result<(Option<ToolSpec>, Option<PreparedSource>), ModelError> {
-    let source = match raw_source {
-        Some(raw) => {
-            let (src, bytes, sha256) = validate_source(raw)?;
-            Some(PreparedSource {
-                source: src,
-                bytes,
-                sha256,
-            })
-        }
-        None => None,
-    };
-    let spec = match (raw_spec, source.is_some()) {
-        (Some(s), _) => {
-            validate_metric_access(s.metric, inputs, permissions)?;
-            Some(s.clone())
-        }
-        (None, true) => None,
-        (None, false) => {
-            return Err(ModelError::Invalid(
-                "Give a sandbox mode or the module source code",
-            ));
-        }
-    };
-    Ok((spec, source))
 }
 
 pub(super) struct PlannedWrite {
     pub tool: ProjectTool,
-    pub artifact: Option<(String, u32, PreparedSource)>,
+    pub artifact: (String, u32, PreparedSource),
 }
 
 /// The next draft of `tool`, checked: what a new tool and a new version share. `errors` name the purpose and the
@@ -426,27 +335,19 @@ fn draft_version(
     errors: [&'static str; 2],
     actor: &str,
     now: u64,
-) -> Result<(ToolVersion, Option<PreparedSource>), ModelError> {
+) -> Result<(ToolVersion, PreparedSource), ModelError> {
     let purpose = clean_text(&input.purpose, 400, errors[0])?;
     let verification_hint = clean_text(&input.verification_hint, 300, errors[1])?;
-    let has_source = input.source.is_some();
-    let inputs = validate_allowlist(&input.inputs, ALLOWED_SOURCES, "data source", has_source)?;
+    let inputs = validate_allowlist(&input.inputs, ALLOWED_SOURCES, "data source", true)?;
     let mut permissions =
         validate_allowlist(&input.permissions, ALLOWED_PERMISSIONS, "permission", false)?;
-    let (spec, source) = validate_spec_and_source(
-        input.spec.as_ref(),
-        input.source.as_deref(),
-        &inputs,
-        &permissions,
-    )?;
-    let is_js = source.is_some();
-    if is_js && !permissions.iter().any(|p| p == "web:read") {
+    let (source, bytes, sha256) = validate_source(&input.source)?;
+    if !permissions.iter().any(|p| p == "web:read") {
         permissions.push("web:read".to_owned());
         permissions.sort();
     }
     let consent_required = compute_consent_required(
         input.initiator,
-        is_js,
         &tool.granted_permissions,
         &permissions,
         tool.disabled_at.is_some(),
@@ -461,12 +362,9 @@ fn draft_version(
         inputs,
         permissions,
         verification_hint,
-        spec,
-        source_file: source
-            .as_ref()
-            .map(|_| super::module::module_rel_path(&tool.id, number)),
-        source_bytes: source.as_ref().map(|s| s.bytes),
-        source_sha256: source.as_ref().map(|s| s.sha256.clone()),
+        source_file: Some(super::module::module_rel_path(&tool.id, number)),
+        source_bytes: Some(bytes),
+        source_sha256: Some(sha256.clone()),
         request_id: input.request_id,
         status: VersionStatus::Draft,
         consent_required,
@@ -475,7 +373,7 @@ fn draft_version(
         activated_at: None,
         last_trial: None,
     };
-    Ok((version, source))
+    Ok((version, PreparedSource { source, sha256 }))
 }
 
 pub(super) fn create_tool_plan(
@@ -536,7 +434,7 @@ pub(super) fn create_tool_plan(
     store.tools.push(tool.clone());
     Ok(PlannedWrite {
         tool,
-        artifact: prepared_source.map(|s| (id, 1, s)),
+        artifact: (id, 1, prepared_source),
     })
 }
 
@@ -580,63 +478,7 @@ pub(super) fn propose_version_plan(
     );
     Ok(PlannedWrite {
         tool,
-        artifact: prepared_source.map(|s| (tool_id.to_owned(), next_ver, s)),
-    })
-}
-
-pub(super) fn evaluate_sandbox(
-    ver: &ToolVersion,
-    snapshot: &SandboxSnapshotInput,
-    now: u64,
-) -> Result<TrialReport, ModelError> {
-    let spec = ver
-        .spec
-        .as_ref()
-        .ok_or(ModelError::Invalid("The version has no sandbox mode"))?;
-    let allowed_inputs: BTreeSet<&str> = ver.inputs.iter().map(String::as_str).collect();
-    let allowed_perms: BTreeSet<&str> = ver.permissions.iter().map(String::as_str).collect();
-    let has = |src: &str, perm: &str| allowed_inputs.contains(src) && allowed_perms.contains(perm);
-
-    let (can_goals, can_subgoals, can_tasks, can_results) = (
-        has("goals", "read:goals"),
-        has("subgoals", "read:subgoals"),
-        has("tasks", "read:tasks"),
-        has("results", "read:results"),
-    );
-    let used_sources: Vec<String> = [
-        (can_goals, "goals"),
-        (can_subgoals, "subgoals"),
-        (can_tasks, "tasks"),
-        (can_results, "results"),
-    ]
-    .into_iter()
-    .filter(|(ok, _)| *ok)
-    .map(|(_, name)| name.to_owned())
-    .collect();
-
-    let all: Vec<&SandboxTaskInput> = snapshot.tasks.iter().collect();
-    let tasks: &[&SandboxTaskInput] = if can_tasks { &all } else { &[] };
-    let result_items: &[&SandboxTaskInput] = if can_results { &all } else { &[] };
-    let (summary, mut rows) = compute_metric(
-        spec.metric,
-        snapshot,
-        tasks,
-        result_items,
-        can_goals,
-        can_subgoals,
-        can_tasks,
-        can_results,
-    );
-    let truncated = rows.len() > MAX_ROWS;
-    rows.truncate(MAX_ROWS);
-    Ok(TrialReport {
-        passed: true,
-        checked_at: now,
-        summary,
-        rows,
-        used_sources,
-        truncated,
-        raw_output: None,
+        artifact: (tool_id.to_owned(), next_ver, prepared_source),
     })
 }
 
@@ -668,147 +510,12 @@ pub(super) fn find_version_idx(tool: &ProjectTool, version_num: u32) -> Result<u
         .ok_or(ModelError::NotFound("Version not found"))
 }
 
-fn push_counts(rows: &mut Vec<TrialRow>, counts: BTreeMap<&str, usize>) {
-    for (label, n) in counts {
-        rows.push(TrialRow {
-            label: label.to_owned(),
-            value: n.to_string(),
-        });
-    }
-}
-
-fn metric_owner_workload(tasks: &[&SandboxTaskInput], rows: &mut Vec<TrialRow>) -> String {
-    let mut by_owner: BTreeMap<&str, usize> = BTreeMap::new();
-    for t in tasks {
-        if t.owners.is_empty() {
-            *by_owner.entry("unassigned").or_insert(0) += 1;
-        } else {
-            for o in &t.owners {
-                *by_owner.entry(o.as_str()).or_insert(0) += 1;
-            }
-        }
-    }
-    let count = by_owner.len();
-    push_counts(rows, by_owner);
-    format!("Member workload: {count} entries")
-}
-
-fn metric_result_digest(
-    items: &[&SandboxTaskInput],
-    can_tasks: bool,
-    can_results: bool,
-    rows: &mut Vec<TrialRow>,
-) -> String {
-    let mut count = 0_usize;
-    if can_results {
-        for t in items {
-            if let Some(txt) = t
-                .result_text
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                count += 1;
-                let label = if can_tasks {
-                    t.title.clone()
-                } else {
-                    format!("Result #{count}")
-                };
-                rows.push(TrialRow {
-                    label,
-                    value: txt.chars().take(120).collect(),
-                });
-            }
-        }
-    }
-    format!("Result digest: {count} in total")
-}
-
-#[allow(clippy::too_many_arguments)]
-fn compute_metric(
-    metric: SandboxMetric,
-    snapshot: &SandboxSnapshotInput,
-    tasks: &[&SandboxTaskInput],
-    result_items: &[&SandboxTaskInput],
-    can_goals: bool,
-    can_subgoals: bool,
-    can_tasks: bool,
-    can_results: bool,
-) -> (String, Vec<TrialRow>) {
-    let mut rows = Vec::new();
-    if can_goals && !snapshot.goal_title.trim().is_empty() {
-        rows.push(TrialRow {
-            label: "Project goal".into(),
-            value: snapshot.goal_title.trim().to_owned(),
-        });
-    }
-    let summary = match metric {
-        SandboxMetric::CompletionRate => {
-            let active: Vec<_> = tasks.iter().filter(|t| t.status != "cancelled").collect();
-            let total = active.len();
-            let done = active.iter().filter(|t| t.status == "done").count();
-            let pct = (done * 100).checked_div(total).unwrap_or(0);
-            rows.push(TrialRow {
-                label: "Completed".into(),
-                value: format!("{done} / {total} ({pct}%)"),
-            });
-            format!("Progress on the permitted tasks: {pct}% ({done}/{total})")
-        }
-        SandboxMetric::StatusCounts => {
-            let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-            for t in tasks {
-                *counts.entry(t.status.as_str()).or_insert(0) += 1;
-            }
-            push_counts(&mut rows, counts);
-            format!("Breakdown by status: {} task(s)", tasks.len())
-        }
-        SandboxMetric::OwnerWorkload => metric_owner_workload(tasks, &mut rows),
-        SandboxMetric::ResultDigest => {
-            metric_result_digest(result_items, can_tasks, can_results, &mut rows)
-        }
-        SandboxMetric::BlockedItems => {
-            let blocked: Vec<_> = tasks.iter().filter(|t| t.status == "blocked").collect();
-            for t in &blocked {
-                rows.push(TrialRow {
-                    label: t.title.clone(),
-                    value: "blocked".into(),
-                });
-            }
-            format!("Blocked tasks: {}", blocked.len())
-        }
-        SandboxMetric::SubgoalProgress => {
-            let list = if can_subgoals {
-                snapshot.subgoals.as_slice()
-            } else {
-                &[]
-            };
-            for sg in list {
-                let matched = tasks
-                    .iter()
-                    .filter(|t| t.subgoal.as_deref() == Some(sg.as_str()))
-                    .count();
-                rows.push(TrialRow {
-                    label: sg.clone(),
-                    value: format!("{matched} task(s)"),
-                });
-            }
-            format!("Subgoals in the overview: {}", list.len())
-        }
-    };
-    (summary, rows)
-}
-
 fn reconcile_version_consent(tool: &mut ProjectTool) {
     let granted = tool.granted_permissions.clone();
     let disabled = tool.disabled_at.is_some();
     for v in &mut tool.versions {
-        v.consent_required = compute_consent_required(
-            v.initiator,
-            v.source_file.is_some(),
-            &granted,
-            &v.permissions,
-            disabled,
-        );
+        v.consent_required =
+            compute_consent_required(v.initiator, &granted, &v.permissions, disabled);
     }
 }
 
@@ -934,7 +641,6 @@ pub(super) fn activate_version(
         compute_added_permissions(&tool.granted_permissions, &tool.versions[idx].permissions);
     let needs_consent = compute_consent_required(
         tool.versions[idx].initiator,
-        tool.versions[idx].source_file.is_some(),
         &tool.granted_permissions,
         &tool.versions[idx].permissions,
         tool.disabled_at.is_some(),
@@ -1041,6 +747,14 @@ pub(super) fn disable_tool(
     ))
 }
 
+/// Its modules go with the next sweep of the folder.
+pub(super) fn delete_tool(store: &mut ProjectToolsStore, tool_id: &str) -> Result<(), ModelError> {
+    find_tool(store, tool_id)?;
+    store.tools.retain(|t| t.id != tool_id);
+    store.revision += 1;
+    Ok(())
+}
+
 pub(super) fn rollback_tool(
     store: &mut ProjectToolsStore,
     tool_id: &str,
@@ -1113,8 +827,6 @@ pub(super) fn compare_versions(
             .difference(&b_perm)
             .map(|s| (*s).to_owned())
             .collect(),
-        from_metric: a.spec.as_ref().map(|s| s.metric),
-        to_metric: b.spec.as_ref().map(|s| s.metric),
         source_changed,
         from_source_bytes: a.source_bytes,
         to_source_bytes: b.source_bytes,

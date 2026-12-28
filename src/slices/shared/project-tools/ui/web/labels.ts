@@ -1,4 +1,4 @@
-import type { SandboxMetric, ToolKind, ToolVersion } from "./client";
+import type { ToolKind, ToolVersion } from "./client";
 import type { ProjectToolsWords } from "./copy";
 
 const CODE_ERROR_RE = /SyntaxError|ReferenceError|TypeError|RangeError|EvalError|URIError/i;
@@ -48,25 +48,6 @@ export function permissionLabel(perm: string, t: ProjectToolsWords): string {
       return t.permExportReport;
     default:
       return perm;
-  }
-}
-
-export function metricLabel(metric: SandboxMetric | undefined, t: ProjectToolsWords): string {
-  switch (metric) {
-    case "completion_rate":
-      return t.metricCompletion;
-    case "status_counts":
-      return t.metricStatus;
-    case "owner_workload":
-      return t.metricOwners;
-    case "result_digest":
-      return t.metricResults;
-    case "blocked_items":
-      return t.metricBlocked;
-    case "subgoal_progress":
-      return t.metricSubgoals;
-    default:
-      return t.none;
   }
 }
 

@@ -96,8 +96,6 @@ export type Member = {
   department?: string;
   managerId?: string;
   skillsetVersion?: number;
-  /** F06: skillsetVersion before the profiles migration (0 = none); kept only to undo it. */
-  skillsetFrom?: number;
   model?: string;
   effort?: "auto" | "low" | "medium" | "high" | "xhigh";
   prompt?: string;

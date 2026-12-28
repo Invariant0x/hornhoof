@@ -9,6 +9,9 @@ use serde_json::Value;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tower::ServiceExt;
 
+/// A module that reads nothing.
+const SOURCE: &str = "return { summary: 'ok', rows: [] };";
+
 struct Rig {
     /// The rig's data folder: the store's root, removed with the rig.
     data: Arc<super::super::TempDir>,
@@ -125,7 +128,7 @@ async fn clean_project_starts_empty_and_requires_trial_and_consent_before_activa
                 "inputs": ["goals", "tasks"],
                 "permissions": ["read:goals", "read:tasks", "render:summary"],
                 "verificationHint": "Сравнить процент с числом закрытых задач",
-                "spec": { "metric": "completion_rate" }
+                "source": "const done = input.tasks.filter((t) => t.status === 'done'); return { summary: `${(100 * done.length) / input.tasks.length}%`, rows: [] };"
             })),
             owner.clone(),
         )
@@ -205,7 +208,7 @@ async fn compare_reject_disable_rollback_and_captain_same_permissions_flow() {
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks", "render:summary"],
                 "verificationHint": "Сверить суммы по статусам",
-                "spec": { "metric": "status_counts" }
+                "source": SOURCE
             })),
             owner.clone(),
         )
@@ -244,7 +247,7 @@ async fn compare_reject_disable_rollback_and_captain_same_permissions_flow() {
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks", "render:summary"],
                 "verificationHint": "Показать только blocked",
-                "spec": { "metric": "blocked_items" }
+                "source": SOURCE
             })),
             owner.clone(),
         )
@@ -287,7 +290,7 @@ async fn compare_reject_disable_rollback_and_captain_same_permissions_flow() {
     assert_eq!(a2["tool"]["activeVersion"], 2);
     rev = a2["revision"].as_u64().unwrap();
 
-    // Propose v3 with NEW permission (read:results) -> requires consent; rejecting v3 leaves active v2 intact.
+    // Propose v3 with NEW permission (export:local-report) -> requires consent; rejecting v3 leaves active v2 intact.
     let (_, v3) = rig
         .call(
             Method::POST,
@@ -297,9 +300,9 @@ async fn compare_reject_disable_rollback_and_captain_same_permissions_flow() {
                 "initiator": "captain",
                 "purpose": "Дайджест результатов",
                 "inputs": ["tasks", "results"],
-                "permissions": ["read:tasks", "read:results", "render:summary"],
+                "permissions": ["read:tasks", "read:results", "export:local-report"],
                 "verificationHint": "Проверить фрагменты результатов",
-                "spec": { "metric": "result_digest" }
+                "source": SOURCE
             })),
             owner.clone(),
         )
@@ -368,7 +371,7 @@ async fn sandbox_blocks_secrets_other_projects_non_owner_pause_and_stale_revisio
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks"],
                 "verificationHint": "Проверка",
-                "spec": { "metric": "status_counts" }
+                "source": SOURCE
             })),
             member,
         )
@@ -396,7 +399,7 @@ async fn sandbox_blocks_secrets_other_projects_non_owner_pause_and_stale_revisio
                     "inputs": ["tasks"],
                     "permissions": [bad_perm],
                     "verificationHint": "Не должен пройти",
-                    "spec": { "metric": "status_counts" }
+                    "source": SOURCE
                 })),
                 owner.clone(),
             )
@@ -424,7 +427,7 @@ async fn sandbox_blocks_secrets_other_projects_non_owner_pause_and_stale_revisio
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks"],
                 "verificationHint": "Проверка",
-                "spec": { "metric": "status_counts" }
+                "source": SOURCE
             })),
             owner.clone(),
         )
@@ -447,7 +450,7 @@ async fn sandbox_blocks_secrets_other_projects_non_owner_pause_and_stale_revisio
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks"],
                 "verificationHint": "Проверка",
-                "spec": { "metric": "status_counts" }
+                "source": SOURCE
             })),
             owner,
         )
@@ -475,7 +478,7 @@ async fn rollback_blocks_unactivated_version_and_pause_allows_teardown() {
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks", "render:summary"],
                 "verificationHint": "Сверить",
-                "spec": { "metric": "status_counts" }
+                "source": SOURCE
             })),
             owner.clone(),
         )
@@ -515,7 +518,7 @@ async fn rollback_blocks_unactivated_version_and_pause_allows_teardown() {
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks", "render:summary", "export:local-report"],
                 "verificationHint": "Проверить отчёт",
-                "spec": { "metric": "status_counts" }
+                "source": SOURCE
             })),
             owner.clone(),
         )
@@ -555,7 +558,7 @@ async fn rollback_blocks_unactivated_version_and_pause_allows_teardown() {
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks", "render:summary"],
                 "verificationHint": "Сверить",
-                "spec": { "metric": "completion_rate" }
+                "source": SOURCE
             })),
             owner.clone(),
         )
@@ -649,33 +652,10 @@ async fn rollback_blocks_unactivated_version_and_pause_allows_teardown() {
 }
 
 #[tokio::test]
-async fn sandbox_enforces_source_isolation_work_item_statuses_and_full_aggregation() {
-    let rig = Rig::new("sandbox-isolation-metrics");
+async fn a_module_of_results_alone_gets_no_titles_or_owners() {
+    let rig = Rig::new("sandbox-isolation");
     let owner = make_access("captain", true);
 
-    // P1-1: requesting owner_workload with only results/read:results fails 422 sandbox_violation.
-    let (st, mismatch) = rig
-        .call(
-            Method::POST,
-            "/",
-            Some(json!({
-                "expectedRevision": 0,
-                "name": "Утечка задач",
-                "kind": "tool",
-                "initiator": "captain",
-                "purpose": "Попытка чтения владельцев через results",
-                "inputs": ["results"],
-                "permissions": ["read:results"],
-                "verificationHint": "Не должен пройти",
-                "spec": { "metric": "owner_workload" }
-            })),
-            owner.clone(),
-        )
-        .await;
-    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(mismatch["code"], "sandbox_violation");
-
-    // P1-1: result_digest with results only MUST NOT leak task titles/owners/statuses.
     let (st, res_tool) = rig
         .call(
             Method::POST,
@@ -689,14 +669,14 @@ async fn sandbox_enforces_source_isolation_work_item_statuses_and_full_aggregati
                 "inputs": ["results"],
                 "permissions": ["read:results"],
                 "verificationHint": "Только тексты результатов",
-                "spec": { "metric": "result_digest" }
+                "source": "return { summary: '', rows: [{ label: 'all', value: JSON.stringify(input) }] };"
             })),
             owner.clone(),
         )
         .await;
     assert_eq!(st, StatusCode::CREATED);
     let res_id = res_tool["tool"]["id"].as_str().unwrap().to_owned();
-    let mut rev = res_tool["revision"].as_u64().unwrap();
+    let rev = res_tool["revision"].as_u64().unwrap();
 
     let (st, tr) = rig
         .call(
@@ -715,7 +695,7 @@ async fn sandbox_enforces_source_isolation_work_item_statuses_and_full_aggregati
                     }]
                 }
             })),
-            owner.clone(),
+            owner,
         )
         .await;
     assert_eq!(st, StatusCode::OK);
@@ -723,59 +703,6 @@ async fn sandbox_enforces_source_isolation_work_item_statuses_and_full_aggregati
     assert!(rows_json.contains("Публичный итог"));
     assert!(!rows_json.contains("Секретное название задачи"));
     assert!(!rows_json.contains("secret-owner"));
-    rev = tr["revision"].as_u64().unwrap();
-
-    // P1-3: CompletionRate excludes cancelled and aggregates ALL 25 tasks without truncating at 20.
-    let (st, comp_tool) = rig
-        .call(
-            Method::POST,
-            "/",
-            Some(json!({
-                "expectedRevision": rev,
-                "name": "Полный прогресс",
-                "kind": "dashboard",
-                "initiator": "captain",
-                "purpose": "Точный процент выполнения",
-                "inputs": ["tasks"],
-                "permissions": ["read:tasks", "render:summary"],
-                "verificationHint": "Проверить по всем задачам",
-                "spec": { "metric": "completion_rate" }
-            })),
-            owner.clone(),
-        )
-        .await;
-    assert_eq!(st, StatusCode::CREATED);
-    let comp_id = comp_tool["tool"]["id"].as_str().unwrap().to_owned();
-    rev = comp_tool["revision"].as_u64().unwrap();
-
-    let mut tasks = Vec::new();
-    for i in 0..20 {
-        tasks.push(json!({ "title": format!("Pending {i}"), "status": "pending", "owners": [] }));
-    }
-    for i in 0..5 {
-        tasks.push(json!({ "title": format!("Done {i}"), "status": "done", "owners": [] }));
-    }
-    tasks.push(json!({ "title": "Cancelled", "status": "cancelled", "owners": [] }));
-
-    let (st, comp_trial) = rig
-        .call(
-            Method::POST,
-            &format!("/{comp_id}/versions/1/trial"),
-            Some(json!({
-                "expectedRevision": rev,
-                "snapshot": { "goalTitle": "", "subgoals": [], "tasks": tasks }
-            })),
-            owner.clone(),
-        )
-        .await;
-    assert_eq!(st, StatusCode::OK);
-    // 5 done out of 25 non-cancelled = 20% (5/25), NOT 0% from taking first 20!
-    assert!(
-        comp_trial["trial"]["summary"]
-            .as_str()
-            .unwrap()
-            .contains("20% (5/25)")
-    );
 }
 
 #[tokio::test]
@@ -798,7 +725,7 @@ async fn rollback_and_disable_revoke_permissions_block_failed_re_rollback_and_is
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks"],
                 "verificationHint": "Проверить числа по статусам",
-                "spec": { "metric": "status_counts" }
+                "source": SOURCE
             })),
             owner.clone(),
         )
@@ -853,7 +780,7 @@ async fn rollback_and_disable_revoke_permissions_block_failed_re_rollback_and_is
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks", "export:local-report"],
                 "verificationHint": "Сверить экспорт",
-                "spec": { "metric": "status_counts" }
+                "source": SOURCE
             })),
             owner.clone(),
         )
@@ -879,7 +806,7 @@ async fn rollback_and_disable_revoke_permissions_block_failed_re_rollback_and_is
     assert_eq!(st, StatusCode::OK);
     assert_eq!(
         a2["tool"]["grantedPermissions"],
-        json!(["export:local-report", "read:tasks"])
+        json!(["export:local-report", "read:tasks", "web:read"])
     );
     rev = a2["revision"].as_u64().unwrap();
 
@@ -894,7 +821,10 @@ async fn rollback_and_disable_revoke_permissions_block_failed_re_rollback_and_is
         .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(rb1["tool"]["activeVersion"], 1);
-    assert_eq!(rb1["tool"]["grantedPermissions"], json!(["read:tasks"]));
+    assert_eq!(
+        rb1["tool"]["grantedPermissions"],
+        json!(["read:tasks", "web:read"])
+    );
     assert_eq!(rb1["tool"]["versions"][1]["consentRequired"], true);
     rev = rb1["revision"].as_u64().unwrap();
 
@@ -980,7 +910,7 @@ async fn rollback_and_disable_revoke_permissions_block_failed_re_rollback_and_is
     assert_eq!(re_act_ok["tool"]["activeVersion"], 1);
     assert_eq!(
         re_act_ok["tool"]["grantedPermissions"],
-        json!(["read:tasks"])
+        json!(["read:tasks", "web:read"])
     );
 }
 
@@ -1002,7 +932,7 @@ async fn retrial_on_active_rolled_back_or_disabled_version_is_refused_without_ov
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks"],
                 "verificationHint": "Проверить откат",
-                "spec": { "metric": "status_counts" }
+                "source": SOURCE
             })),
             owner.clone(),
         )
@@ -1060,7 +990,7 @@ async fn retrial_on_active_rolled_back_or_disabled_version_is_refused_without_ov
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks"],
                 "verificationHint": "v2",
-                "spec": { "metric": "completion_rate" }
+                "source": SOURCE
             })),
             owner.clone(),
         )
@@ -1157,7 +1087,7 @@ async fn activate_active_version_returns_conflict_without_mutating_history() {
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks"],
                 "verificationHint": "Проверить статус",
-                "spec": { "metric": "status_counts" }
+                "source": SOURCE
             })),
             owner.clone(),
         )
@@ -1227,7 +1157,7 @@ async fn control_characters_are_rejected_in_tool_and_rejection_text_fields() {
         "inputs": ["tasks"],
         "permissions": ["read:tasks"],
         "verificationHint": "Проверка",
-        "spec": { "metric": "status_counts" }
+        "source": SOURCE
     });
 
     for field in ["name", "purpose", "verificationHint"] {
@@ -1849,6 +1779,44 @@ async fn lock_free_runner_post_checks_pause_revision_preserves_last_good() {
 }
 
 #[tokio::test]
+async fn a_tool_of_a_former_mode_stays_in_the_list_until_it_is_deleted() {
+    let rig = Rig::new("former-mode");
+    let owner = make_access("captain", true);
+    let former = json!({
+        "revision": 3,
+        "tools": [{
+            "id": "former", "name": "Former", "kind": "dashboard", "activeVersion": 1,
+            "grantedPermissions": ["read:tasks"],
+            "versions": [{
+                "version": 1, "createdAt": 1, "createdBy": "captain", "initiator": "captain",
+                "purpose": "Counts", "inputs": ["tasks"], "permissions": ["read:tasks"],
+                "verificationHint": "Check", "spec": { "metric": "status_counts" },
+                "status": "active", "consentRequired": false
+            }],
+            "history": [], "createdAt": 1, "updatedAt": 2
+        }]
+    });
+    let storage = (rig.deps.store)().unwrap();
+    storage.write_json(STORE_PATH, &former).unwrap();
+    let (st, state) = rig.call(Method::GET, "/", None, owner.clone()).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(state["tools"][0]["id"], "former");
+
+    let member = make_access("member-1", false);
+    let revision = Some(json!({ "expectedRevision": 3 }));
+    let (st, _) = rig
+        .call(Method::DELETE, "/former", revision.clone(), member)
+        .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, gone) = rig
+        .call(Method::DELETE, "/former", revision, owner.clone())
+        .await;
+    assert_eq!((st, &gone["revision"]), (StatusCode::OK, &json!(4)));
+    let (_, state) = rig.call(Method::GET, "/", None, owner).await;
+    assert_eq!(state["tools"], json!([]));
+}
+
+#[tokio::test]
 async fn rich_and_arbitrary_json_outputs_and_legacy_manifest_compatibility() {
     let rig = Rig::new("outputs-legacy");
     let owner = make_access("captain", true);
@@ -2135,4 +2103,17 @@ async fn js_module_does_not_receive_task_subgoal_without_read_subgoals() {
         tr2["trial"]["rawOutput"]["tasks"][0]["subgoal"],
         "Подготовка"
     );
+}
+
+#[test]
+fn the_officer_alone_is_told_how_to_ask_for_a_module() {
+    use super::super::instructions::of;
+    let mira = json!({ "id": "mira" });
+    let told = of(Some("mira"), &mira);
+    let example = told.lines().find(|line| line.starts_with('{')).unwrap();
+    let example: Value = serde_json::from_str(example).unwrap();
+    assert_eq!(example["action"], "project_tool");
+    assert!(example.get("go").is_none());
+    assert!(of(Some("lev"), &mira).is_empty());
+    assert!(of(None, &mira).is_empty());
 }
