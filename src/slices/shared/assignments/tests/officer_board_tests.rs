@@ -112,6 +112,21 @@ fn a_reply_says_what_a_task_follows() {
     assert_eq!(next["items"][2]["after"], json!(["officer-7-0"]));
 }
 
+/// A task the board did not take has nowhere to keep its files.
+#[test]
+fn files_go_only_to_the_tasks_on_the_board() {
+    super::super::super::ensure_catalog();
+    let reply = r#"{"action":"tasks","add":[{"goalId":"data","title":"Nobody","files":["lost.txt"]},
+        {"goalId":"data","title":"Check","ownerIds":["dev"],"files":["kept.txt"]}],
+        "change":[{"id":"a","files":["a.txt"]},{"id":"gone","files":["b.txt"]}]}"#;
+    let next = apply(reply, &board(), &crew(), &BTreeSet::new(), true, 7).0;
+    let kept = [("officer-7-1", "kept.txt"), ("a", "a.txt")];
+    assert_eq!(
+        files(reply, &next.unwrap(), 7),
+        kept.map(|(task, file)| (task.to_owned(), vec![file.to_owned()]))
+    );
+}
+
 #[test]
 fn a_change_names_an_added_task_by_its_number() {
     super::super::super::ensure_catalog();

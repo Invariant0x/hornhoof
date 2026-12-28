@@ -289,7 +289,9 @@ fn officer_says(input: &Value) -> Result<Value, OperationError> {
     }
     written["refused"] = json!(refused.join("; "));
     // A file may be all that is new.
-    pass_files(agent, officer_board::files(answer, now));
+    if let Some(board) = documents::read_records(&[KEY]).and_then(|r| r.values.get(KEY).cloned()) {
+        pass_files(agent, officer_board::files(answer, &board, now));
+    }
     Ok(written)
 }
 

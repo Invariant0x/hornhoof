@@ -284,7 +284,7 @@ fn crew_now() -> Value {
         .unwrap_or_default()
 }
 
-fn row_of<'a>(board: &'a Value, id: &Value) -> &'a Value {
+pub(super) fn row_of<'a>(board: &'a Value, id: &Value) -> &'a Value {
     rows(board)
         .find(|row| row["id"] == *id)
         .unwrap_or(&Value::Null)
