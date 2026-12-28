@@ -218,26 +218,27 @@ pub(crate) fn records(store: &SliceStore) -> Vec<(Thread, Attachment)> {
     let Ok(folders) = store.list("message-media") else {
         return Vec::new();
     };
-    let mut found = Vec::new();
-    for (folder, _) in folders.iter().filter(|(_, is_folder)| *is_folder) {
-        let Some(thread) = Thread::from_folder(folder) else {
-            continue;
-        };
-        let Ok(files) = store.list(&format!("message-media/{folder}")) else {
-            continue;
-        };
-        for (name, _) in files.iter().filter(|(_, is_folder)| !*is_folder) {
-            let Some(id) = name.strip_suffix(".json") else {
-                continue;
-            };
-            if media::valid_id(id)
-                && let Ok(Some(a)) = record(store, &thread, id)
-            {
-                found.push((thread.clone(), a));
-            }
-        }
-    }
-    found
+    folders
+        .iter()
+        .filter(|(_, is_folder)| *is_folder)
+        .filter_map(|(folder, _)| Thread::from_folder(folder))
+        .flat_map(|thread| {
+            let here = records_of(store, &thread);
+            here.into_iter().map(move |a| (thread.clone(), a))
+        })
+        .collect()
+}
+
+/// The records of one conversation, as [`records`] reads them: no other folder is opened.
+pub(crate) fn records_of(store: &SliceStore, thread: &Thread) -> Vec<Attachment> {
+    let files = store.list(&thread.folder()).unwrap_or_default();
+    files
+        .iter()
+        .filter(|(_, is_folder)| !*is_folder)
+        .filter_map(|(name, _)| name.strip_suffix(".json"))
+        .filter(|id| media::valid_id(id))
+        .filter_map(|id| record(store, thread, id).ok()?)
+        .collect()
 }
 
 /// Writes a new file: the record first. Bytes without one are what a stopped server left and the sweep removes

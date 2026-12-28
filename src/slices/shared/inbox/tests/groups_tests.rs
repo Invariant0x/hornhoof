@@ -2052,6 +2052,43 @@ async fn words_to_the_captain_do_not_stop_at_a_member() {
     assert!(!h.said_to("mira", "anna").await.contains("Second"));
 }
 
+/// The officer's words on a letter of the board reach the captain, whatever signs are in them and whatever acts
+/// stand beside them.
+#[tokio::test]
+async fn the_officers_words_to_the_board_reach_the_captain_beside_an_act_too() {
+    let h = of_a_member("officer-words");
+    h.write("mira", "captain", "c-1").await;
+    h.answer("mira", "Hello").await;
+    let act = r#"{"action":"direct","to":"Zed","text":"Hurry up"}"#;
+    for (id, answer, words) in [
+        (
+            "b-1",
+            "The hull {two decks} is ready".to_owned(),
+            "two decks",
+        ),
+        (
+            "b-2",
+            format!("The paint is late.\n{act}"),
+            "The paint is late.",
+        ),
+        (
+            "b-3",
+            format!("{act}\nThe crane is free."),
+            "The crane is free.",
+        ),
+    ] {
+        let letter = json!({ "agent": "mira", "id": id, "text": "Look at the board" });
+        let tasks = app_platform::documents::crew_principal("task-turns", "Tasks");
+        super::super::port::run(&h.state, &tasks, "send", &letter)
+            .await
+            .unwrap();
+        h.answer("mira", &answer).await;
+        let said = h.said_to("mira", "captain").await;
+        assert_eq!(said.matches(words).count(), 1, "{said}");
+        assert!(!said.contains("Hurry up"), "{said}");
+    }
+}
+
 /// A person reads their talk with an agent: the file of a message lies there.
 #[tokio::test]
 async fn a_message_to_a_person_is_put_where_they_read_it() {

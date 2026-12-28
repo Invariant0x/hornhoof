@@ -104,17 +104,16 @@ pub(super) fn hand(store: &SliceStore, input: &Value) -> Result<Value, Operation
     };
     let person = input["person"].as_str();
     let original = found.original(&from);
-    let there = super::api::store::records(store)
+    let there = super::api::store::records_of(store, &thread)
         .into_iter()
-        .find(|(of, a)| {
-            *of == thread
-                && a.is_sent()
+        .find(|a| {
+            a.is_sent()
                 && a.key.is_none()
                 && a.to.as_deref() == person
-                && a.original(of) == original
+                && a.original(&thread) == original
         });
     let passed = match there {
-        Some((_, a)) => a,
+        Some(a) => a,
         None => {
             let mut copy = refer(
                 store,
@@ -145,10 +144,10 @@ fn names(store: &SliceStore, input: &Value) -> Result<Value, OperationError> {
         .as_str()
         .and_then(Thread::parse)
         .ok_or(OperationError::Invalid("thread"))?;
-    let names: Vec<String> = super::api::store::records(store)
+    let names: Vec<String> = super::api::store::records_of(store, &thread)
         .into_iter()
-        .filter(|(of, a)| *of == thread && a.is_sent())
-        .map(|(_, a)| a.name)
+        .filter(Attachment::is_sent)
+        .map(|a| a.name)
         .collect();
     Ok(json!({ "names": names }))
 }
@@ -163,11 +162,11 @@ fn made(store: &SliceStore, input: &Value) -> Result<Value, OperationError> {
         .as_u64()
         .ok_or(OperationError::Invalid("most"))?;
     let mut files = Vec::new();
-    for (of, a) in super::api::store::records(store) {
-        if of != thread || !a.is_sent() || !super::api::made(&a) {
+    for a in super::api::store::records_of(store, &thread) {
+        if !a.is_sent() || !super::api::made(&a) {
             continue;
         }
-        let bytes = whole(store, &a, &of)?;
+        let bytes = whole(store, &a, &thread)?;
         let size = bytes.len() as u64;
         let sha256 = app_platform::ports::linking::hex(&Sha256::digest(&bytes));
         let data = (size <= most).then(|| STANDARD.encode(&bytes));
