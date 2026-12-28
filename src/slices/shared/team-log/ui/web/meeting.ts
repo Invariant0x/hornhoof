@@ -89,7 +89,7 @@ export const scopeOf = (task?: WorkItem) => (task ? "task/" + task.id : "project
 export function plain(text: string) {
   return text
     .replace(/\r\n?/g, "\n")
-    .replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === "\n" || c === "\t" ? c : ""))
+    .replace(/[\p{Cc}\p{Cf}]/gu, (c) => ("\n\t\u200c\u200d".includes(c) ? c : ""))
     .trim();
 }
 export function clip(value: string, limit: number) {

@@ -7,8 +7,9 @@ export type Plan = {
 };
 
 // Nothing the captain writes is checked. Of the officer's text on the card the signs that would turn a line around
-// or hide in it are dropped; a real key is masked by the server before the block is written.
-const hidden = /[^\P{Cc}\t\n]|[\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff\p{Cs}]/gu;
+// or hide in it are dropped, not those that join an emoji; a real key is masked by the server before the block is
+// written.
+const hidden = /[^\P{Cc}\t\n]|[\u061c\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff\p{Cs}]/gu;
 
 function bad(): never {
   throw new Error("Invalid proposal");

@@ -97,6 +97,7 @@ test("source snapshots omit service prompts, profile IDs and credentials", async
   expect(visible).not.toContain("Internal instruction");
   // What an agent says is kept as said.
   expect(response("a", "Authorization: Bearer abc")).toMatchObject({ type: "answer", text: "Authorization: Bearer abc" });
+  expect(response("a", "Crew\u202e \u{1F469}\u200d\u{1F680}")).toMatchObject({ type: "answer", text: "Crew \u{1F469}\u200d\u{1F680}" });
   const output = request(room, room.lines[1]!);
   expect(output.entry).toContain("Can we discuss?");
   expect(output.history).toEqual([]);

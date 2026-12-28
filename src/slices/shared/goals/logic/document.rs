@@ -19,7 +19,7 @@ fn text(v: &Value, key: &str) -> bool {
     !s.chars().any(|c| {
         c.is_control()
             || matches!(c,'<'|'>'|'\u{60}'|'\u{061c}'|
-          '\u{200b}'..='\u{200f}'| '\u{2028}'..='\u{202e}'|
+          '\u{200b}'|'\u{200e}'|'\u{200f}'| '\u{2028}'..='\u{202e}'|
           '\u{2066}'..='\u{2069}'| '\u{feff}')
     })
 }
@@ -169,6 +169,9 @@ mod tests {
             json!({"v":1,"label":"Обзор","glyph":"overview","blocks":["active","done"]});
         assert!(save(&actor, &Value::Null, first.clone()).is_ok());
         assert!(save(&actor, &first, record()).is_ok());
+        let mut joined = record();
+        joined["board"]["label"] = json!("Crew \u{1F469}\u{200d}\u{1F680}");
+        assert!(save(&actor, &first, joined).is_ok());
         let member = Principal {
             owner: false,
             ..actor

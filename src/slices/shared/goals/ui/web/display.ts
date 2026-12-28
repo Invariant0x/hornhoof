@@ -23,8 +23,8 @@ const boardKeys = ["v", "label", "glyph", "primary", "blocks"];
 export const boardText = (board: Board) => JSON.stringify(board, [...boardKeys, ...blockKeys]);
 const identifier = (id: unknown): id is string =>
   typeof id === "string" && /^[a-z][a-z0-9_-]{0,31}$/.test(id);
-// Markup, control characters, lone surrogates and the invisible marks that reorder or hide text.
-const unsafe = /[<>\x60\p{Cc}\p{Cs}\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/u;
+// Markup, control characters, lone surrogates and the invisible marks that reorder or hide text; those that join an emoji are text.
+const unsafe = /[<>\x60\p{Cc}\p{Cs}\u061c\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]/u;
 function plain(value: unknown, max: number): value is string {
   if (typeof value !== "string" || !value.trim() || value.trim() !== value || [...value].length > max)
     return false;

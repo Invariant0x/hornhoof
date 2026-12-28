@@ -211,6 +211,7 @@ test("a plan's text is kept as written, and a long one is read without stalling"
   expect(taken(kept)).toBe(kept);
   const code = "Answers in < 200 ms, version >= 2, `Vec<String>`";
   expect(taken(code)).toBe(code);
+  expect(taken("Crew \u202e\u{1F469}\u200d\u{1F680}")).toBe("Crew \u{1F469}\u200d\u{1F680}");
   const many = { ...payload, branches: Array.from({ length: 30 }, () => ({ ...first, reason: "Довод. ".repeat(40) })) };
   expect(JSON.stringify(many).length).toBeGreaterThan(8000);
   expect(decodePlan(JSON.stringify(many)).branches).toHaveLength(30);
