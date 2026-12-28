@@ -24,8 +24,7 @@ pub(super) struct Move {
     from: String,
     to: String,
     profile_id: String,
-    /// Who moves with it (`""`: nobody), so that the source waits for those turns alone. An earlier computer does not
-    /// read it and waits for everyone.
+    /// Who moves with it (`""`: nobody), so that the source waits for those turns alone.
     agent: Option<String>,
 }
 

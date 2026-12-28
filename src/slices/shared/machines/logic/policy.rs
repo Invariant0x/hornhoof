@@ -285,7 +285,8 @@ impl Directory {
         if path == "profiles" {
             // F98: a sign-in goes out and comes in as it is; nothing of it is written down on the way.
             let keys: Option<&[&str]> = match body["action"].as_str() {
-                Some("take" | "drop" | "spent") => Some(&["action", "id"]),
+                Some("take") => Some(&["action", "id", "agent"]),
+                Some("drop" | "spent") => Some(&["action", "id"]),
                 Some("add-spent") => Some(&["action", "id", "spent"]),
                 // `limit` is what a 2.0.24 sends with a moved sign-in; nothing reads it.
                 Some("put") => {
