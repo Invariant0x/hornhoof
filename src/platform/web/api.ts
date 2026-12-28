@@ -156,84 +156,82 @@ export async function apiWrite<T>(path: string, init: RequestInit): Promise<T> {
   }
 }
 
-/** The commands `rest` begins with, one bare or a fence of them, and the length taken: an object without an `action`
-    is taken whole and commands nothing. The inbox's `block`. */
-function block(rest: string): { commands: string[]; length: number } | undefined {
-  const first = (from: number) => {
-    const found = rest[from] === "{" ? balancedObjects(rest.slice(from)).next().value : undefined;
-    if (!found) return;
-    try {
-      const command = typeof JSON.parse(found.text).action === "string";
-      return { text: found.text, command, end: from + found.end };
-    } catch {
-      return;
-    }
-  };
-  const past = (pattern: RegExp, from: number) => {
-    pattern.lastIndex = from;
-    return pattern.test(rest) ? pattern.lastIndex : undefined;
-  };
-  const start = past(/[ \t]*/y, 0)!;
-  let at = past(/```[^\n]*\n\s*/y, start);
-  if (at === undefined) {
-    const one = first(start);
-    return one && { commands: one.command ? [one.text] : [], length: one.end };
+/** Where the backticks at `start` stop holding no command: after inline code of a line or a fence of another
+    language; of a json or bare fence, after the backticks alone. */
+function pastWords(answer: string, start: number): number {
+  const run = /`*/y;
+  run.lastIndex = start;
+  const ticks = run.exec(answer)![0];
+  const line = answer.slice(start + ticks.length).split("\n", 1)[0]!;
+  if (ticks.length < 3 || /[`{]/.test(line)) {
+    const closing = line.indexOf(ticks);
+    return start + ticks.length + (closing < 0 ? 0 : closing + ticks.length);
   }
-  const commands: string[] = [];
-  for (;;) {
-    const closed = past(/```(?=\s|$)/y, at);
-    if (closed !== undefined) return commands.length ? { commands, length: closed } : undefined;
-    const one = first(at);
-    if (!one?.command) return;
-    commands.push(one.text);
-    at = past(/\s*/y, one.end)!;
+  if (/^\s*(json)?\s*$/i.test(line)) return start + ticks.length;
+  const from = start + ticks.length + line.length + 1;
+  // It closes with a line of backticks alone, no fewer than opened it.
+  const closing = new RegExp(`^[ \\t]*${ticks}\`*[ \\t]*$`, "m").exec(answer.slice(from));
+  return closing ? from + closing.index + closing[0].length : start + ticks.length;
+}
+
+/** The objects of an answer that stand outside its words, as the server's `blocks::cut` finds them: inline code of
+    a line and a fence of a language other than json are words. An object that does not read comes with no `value`. */
+export function answerObjects(answer: string) {
+  const objects: { start: number; end: number; text: string; value?: Record<string, unknown> }[] = [];
+  const next = /[{`]/g;
+  for (let at = 0; ; ) {
+    next.lastIndex = at;
+    const start = next.exec(answer)?.index;
+    if (start === undefined) return objects;
+    if (answer[start] === "`") {
+      at = pastWords(answer, start);
+      continue;
+    }
+    const end = closingOf(answer, start) ?? answer.length;
+    const text = answer.slice(start, end);
+    try {
+      objects.push({ start, end, text, value: JSON.parse(text) });
+      at = end;
+    } catch {
+      objects.push({ start, end, text });
+      at = start + 1;
+    }
   }
 }
 
-/** An answer as its words and its command, read as the inbox's `commands_of` reads it: a JSON object with an
-    `action`, bare or fenced, that begins a line is a command, wherever it stands; the rest is words, all of them. Of
-    several commands the last is the page's. `undefined`: it has none. */
+/** An answer as its words and its command: an object with an `action`, wherever it stands outside the words. A
+    fence that held nothing else goes with it. Of several commands the last is the page's. `undefined`: it has none. */
 export function commandOf(raw: string): { words: string; command: string } | undefined {
   const answer = raw.replace(/\r\n?/g, "\n");
-  const words: string[] = [];
   let command: string | undefined;
-  let said = 0;
-  for (let at = 0; at < answer.length; ) {
-    const found = block(answer.slice(at));
-    let end = at + (found?.length ?? 0);
-    if (found?.commands.length) {
-      words.push(answer.slice(said, at));
-      command = found.commands.at(-1);
-      said = at = end;
-      continue;
-    }
-    const line = answer.indexOf("\n", end);
-    at = line < 0 ? answer.length : line + 1;
+  const places: { start: number; end: number }[] = [];
+  for (const { start, end, text, value } of answerObjects(answer)) {
+    if (typeof value?.action !== "string") continue;
+    command = text;
+    const last = places.at(-1);
+    if (last && !answer.slice(last.end, start).trim()) last.end = end;
+    else places.push({ start, end });
   }
   if (command === undefined) return;
-  words.push(answer.slice(said));
+  const words: string[] = [];
+  let from = 0;
+  for (const place of places) {
+    let before = answer.slice(from, place.start);
+    const after = answer.slice(place.end).trimStart();
+    from = place.end;
+    const open = /```(json)?\s*$/i.exec(before);
+    const inside = answer.slice(0, place.start).split("```").length % 2 === 0;
+    if (open && inside && (!after || after.startsWith("```"))) {
+      before = before.slice(0, open.index);
+      from = answer.length - after.replace(/^```/, "").length;
+    }
+    words.push(before);
+  }
+  words.push(answer.slice(from));
   return { words: words.map((w) => w.trim()).filter(Boolean).join("\n\n"), command };
 }
 
-/** One `{…}` found in a text: where it starts, where it ends (exclusive) and its text. */
-export type ObjectSpan = { start: number; end: number; text: string };
-
-/**
- * The balanced top-level `{…}` of a text, in order: braces inside JSON strings (with their escapes) do not count.
- * Scanning stops at the first object that never closes. Only where the objects are; whether one is wanted, and what
- * may stand around it, is the caller's rule.
- */
-export function* balancedObjects(text: string): Generator<ObjectSpan> {
-  let start = text.indexOf("{");
-  while (start !== -1) {
-    const end = closingOf(text, start);
-    if (end === undefined) return;
-    yield { start, end, text: text.slice(start, end) };
-    start = text.indexOf("{", end);
-  }
-}
-
-/** The index after the brace that closes the one at `start`, if it closes. */
+/** The index after the brace that closes the one at `start`, if it closes: braces in JSON strings do not count. */
 function closingOf(text: string, start: number): number | undefined {
   let depth = 0;
   let inString = false;

@@ -1397,7 +1397,7 @@ mod vote_tests {
         assert_eq!(public_answer(r#"{"action":"hire","role":"Cook"}"#), "");
     }
     #[test]
-    fn a_command_that_begins_a_line_is_read_wherever_it_stands() {
+    fn a_command_is_read_wherever_it_stands() {
         let command = r#"{"action":"hire","role":"Cook"}"#;
         let value: Value = serde_json::from_str(command).unwrap();
         for block in [command.to_owned(), format!("```json\n{command}\n```")] {
@@ -1417,10 +1417,11 @@ mod vote_tests {
                 assert_eq!(public_answer(&answer), words);
             }
         }
-        // Inside a line, or inside another object, it is words.
+        assert_eq!(public_answer(&format!("Done. {command}")), "Done.");
+        // Quoted among the words, or inside another object, it is words.
         for words in [
-            format!("Send {command}"),
-            format!("Send {command} to him."),
+            format!("Send `{command}` to him."),
+            format!("```text\nSend this:\n{command}\n```"),
             format!("{{\"example\":\n{command}\n}}"),
         ] {
             assert_eq!(public_answer(&words), words);

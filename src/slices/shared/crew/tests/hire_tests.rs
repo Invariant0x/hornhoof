@@ -621,7 +621,7 @@ fn every_block_of_an_answer_is_taken_by_its_own_rule() {
     let shown = said(&both, false, false, "en");
     assert_eq!(
         shown["text"],
-        "I will hire, and the cart is on the board.\nAnd the task:"
+        "I will hire, and the cart is on the board.\n\nAnd the task:"
     );
     let tasks: Value = serde_json::from_str(shown["tasks"].as_str().unwrap()).unwrap();
     assert_eq!(tasks["add"][0]["title"], "Cart");

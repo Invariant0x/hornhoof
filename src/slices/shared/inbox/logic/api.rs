@@ -607,91 +607,17 @@ fn is_public_direct_scope(scope: &str) -> bool {
         )
 }
 
-/// The JSON object or list a whole text is, bare or fenced.
-fn model_json(text: &str) -> Option<Value> {
-    let text = text.trim();
-    let inner = match text.strip_prefix("```") {
-        Some(rest) => rest.split_once('\n')?.1.strip_suffix("```")?,
-        None => text,
-    };
-    let inner = inner.trim();
-    if !(inner.starts_with('{') || inner.starts_with('[')) {
-        return None;
-    }
-    serde_json::from_str(inner).ok()
-}
-
-fn looks_like_model_json(text: &str) -> bool {
-    model_json(text).is_some()
-}
-
-/// The commands `line` begins with, one bare or a fence of them, and the bytes it takes: an object without an
-/// `action` is taken whole and commands nothing.
-fn block(line: &str) -> Option<(Vec<Value>, usize)> {
-    let first = |text: &str| {
-        let mut values = serde_json::Deserializer::from_str(text).into_iter::<Value>();
-        let value = values.next()?.ok()?;
-        Some((value, values.byte_offset()))
-    };
-    let start = line.trim_start_matches([' ', '\t', '\r']);
-    let taken = |rest: &str| line.len() - rest.len();
-    if let Some(open) = start.strip_prefix("```") {
-        let mut rest = open.split_once('\n')?.1.trim_start();
-        let mut commands = Vec::new();
-        loop {
-            if let Some(after) = rest.strip_prefix("```")
-                && after.chars().next().is_none_or(char::is_whitespace)
-            {
-                return (!commands.is_empty()).then(|| (commands, taken(after)));
-            }
-            let (value, len) = first(rest).filter(|(v, _)| v["action"].is_string())?;
-            commands.push(value);
-            rest = rest[len..].trim_start();
-        }
-    }
-    if !start.starts_with('{') {
-        return None;
-    }
-    let (value, len) = first(start)?;
-    let end = taken(&start[len..]);
-    let command = value["action"].is_string().then_some(value);
-    Some((command.into_iter().collect(), end))
-}
-
-/// An answer as its words and its commands: a JSON object with an `action`, bare or fenced, that begins a line is a
-/// command, wherever it stands. The rest, a block inside a line too, is words: all of them, before and after. Every
-/// reader of an answer's commands takes it from here.
+/// An answer as its words and its commands: the objects with an `action`, read by [`app_platform::blocks::cut`].
+/// With no command there is nothing to stand beside. Every reader of an answer's commands takes it from here.
 fn commands_of(answer: &str) -> (String, Vec<Value>) {
-    let (mut words, mut commands) = (Vec::new(), Vec::new());
-    let (mut said, mut at) = (0, 0);
-    while at < answer.len() {
-        let line = &answer[at..];
-        let next = |from: usize| line[from..].find('\n').map_or(line.len(), |i| from + i + 1);
-        match block(line) {
-            Some((found, end)) if !found.is_empty() => {
-                words.push(&answer[said..at]);
-                commands.extend(found);
-                at += end;
-                said = at;
-            }
-            // Nothing within another object begins a command.
-            Some((_, end)) => at += next(end),
-            None => at += next(0),
-        }
-    }
-    // With no command there is nothing to stand beside.
-    if commands.is_empty() {
-        return (String::new(), commands);
-    }
-    words.push(&answer[said..]);
-    let words: Vec<&str> = words
-        .iter()
-        .map(|w| w.trim())
-        .filter(|w| !w.is_empty())
-        .collect();
+    let ours = |v: &Value| v["action"].is_string();
+    let Some((words, blocks)) = app_platform::blocks::cut(answer, ours, &[]) else {
+        return Default::default();
+    };
+    let mut commands: Vec<Value> = blocks.into_iter().flatten().collect();
     // A model that repeats its block means it once.
     commands.dedup();
-    (words.join("\n\n"), commands)
+    (words, commands)
 }
 
 /// A command for the server. A group line or a letter to a colleague that is one is not words to show; any other
@@ -771,7 +697,7 @@ struct LetterMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     instruction: Option<Value>,
     /// Whether the letter and its answer belong to the owner's public talk with the agent. Set when the
-    /// letter is written; a letter from an older mailbox has none and falls back to the text heuristics.
+    /// letter is written; a letter from an older mailbox has none and is judged by its source and scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     public: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1193,12 +1119,6 @@ impl MailboxFile {
             if let Some(m) = self.meta.get_mut(lid) {
                 m.delivery_state = DeliveryState::Completed;
                 m.instruction = None;
-                // Judged once, with the answer: a suggestion in JSON is not public talk. A command is: the
-                // chat reads it out in words.
-                if m.public == Some(true) && looks_like_model_json(text.trim()) && !is_action(text)
-                {
-                    m.public = Some(false);
-                }
                 m.response_text = Some(text.to_owned());
                 m.completed_at_ms = Some(now);
                 m.batch_id = Some(lease.claim_id.clone());
@@ -1332,12 +1252,6 @@ impl MailboxFile {
             if user_text.is_empty()
                 || has_disallowed_control(user_text)
                 || has_disallowed_control(reply_text)
-            {
-                continue;
-            }
-            // Only a letter of an older mailbox (no `public` field) is judged by its text.
-            if meta.public.is_none()
-                && (looks_like_model_json(user_text) || looks_like_model_json(reply_text))
             {
                 continue;
             }
@@ -1826,14 +1740,13 @@ async fn deliver(
     if letter.once && mailbox.has_request(&letter.request) {
         return Ok((StatusCode::OK, Json(json!({ "created": false }))));
     }
-    let text = letter.text.trim();
     let public = LetterMeta::public_at_write(
         infer_delivery_kind(Some(letter.delivery_kind), &letter.source, &letter.scope),
         letter.has_override,
         &letter.source,
         &letter.scope,
         &letter.sender,
-    ) && !looks_like_model_json(text);
+    );
     // The greeting's text follows the interface language, its id does not: the same opening asked
     // again in another language is the same letter (nothing is created or rewritten, the model is
     // not asked a second time). Any other kind keeps the strict check.

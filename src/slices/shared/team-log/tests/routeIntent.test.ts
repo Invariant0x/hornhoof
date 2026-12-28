@@ -89,7 +89,7 @@ test("the word decision, in English or Russian, in the text change nothing: only
   expect(act(decision("Clarification for mira: decide this"), "nav", route)).toMatchObject({ proposal: { recipientId: "eng" } });
 });
 
-test("a command that begins a line is read wherever it stands and all the words stay; inside a line it is words", () => {
+test("a command is read wherever it stands and all the words stay; quoted among the words it is an example", () => {
   const route = inbox("mira");
   const said = act(`Checked.\n\n${direct("eng", "Where is the log?")}`, "nav", route);
   expect(said).toMatchObject({ kind: "consent", words: "Checked.", proposal: { recipientId: "eng", text: "Where is the log?" } });
@@ -100,7 +100,9 @@ test("a command that begins a line is read wherever it stands and all the words 
   expect(meeting).toEqual({ ok: true, reply: { text: "Checked.\n\nx", recipientId: "eng" } });
   const between = act(`Writing:\n\`\`\`json\n${direct("eng", "x")}\n\`\`\`\nShe left.\n\nUnchecked.`, "nav", route);
   expect(between).toMatchObject({ kind: "consent", words: "Writing:\n\nShe left.\n\nUnchecked.", proposal: { recipientId: "eng", text: "x" } });
-  const example = `Like this: ${direct("eng", "x")} and that is all.`;
+  const inLine = act(`Done. ${direct("eng", "x")}`, "nav", route);
+  expect(inLine).toMatchObject({ kind: "consent", words: "Done." });
+  const example = `Like this: \`${direct("eng", "x")}\` and that is all.`;
   expect(act(example, "nav", route)).toEqual({ kind: "text", text: example });
 });
 

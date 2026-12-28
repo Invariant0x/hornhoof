@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fillTemplate, useCopy, useLocale, type Language } from "#locale";
-import { balancedObjects, commandOf, say } from "#api";
+import { answerObjects, commandOf, say } from "#api";
 import {
   createProjectTool,
   fetchProjectTools,
@@ -102,24 +102,6 @@ function hashKey(value: string): string {
   return `pt-${(h >>> 0).toString(16)}-${utf8Bytes(value)}`;
 }
 
-function extractBalancedActionObject(trimmed: string): string | undefined {
-  for (const { text } of balancedObjects(trimmed)) {
-    if (ACTION_RE.test(text)) return text;
-  }
-  return undefined;
-}
-
-function extractJsonBody(raw: string): string | undefined {
-  const trimmed = raw.trim();
-  const fences = [...trimmed.matchAll(/\x60{3}(?:json)?[ \t]*(?:\r?\n|\s)([\s\S]*?)\r?\n?[ \t]*\x60{3}/gi)];
-  if (fences.length === 1) {
-    const inner = fences[0]![1]!.trim();
-    if (ACTION_RE.test(inner)) return inner;
-  }
-  if (fences.length > 1) return undefined;
-  return extractBalancedActionObject(trimmed);
-}
-
 function cleanString(
   obj: Record<string, unknown>,
   key: string,
@@ -195,17 +177,12 @@ export function parseProjectToolAction(raw: string): ParseProjectToolResult {
   if (typeof raw !== "string" || !ACTION_RE.test(raw)) {
     return { matched: false };
   }
-  const body = extractJsonBody(raw);
-  if (!body) return REFUSED;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(body);
-  } catch {
-    return REFUSED;
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return REFUSED;
-  const obj = parsed as Record<string, unknown>;
-  if (obj.action !== "project_tool") return { matched: false };
+  const objects = answerObjects(raw.replace(/\r\n?/g, "\n"));
+  const found = objects.find((o) => o.value?.action === "project_tool");
+  // One that asks for a module and does not read is refused; an example among the words is not one.
+  if (!found) return objects.some((o) => !o.value && ACTION_RE.test(o.text)) ? REFUSED : { matched: false };
+  const body = found.text;
+  const obj = found.value!;
   const keys = Object.keys(obj);
   // Any other key is refused, so a reply cannot name its own consent, approval or initiator.
   if (
