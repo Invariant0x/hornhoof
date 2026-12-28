@@ -170,8 +170,31 @@ function pastWords(answer: string, start: number): number {
   return start + ticks.length;
 }
 
+/** An object in backticks with no words beside it, as the server's `alone` finds it: its place takes the
+    backticks with it. */
+function alone(answer: string, start: number) {
+  const open = /(`+) *\{/y;
+  open.lastIndex = start;
+  const ticks = open.exec(answer)?.[1];
+  if (!ticks) return;
+  const from = open.lastIndex - 1;
+  const close = closingOf(answer, from);
+  if (close === undefined) return;
+  const after = answer.slice(close).trimStart();
+  if (!after.startsWith(ticks)) return;
+  const before = answer.slice(answer.lastIndexOf("\n", start) + 1, start);
+  if (/\p{L}/u.test(before + after.slice(ticks.length).split("\n", 1)[0]!)) return;
+  const text = answer.slice(from, close);
+  try {
+    const value = JSON.parse(text) as Record<string, unknown>;
+    return { start, end: answer.length - after.length + ticks.length, text, value };
+  } catch {
+    return;
+  }
+}
+
 /** The objects of an answer that stand outside its words, as the server's `blocks::cut` finds them: inline code of
-    a line is words. An object that does not read comes with no `value`. */
+    a line of words is words. An object that does not read comes with no `value`. */
 export function answerObjects(answer: string) {
   const objects: { start: number; end: number; text: string; value?: Record<string, unknown> }[] = [];
   const next = /[{`]/g;
@@ -180,7 +203,9 @@ export function answerObjects(answer: string) {
     const start = next.exec(answer)?.index;
     if (start === undefined) return objects;
     if (answer[start] === "`") {
-      at = pastWords(answer, start);
+      const code = alone(answer, start);
+      if (code) objects.push(code);
+      at = code?.end ?? pastWords(answer, start);
       continue;
     }
     const end = closingOf(answer, start) ?? answer.length;

@@ -1,6 +1,6 @@
 //! The one reader of the JSON blocks of a model's answer: they are cut out so that nobody is ever shown a brace of
-//! one, wherever it stands. Inline code of a line is words; a fence, of whatever language, hides nothing. The caller
-//! says which values are its own and which marks make a broken one its own.
+//! one, wherever it stands. Code inside a line of words is words; code with no words beside it and a fence, of
+//! whatever language, hide nothing. The caller says which values are its own and which marks make a broken one its own.
 
 use serde_json::Value;
 use std::ops::Range;
@@ -37,6 +37,18 @@ fn words(rest: &str) -> usize {
     run
 }
 
+/// An object in backticks with no words beside it is a block: its value, and the bytes it takes with them.
+fn alone(answer: &str, at: usize) -> Option<(Value, usize)> {
+    let rest = &answer[at..];
+    let ticks = &rest[..rest.len() - rest.trim_start_matches('`').len()];
+    let body = Some(rest[ticks.len()..].trim_start_matches(' ')).filter(|b| b.starts_with('{'))?;
+    let (value, len) = leading(body)?;
+    let after = body[len..].trim_start().strip_prefix(ticks)?;
+    let beside = [answer[..at].rsplit('\n').next()?, after.split('\n').next()?];
+    let words = beside.concat().contains(char::is_alphabetic);
+    (!words).then_some((value, rest.len() - after.len()))
+}
+
 /// The caller's blocks of an answer and the words around them; `None` when it has none.
 pub fn cut(
     answer: &str,
@@ -47,12 +59,18 @@ pub fn cut(
     let (mut gone, mut blocks) = (Vec::<Range<usize>>::new(), Vec::new());
     let mut at = 0;
     while let Some(start) = answer[at..].find(['{', '`']).map(|i| at + i) {
-        if answer[start..].starts_with('`') {
-            at = start + words(&answer[start..]);
-            continue;
-        }
-        let (block, end) = match leading(&answer[start..]) {
+        let code = answer[start..].starts_with('`');
+        let found = if code {
+            alone(answer, start)
+        } else {
+            leading(&answer[start..])
+        };
+        let (block, end) = match found {
             Some((v, len)) if ours(&v) => (Ok(v), start + len),
+            _ if code => {
+                at = start + words(&answer[start..]);
+                continue;
+            }
             Some((_, len)) => {
                 at = start + len;
                 continue;
@@ -126,6 +144,15 @@ mod tests {
             (format!("Run: ```json\n{ACT}\n```"), "Run:", 1),
             (format!("Run:\n```JSON\n{ACT}\n```"), "Run:", 1),
             (format!("```text\n{ACT}\n```"), "", 1),
+            (format!("`{ACT}`"), "", 1),
+            (format!("Run:\n  ``{ACT}`` \nBye."), "Run:\n\nBye.", 1),
+            (format!("- ``{ACT}``"), "-", 1),
+            (format!("1. ``{ACT}``."), "1.\n\n.", 1),
+            (
+                format!("```sh\nls\n```\n{ACT}\n```\nend\n```"),
+                "```sh\nls\n```\n\n```\nend\n```",
+                1,
+            ),
             (
                 format!("Run:\n````c++\n{ACT}\n````\nBye."),
                 "Run:\n\nBye.",
@@ -162,6 +189,8 @@ mod tests {
         for answer in [
             format!("Like `{plain}` this."),
             format!("Like ``{ACT}`` this."),
+            format!("`{plain}` is how."),
+            format!("`{plain}` `{plain}`"),
             format!("{{\"note\":{ACT}}}"),
         ] {
             assert_eq!(read(&answer), None, "{answer}");
