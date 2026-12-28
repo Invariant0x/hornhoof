@@ -200,6 +200,10 @@ fn remove_tree(parent: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
         return sys::unlinkat(parent, name, AtFlags::empty()).map_err(errno);
     }
     let folder = Dir::open_step(parent, name)?;
+    // Nothing goes out of a folder closed to writing, such as those Go keeps its modules in.
+    if st.st_mode as RawMode & 0o700 != 0o700 {
+        sys::fchmod(&folder, mode_of(0o700)).map_err(errno)?;
+    }
     let mut names = Vec::new();
     for entry in sys::Dir::read_from(folder.as_fd()).map_err(errno)? {
         let entry = entry.map_err(errno)?;

@@ -117,6 +117,17 @@ fn removing_a_tree_removes_links_as_links_and_never_walks_through_them() {
     assert!(outside.join("secret.txt").exists());
 }
 
+/// Go keeps the modules it fetched in folders nobody may write to, and an agent may keep them in its copy.
+#[test]
+fn a_tree_with_folders_closed_to_writing_goes_whole() {
+    let (_world, _outside, own) = outside_and_own();
+    own.write("tree/mod/pkg/a.go", b"x", 0o444).unwrap();
+    own.set_mode("tree/mod/pkg", 0o555).unwrap();
+    own.set_mode("tree/mod", 0o555).unwrap();
+    own.remove_dir_all("tree").unwrap();
+    assert!(!own.exists("tree"));
+}
+
 #[test]
 fn a_folder_that_is_a_link_is_refused_as_a_scratch_name_and_as_a_root_step() {
     let world = World::new();
