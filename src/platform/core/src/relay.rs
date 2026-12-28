@@ -163,10 +163,10 @@ pub fn taken<V, E>(answer: &Result<(u16, V), E>) -> Taken {
 }
 
 /// The text in pieces of at most `max` units (`measure` says how many one character is), after a line end
-/// when one falls in the second half of a piece. Nothing is dropped, so the pieces joined are the text;
-/// a text of only whitespace gives no pieces. A character wider than `max` goes alone.
+/// when one falls in the second half of a piece. A piece of only whitespace is left out: a messenger refuses
+/// it. A character wider than `max` goes alone.
 pub fn split(text: &str, max: usize, measure: fn(char) -> usize) -> Vec<String> {
-    if text.trim().is_empty() || max == 0 {
+    if max == 0 {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -191,7 +191,9 @@ pub fn split(text: &str, max: usize, measure: fn(char) -> usize) -> Vec<String> 
         } else {
             end
         };
-        out.push(rest[..cut].to_owned());
+        if !rest[..cut].trim().is_empty() {
+            out.push(rest[..cut].to_owned());
+        }
         rest = &rest[cut..];
     }
     out

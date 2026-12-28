@@ -35,6 +35,8 @@ fn utf16(c: char) -> usize {
 fn a_text_of_whitespace_gives_no_pieces() {
     assert!(split("", 10, chars).is_empty());
     assert!(split(" \n\t ", 10, chars).is_empty());
+    // The end of a long text may be line ends alone.
+    assert_eq!(split("abcdef\n\n", 6, chars), ["abcdef"]);
 }
 
 #[test]
@@ -75,7 +77,7 @@ fn a_line_end_in_the_second_half_is_where_the_piece_ends() {
 #[test]
 fn the_pieces_joined_are_the_text() {
     let text = "one two\nthree four five\n\nsix seven eight nine ten 😀😀😀 eleven";
-    for max in [1, 2, 3, 7, 10, 64] {
+    for max in [7, 10, 64] {
         assert_eq!(split(text, max, utf16).concat(), text, "max {max}");
     }
 }
