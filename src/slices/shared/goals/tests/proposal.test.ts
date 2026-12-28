@@ -39,3 +39,13 @@ test("a proposal outlives the reread of the accepted board and falls with a chan
   expect(draft(returned)).toEqual(next);
   expect(draft({ ...returned, label: "Another" })).toBeUndefined();
 });
+
+test("a module beside a board outlives a goal changed while the answer was waited for", async () => {
+  const module = '{"action":"project_tool","name":"Digest"}';
+  const reply = `${module}\n${JSON.stringify({ action: "board", answer: "Apply it?", board: written })}`;
+  const said = await useBoardProposal(goal, written, "officer").discuss(async () => {
+    useBoardProposal(goal, { ...written, label: "Another" }, "officer");
+    return reply;
+  }, "invalid");
+  expect(said).toBe(`${module}\n\ninvalid`);
+});

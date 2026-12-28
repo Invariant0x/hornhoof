@@ -5,6 +5,9 @@ import { hasActivity, live, type Goal } from "./model";
 
 const proposesBoard = (value: Record<string, unknown>) => value.action === "board" || ("answer" in value && "board" in value);
 
+/** `said` after what the reply holds besides its board: another command is not lost with it. */
+const beside = (raw: string, said: string) => [commandOf(raw, proposesBoard)?.words, said].filter(Boolean).join("\n\n");
+
 /** The words of a reply that proposes a board, for the live answer and for the history, which keeps the reply as it
     came. One from before the command has no `action`: it is the object with both an `answer` and a `board`. Another
     command of the same reply stays in the words for the one who reads it. */
@@ -12,8 +15,8 @@ export function boardReply(raw: string, invalid: string): { text: string; board?
   const found = answerObjects(raw).find(({ text, value }) => (value ? proposesBoard(value) : /"action"\s*:\s*"board"/.test(text)));
   if (!found) return { text: raw };
   const proposed = decodeBoard(found.value);
-  if (!proposed) return { text: invalid };
-  return { text: [commandOf(raw, proposesBoard)?.words, proposed.answer].filter(Boolean).join("\n\n"), board: proposed.board };
+  if (!proposed) return { text: beside(raw, invalid) };
+  return { text: beside(raw, proposed.answer), board: proposed.board };
 }
 
 type Proposal = { board: Board; scope: string };
@@ -35,9 +38,10 @@ export function useBoardProposal(goal: Goal, current: Board, actor: string) {
       stages: goal.subgoals?.slice(0,12).map(s => s.title),
       activity: goal.tasks.filter(live).slice(0, 18).map(row => ({ title:row.title, status:row.status, result:!!row.output })),
     };
-    const { text, board } = boardReply(await send(boardInstructions() + "\n" + JSON.stringify(context)), invalid);
+    const reply = await send(boardInstructions() + "\n" + JSON.stringify(context));
+    const { text, board } = boardReply(reply, invalid);
     if (!board) return text;
-    if (latest.current !== scope) return invalid;
+    if (latest.current !== scope) return beside(reply, invalid);
     setPending({ board, scope });
     return text;
   }

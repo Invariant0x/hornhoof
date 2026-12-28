@@ -294,11 +294,7 @@ fn compute_added_permissions(granted: &[String], requested: &[String]) -> Vec<St
         .collect()
 }
 
-fn compute_consent_required(
-    granted: &[String],
-    requested: &[String],
-    disabled: bool,
-) -> bool {
+fn compute_consent_required(granted: &[String], requested: &[String], disabled: bool) -> bool {
     if disabled {
         return true;
     }
@@ -502,8 +498,7 @@ fn reconcile_version_consent(tool: &mut ProjectTool) {
     let granted = tool.granted_permissions.clone();
     let disabled = tool.disabled_at.is_some();
     for v in &mut tool.versions {
-        v.consent_required =
-            compute_consent_required(&granted, &v.permissions, disabled);
+        v.consent_required = compute_consent_required(&granted, &v.permissions, disabled);
     }
 }
 
