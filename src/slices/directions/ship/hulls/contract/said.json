@@ -1,0 +1,19 @@
+{
+  "Not enough storage space to save ship hull binding.": { "ru": "Не хватает места, чтобы сохранить корпус корабля.", "pt-BR": "Falta espaço para salvar o casco da nave." },
+  "Failed to save ship hull state.": { "ru": "Не удалось сохранить корпус корабля.", "pt-BR": "Não foi possível salvar o casco da nave." },
+  "Failed to read saved ship hull state.": { "ru": "Не удалось прочитать сохранённый корпус.", "pt-BR": "Não foi possível ler o casco salvo." },
+  "Changes are disabled while the ship is paused.": { "ru": "Изменения выключены, пока корабль на паузе.", "pt-BR": "As alterações ficam desativadas enquanto a nave está em pausa." },
+  "Sign in to modify the ship hull.": { "ru": "Войдите, чтобы менять корпус корабля.", "pt-BR": "Entre para alterar o casco da nave." },
+  "Only the ship owner can pin or recover the hull.": { "ru": "Закрепить или восстановить корпус может только владелец корабля.", "pt-BR": "Só o dono da nave pode fixar ou recuperar o casco." },
+  "Hull registry lock unavailable.": { "ru": "Реестр корпусов недоступен.", "pt-BR": "O registro de cascos está indisponível." },
+  "Both hullId and hullVersion are required.": { "ru": "Нужны и корпус, и его версия.", "pt-BR": "São necessários o casco e a versão." },
+  "Hull state was updated concurrently. Refresh and try again.": { "ru": "Корпус уже изменён. Обновите и повторите.", "pt-BR": "O casco foi alterado ao mesmo tempo. Atualize e tente de novo." },
+  "Requested ship hull is not present in the installed catalog.": { "ru": "Такого корпуса нет в установленном каталоге.", "pt-BR": "Esse casco não está no catálogo instalado." },
+  "Requested hull version does not match the installed manifest version.": { "ru": "Версия корпуса не совпадает с установленной.", "pt-BR": "A versão do casco não corresponde à instalada." },
+  "This project already has a pinned ship hull and cannot be silently replaced.": { "ru": "У проекта уже закреплён корпус, молча заменить его нельзя.", "pt-BR": "Este projeto já tem um casco fixado, que não pode ser trocado em silêncio." },
+  "No hull is pinned yet; use initial selection instead.": { "ru": "Корпус ещё не закреплён, выберите первый.", "pt-BR": "Nenhum casco está fixado ainda; faça a primeira escolha." },
+  "The pinned hull manifest is present and matches the saved version.": { "ru": "Закреплённый корпус на месте и совпадает с сохранённым.", "pt-BR": "O casco fixado está presente e corresponde à versão salva." },
+  "Confirmation must match the missing or mismatched pinned hull ID.": { "ru": "Подтверждение должно совпадать с пропавшим или несовпадающим корпусом.", "pt-BR": "A confirmação deve corresponder ao casco ausente ou divergente." },
+  "Selected recovery hull is not present in the installed catalog.": { "ru": "Корпуса для восстановления нет в установленном каталоге.", "pt-BR": "O casco de recuperação não está no catálogo instalado." },
+  "Selected recovery hull version does not match the installed manifest.": { "ru": "Версия корпуса для восстановления не совпадает с установленной.", "pt-BR": "A versão do casco de recuperação não corresponde à instalada." }
+}

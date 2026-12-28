@@ -1,0 +1,10 @@
+AICore. Copyright (c) 2026 Ivan Korol. All rights reserved.
+
+The file aicore.wasm in this folder is given out in compiled form, as a part of Hornhoof. You may run it and pass it on
+unchanged and free of charge as a part of Hornhoof. You may not give it out, sell it or build it into something else
+apart from Hornhoof, and you may not change it.
+
+Libraries of others inside it stay under their own licences: the standard library of Rust, serde, serde_json, dlmalloc
+and what they use.
+
+It is given as it is, without warranty of any kind. The author is not liable for any damage from its use.

@@ -1,0 +1,248 @@
+//! What a line of an agent asks of the computers, over the ship's listener of the lines. On a joined
+//! computer every ask goes to the ship, as for the vault and the phones.
+use super::{Ask, Holder, Said, refused};
+use app_platform::access::lines::{no_line, ship as lines};
+use axum::{
+    Json, Router,
+    body::{Body, Bytes},
+    extract::{DefaultBodyLimit, Query},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use futures_util::{StreamExt, stream};
+use serde::Deserialize;
+use serde_json::json;
+use std::{io, time::Duration};
+use tokio::time::sleep;
+
+/// What an agent is told, before the names of the computers.
+pub const HOW: &str = r#"`curl -sSN --fail-with-body -H "Authorization: Bearer $HORNHOOF_COMPUTERS_LINE" --json '{"computer":"NAME","command":"..."}' "$HORNHOOF_COMPUTERS"` runs a command (bash; PowerShell on Windows); its output comes as it runs and ends with `exit N`, without that line the outcome is unknown, and closing the request ends the command. A file goes through the same address as "$HORNHOOF_COMPUTERS?computer=NAME&command=COMMAND" (url-encoded): `-T - < FILE` is the command's input, `-o FILE` takes what it prints. Paths start in the home folder."#;
+
+pub(super) fn app() -> Router {
+    Router::new()
+        .route("/", get(take).post(asked).put(put))
+        .layer(DefaultBodyLimit::disable())
+}
+
+/// Whose line asks. The computers know it by its token.
+fn holder(headers: &HeaderMap) -> Option<Holder> {
+    let (who, line) = lines().holder(headers)?;
+    Some(Holder {
+        agent: who.agent,
+        task: who.task,
+        line,
+    })
+}
+
+/// Asked of the ship, here or at the other end of the fleet.
+async fn ship(who: &Holder, ask: Ask) -> Said {
+    let far: String = who.line.chars().take(16).collect();
+    let input = json!({ "agent": who.agent, "computer": { "line": far, "ask": ask } });
+    match app_platform::ports::ship_vault::ask(input) {
+        Some(answer) => answer.await,
+        None => super::ask(who, ask),
+    }
+}
+
+fn answer((status, body): Said) -> Response {
+    let status = StatusCode::from_u16(status).unwrap_or(StatusCode::CONFLICT);
+    (status, Json(body)).into_response()
+}
+
+/// The output of one job as it comes. Dropped before its end, the job is stopped.
+struct Job {
+    who: Holder,
+    id: String,
+    over: bool,
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        if !self.over {
+            let (who, id) = (self.who.clone(), self.id.clone());
+            tokio::spawn(async move { ship(&who, Ask::Stop { id }).await });
+        }
+    }
+}
+
+/// How the job ended.
+type End = Result<i64, String>;
+
+impl Job {
+    /// The next output, and the end with the last of it.
+    async fn read(&mut self) -> (Vec<u8>, Option<End>) {
+        loop {
+            let id = self.id.clone();
+            let (status, body) = ship(&self.who, Ask::Read { id }).await;
+            let data = body["data"].as_str().and_then(|d| STANDARD.decode(d).ok());
+            let data = data.unwrap_or_default();
+            let why = || body["error"].as_str().unwrap_or("The ship did not answer.");
+            let end = if status != 200 {
+                Some(Err(why().to_owned()))
+            } else if body["done"] != true {
+                None
+            } else {
+                Some(body["code"].as_i64().ok_or_else(|| why().to_owned()))
+            };
+            self.over = end.is_some();
+            if end.is_some() || !data.is_empty() {
+                return (data, end);
+            }
+            sleep(Duration::from_millis(150)).await;
+        }
+    }
+}
+
+/// A started job, or the refusal to answer with.
+async fn start(who: Holder, ask: Ask) -> Result<Job, Response> {
+    let (status, body) = ship(&who, ask).await;
+    match body["id"].as_str().filter(|_| status == 200) {
+        Some(id) => Ok(Job {
+            who,
+            id: id.to_owned(),
+            over: false,
+        }),
+        None => Err(answer((status, body))),
+    }
+}
+
+/// What `POST` says.
+#[derive(Deserialize)]
+struct Command {
+    computer: String,
+    command: String,
+}
+
+fn run(Command { computer, command }: Command, stdin: bool, raw: bool) -> Ask {
+    Ask::Run {
+        computer,
+        command,
+        stdin,
+        raw,
+    }
+}
+
+async fn asked(headers: HeaderMap, Json(said): Json<Command>) -> Response {
+    let Some(who) = holder(&headers) else {
+        return no_line();
+    };
+    match start(who, run(said, false, false)).await {
+        Ok(job) => text(job),
+        Err(no) => no,
+    }
+}
+
+/// The output as it comes, and `exit N` on a line of its own.
+fn text(job: Job) -> Response {
+    let output = stream::unfold(Some((job, true)), |left| async move {
+        let (mut job, mut fresh) = left?;
+        let (mut data, end) = job.read().await;
+        if let Some(last) = data.last() {
+            fresh = *last == b'\n';
+        }
+        let more = end.is_none();
+        if let Some(end) = end {
+            let gap = if fresh { "" } else { "\n" };
+            let last = match end {
+                Ok(code) => format!("{gap}exit {code}\n"),
+                Err(why) => format!("{gap}error: {why}\n"),
+            };
+            data.extend(last.into_bytes());
+        }
+        let next = more.then_some((job, fresh));
+        Some((Ok::<_, io::Error>(Bytes::from(data)), next))
+    });
+    Body::from_stream(output).into_response()
+}
+
+/// Why stdout that was asked for as it is did not come whole.
+fn broken(end: &End) -> Option<String> {
+    match end {
+        Ok(0) => None,
+        Ok(code) => Some(format!("the command ended with exit {code}")),
+        Err(why) => Some(why.clone()),
+    }
+}
+
+/// `GET`: the stdout of a command, as it is.
+async fn take(headers: HeaderMap, Query(said): Query<Command>) -> Response {
+    let Some(who) = holder(&headers) else {
+        return no_line();
+    };
+    let mut job = match start(who, run(said, false, true)).await {
+        Ok(job) => job,
+        Err(no) => return no,
+    };
+    // A command that failed with nothing to give is a refusal; one that failed later is a broken answer.
+    let (first, end) = job.read().await;
+    let why = end.as_ref().and_then(broken);
+    if first.is_empty()
+        && let Some(why) = &why
+    {
+        return answer(refused(why.clone()));
+    }
+    let rest = end.is_none().then_some(job);
+    let head = match why {
+        Some(why) => Err(io::Error::other(why)),
+        None => Ok(Bytes::from(first)),
+    };
+    let rest = stream::unfold(rest, |job| async move {
+        let mut job = job?;
+        let (data, end) = job.read().await;
+        let next = end.is_none().then_some(job);
+        let data = match end.as_ref().and_then(broken) {
+            Some(why) => Err(io::Error::other(why)),
+            None => Ok(Bytes::from(data)),
+        };
+        Some((data, next))
+    });
+    Body::from_stream(stream::iter([head]).chain(rest)).into_response()
+}
+
+/// `PUT`: the body of the request is the input of the command.
+async fn put(headers: HeaderMap, Query(said): Query<Command>, body: Body) -> Response {
+    let Some(who) = holder(&headers) else {
+        return no_line();
+    };
+    let job = match start(who, run(said, true, false)).await {
+        Ok(job) => job,
+        Err(no) => return no,
+    };
+    // Left early, the job is dropped and the command stopped: its input is never closed short.
+    let mut body = body.into_data_stream();
+    let mut held = Vec::new();
+    let mut more = true;
+    while more {
+        match body.next().await {
+            Some(Ok(piece)) => held.extend_from_slice(&piece),
+            Some(Err(_)) => return answer(refused("The input did not come whole.")),
+            None => more = false,
+        }
+        while held.len() >= super::hub::PIECE || !more {
+            let size = held.len().min(super::hub::PIECE);
+            let last = !more && size == held.len();
+            let ask = Ask::In {
+                id: job.id.clone(),
+                data: STANDARD.encode(&held[..size]),
+                more: !last,
+            };
+            let said = ship(&job.who, ask).await;
+            match said {
+                (200, _) => drop(held.drain(..size)),
+                (429, _) => {
+                    sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+                // The command ended without the rest.
+                (410, _) => return text(job),
+                said => return answer(said),
+            }
+            if last {
+                break;
+            }
+        }
+    }
+    text(job)
+}

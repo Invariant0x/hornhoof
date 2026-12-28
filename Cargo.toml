@@ -1,0 +1,26 @@
+[workspace]
+members = ["src/platform/core", "src/platform/resources", "src/platform/server", "src/app/server", "src/app/launcher"]
+default-members = ["src/app/server"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.92"
+publish = false
+version = "2.1.0"
+
+[profile.dev]
+debug = 1
+
+# The interpreter of the AICore module (turn_rules.rs) is optimised in every build: unoptimised it opens a
+# large mailbox in seconds.
+[profile.dev.package.wasmi]
+opt-level = 3
+[profile.dev.package.wasmi_collections]
+opt-level = 3
+[profile.dev.package.wasmi_core]
+opt-level = 3
+[profile.dev.package.wasmi_ir]
+opt-level = 3
+[profile.dev.package.wasmparser]
+opt-level = 3

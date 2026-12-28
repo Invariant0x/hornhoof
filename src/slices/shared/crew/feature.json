@@ -1,0 +1,22 @@
+{
+  "id": "shared/crew",
+  "screen": true,
+  "title": "Crew and connections",
+  "acceptance": [
+    "On first sign-in and in «Экипаж» the same Hornhoof V2 catalogue opens. Personal subscriptions go in the order Claude, Codex, Kimi, GLM, Antigravity. Own models appear as the API and Local model options through OpenCode.",
+    "Nothing is preselected. Choosing an option opens no second window and starts no sign-in. After «Подключить» the host receives name, owner, machine and, if needed, the chosen agent. Only profile confirmation creates a record.",
+    "The former ChatGPT and OpenAI API remain available under the names Codex and API. User names and bindings are kept.",
+    "Owners and machines come from the installed application. Subscriptions are assigned only to agents. Moving an agent to another subscription gives it that subscription's machine. The department can be changed separately.",
+    "The subscription list shows name and provider without repetition. Only known usage periods are shown. When data is unavailable, text says so.",
+    "An agent with an active subscription can have name, portrait, role, instructions and skills set. Model and reasoning level are available only when the provider supports them. For API and Local model the model parameters are set at connection.",
+    "In «Устройства» the saved computer name shows in the list, the computer card and on an agent with a subscription on it, after refresh and re-sign-in. Connection state updates independently of the name.",
+    "The agent card shows the icon and name of the subscription's computer next to the terminal. There is no separate computer choice. Changing subscription changes the computer.",
+    "Right of the search are the physical cores and memory of all added computers, including temporarily unavailable ones. Filter, phones and Docker shares do not affect the total. The sum is shown when all computers' specs are known.",
+    "CPU and memory bar length matches the computer's full resources. The fill shows the share given to the project, a mark shows the smaller Docker limit. Without computer data the bar is explicitly labelled Docker.",
+    "Clicking an agent's portrait opens the chat. To move an agent, drag it or open the assignment choice. Editing is unavailable on pause.",
+    "A subscription of this computer has a threshold slider from 1 to 100 percent on its usage bar. The value is saved once after release or after keyboard steps stop, Escape cancels, a rejected write restores the previous value. The list shows only a fixed threshold mark. On pause and without edit rights the slider does not move.",
+    "A reserve subscription is chosen in the card from other enabled subscriptions of this computer. An agent on reserve is named together with its main subscription; a manual move cancels the return.",
+    "At a reached threshold or an exhausted subscription words say what happens: agents are paused, work on the named reserve, or wait because the reserve's usage is not yet known. The threshold uses the same usage window as the server.",
+    "While nobody holds the duty officer role, or in a software project the architecture reviewer role, the owner sees one calm recommendation with «Нанять» and «Не нужно»; a refusal is stored in the crew record and not asked again. The hiring form offers both roles ready-made; a model cannot grant them."
+  ]
+}

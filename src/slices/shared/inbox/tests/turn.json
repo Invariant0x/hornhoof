@@ -1,0 +1,288 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "one-answer",
+      "name": "A request is asked once and answered once",
+      "tries": 1,
+      "steps": [
+        {"next": "ready", "may_have_begun": false, "tells": [{"floors": {}, "untold": "no_answer"}]},
+        {"give": {"claimed": {"claim": "one"}}, "next": "held", "may_go": false},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "next": {"ask": 1}, "may_have_begun": true, "may_go": false},
+        {"give": {"reported": {"attempt": 1, "report": "running"}}, "next": {"ask": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "answered"}}, "next": {"answered": 1}, "may_go": true, "surplus": [], "tells": [{"floors": {}, "told": 1}]},
+        {"give": {"reported": {"attempt": 1, "report": "failed"}}, "next": {"answered": 1}},
+        {"give": {"claimed": {"claim": "two"}}, "refused": "over", "next": {"answered": 1}},
+        {"restart": true, "next": {"answered": 1}, "tells": [{"floors": {}, "told": 1}]}
+      ]
+    },
+    {
+      "id": "not-sent",
+      "name": "What is proven not sent may be sent again and counts for nothing",
+      "tries": 1,
+      "steps": [
+        {"give": {"claimed": {"claim": "one"}}, "next": "held"},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "next": {"ask": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "not_sent"}}, "next": "held", "may_have_begun": false},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "next": {"ask": 2}},
+        {"give": {"reported": {"attempt": 2, "report": "answered"}}, "next": {"answered": 2}}
+      ]
+    },
+    {
+      "id": "refused-elsewhere",
+      "name": "A provider that turns it down leaves the way to another one",
+      "tries": 1,
+      "steps": [
+        {"give": {"claimed": {"claim": "one"}}, "next": "held"},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "next": {"ask": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "refused"}}, "next": "held", "may_have_begun": false},
+        {"give": {"sent": {"claim": "one", "route": "codex on one"}}, "next": {"ask": 2}},
+        {"give": {"reported": {"attempt": 2, "report": "refused"}}, "next": "held"},
+        {"give": {"dropped": {"claim": "one"}}, "next": "ready", "may_go": true}
+      ]
+    },
+    {
+      "id": "lost-reply",
+      "name": "A lost reply is no proof, and the late one is told",
+      "tries": 3,
+      "steps": [
+        {"give": {"claimed": {"claim": "one"}}, "next": "held"},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "next": {"ask": 1}},
+        {"give": {"dropped": {"claim": "one"}}, "next": {"ask": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "unknown"}}, "next": {"stuck": 1}, "may_go": false},
+        {"give": {"claimed": {"claim": "two"}}, "refused": {"unsettled": 1}, "next": {"stuck": 1}},
+        {"restart": true, "next": {"stuck": 1}},
+        {"give": {"claimed": {"claim": "three"}}, "refused": {"unsettled": 1}, "next": {"stuck": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "answered"}}, "next": {"answered": 1}, "tells": [{"floors": {}, "told": 1}]}
+      ]
+    },
+    {
+      "id": "restart-before-sent",
+      "name": "What was claimed and never sent begins anew after a restart",
+      "tries": 1,
+      "steps": [
+        {"give": {"claimed": {"claim": "one"}}, "next": "held"},
+        {"restart": true, "next": "held"},
+        {"give": {"dropped": {"claim": "one"}}, "next": "ready", "may_have_begun": false},
+        {"give": {"claimed": {"claim": "two"}}, "next": "held"},
+        {"give": {"sent": {"claim": "two", "route": "claude on one"}}, "next": {"ask": 1}}
+      ]
+    },
+    {
+      "id": "restart-after-sent",
+      "name": "What was sent is asked about after a restart, and only proof lets another attempt begin",
+      "tries": 2,
+      "steps": [
+        {"give": {"claimed": {"claim": "one"}}, "next": "held"},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "next": {"ask": 1}},
+        {"restart": true, "next": {"ask": 1}},
+        {"give": {"dropped": {"claim": "one"}}, "next": {"ask": 1}},
+        {"give": {"claimed": {"claim": "two"}}, "refused": {"unsettled": 1}, "next": {"ask": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "running"}}, "next": {"ask": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "failed"}}, "next": "ready", "may_have_begun": true},
+        {"give": {"claimed": {"claim": "two"}}, "next": "held"},
+        {"give": {"sent": {"claim": "two", "route": "claude on one"}}, "next": {"ask": 2}},
+        {"give": {"reported": {"attempt": 2, "report": "answered"}}, "next": {"answered": 2}, "tells": [{"floors": {}, "told": 2}]}
+      ]
+    },
+    {
+      "id": "competing-claims",
+      "name": "Of two who want to begin at once only one does",
+      "tries": 1,
+      "steps": [
+        {"race": [{"claimed": {"claim": "one"}}, {"claimed": {"claim": "two"}}], "refused": "taken", "next": "held"}
+      ]
+    },
+    {
+      "id": "late-holder",
+      "name": "A claim that comes back too late sends nothing",
+      "tries": 1,
+      "steps": [
+        {"give": {"claimed": {"claim": "one"}}, "next": "held"},
+        {"give": {"dropped": {"claim": "one"}}, "next": "ready"},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "refused": "not_yours", "next": "ready"},
+        {"give": {"claimed": {"claim": "two"}}, "next": "held"},
+        {"give": {"dropped": {"claim": "one"}}, "next": "held"},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "refused": "not_yours", "next": "held"},
+        {"give": {"sent": {"claim": "two", "route": "codex on two"}}, "next": {"ask": 1}},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "refused": "not_yours", "next": {"ask": 1}}
+      ]
+    },
+    {
+      "id": "sent-twice",
+      "name": "One claim does not send twice, also not at the same moment",
+      "tries": 3,
+      "steps": [
+        {"give": {"claimed": {"claim": "one"}}, "next": "held"},
+        {"race": [{"sent": {"claim": "one", "route": "claude on one"}}, {"sent": {"claim": "one", "route": "codex on two"}}], "refused": {"unsettled": 1}, "next": {"ask": 1}},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "refused": {"unsettled": 1}, "next": {"ask": 1}}
+      ]
+    },
+    {
+      "id": "asked-again",
+      "name": "The same request again is the same action, and other words under its id are not",
+      "tries": 1,
+      "steps": [
+        {"ask": "content of asked-again", "asked": "same", "next": "ready"},
+        {"give": {"claimed": {"claim": "one"}}, "next": "held"},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "next": {"ask": 1}},
+        {"ask": "content of asked-again", "asked": "same", "next": {"ask": 1}},
+        {"ask": "other words", "asked": "another", "next": {"ask": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "answered"}}, "next": {"answered": 1}},
+        {"restart": true, "next": {"answered": 1}},
+        {"ask": "content of asked-again", "asked": "same", "next": {"answered": 1}},
+        {"ask": "other words", "asked": "another", "next": {"answered": 1}}
+      ]
+    },
+    {
+      "id": "stopped-before",
+      "name": "What is stopped before it was sent is over",
+      "tries": 1,
+      "steps": [
+        {"give": {"claimed": {"claim": "one"}}, "next": "held"},
+        {"give": "stopped", "next": {"over": "stopped"}, "surplus": [], "may_go": true},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "refused": "not_yours", "next": {"over": "stopped"}},
+        {"give": {"claimed": {"claim": "two"}}, "refused": "over", "next": {"over": "stopped"}}
+      ]
+    },
+    {
+      "id": "stopped-after",
+      "name": "What is stopped at work keeps its late answer and tells nobody",
+      "tries": 3,
+      "steps": [
+        {"give": {"claimed": {"claim": "one"}}, "next": "held"},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "next": {"ask": 1}},
+        {"give": "stopped", "next": {"over": "stopped"}, "surplus": [1], "may_go": false},
+        {"give": "given_up", "next": {"over": "stopped"}},
+        {"restart": true, "next": {"over": "stopped"}, "surplus": [1]},
+        {"give": {"reported": {"attempt": 1, "report": "answered"}}, "next": {"answered": 1}, "surplus": [], "may_go": true, "tells": [{"floors": {}, "untold": "stopped"}]}
+      ]
+    },
+    {
+      "id": "stopped-answered",
+      "name": "An answer that nobody has told yet can still be stopped",
+      "tries": 1,
+      "steps": [
+        {"give": {"claimed": {"claim": "one"}}, "next": "held"},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "next": {"ask": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "answered"}}, "next": {"answered": 1}, "tells": [{"floors": {}, "told": 1}]},
+        {"give": "stopped", "next": {"answered": 1}, "tells": [{"floors": {}, "untold": "stopped"}]}
+      ]
+    },
+    {
+      "id": "timeout",
+      "name": "After a timeout nobody waits any longer, and the late answer may still be told",
+      "tries": 1,
+      "steps": [
+        {"give": {"claimed": {"claim": "one"}}, "next": "held"},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "next": {"ask": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "unknown"}}, "next": {"stuck": 1}},
+        {"give": "given_up", "next": {"over": "given_up"}, "surplus": [], "may_go": true},
+        {"give": {"claimed": {"claim": "two"}}, "refused": "over", "next": {"over": "given_up"}},
+        {"give": {"reported": {"attempt": 1, "report": "answered"}}, "next": {"answered": 1}, "tells": [{"floors": {}, "told": 1}]}
+      ]
+    },
+    {
+      "id": "replaced",
+      "name": "Whoever asks for something new instead is not told the late answer",
+      "tries": 1,
+      "steps": [
+        {"give": {"claimed": {"claim": "one"}}, "next": "held"},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "next": {"ask": 1}},
+        {"give": {"dropped": {"claim": "one"}}, "next": {"ask": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "unknown"}}, "next": {"stuck": 1}, "may_go": false},
+        {"give": "given_up", "next": {"over": "given_up"}, "may_go": true},
+        {"give": "stopped", "next": {"over": "stopped"}, "surplus": [1], "may_go": true},
+        {"give": {"reported": {"attempt": 1, "report": "answered"}}, "next": {"answered": 1}, "surplus": [], "tells": [{"floors": {}, "untold": "stopped"}]}
+      ]
+    },
+    {
+      "id": "found-again",
+      "name": "What was lost and proves to be at work is waited for again",
+      "tries": 3,
+      "steps": [
+        {"give": {"claimed": {"claim": "one"}}, "next": "held"},
+        {"give": {"sent": {"claim": "one", "route": "claude on two"}}, "next": {"ask": 1}},
+        {"give": {"dropped": {"claim": "one"}}, "next": {"ask": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "unknown"}}, "next": {"stuck": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "running"}}, "next": {"ask": 1}, "may_go": false},
+        {"give": {"claimed": {"claim": "two"}}, "refused": {"unsettled": 1}, "next": {"ask": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "not_sent"}}, "next": "ready", "may_have_begun": false}
+      ]
+    },
+    {
+      "id": "tries-spent",
+      "name": "After as many failures as it may take it is over",
+      "tries": 2,
+      "steps": [
+        {"give": {"claimed": {"claim": "one"}}, "next": "held"},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "next": {"ask": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "failed"}}, "next": "held"},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "next": {"ask": 2}},
+        {"give": {"reported": {"attempt": 2, "report": "failed"}}, "next": {"over": "spent"}},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "refused": "over", "next": {"over": "spent"}},
+        {"give": {"dropped": {"claim": "one"}}, "next": {"over": "spent"}, "may_go": true}
+      ]
+    },
+    {
+      "id": "interrupted",
+      "name": "What somebody has interrupted goes on afterwards, however often, and is no failure",
+      "tries": 1,
+      "steps": [
+        {"give": {"claimed": {"claim": "one"}}, "next": "held"},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "next": {"ask": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "interrupted"}}, "next": "held", "may_have_begun": true, "surplus": []},
+        {"give": {"dropped": {"claim": "one"}}, "next": "ready", "may_go": true},
+        {"restart": true, "next": "ready"},
+        {"give": {"claimed": {"claim": "two"}}, "next": "held"},
+        {"give": {"sent": {"claim": "two", "route": "claude on one"}}, "next": {"ask": 2}},
+        {"give": {"reported": {"attempt": 2, "report": "interrupted"}}, "next": "held"},
+        {"give": {"sent": {"claim": "two", "route": "codex on two"}}, "next": {"ask": 3}},
+        {"give": {"reported": {"attempt": 3, "report": "failed"}}, "next": {"over": "spent"}},
+        {"give": {"reported": {"attempt": 2, "report": "answered"}}, "next": {"answered": 2}, "tells": [{"floors": {}, "told": 2}]}
+      ]
+    },
+    {
+      "id": "answer-after-failure",
+      "name": "The first proof stands, but an answer is proof however late it comes",
+      "tries": 2,
+      "steps": [
+        {"give": {"claimed": {"claim": "one"}}, "next": "held"},
+        {"give": {"sent": {"claim": "one", "route": "claude on one"}}, "next": {"ask": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "failed"}}, "next": "held"},
+        {"give": {"reported": {"attempt": 1, "report": "running"}}, "next": "held"},
+        {"give": {"reported": {"attempt": 1, "report": "not_sent"}}, "next": "held", "may_have_begun": true},
+        {"give": {"sent": {"claim": "one", "route": "codex on two"}}, "next": {"ask": 2}},
+        {"give": {"reported": {"attempt": 1, "report": "answered"}}, "next": {"answered": 1}, "surplus": [2]},
+        {"give": {"reported": {"attempt": 3, "report": "answered"}}, "refused": "no_such_attempt", "next": {"answered": 1}}
+      ]
+    },
+    {
+      "id": "moved",
+      "name": "Moved to another machine and provider, the worker still tells the late answer",
+      "tries": 3,
+      "steps": [
+        {"give": {"claimed": {"claim": "one"}}, "next": "held"},
+        {"give": {"sent": {"claim": "one", "route": "claude on one", "authority": {"life": 1, "generation": 1, "audiences": {"crew": {"oldest": 1, "newest": 1}}}}}, "next": {"ask": 1}},
+        {"give": {"dropped": {"claim": "one"}}, "next": {"ask": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "unknown"}}, "next": {"stuck": 1}},
+        {"give": {"claimed": {"claim": "codex on two"}}, "refused": {"unsettled": 1}, "next": {"stuck": 1}},
+        {"restart": true, "next": {"stuck": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "answered"}}, "next": {"answered": 1}, "tells": [{"floors": {"life": 1, "generation": 1, "epochs": {"crew": 1, "bridge": 7}}, "told": 1}]}
+      ]
+    },
+    {
+      "id": "taken-back",
+      "name": "What was taken back meanwhile keeps the answer and does not tell it",
+      "tries": 3,
+      "steps": [
+        {"give": {"claimed": {"claim": "one"}}, "next": "held"},
+        {"give": {"sent": {"claim": "one", "route": "claude on one", "authority": {"life": 1, "generation": 1, "audiences": {"crew": {"oldest": 1, "newest": 2}}}}}, "next": {"ask": 1}},
+        {"give": {"dropped": {"claim": "one"}}, "next": {"ask": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "unknown"}}, "next": {"stuck": 1}},
+        {"give": {"reported": {"attempt": 1, "report": "answered"}}, "next": {"answered": 1}, "tells": [{"floors": {"life": 1, "generation": 1, "epochs": {"crew": 1}}, "told": 1}, {"floors": {"life": 1, "generation": 1, "epochs": {"crew": 2}}, "untold": {"gone": "revoked"}}, {"floors": {"life": 1, "generation": 2}, "untold": {"gone": "reset"}}, {"floors": {"life": 2, "generation": 1}, "untold": {"gone": "later_life"}}, {"floors": null, "untold": "no_standing"}]},
+        {"give": {"claimed": {"claim": "two"}}, "refused": "over", "next": {"answered": 1}}
+      ]
+    }
+  ]
+}
