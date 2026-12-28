@@ -27,7 +27,6 @@ impl Place {
                 self.root
                     .rename(&own_rel, &new_rel)
                     .map_err(|_| refuse("storage", "the mirror cannot be put in its place"))?;
-                self.forget_unsealed(&new_rel);
             }
         }
         if !self.pending(target) {
@@ -41,7 +40,6 @@ impl Place {
         {
             self.own_must(&mirror, &["remote", "add", "origin", &target.url])?;
         }
-        self.take_mirror(target)?;
         let old = format!("refs/heads/{}", own.base);
         let base = format!("refs/heads/{}", target.base);
         if self.commit_of(&mirror, &base)?.is_none()
@@ -61,7 +59,6 @@ impl Place {
     fn move_into(&self, own: &Target, target: &Target) -> Result<(), Refusal> {
         let own_rel = self.mirror_rel(own)?;
         let new_rel = self.mirror_rel(target)?;
-        self.take_mirror(target)?;
         let mirror = self.abs(&new_rel)?;
         let bundle = self
             .abs(&own_rel.join("moving.bundle"))?
@@ -116,7 +113,6 @@ impl Place {
         self.root
             .remove_dir_all(&own_rel)
             .map_err(|_| refuse("storage", "the own repository cannot be removed"))?;
-        self.forget_unsealed(&own_rel);
         Ok(())
     }
 
@@ -207,6 +203,9 @@ impl Place {
             Reach::Local,
             &["for-each-ref", "--format=%(refname)", "refs/heads"],
         )?;
+        if !branches.ok() {
+            return Err(refuse("git", first_line(&branches.err)));
+        }
         let mut refused = None;
         for branch in branches.out.lines().filter(|branch| *branch != base) {
             let spec = format!("{branch}:{branch}");

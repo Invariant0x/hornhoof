@@ -88,7 +88,6 @@ impl Place {
         way: Way,
     ) -> Result<bool, Refusal> {
         self.check_target(target)?;
-        self.take_mirror(target)?;
         if !object_name(commit) {
             return Err(refuse("wrong_commit", "the commit is not named in full"));
         }

@@ -31,7 +31,6 @@ impl Place {
         files: &[(String, Vec<u8>)],
     ) -> Result<bool, Refusal> {
         self.check_target(target)?;
-        self.take_mirror(target)?;
         let mirror_rel = self.mirror_rel(target)?;
         let mirror = self.abs(&mirror_rel)?;
         let branch_ref = format!("refs/heads/{}", target.branch());

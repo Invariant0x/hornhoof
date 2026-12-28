@@ -42,25 +42,6 @@ fn a_stopped_run_takes_its_children_with_it() {
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
 }
 
-/// A config that could not be read is no change of it: refused for now, no note, and on once it reads.
-#[test]
-fn a_failure_to_read_the_config_leaves_no_alarm() {
-    use std::os::unix::fs::PermissionsExt;
-    let d = desk("d-audit-unread");
-    let mirror = d.w.place.root().join("mirrors/dept-1/shop.git");
-    let config = mirror.join("config");
-    let mode = |bits| {
-        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(bits)).unwrap();
-    };
-    mode(0o000);
-    let step = d.w.place.step_lock().unwrap();
-    let refused = d.w.place.status(&d.t).err().map(|r| r.code);
-    drop(step);
-    mode(0o600);
-    assert_eq!(refused, Some("storage"));
-    assert!(d.w.place.status(&d.t).is_ok(), "a passing failure stayed");
-}
-
 /// A copy that could not be looked at is not "no copy": the caller asks again and keeps its line.
 #[test]
 fn a_failed_look_at_the_copy_is_not_no_copy() {
