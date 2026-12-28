@@ -290,10 +290,19 @@ impl Rig {
 }
 impl Drop for Rig {
     fn drop(&mut self) {
+        // The lines end before their folders go: a tmux server outlives the test, its socket removed or not.
+        let lanes = super::test_profile_lanes(&self.target.id);
+        let mine = super::lanes_root().and_then(|root| root.sub(&self.target.id));
+        if let Ok(mine) = mine {
+            for line in mine.list("").unwrap_or_default() {
+                if let Ok(folder) = mine.sub(&line.name) {
+                    super::super::runtime::terminal::kill_left(&folder);
+                }
+            }
+        }
         let _ = fs::remove_dir_all(&self.root);
         // This test's lanes (their sockets and work folders); the folder of this process goes once it is
         // empty: `remove_dir` never removes a folder another test of this process still uses.
-        let lanes = super::test_profile_lanes(&self.target.id);
         for line in fs::read_dir(&lanes).into_iter().flatten().flatten() {
             super::drop_temp(Path::new(&line.file_name()));
         }
@@ -521,7 +530,6 @@ async fn one_tui_does_the_work_and_answers_from_its_journal() {
     // Another employee of the same profile has its own lane and process.
     let (hugo, fresh) = lanes.ensure(&rig.target, "hugo", rig.spec()).await.unwrap();
     assert!(fresh && hugo.pid().await != Some(pid));
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// Lines that start at once on a busy computer draw late, later than a drawn screen may take to stand still.
@@ -545,7 +553,6 @@ async fn lines_that_draw_late_answer_every_letter_and_refuse_none() {
         let answer = answer.unwrap_or_else(|why| panic!("{agent}: {why}"));
         assert!(answer.ends_with(agent), "{agent}: {answer}");
     }
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 #[tokio::test]
@@ -587,7 +594,6 @@ async fn a_lane_reports_the_model_its_cli_really_took_and_the_setting_it_runs_wi
             "modelSource": "cli", "effortSource": "setting", "via": "journal"
         })
     );
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// A reported fact without its time, after checking that the time is there.
@@ -661,7 +667,6 @@ async fn a_line_a_person_is_looking_at_is_not_idle() {
     assert!(!lanes.end_idlest(false).await);
     assert!(lane.alive().await);
     viewer.close().await;
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 #[tokio::test]
@@ -698,7 +703,6 @@ async fn viewing_never_asks_the_model_and_closing_the_view_keeps_the_work() {
     assert_eq!(lane.pid().await, Some(pid));
     assert_eq!(lane.ask("второй").await.unwrap(), "ответ #2: второй");
     assert_eq!(rig.count(), 2);
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 #[tokio::test]
@@ -730,7 +734,6 @@ async fn a_limit_line_in_the_journal_is_reported_and_the_next_message_still_work
         Cli::Claude.says(Said::Limit)
     );
     assert_eq!(lane.ask("после").await.unwrap(), "ответ #2: после");
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// A limit of a native line is its reason, told by the kind of the failure (`Said::Limit`), never by its words:
@@ -782,7 +785,6 @@ async fn a_limit_of_a_native_line_is_the_reason_of_its_502() {
     ] {
         assert_eq!(failure::Reason::of(status), why, "{status}");
     }
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// No room for one more line, or its turn is taken: the answer the inbox waits on, not a failure.
@@ -892,7 +894,6 @@ async fn an_enter_that_was_lost_is_pressed_again() {
     assert_eq!(answer, Ok(Ok("ответ #1: LOSE ENTER".into())));
     assert!(rig.target.home.join("lost").exists());
     assert_eq!(rig.count(), 1);
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// A CLI draws a long paste in parts and drops the Enter that comes before it has all the words. The letter waited
@@ -906,7 +907,6 @@ async fn an_enter_waits_until_the_paste_is_drawn() {
     let answer = tokio::time::timeout(Duration::from_secs(30), lane.ask(letter)).await;
     assert_eq!(answer, Ok(Ok("ответ #1: DRAWN IN PARTS".into())));
     assert_eq!(rig.count(), 1);
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// Agents write about sign-ins and trust: a letter that quotes the owner's question is not that question.
@@ -919,7 +919,6 @@ async fn a_letter_that_quotes_the_trust_screen_goes_out() {
     assert!(super::super::consent::owner_action("claude", letter).is_some());
     let answer = tokio::time::timeout(Duration::from_secs(30), lane.ask(letter)).await;
     assert_eq!(answer, Ok(Ok("ответ #1: QUOTED".into())));
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// Lines are not ended for memory before their first letter: the one who started it is about to ask.
@@ -968,7 +967,6 @@ async fn a_slow_tmux_kills_neither_a_start_nor_a_letter() {
     fs::write(&slow, "").unwrap();
     assert_eq!(lane.ask("первое").await, Ok("ответ #1: первое".into()));
     assert!(!slow.exists(), "the size was not asked");
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// tmux that says no size once a letter was pasted.
@@ -994,7 +992,6 @@ async fn a_size_that_is_never_said_does_not_hold_a_letter_for_ever() {
     let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
     let answer = tokio::time::timeout(SHOWN + Duration::from_secs(20), lane.ask("первое")).await;
     assert!(matches!(answer, Ok(Err(_))), "{answer:?}");
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// tmux that never comes back from a paste.
@@ -1062,7 +1059,6 @@ async fn a_reply_that_overlaps_a_new_message_is_waited_for_not_mixed() {
     let answer = lane.ask("второе").await.unwrap();
     assert_eq!(answer, "ответ #2: второе");
     assert_eq!(rig.count(), 2);
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 #[tokio::test]
@@ -1086,7 +1082,6 @@ async fn a_turn_dropped_before_its_end_stops_the_cli_and_a_turn_that_returned_se
         keys(&rig).ends_with(b"\x1b") || keys(&rig)[before..].contains(&0x1b),
         "no Esc reached the CLI"
     );
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// The process runs still (a killed one that nobody has waited for yet does not).
@@ -1150,7 +1145,6 @@ async fn a_stopped_turn_ends_what_it_started_and_keeps_the_cli() {
     assert!(!running(&left), "the stop left the program running");
     assert!(running(&earlier), "the stop took an earlier turn's program");
     assert_eq!(lane.pid().await, Some(pid), "the CLI itself stays");
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// A turn dropped before it began (the order broken off while the CLI was asked about a dialog) has started
@@ -1166,7 +1160,6 @@ async fn a_turn_dropped_before_it_began_ends_nothing_of_the_turn_before() {
     drop(Cut::new(&lane));
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(running(&earlier), "the stop took an earlier turn's program");
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// A trust mark another process wrote over costs one more start and nobody's attention; a CLI that asks again
@@ -1195,7 +1188,6 @@ async fn a_lost_trust_mark_is_written_again_and_the_cli_started_once_more() {
         Some(consent::refusal("trust"))
     );
     assert_eq!(fs::read_to_string(&lose).unwrap(), "0", "started twice");
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// A letter pasted into a menu somebody left open is ignored there, and an Enter would choose the marked line: none is
@@ -1248,7 +1240,6 @@ async fn a_paste_the_screen_ignores_gets_no_enter_and_goes_out_once_after_esc() 
         Ok("ответ #3: DRAWSLATE третье".into())
     );
     assert_eq!(rig.count(), 3);
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// A loaded computer draws the paste after the line was taken for one with an open menu: nobody would ever press
@@ -1271,7 +1262,6 @@ async fn a_paste_drawn_after_its_time_is_delivered_once_by_a_fresh_line() {
         Ok("ответ #1: DRAWLATE письмо".into())
     );
     assert_eq!(rig.count(), 1);
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// When memory runs out the kernel takes an agent's program, never the server or the tmux that holds it.
@@ -1295,7 +1285,6 @@ async fn a_lines_program_is_taken_before_the_server() {
         .nth(1)
         .unwrap();
     assert_eq!(score(tmux.into()), score("self".into()));
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// The shell of a client's commands: what a command reads and says passes through it, a command ended by a signal
@@ -1375,7 +1364,6 @@ async fn a_turn_cut_during_its_paste_leaves_the_next_one_a_clean_line() {
     let (next, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
     // The new stand-in counts from its own start.
     assert_eq!(next.ask("второе").await, Ok("ответ #1: второе".into()));
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// tmux for a test that holds the lane's Enter: while `@HOLD@` stands, keys that are no bracketed paste are
@@ -1434,7 +1422,6 @@ async fn a_turn_cut_at_its_enter_leaves_the_next_one_a_clean_line() {
     assert!(fresh, "the line with the words in its input serves on");
     // The new stand-in counts from its own start.
     assert_eq!(next.ask("второе").await, Ok("ответ #1: второе".into()));
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// A tmux too slow to answer has not said that the session is gone: the turn and the line go on.
@@ -1465,7 +1452,6 @@ async fn a_tmux_that_does_not_answer_is_not_a_line_that_ended() {
     assert!(lane.alive().await, "no answer was read as no session");
     fs::remove_file(&hang).unwrap();
     assert_eq!(lane.ask("первое").await, Ok("ответ #1: первое".into()));
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// Nothing was submitted to a window that changed its size: the next try, on a line of its own, gives the letter
@@ -1510,7 +1496,6 @@ async fn a_letter_a_resized_window_did_not_take_goes_once_on_the_next_try() {
     assert!(answer.is_ok(), "{answer:?}");
     // The stand-in of the new line counts its own.
     assert_eq!(rig.count(), 1);
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// The window changes its size while the letter is pasted into an open menu: the menu drawn anew is not the paste.
@@ -1540,7 +1525,6 @@ async fn a_window_resized_during_a_paste_sends_no_enter_into_a_menu() {
     let typed = keys(&rig)[before..].to_vec();
     assert!(!typed.contains(&b'\r'), "an Enter went into the menu");
     assert_eq!(rig.count(), 1);
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 // Stand-ins for the other two CLIs. Their journal shapes are the ones the adapters assume
@@ -1755,7 +1739,6 @@ async fn kimi_lane_reads_the_wire_journal() {
     assert!(lane.kimi_locate().unwrap().ends_with("s-ours/wire.jsonl"));
     add("s-twin", "Two rules\n    \"ours\"");
     assert_eq!(lane.kimi_locate(), None);
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 #[test]
@@ -1934,7 +1917,6 @@ async fn antigravity_lane_reads_its_journal_and_a_sign_in_screen_is_the_owners_l
     spec.cli = Cli::Antigravity;
     let (again, fresh) = app.lanes.ensure(&rig.target, "mira", spec).await.unwrap();
     assert!(!fresh && Arc::ptr_eq(&again, &lane));
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 #[tokio::test]
@@ -2112,7 +2094,6 @@ async fn antigravity_status_line_the_mirror_sees_is_kept_without_a_card_and_told
         view_as(&restarted, &rig, member, true).await.unwrap_err(),
         StatusCode::FORBIDDEN
     );
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// The owner gives another model while the line of the former one still runs, looks at the card and opens the
@@ -2225,7 +2206,6 @@ async fn real_claude_starts_its_tui_without_a_dialog() {
     let cfg: Value =
         serde_json::from_slice(&fs::read(rig.target.home.join(".claude.json")).unwrap()).unwrap();
     assert_eq!(cfg["hasCompletedOnboarding"], true);
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// A real CLI in a clean profile: the lane starts and its first work is refused with the owner's
@@ -2556,7 +2536,6 @@ async fn secrets_of_the_profile_environment_are_redacted_in_frames() {
             && !shown.contains("abcdefghijklmnop"),
         "{shown}"
     );
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// Pause is process-wide, so this runs in its own process and cannot disturb other tests.
@@ -2613,7 +2592,6 @@ async fn pause_shows_paused_and_resume_shows_the_same_lane_again() {
     assert_eq!(again["state"], "live");
     assert_eq!(lane.pid().await, Some(pid));
     assert_eq!(rig.count(), 0);
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 // ---- mirror matrix over the real CLIs (no login, no model, no message) ---------------------
@@ -3391,7 +3369,6 @@ async fn the_claude_trust_names_the_folder_the_cli_runs_in() {
         0,
         "the work folder is not empty"
     );
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// A home new to this computer (a new sign-in, or one carried from another) holds no mark of Antigravity's first run:
@@ -3428,7 +3405,6 @@ async fn antigravity_is_started_past_its_first_run_screens() {
     lanes.ensure(&rig.target, "mira", spec).await.unwrap();
     passed(&read());
     assert_eq!(read()["theme"], "solar");
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// A task's copy as task-copies gives it (F91 A): a folder in a scene of its own, lent by `scene.lend("copy")`.
@@ -3488,7 +3464,6 @@ async fn a_task_lane_works_in_its_copy_apart_from_the_ordinary_lane() {
     assert!(fresh && !Arc::ptr_eq(&plain, &lane));
     assert_ne!(plain.pid().await, lane.pid().await);
     assert_ne!(rig.standin()["cwd"].as_str(), Some(cwd.as_str()));
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 static LET_GO: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -3547,7 +3522,6 @@ async fn a_task_that_waits_for_room_lets_an_idle_task_line_go() {
     assert!(held.pid().await.is_none(), "the task's line still runs");
     assert_eq!(*LET_GO.lock().unwrap(), ["t1"]);
     assert!(plain.pid().await.is_some(), "a line with no task stays");
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// Lines of one profile start side by side over one `.claude.json`: each keeps the others' trust entries.
@@ -3806,7 +3780,6 @@ async fn the_owner_types_the_exact_bytes_into_the_lanes_own_pane_and_nothing_is_
         .await
         .unwrap();
     assert_eq!(typed_since(&rig, typed, 1).await, b"\r");
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 #[tokio::test]
@@ -3870,7 +3843,6 @@ async fn typing_is_refused_when_the_seat_is_revoked_or_the_line_is_another_one()
     );
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(keys(&rig).len(), before, "nothing reached the CLI");
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 #[tokio::test]
@@ -3923,7 +3895,6 @@ async fn typing_is_refused_in_pause_and_a_paused_view_says_it_cannot_write() {
         .await
         .unwrap();
     assert_eq!(typed_since(&rig, before, 1).await, b"\r");
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// Keystrokes hold only their own work's turn, and only that: while one work's send hangs,
@@ -3990,7 +3961,6 @@ async fn keystrokes_wait_neither_for_another_works_send_nor_for_a_read_of_their_
     assert_eq!(typed.unwrap()["accepted"], 1);
     assert_eq!(typed_since(&rig, before, 1).await, b"\r");
     drop(reading);
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 // ---- the owner's paste (F66) ---------------------------------------------------------------
@@ -4079,7 +4049,6 @@ async fn a_paste_of_several_lines_is_one_paste_and_nothing_is_sent_until_enter()
         .await
         .unwrap();
     assert_eq!(typed_since(&rig, before, text.len()).await, text.as_bytes());
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// The marks are tmux's, and only for a program that asked for them: without that the text goes as
@@ -4096,7 +4065,6 @@ async fn a_paste_to_a_program_that_asked_for_no_marks_goes_as_plain_text() {
         .await
         .unwrap();
     assert_eq!(typed_since(&rig, before, want.len()).await, want.as_bytes());
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// `paste` belongs to keystrokes only and is refused by the same rules as typing; no line is needed.
@@ -4347,8 +4315,6 @@ async fn opening_the_terminal_starts_the_line_without_a_message_and_the_owner_ty
     assert_eq!(once_more["state"], "live");
     assert_eq!(fresh.pid().await, Some(fresh_pid));
     assert_eq!(rig.count(), 0);
-    after.lanes.revoke_profile(&rig.target.id).await;
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 #[tokio::test]
@@ -4399,7 +4365,6 @@ async fn an_open_terminal_starts_nothing_for_another_caller_a_stranger_or_in_pau
     assert_eq!(live["state"], "live", "{live}");
     assert_eq!(live["write"], true);
     assert_eq!(rig.count(), 0);
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 // ---- the terminal of an agent another machine is named for ------------------------------
@@ -4456,7 +4421,6 @@ async fn a_terminal_opened_after_the_agent_came_back_to_the_profile_starts_its_l
     assert_eq!(back["state"], "starting", "{back}");
     let live = open_terminal(&app, &rig, opening).await;
     assert_eq!(live["state"], "live", "{live}");
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// A paired machine that opens the terminal with `start` gets the line of its own alias up, as the owner
@@ -4499,7 +4463,6 @@ async fn a_paired_machine_that_opens_the_terminal_starts_the_line_of_its_alias()
     .await;
     app_core::exclusion::publish_excluded(Default::default());
     assert_eq!(refused.unwrap_err(), StatusCode::FORBIDDEN);
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 #[tokio::test]
@@ -4573,7 +4536,6 @@ async fn a_line_opened_before_the_agent_moved_is_still_read_and_takes_no_keys() 
     *crew.lock().unwrap() = here;
     type_in(&app, &rig, keystroke(&conn, 2, "x")).await.unwrap();
     assert_eq!(typed_since(&rig, before, 1).await, b"x");
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// macOS: `sun_path` holds 104 bytes with its NUL. Every lane socket must fit, for the longest
@@ -4686,7 +4648,6 @@ async fn the_owners_keys_and_the_lanes_enter_reach_the_pane_past_a_read_only_vie
         "1",
         "the view is still read-only, and no other client was attached"
     );
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// The owner's keys go whole: nothing is not a send, 64 KiB and more go in one piece, two sends at
@@ -4738,7 +4699,6 @@ async fn the_owners_keys_go_whole_one_send_at_a_time_and_tmux_keeps_none_of_them
         got.len()
     );
     assert_eq!(buffers().await, "", "no buffer is kept");
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// The tmux of this machine, as a lane finds it with no `HORNHOOF_TMUX_BIN`.
@@ -4803,7 +4763,6 @@ async fn the_owners_keys_and_a_message_take_the_pane_out_of_a_mode_and_reach_the
     assert_ne!(in_mode(&lane).await, "0", "{}", pane_state(&lane).await);
     assert_eq!(lane.ask("в режиме").await.unwrap(), "ответ #1: в режиме");
     assert_eq!(in_mode(&lane).await, "0", "the message left the mode");
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// tmux for a test that hears what a view says to its own client: everything written to the stdin
@@ -4960,7 +4919,6 @@ async fn a_view_that_may_not_type_neither_types_nor_leaves_a_mode() {
         Some(&b""[..]),
         "a view's client is left"
     );
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// F66: the owner's keys and a message reach the CLI from a pane two modes deep (tmux stacks them;
@@ -5009,7 +4967,6 @@ async fn the_owners_keys_and_a_message_leave_a_pane_two_modes_deep() {
         "ответ #1: два режима"
     );
     assert_eq!(in_mode(&lane).await, "0", "{}", pane_state(&lane).await);
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 // ---- F91: a removed copy closes the task's lane ---------------------------------------------
@@ -5184,7 +5141,6 @@ async fn a_copy_swapped_for_a_link_before_the_cli_starts_never_runs_outside() {
             .await
             .is_none()
     );
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// The copy is lent, then another real folder takes its place before its lane starts (renamed away, a new
@@ -5237,7 +5193,6 @@ async fn a_copy_swapped_for_another_folder_before_the_cli_starts_never_runs_ther
             .await
             .is_none()
     );
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// Rule (b), F66 × F91: a task's lane serves only the very folder it entered. When the next turn lends
@@ -5281,7 +5236,6 @@ async fn another_folder_for_the_same_task_stops_the_lane_and_starts_anew() {
     );
     assert_eq!(new.copy.as_ref().map(|c| c.identity()), Some(now));
     assert_ne!(new.entered.clone().expect("entered"), old_line);
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// The line of a finished task ends at once, so that it keeps neither memory nor the task's copy (a live
@@ -5309,7 +5263,6 @@ async fn the_line_of_a_finished_task_ends_at_once() {
     assert!(!done.alive().await, "the finished task's line still runs");
     assert!(open.alive().await && plain.alive().await);
     assert!(running.alive().await, "a running command was cut");
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// A crew in which `agent` is on the enabled subscription `sub-t` of `profile`, on this machine.
@@ -5432,7 +5385,6 @@ async fn a_stopped_lane_let_go_later_leaves_the_new_one_alive() {
     drop(old);
     assert!(new.alive().await);
     assert!(new.ask("Ещё раз").await.is_ok());
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// The same of a line whose CLI ended by itself while its terminal was open, whoever found it ended: the next
@@ -5555,7 +5507,6 @@ async fn antigravity_is_trusted_in_its_own_folder_and_in_a_task_copy() {
         "{argv:?}"
     );
     assert_ne!(in_copy.pid().await, lane.pid().await);
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// The trust dialog of Antigravity (a folder that is not one the lane trusts itself) is the owner's question:
@@ -5616,7 +5567,6 @@ async fn antigravity_trust_dialog_waits_for_the_owner_and_nothing_is_pasted_into
     }
     assert_eq!(live["state"], "live", "{live}");
     assert_eq!(lane.ask("привет").await.unwrap(), "agy #1");
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// F45, Kimi 2.10.0 (checked live in a clean HOME): without `KIMI_CODE_TRUST_WORKSPACE` its first screen is
@@ -5765,7 +5715,6 @@ async fn claude_that_is_not_logged_in_waits_for_the_owner_and_nothing_is_pasted_
     }
     assert_eq!(live["state"], "live", "{live}");
     assert_eq!(lane.ask("привет").await.unwrap(), "ответ #1: привет");
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 #[tokio::test]
@@ -5819,7 +5768,6 @@ async fn antigravity_reopens_only_this_agents_chat_once_without_pasting_a_messag
     assert_eq!(chat.ask("Next").await.unwrap(), "agy #1");
     let (_, fresh) = app.lanes.ensure(&rig.target, "lara", spec()).await.unwrap();
     assert!(fresh && !args().contains(&"--conversation".to_owned()));
-    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// A sign-in with a year-long token is a file of the profile: every line of Claude starts with it.
@@ -5838,7 +5786,6 @@ async fn a_claude_line_starts_with_the_year_long_token_of_its_profile() {
     lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
     let env: Value = serde_json::from_str(&rig.file_text("standin.env").unwrap()).unwrap();
     assert_eq!(env["CLAUDE_CODE_OAUTH_TOKEN"], "sk-ant-oat01-fixture");
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// The agent's memory was reset: the conversation from before is neither kept by the line that was
@@ -5867,7 +5814,6 @@ async fn antigravity_takes_up_no_conversation_from_before_a_memory_reset() {
     let (_, fresh) = lanes.ensure(&rig.target, "kira", spec()).await.unwrap();
     let args = rig.file_text("argv").unwrap();
     assert!(fresh && !args.contains("--conversation"), "{args}");
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// F64: on a joined computer the ship's agent comes as `peer_…`, which has no seat in that computer's crew.
@@ -5939,7 +5885,6 @@ async fn a_turn_that_names_another_model_or_effort_ends_the_idle_line_and_no_oth
     assert!(fresh && !Arc::ptr_eq(&first, &second));
     lanes.end_other(&work, None, Some(None)).await;
     assert!(line().await.1, "the CLI's own effort is a change too");
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// The captain names a repository in the middle of the talk: the next turn gets a line that is told its
@@ -5974,7 +5919,6 @@ async fn a_line_told_an_address_that_moved_is_started_anew() {
     let (second, fresh) = line().await;
     assert!(fresh && !Arc::ptr_eq(&first, &second));
     assert_eq!(told(&second), ["https://example.com/ship.git"]);
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// The trust of a task's copy is written, and the skip-permissions warning is answered too.
@@ -6015,7 +5959,6 @@ async fn a_lane_asks_the_owner_nothing() {
     let real = fs::canonicalize(&copy).unwrap();
     let trusted = &doc["projects"][real.to_str().unwrap()]["hasTrustDialogAccepted"];
     assert_eq!(trusted, true, "{doc}");
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// F45: a new sign-in does not cut a turn in the middle: its lane serves it and no further one.
@@ -6037,7 +5980,6 @@ async fn a_busy_lane_finishes_its_turn_before_a_new_sign_in_replaces_it() {
     tokio::time::sleep(Duration::from_secs(3)).await;
     lanes.reap().await;
     assert!(!next.alive().await);
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// F94: a new version of a client replaces only the lanes of that client still running another file.
@@ -6076,7 +6018,6 @@ async fn a_long_turn_left_behind_does_not_leave_the_line_busy() {
     left_behind(&rig, lane.ask("SLOW BIG первое")).await;
     let answer = lane.ask("второе").await.unwrap();
     assert_eq!(answer, "ответ #2: второе");
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// A turn left behind that is never written and draws nothing does not hold the next letters for ever.
@@ -6090,7 +6031,6 @@ async fn a_hung_line_is_ended_and_the_next_letter_gets_a_fresh_one() {
     let (fresh, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
     assert!(!Arc::ptr_eq(&lane, &fresh));
     fresh.ask("третье").await.unwrap();
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// The account's own settings that cannot be read are not replaced by ours alone.
@@ -6148,7 +6088,6 @@ async fn a_start_that_hangs_holds_its_own_line_only() {
         .await
         .unwrap()
         .unwrap();
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// The server's own round ends the lines nobody used, and at a stop every line, before it lets go.
@@ -6214,7 +6153,6 @@ async fn a_lanes_client_is_told_a_shell_that_runs_commands() {
     let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
     lane.ask("раз").await.unwrap();
     assert_eq!(rig.file_text("shell").as_deref(), Some("/bin/bash"));
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// `/tmp` of a ship is small and runs nothing: what a lane's commands put aside is in the lanes' own place,
@@ -6237,7 +6175,6 @@ async fn a_lanes_temporary_folder_takes_a_build_and_runs_what_is_put_there() {
         .output()
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "ran\n");
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// The constant part of the letters is a start's own: in a file, in the system place; what it did not have
@@ -6284,7 +6221,6 @@ async fn a_line_is_started_with_the_constant_block_and_leaves_only_that_out_of_l
     assert!(fresh);
     assert_eq!(given(&again).as_deref(), Some("rules\n\nnew block"));
     assert!(again.knows("new block") && !again.knows("old block"));
-    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// A line's shell looks where the server does, so it finds what the ship's image puts in /usr/local/bin.
@@ -6298,5 +6234,4 @@ async fn a_lines_shell_searches_where_the_server_does() {
     let environ = fs::read(format!("/proc/{pid}/environ")).unwrap();
     let path = format!("PATH={}", std::env::var("PATH").unwrap());
     assert!(environ.split(|b| *b == 0).any(|v| v == path.as_bytes()));
-    lanes.revoke_profile(&rig.target.id).await;
 }

@@ -322,7 +322,7 @@ drop_stages /data
 mkdir -p -- "$stage"
 tar -xf - -C "$stage"
 drop_stages "$stage"
-find "$stage" -mindepth 1 -maxdepth 1 -type d -exec chmod u+w -- {} +
+find "$stage" -mindepth 1 -maxdepth 1 -type d -exec chmod u+w {} +
 "#,
     check!(),
     r#"find /data -mindepth 1 -maxdepth 1 ! -name ".hh-restore-stage.$$" -exec rm -rf -- {} +
