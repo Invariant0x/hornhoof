@@ -201,6 +201,11 @@ test("a model proposal may leave optional text empty and name its primary block 
   expect(normaliseBoard(raw)).toEqual(emptyBoard());
 });
 
+test("a board's words may hold an emoji joined of several signs", () => {
+  const joined = { ...board, label: "Crew \u{1F469}\u200d\u{1F680}" };
+  expect(decode(joined)).toMatchObject({ board: joined });
+});
+
 test("model tidying guesses nothing: unknown keys, ambiguity and title lookups still fail", () => {
   for (const invalid of [
     { ...board, blocks: [{ ...tasks, value: 1, description: "" }] },
