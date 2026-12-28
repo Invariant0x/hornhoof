@@ -36,6 +36,13 @@ test("nothing of the text is run: no tags, no links of other kinds; names with u
   expect(out).toContain("file_name_here");
 });
 
+test("a line that closes its own code is no block, and only bare signs end one", () => {
+  const out = html("```npm test```\n\nafter **it**");
+  expect(out).toContain("<code>npm test</code>");
+  expect(out).toContain("<strong>it</strong>");
+  expect(html("~~~md\n~~~js\na\n~~~\nb")).toContain("<pre><code>~~~js\na</code></pre><p>b</p>");
+});
+
 test("a sign that is never closed stays text and the reading ends", () => {
   expect(html("**a\n```\nb")).toContain("<pre><code>b</code></pre>");
   expect(html("- \n-\n|\n#")).toContain("#");

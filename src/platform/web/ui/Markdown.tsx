@@ -37,7 +37,8 @@ function inline(text: string, linked = false): ReactNode[] {
   return out;
 }
 
-const FENCE = /^\s*(```+|~~~+)/;
+// A line with its own closing signs is code within a text, not the start of a block.
+const FENCE = /^\s*(```+(?=[^`]*$)|~~~+)/;
 const HEADING = /^(#{1,6})\s+(.*)$/;
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
@@ -78,7 +79,7 @@ function blocks(lines: string[]): ReactNode[] {
     if (!line.trim()) i++;
     else if (fence) {
       i++;
-      const code = take((l) => !l.trim().startsWith(fence));
+      const code = take((l) => !l.trim().startsWith(fence) || l.trim().replaceAll(fence[0]!, "") !== "");
       i++;
       out.push(
         <pre key={key}>
