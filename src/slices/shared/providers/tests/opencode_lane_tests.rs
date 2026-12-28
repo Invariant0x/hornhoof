@@ -14,15 +14,14 @@ use std::{
 };
 
 /// What never stands on an OpenCode command line of a lane: a server or an attach to one (step 0), a port,
-/// an address or mDNS (they start a listening server), and the switches that approve on their own.
-const NEVER: [&str; 9] = [
+/// an address or mDNS (they start a listening server), and the other spellings of `--auto`.
+const NEVER: [&str; 8] = [
     "serve",
     "attach",
     "web",
     "--port",
     "--hostname",
     "--mdns",
-    "--auto",
     "--yolo",
     "--dangerously-skip-permissions",
 ];
@@ -167,7 +166,7 @@ fn the_tui_line_is_the_copys_entry_with_the_tui_and_no_server() {
     );
     assert_eq!(
         line[entry.len()..],
-        ["--model", "project/kimi-k2"],
+        ["--model", "project/kimi-k2", "--auto"],
         "the TUI comes last"
     );
     no_forbidden(&line);
@@ -195,7 +194,7 @@ fn the_tui_runs_in_the_copy_as_the_entrys_own_process() {
         said.cwd,
         fs::canonicalize(scene.root.path().join("copy")).unwrap()
     );
-    assert_eq!(said.args, ["--model", "project/kimi-k2"]);
+    assert_eq!(said.args, ["--model", "project/kimi-k2", "--auto"]);
 }
 
 // ---- 2. A copy swapped before the start: 124, nothing runs ----------------------------------------------
@@ -352,17 +351,16 @@ fn export_and_session_list_run_with_the_tuis_environment_in_the_copy() {
     );
 }
 
-// ---- 4. The config: everything allowed, no snapshots, no server; the gateway as provider --------------
+// ---- 4. The config: only the question refused, no snapshots, no server; the gateway as provider --------------
 
 #[test]
-fn the_config_allows_everything_and_knows_no_server_or_snapshot() {
+fn the_config_denies_only_the_question_and_knows_no_server_or_snapshot() {
     let scene = Scene::new("oc-config");
     let gateway = scene.gateway();
     let c = config(&gateway);
-    assert_eq!(c["permission"]["*"], "allow");
-    assert_eq!(c["permission"]["external_directory"], "allow");
-    // A subagent has these rules and none of the calling agent's: no question for it either.
-    assert_eq!(c["permission"]["question"], "deny");
+    // Only the question is refused, for a subagent too. Nothing is allowed here (`--auto` does that), so
+    // nothing undoes what the workspace's config denies.
+    assert_eq!(c["permission"], json!({"question": "deny"}));
     assert_eq!(c["snapshot"], false);
     assert_eq!(c["share"], "disabled");
     assert_eq!(c["autoupdate"], false);
@@ -377,11 +375,11 @@ fn the_config_allows_everything_and_knows_no_server_or_snapshot() {
         assert!(c.get(absent).is_none(), "{absent}: {c}");
     }
     let agent = &c["agent"][c["default_agent"].as_str().unwrap()];
-    assert_eq!(agent["permission"]["*"], "allow");
-    // A question in the terminal would hold the turn until someone looks there.
-    assert_eq!(agent["permission"]["question"], "deny");
+    // No agent has rules of its own, which would undo what the workspace's config denies.
+    for own in ["permission", "tools"] {
+        assert!(agent.get(own).is_none(), "{agent}");
+    }
     assert_eq!(c["agent"]["title"]["disable"], true);
-    assert_eq!(agent["tools"]["*"], true);
     // The gateway is the only provider, with the lane's token: never the provider's key.
     assert_eq!(c["enabled_providers"], json!(["project"]));
     assert_eq!(c["model"], "project/kimi-k2");
@@ -819,7 +817,7 @@ async fn opencode_runs_in_the_lane_pane_in_the_copy_and_ends_with_it() {
 
     // The CLI receives the policy of its node.
     let c = lane_config(&lane);
-    assert_eq!(c["permission"]["*"], "allow");
+    assert_eq!(c["permission"]["question"], "deny");
     assert_eq!(c["snapshot"], false);
     assert_eq!(
         fs::read_dir(&copy).unwrap().count(),

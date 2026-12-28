@@ -39,9 +39,14 @@ pub(in super::super) struct Gateway {
     pub limits: Limits,
 }
 
-/// The TUI's own arguments: the gateway's model.
-pub(in super::super) fn args(model: &str) -> [String; 2] {
-    ["--model".to_owned(), format!("project/{model}")]
+/// The TUI's own arguments: the gateway's model, and `--auto`: whatever the workspace's own config asks about,
+/// for the agent or a subagent of it, is allowed, as nobody is at the screen. What it denies stays denied.
+pub(in super::super) fn args(model: &str) -> [String; 3] {
+    [
+        "--model".to_owned(),
+        format!("project/{model}"),
+        "--auto".to_owned(),
+    ]
 }
 
 /// What one run of OpenCode beside the TUI printed, when it ends well within `patience`. Its stdout is a
@@ -144,17 +149,17 @@ pub(super) fn config(gateway: &Gateway) -> Value {
         "model": model, "small_model": model,
         "enabled_providers": ["project"], "default_agent": "task",
         "share": "disabled", "autoupdate": false, "snapshot": false,
-        // Said here too: a subagent does not take the rules of the agent that calls it, and its question
-        // would wait in the terminal.
-        "permission": {"*": "allow", "external_directory": "allow", "question": "deny"},
+        // Its question waits in a terminal nobody may be watching: the agent asks in its answer instead.
+        // Nothing is allowed here: `--auto` allows what is asked, and an allow of everything would undo what
+        // the workspace's config denies.
+        "permission": {"question": "deny"},
         "provider": {"project": {"npm": sdk, "name": "Project",
             // An agent has no time limit for thinking: OpenCode's 5 minutes for the headers and between chunks go.
             "options": {"baseURL": gateway.url, "apiKey": gateway.token,
                 "headerTimeout": false, "chunkTimeout": false},
             "models": models}},
-        "agent": {"task": {"mode": "primary", "tools": {"*": true},
-            // Its question waits in a terminal nobody may be watching: the agent asks in its answer instead.
-            "permission": {"*": "allow", "external_directory": "allow", "question": "deny"}},
+        // No rules of its own: they would undo what the workspace's config denies.
+        "agent": {"task": {"mode": "primary"},
             // Nobody reads the session's title, and naming it costs a request.
             "title": {"disable": true}}
     })
