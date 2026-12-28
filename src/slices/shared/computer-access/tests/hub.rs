@@ -28,7 +28,7 @@ fn a_command_on_a_silent_computer_is_said_to_go_on_there_and_is_not_stopped() {
     let (_, said) = ship.ask(&who, Ask::Read { id: id.into() }, String::new());
     assert_eq!(
         said["error"],
-        "the connection was lost, the command may still be running there"
+        "the connection was lost, the command may still run"
     );
     ship.heard("m1", &json!({ "t": "alive" }));
     assert!(ship.next("m1").is_none());

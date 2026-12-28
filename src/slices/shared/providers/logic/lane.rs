@@ -1790,7 +1790,7 @@ impl NativeLane {
     /// The text and its Enter. A CLI at its input draws the paste; a menu somebody left open ignores it, and the
     /// Enter would choose its marked line. So no Enter goes until the screen is another one: with the same
     /// screen the line waits for the owner (`other`). A window that changed its size meanwhile draws any screen
-    /// anew, a menu too: nobody can tell whether the paste was taken, and the letter fails.
+    /// anew, a menu too: nobody can tell whether the paste was taken. No Enter goes, so nothing was asked: `BUSY`.
     /// `entering` is called just before the Enter. Returns the screen with the paste, as the Enter found it.
     async fn submit(&self, text: &str, entering: impl FnOnce()) -> Result<String, String> {
         // A tmux that does not tell the size or the screen has said nothing: it is asked again.
@@ -1859,7 +1859,7 @@ impl NativeLane {
                     // A size that tmux did not give says nothing, but is not waited for without end.
                     (0, 0) if !late => {}
                     after if after != size => {
-                        return Err(self.failed("the window changed its size during the paste"));
+                        return Err(BUSY.into());
                     }
                     _ => return Ok(shown),
                 }

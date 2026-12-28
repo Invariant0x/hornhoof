@@ -15,9 +15,9 @@ const COMMANDS: &str = r#"Commands: every such block in your answer is carried o
 "files":["ID or name"] beside "text", or in a task, sends files."#;
 
 /// The file `commands.md`: what is not needed in every turn.
-const MORE: &str = r#"More commands, as JSON blocks. An answer may carry several, one for each act; people read the words around them. Another turn comes only with a new letter.
+const MORE: &str = r#"More commands, as JSON blocks. An answer may carry several; people read the words around them. Another turn comes only with a new letter.
 
-{"action":"schedule","order":"what to do then","minutes":15} sets a repeating reminder: "at":"09:00", the captain's local time (UTC when their zone is unknown), in place of minutes; "once":true for one time; "for":"name" for a colleague.
+{"action":"schedule","order":"what to do then","minutes":15} sets a repeating reminder: "at":"09:00", the captain's local time (UTC when their zone is unknown), instead of minutes; "once":true for one time; "for":"name" for a colleague.
 
 {"action":"crew","text":"a line for everybody"} shares it with the whole crew; the words around it stay in this chat.
 
