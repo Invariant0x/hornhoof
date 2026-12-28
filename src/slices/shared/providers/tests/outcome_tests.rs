@@ -391,7 +391,6 @@ async fn a_turn_whose_mark_cannot_be_written_is_not_given() {
         .await
         .expect("the line stayed busy");
     assert!(next.is_ok(), "{next:?}");
-    lanes.revoke_profile(&case.rig.target.id).await;
 }
 
 /// The whole way: the mark names the lane's session and place, the reply is lost, and it is found again.
@@ -412,7 +411,6 @@ async fn a_lost_reply_of_a_marked_turn_is_found_without_a_second_call() {
     drop(guard);
     assert_eq!(case.ask(None), Outcome::Answered(reply));
     assert_eq!(case.rig.count(), 2);
-    lanes.revoke_profile(&case.rig.target.id).await;
 }
 
 /// The operation takes what the contract says and answers in its words; a profile it does not know tells nothing.
