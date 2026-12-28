@@ -735,7 +735,11 @@ impl Place {
                 &format!("{reference}^{{commit}}"),
             ],
         )?;
-        Ok(run.ok().then(|| run.line()))
+        match run.code {
+            Some(0) => Ok(Some(run.line())),
+            Some(1) => Ok(None),
+            _ => Err(refuse("git", first_line(&run.err))),
+        }
     }
 
     fn is_ancestor(&self, mirror: &Path, older: &str, newer: &str) -> Result<bool, Refusal> {
