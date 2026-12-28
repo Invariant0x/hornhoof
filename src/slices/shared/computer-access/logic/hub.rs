@@ -610,7 +610,10 @@ impl Hub {
             .collect();
         let mut changed = !lost.is_empty();
         for computer in lost {
-            state.fail(&computer, "the computer went away");
+            state.fail(
+                &computer,
+                "the connection was lost, the command may still be running there",
+            );
         }
         let unread: Vec<String> = state
             .jobs
@@ -728,3 +731,7 @@ pub const SHIP: &str = "ship";
 fn asking(lang: Option<&str>) -> Value {
     json!({ "t": "ask", "lang": lang })
 }
+
+#[cfg(test)]
+#[path = "../tests/hub.rs"]
+mod tests;
