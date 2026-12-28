@@ -1160,7 +1160,6 @@ impl Runtime {
         let seconds = match op {
             // Above the check of the model inside it.
             "configure" => responses::PROBE_TIME.as_secs() + 40,
-            "open" => 60,
             _ => 12,
         };
         let ctx = OpCtx {
@@ -1194,8 +1193,9 @@ impl Runtime {
                 _ => Err(StatusCode::BAD_REQUEST),
             }
         };
-        // F54: a turn has no term. The model answers, the client ends, or a person stops it.
-        if op == "chat" {
+        // F54: a turn has no term. The model answers, the client ends, or a person stops it. A client that is
+        // only opened has the term of its start.
+        if matches!(op, "chat" | "open") {
             return work_fut.await;
         }
         timeout(Duration::from_secs(seconds), work_fut)
