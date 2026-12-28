@@ -172,6 +172,9 @@ test("a module proposed beside a board is not lost with it", () => {
   expect(boardReply(`${module}\n${command}`, "bad")).toEqual({ text, board });
   expect(boardReply(`${command}\n${module}`, "bad")).toEqual({ text, board });
   expect(boardReply(`\`\`\`json\n${command}\n\`\`\`\n${module}`, "bad")).toEqual({ text, board });
+  // A board that cannot be read takes nothing with it.
+  const broken = JSON.stringify({ action: "board", answer: "Look.", board: { v: 3 } });
+  expect(boardReply(`${module}\n${broken}`, "bad")).toEqual({ text: `${module}\n\nbad` });
 });
 
 test("the words beside a proposed board are any message of the chat", () => {
