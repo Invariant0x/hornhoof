@@ -180,37 +180,53 @@ pub(super) fn session_of(list: &[u8]) -> Option<String> {
     (!id.is_empty()).then(|| id.to_owned())
 }
 
-/// The text of the last assistant message of an export, once it ended the turn without an error; empty when it
-/// said nothing.
-pub(in super::super) fn reply_of(export: &[u8]) -> Option<String> {
+/// The text of the last assistant message with words of the last turn of an export, once that turn ended without
+/// an error; empty when it said nothing. `of`: the message whose turn is read, not one before it.
+pub(in super::super) fn reply_of(export: &[u8], of: Option<&str>) -> Option<String> {
     let doc: Value = serde_json::from_slice(export).ok()?;
-    let answer = last_answer(&doc)?;
-    let text: Vec<&str> = answer["parts"]
-        .as_array()?
-        .iter()
-        .filter(|p| p["type"] == "text")
-        .filter_map(|p| p["text"].as_str())
-        .collect();
-    Some(text.join("\n"))
+    let words = |message: &Value| {
+        let parts = message["parts"].as_array().into_iter().flatten();
+        let text: Vec<&str> = parts
+            .filter(|p| p["type"] == "text" && p["synthetic"] != true && p["ignored"] != true)
+            .filter_map(|p| p["text"].as_str())
+            .collect();
+        text.join("\n")
+    };
+    // OpenCode's own summary of the conversation is not said to anybody.
+    let mut said = ended_turn(&doc, of)?
+        .into_iter()
+        .filter(|m| m["info"]["summary"] != true)
+        .map(words);
+    Some(
+        said.find(|text| !text.trim().is_empty())
+            .unwrap_or_default(),
+    )
 }
 
 /// The model that answer names (F91).
 pub(super) fn model_of(export: &[u8]) -> Option<String> {
     let doc: Value = serde_json::from_slice(export).ok()?;
-    super::runtime_facts::opencode_model(&last_answer(&doc)?["info"])
+    super::runtime_facts::opencode_model(&ended_turn(&doc, None)?.first()?["info"])
 }
 
-/// The last assistant message of an export, if it is completed, has no error and OpenCode goes on to no other
-/// after it; an answer still running or failed gives nothing, and an earlier one never stands for it.
-fn last_answer(doc: &Value) -> Option<&Value> {
-    let last = doc["messages"]
-        .as_array()?
-        .iter()
-        .rev()
-        .find(|m| m["info"]["role"] == "assistant")?;
+/// The assistant messages of the last turn of an export, the newest first, if that one is completed, has no error
+/// and OpenCode goes on to no other after it; a turn still running or failed gives nothing.
+fn ended_turn<'a>(doc: &'a Value, of: Option<&str>) -> Option<Vec<&'a Value>> {
+    let messages = doc["messages"].as_array()?;
+    let its = |m: &Value, id: &str| m["info"]["id"] == id || m["info"]["parentID"] == id;
+    let from = match of {
+        Some(id) => messages.iter().position(|m| its(m, id))?,
+        None => messages
+            .iter()
+            .rposition(|m| m["info"]["role"] == "user")
+            .unwrap_or(0),
+    };
+    let its = messages[from..].iter().rev();
+    let turn: Vec<_> = its.filter(|m| m["info"]["role"] == "assistant").collect();
+    let last = turn.first()?;
     let info = &last["info"];
     let completed = info["time"]["completed"].as_u64().unwrap_or(0) > 0;
-    (completed && info["error"].is_null() && !goes_on(last)).then_some(last)
+    (completed && info["error"].is_null() && !goes_on(last)).then_some(turn)
 }
 
 /// OpenCode 1.19.6 asks the model again after a message that called a tool and after its own summary of a

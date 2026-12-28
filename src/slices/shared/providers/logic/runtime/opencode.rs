@@ -7,7 +7,7 @@ use super::super::lane::opencode::{plugin_installed, reply_of};
 use super::super::vault_line::VaultLine;
 use super::Dir;
 use super::endpoint::{Endpoint, Protocol};
-use super::filters::{ARCHIVE, Secret, reply_within_bounds, wipe};
+use super::filters::{ARCHIVE, Secret, wipe};
 use super::gateway::{ClientModel, Gateway, Upstream};
 use super::hex;
 use super::reap_child_sync;
@@ -41,12 +41,6 @@ const RESTORE: &str = "restore.json";
 
 // The shell shows the crew member's display name. Never use a routing ID as a name.
 const SESSION_TITLE: &str = "Hornhoof";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ReplyError {
-    Missing,
-    TooLarge,
-}
 
 fn bad(m: &str) -> String {
     m.to_string()
@@ -152,8 +146,7 @@ impl terminal::PaneTarget for Session {
 }
 
 /// F94: one turn of the file `bin` against a model at `url`: started as a lane's server is, the reply read
-/// as the chat reads it and as a task's line reads an export. `None`: no reply in time; the two readers
-/// apart give an empty one.
+/// as the chat and a task's line read it. `None`: no reply in time.
 pub(in super::super) async fn turn(
     bin: &Path,
     work: &Dir,
@@ -176,10 +169,7 @@ pub(in super::super) async fn turn(
         session.export().await
     };
     let export = tokio::time::timeout(patience, turned).await.ok()?.ok()?;
-    let reply = archive_reply(&export, "msg_trial").ok()?;
-    // An export's reader also keeps parts the chat hides.
-    let same = reply_of(&export).is_some_and(|all| all.ends_with(&reply));
-    Some(if same { reply } else { String::new() })
+    reply_of(&export, Some("msg_trial"))
 }
 
 impl Session {
@@ -621,42 +611,6 @@ pub(super) fn sockets_for(own: &Dir) -> std::io::Result<Option<TempDir>> {
     } else {
         Err(std::io::ErrorKind::InvalidFilename.into())
     }
-}
-
-/// Exact parent match, completed assistant turns only, visible text only.
-pub(super) fn archive_reply(data: &[u8], id: &str) -> std::result::Result<String, ReplyError> {
-    let v: Value = serde_json::from_slice(data).map_err(|_| ReplyError::Missing)?;
-    let mut out = String::new();
-    for m in v["messages"].as_array().ok_or(ReplyError::Missing)? {
-        let info = &m["info"];
-        if info["role"] != "assistant" || info["parentID"] != id {
-            continue;
-        }
-        if !info["error"].is_null() || info["time"]["completed"].as_i64().unwrap_or(0) <= 0 {
-            return Err(ReplyError::Missing);
-        }
-        for p in m["parts"].as_array().into_iter().flatten() {
-            let text = p["text"].as_str().unwrap_or("");
-            if p["type"] == "text"
-                && p["synthetic"] != true
-                && p["ignored"] != true
-                && !text.is_empty()
-            {
-                if !out.is_empty() {
-                    out.push('\n');
-                }
-                out.push_str(text);
-            }
-        }
-    }
-    let out = out.trim().to_string();
-    if out.is_empty() {
-        return Err(ReplyError::Missing);
-    }
-    if !reply_within_bounds(&out) {
-        return Err(ReplyError::TooLarge);
-    }
-    Ok(out)
 }
 
 /// Checks address and model with an ephemeral session ("Reply OK."). Returns the

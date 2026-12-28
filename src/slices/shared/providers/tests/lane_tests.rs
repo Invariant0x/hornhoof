@@ -408,6 +408,31 @@ fn journal_lines_become_records_and_replies_fold_from_them() {
     assert_eq!(ripe(&fold(&steps), HOUR), None);
     steps.push(hidden("thinking", "end_turn"));
     assert_eq!(ripe(&fold(&steps), END_SETTLE), None);
+    // The answer is the last message of the turn; what was said beside a tool on the way is not in it.
+    let of = |id: &str, block: serde_json::Value, stop: &str| {
+        rec(serde_json::json!({"type":"assistant","message":{"id":id,"content":[block],"stop_reason":stop}})).unwrap()
+    };
+    let words = |t: &str| serde_json::json!({"type":"text","text":t});
+    let tool = || serde_json::json!({"type":"tool_use","name":"Bash"});
+    let mut turn = vec![
+        Record::User,
+        of("a", words("смотрю файл"), "tool_use"),
+        of("a", tool(), "tool_use"),
+        of("b", words("готово"), "end_turn"),
+        of("b", words("{\"action\":\"tasks\"}"), "end_turn"),
+    ];
+    let said = "готово\n\n{\"action\":\"tasks\"}";
+    assert_eq!(ripe(&fold(&turn), END_SETTLE), Some(Ok(said.into())));
+    turn.push(Record::End);
+    assert_eq!(fold(&turn), Progress::Done(Ok(said.into())));
+    // A turn that ended at a tool answers with the last words said in it.
+    let mute = [
+        Record::User,
+        of("a", words("смотрю файл"), "tool_use"),
+        of("b", tool(), "tool_use"),
+        Record::End,
+    ];
+    assert_eq!(fold(&mute), Progress::Done(Ok("смотрю файл".into())));
     // An Esc ends the turn: what a person types after it is not the answer to the letter.
     for note in [
         "[Request interrupted by user]",

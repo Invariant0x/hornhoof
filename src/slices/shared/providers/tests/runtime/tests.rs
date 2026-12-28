@@ -1767,7 +1767,7 @@ esac
 }
 
 #[test]
-fn f45_08_opencode_config_limits_and_archive_reply_bounds() {
+fn f45_08_opencode_config_limits_and_a_long_reply() {
     for protocol in [Protocol::OpenAi, Protocol::Anthropic] {
         let model = gateway::ClientModel {
             id: "qwen3-local".into(),
@@ -1822,15 +1822,8 @@ fn f45_08_opencode_config_limits_and_archive_reply_bounds() {
     };
     let valid_12k = format!("{{\"roles\":\"{}\"}}", "р".repeat(12_000));
     assert_eq!(
-        opencode::archive_reply(&make_snapshot(valid_12k.clone()), "msg_1"),
-        Ok(valid_12k)
-    );
-    assert_eq!(
-        opencode::archive_reply(
-            &make_snapshot("🚀".repeat(filters::REPLY_BYTES / 4 + 1)),
-            "msg_1"
-        ),
-        Err(opencode::ReplyError::TooLarge)
+        super::super::lane::opencode::reply_of(&make_snapshot(valid_12k.clone()), Some("msg_1")),
+        Some(valid_12k)
     );
 }
 
