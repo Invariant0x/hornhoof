@@ -5948,6 +5948,9 @@ async fn a_lane_asks_the_owner_nothing() {
         .await
         .unwrap();
     let (_, line) = lane.command();
+    // No tool that waits for a person at the screen.
+    let held = ["--disallowedTools", "AskUserQuestion,EnterPlanMode,ExitPlanMode"];
+    assert!(line.windows(2).any(|w| w == held), "{line:?}");
     // With it goes the status line that tells the lane's limits.
     let skips = line
         .iter()

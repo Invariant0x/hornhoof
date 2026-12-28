@@ -152,7 +152,9 @@ pub(super) fn config(gateway: &Gateway) -> Value {
             "models": models}},
         "agent": {"task": {"mode": "primary", "tools": {"*": true},
             // Its question waits in a terminal nobody may be watching: the agent asks in its answer instead.
-            "permission": {"*": "allow", "external_directory": "allow", "question": "deny"}}}
+            "permission": {"*": "allow", "external_directory": "allow", "question": "deny"}},
+            // Nobody reads the session's title, and naming it costs a request.
+            "title": {"disable": true}}
     })
 }
 

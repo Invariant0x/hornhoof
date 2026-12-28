@@ -648,6 +648,9 @@ pub(super) fn contained_args(cli: Cli) -> &'static [&'static str] {
         // workspace the project already gave the agent.
         Cli::Claude => &[
             "--dangerously-skip-permissions",
+            // These wait for a person at the screen, and nobody watches it: the agent asks in words instead.
+            "--disallowedTools",
+            "AskUserQuestion,EnterPlanMode,ExitPlanMode",
             "--settings",
             // No line of the CLI's maker in commits or pull requests.
             r#"{"skipDangerousModePermissionPrompt":true,"attribution":{"commit":"","pr":""}}"#,

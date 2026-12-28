@@ -1785,6 +1785,8 @@ fn f45_08_opencode_config_limits_and_a_long_reply() {
         assert_eq!(cfg["agent"]["orchestrator"]["tools"]["*"], true);
         assert_eq!(cfg["agent"]["orchestrator"]["permission"]["*"], "allow");
         assert_eq!(opencode::session_rules()[0]["action"], "allow");
+        assert_eq!(opencode::session_rules()[1]["permission"], "question");
+        assert_eq!(opencode::session_rules()[1]["action"], "deny");
         let options = &cfg["provider"]["project"]["options"];
         assert_eq!(options["headerTimeout"], false);
         assert_eq!(options["chunkTimeout"], false);

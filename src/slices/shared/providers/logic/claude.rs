@@ -39,11 +39,13 @@ pub(super) fn imported_login(home: &Path) -> Option<(&'static str, String)> {
     Some(("CLAUDE_CODE_OAUTH_TOKEN", token.to_owned()))
 }
 
-/// What every start of Claude is told: not to update itself, and not to fetch the plugin marketplace, tens of
-/// megabytes in every home that nobody here needs (an agent can still add one himself).
-pub(super) const QUIET: [(&str, &str); 2] = [
+/// What every start of Claude is told: not to update itself, not to fetch the plugin marketplace, tens of
+/// megabytes in every home that nobody here needs (an agent can still add one himself), and not to spend a
+/// request of the owner's subscription on a title for a terminal nobody reads it from.
+pub(super) const QUIET: [(&str, &str); 3] = [
     ("DISABLE_AUTOUPDATER", "1"),
     ("CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL", "1"),
+    ("CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "1"),
 ];
 
 #[derive(Clone)]
