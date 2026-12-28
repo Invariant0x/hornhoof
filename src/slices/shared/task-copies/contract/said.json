@@ -1,0 +1,6 @@
+{
+  "The ship's repository cannot be read": { "ru": "Репозиторий корабля не читается", "pt-BR": "Não foi possível ler o repositório da nave" },
+  "git: working copy of task {}": { "ru": "git: копия задачи {}", "pt-BR": "git: cópia de trabalho da tarefa {}" },
+  "There is no such task": { "ru": "Такой задачи нет", "pt-BR": "Essa tarefa não existe" },
+  "The tasks cannot be read": { "ru": "Задачи не читаются", "pt-BR": "Não foi possível ler as tarefas" }
+}

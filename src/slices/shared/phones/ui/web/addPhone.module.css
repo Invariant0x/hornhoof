@@ -1,0 +1,67 @@
+/* The QR on the left, the steps and the code on the right. On a narrow screen the person may be holding the very phone
+   that cannot scan its own screen, so the code stands above the QR. */
+.addPanel {
+  display: grid;
+  grid-template-columns: minmax(0, 260px) minmax(0, 1fr);
+  grid-template-areas: "title title" "qr steps" "qr form";
+  grid-template-rows: auto auto 1fr;
+  gap: var(--ui-space-12) var(--ui-space-24);
+  align-items: start;
+  padding: var(--ui-space-16);
+  background: linear-gradient(112deg, var(--ui-surface), var(--ui-elevated));
+  border: var(--ui-border) solid var(--line);
+}
+.addPanel[data-no-qr] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "title" "steps" "form";
+  grid-template-rows: none;
+}
+.addPanel h4 {
+  grid-area: title;
+  margin: 0;
+  font: var(--ui-medium) var(--ui-size-large)/var(--ui-leading-row) var(--ui-display);
+}
+.qr {
+  grid-area: qr;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  background: var(--ui-glint);
+}
+.steps {
+  grid-area: steps;
+  margin: 0;
+  padding-left: var(--ui-space-24);
+  display: grid;
+  gap: var(--ui-space-8);
+}
+.steps li::marker {
+  color: var(--accent);
+  font-weight: var(--ui-bold);
+}
+.addForm {
+  grid-area: form;
+  display: grid;
+  gap: var(--ui-space-10);
+  justify-items: start;
+  border-top: var(--ui-border) solid var(--line);
+  padding-top: var(--ui-space-12);
+}
+.addForm > label {
+  width: min(100%, 340px);
+}
+.addForm .code input {
+  font: var(--ui-bold) var(--ui-size-heading)/var(--ui-leading-row) var(--ui-display);
+  letter-spacing: 0.35em;
+}
+@container phones (max-width: 560px) {
+  .addPanel {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "title" "steps" "form" "qr";
+    grid-template-rows: none;
+  }
+  .qr {
+    width: min(100%, 260px);
+    justify-self: center;
+  }
+}

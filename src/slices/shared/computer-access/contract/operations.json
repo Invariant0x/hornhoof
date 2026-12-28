@@ -1,0 +1,90 @@
+{
+  "line": {
+    "callers": [
+      "shared/providers"
+    ],
+    "serviceActors": {
+      "shared/providers": "providers"
+    },
+    "caller": "shared/providers, as its service account, when a line of an agent is about to start",
+    "input": {
+      "agent": "the agent of the line",
+      "task": "the task of the line; absent for a line without one"
+    },
+    "output": {
+      "url": "the listener on this computer the line asks",
+      "token": "the line's own, for Authorization: Bearer"
+    },
+    "rule": "the line gets them as HORNHOOF_COMPUTERS and HORNHOOF_COMPUTERS_LINE; the computers with access are named in the turn (`told`). POST url {computer, command} runs and streams the output, ending with a line `exit N`. PUT url?computer=&command= does the same with the request body as the input of the command: a file there. GET url?computer=&command= answers its stdout alone, as it is, and breaks off unless it ended with 0: a file back. A refusal is 409 {error} in words; no answer of a computer is waited for. A stream without `exit N` is an outcome unknown; nothing is run again. Closing the connection ends the command"
+  },
+  "line_end": {
+    "callers": [
+      "shared/providers"
+    ],
+    "serviceActors": {
+      "shared/providers": "providers"
+    },
+    "caller": "shared/providers, as its service account, when the line ends, also from a drop",
+    "input": {
+      "token": "as line gave it"
+    },
+    "output": {},
+    "rule": "the token asks nothing any more, what it runs is ended; an unknown one changes nothing"
+  },
+  "agent": {
+    "callers": [
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as its service account, after it has seen that the agent sits on the computer that asks and has a turn of this server there",
+    "input": {
+      "agent": "the agent of the turn",
+      "line": "what the computer knows its line by",
+      "ask": "what the listener there was asked, or the next piece of it"
+    },
+    "output": {
+      "status": "as the listener of a line would answer",
+      "body": "its answer, or a piece of it"
+    },
+    "rule": "the listener of a joined computer asks the ship through ports::ship_vault::ask with {agent, computer: {line, ask}}, as a phone is asked; what `ask` and `body` hold is this slice's own"
+  },
+  "carry": {
+    "callers": [
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as its service account, on both ends of the channel between the ship and a joined computer: on the computer to fill what it sends and hand over what it got, on the ship the same for that computer. At once while either side has lines or a command runs, else with every poll",
+    "input": {
+      "machine": "on the ship the 64-hex id of the computer; absent on the computer itself",
+      "ended": "true, with `machine` alone: the computer was disconnected from the ship; its switch and what ran there are forgotten, {} is answered",
+      "boot": "what the other side named itself; absent before it was heard",
+      "got": "the number of the last line of ours that the other side has",
+      "lines": "[{n, line}] of the other side: `line` is an object of serve (contract/helper.json), passed as it is"
+    },
+    "output": {
+      "boot": "this process of this side",
+      "got": "the number of the last line taken from the other side",
+      "lines": "[{n, line}] not yet confirmed, in order, at most 512 KiB together",
+      "busy": "true while this side expects lines: on the computer a helper is connected, on the ship a command of that computer is not over. Then or with lines the next exchange is soon, else with the next poll"
+    },
+    "rule": "n counts from 1 in one process. A line is given again until `got` covers it, and a number already taken is skipped. Another `boot` than before: what ran over the channel is over, lines not confirmed are dropped and never given to the new process, but an `off`, which is given to it, both count anew. A command for a computer whose helper is not connected is answered at once with `done` and an error, never kept for later. Besides the lines of serve the ship sends {t: ask, lang} to a joined computer, for its `wanted`; lang null: nothing to ask"
+  },
+  "told": {
+    "callers": [
+      "shared/inbox"
+    ],
+    "serviceActors": {
+      "shared/inbox": "inbox"
+    },
+    "caller": "shared/inbox, as its service account, when it writes what an agent's turn is told",
+    "input": {},
+    "output": {
+      "text": "the paragraph with the computers that have access and their systems; null while none has"
+    },
+    "rule": "read only"
+  }
+}
