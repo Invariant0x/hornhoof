@@ -28,62 +28,6 @@ function text(v: unknown, multiline = false) {
   return s;
 }
 
-
-// Remove harmless trailing commas and NBSP outside string literals so minor
-// small-model JSON punctuation slips do not discard an otherwise complete proposal.
-function repairJsonSyntax(input: string): string {
-  let out = "";
-  let inString = false;
-  let escaped = false;
-  for (let i = 0; i < input.length; i++) {
-    const ch = input[i]!;
-    if (inString) {
-      out += ch;
-      if (escaped) {
-        escaped = false;
-      } else if (ch === "\\") {
-        escaped = true;
-      } else if (ch === '"') {
-        inString = false;
-      }
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      out += ch;
-      continue;
-    }
-    if (ch === "\u00a0") {
-      out += " ";
-      continue;
-    }
-    if (ch === ",") {
-      let j = i + 1;
-      while (j < input.length && /[\s\u00a0]/.test(input[j]!)) j++;
-      if (input[j] === "}" || input[j] === "]") continue;
-    }
-    out += ch;
-  }
-  return out;
-}
-
-function parse(raw: string) {
-  if (typeof raw !== "string") bad();
-  const source = raw.trim();
-  const fence = /^\x60{3}(?:json)?[ \t]*(?:\r?\n|\s)([\s\S]*?)\r?\n?[ \t]*\x60{3}$/i.exec(source);
-  const body = (fence ? fence[1]! : source).trim();
-  if (!body) bad();
-  try {
-    return JSON.parse(body) as unknown;
-  } catch {
-    try {
-      return JSON.parse(repairJsonSyntax(body)) as unknown;
-    } catch {
-      bad();
-    }
-  }
-}
-
 const rows = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) && v.every(isPlainObject) ? v : bad());
 
 // The block is the server's own writing of what it read: nothing in it needs repair here.
@@ -108,45 +52,4 @@ export function decodePlan(raw: string): Plan {
       .filter((d) => typeof d.name === "string" && d.name.trim() && typeof d.purpose === "string" && d.purpose.trim())
       .map((d) => ({ name: text(d.name), purpose: text(d.purpose, true) })),
   };
-}
-
-const analysis = /<\|[^|\r\n]{1,64}\|>|<\/?(?:think|thinking|analysis|reasoning|thought)\b[^>]*>/iu;
-const jsonLike = /^(?:(?:\[|\{)|\x60{3}(?:json\b|\s*(?:\[|\{)))/i;
-const CHAT_WRAPPER_KEYS = new Set(["message", "reply", "text", "answer", "response"]);
-
-function validSafeMessage(value: unknown): string | undefined {
-  if (typeof value !== "string") return;
-  const message = value.replace(/\r\n?/g, "\n").trim();
-  if (!message || analysis.test(message) || jsonLike.test(message)) return;
-  return message;
-}
-
-function extractMessage(answer: string): string | undefined {
-  let data: unknown;
-  try {
-    data = parse(answer);
-  } catch {
-    return;
-  }
-  if (!isPlainObject(data)) return;
-  const keys = Object.keys(data);
-  if (Object.hasOwn(data, "message")) return validSafeMessage(data.message);
-  if (keys.length === 1 && CHAT_WRAPPER_KEYS.has(keys[0]!)) return validSafeMessage(data[keys[0]!]);
-  return;
-}
-
-// Ordinary conversation accepts plain display text. If a model insists on
-// returning a JSON wrapper, only its own safe message field is used — never
-// analysis tokens, schema fields or unvalidated proposals.
-export function decodeChat(raw: string): string {
-  if (typeof raw !== "string") bad();
-  const answer = raw.replace(/\r\n?/g, "\n").trim();
-  if (!answer) bad();
-  if (!jsonLike.test(answer)) {
-    if (analysis.test(answer)) bad();
-    return answer;
-  }
-  const message = extractMessage(answer);
-  if (!message) bad();
-  return message;
 }

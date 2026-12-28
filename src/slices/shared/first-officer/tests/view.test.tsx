@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { LocaleProvider } from "#locale";
 import type { Directory } from "@contract";
-import { decodeChat, decodePlan } from "../ui/web/decode";
+import { decodePlan } from "../ui/web/decode";
 import { delivered, discuss, restoreThread, scope, useMission } from "../ui/web/mission";
 import { mission } from "../ui/web/missionCopy";
 import { PlanCard } from "../ui/web/PlanCard";
@@ -61,7 +61,6 @@ const second = {
   ],
 };
 const payload = { title: "Publish a website", result: "Receive one enquiry", branches: [first, second] };
-const json = JSON.stringify(payload);
 const thread: Discussion = { kind: "main" };
 
 test("the plan card shows the plan and nothing to press", () => {
@@ -96,10 +95,8 @@ test("the first message and short follow-ups stay plain text with no JSON prompt
   expect(send.mock.calls[0]![2]).toBe("привет, по русски давай говорить");
   expect(initial.message).toBe("Привет! Конечно, говорим по-русски.");
 
-  // If a stubborn model still wraps a greeting in JSON, use only its safe message without technical errors or leaks.
-  send.mockResolvedValueOnce(
-    '\x60\x60\x60json\n{"title":"Hidden","analysis":"secret","branches":[],"message":"Конечно, говорим по-русски."}\n\x60\x60\x60',
-  );
+  const wrapper = '{"message":"Готово."}';
+  send.mockResolvedValueOnce(wrapper);
   const wrapped = await discuss(initial.next!, "что?", send, style, "en");
   expect(send).toHaveBeenCalledTimes(2);
   expect(send.mock.calls[1]![1]).toEqual([
@@ -107,21 +104,12 @@ test("the first message and short follow-ups stay plain text with no JSON prompt
     { role: "assistant", text: initial.message },
   ]);
   expect(send.mock.calls[1]![0]).not.toContain(initial.message);
-  expect(wrapped.message).toBe("Конечно, говорим по-русски.");
+  // Nobody asks for a wrapper: the line is as it came, live as in the history.
+  expect(wrapped.message).toBe(wrapper);
 
-  // Analysis tokens and wrappers without a safe message are never leaked; a plan block is not a line of talk.
-  for (const bad of [
-    "<think>internal reasoning</think>Привет",
-    "<|channel|>analysis<|message|>Привет",
-    '{"message":"<think>secret</think>Привет"}',
-    '{"branches":[]}',
-    json,
-  ]) {
-    expect(() => decodeChat(bad)).toThrow();
-  }
-  const unsolicited = await discuss(thread, "привет", async () => json, "", "ru");
-  expect(unsolicited.message).toBe(mission.ru.invalid);
-  expect(unsolicited.next).toBeUndefined();
+  const empty = await discuss(thread, "привет", async () => " \n", "", "ru");
+  expect(empty.message).toBe(mission.ru.invalid);
+  expect(empty.next).toBeUndefined();
 });
 
 test("useMission keeps host compatibility and localizes its words", () => {
@@ -174,9 +162,9 @@ test("a failed turn rejects with a localized reason, mutates nothing and is neve
   expect(send).toHaveBeenCalledTimes(1);
   expect(denied.next).toBeUndefined();
   expect(() => delivered(denied)).toThrow(mission["pt-BR"].access);
-  const garbled = await discuss(open, "Ask", async () => '{"branches":[]}', "", "ru");
-  expect(garbled.next).toBeUndefined();
-  expect(() => delivered(garbled)).toThrow(mission.ru.invalid);
+  const empty = await discuss(open, "Ask", async () => " ", "", "ru");
+  expect(empty.next).toBeUndefined();
+  expect(() => delivered(empty)).toThrow(mission.ru.invalid);
   expect(open).toEqual(snapshot);
   expect(delivered({ message: "" })).toBe("");
   expect(delivered({ message: "ok", next: open })).toBe("ok");

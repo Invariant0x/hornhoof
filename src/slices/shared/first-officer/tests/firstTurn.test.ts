@@ -59,7 +59,7 @@ test("a failed opening shows no line from the agent and keeps the thread as it w
   const result = await openConversation({ kind: "main" }, fail, "", "en");
   expect(result.next).toBeUndefined();
   expect(result.message).toBe(mission.en.limit);
-  const bad = await openConversation({ kind: "main" }, vi.fn(async () => '{"plan":{}}'), "", "en");
+  const bad = await openConversation({ kind: "main" }, vi.fn(async () => " "), "", "en");
   expect(bad.next).toBeUndefined();
 });
 

@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Directory } from "@contract";
 import { useLocale, type Language } from "#locale";
 import { officerOf } from "../../../crew/ui/web";
-import { decodeChat } from "./decode";
 import { dialoguePrompt, openingPrompt, type Discussion, type Line } from "./protocol";
 import { mission } from "./missionCopy";
 
@@ -12,6 +11,7 @@ type Waiting = { requestId: string; text: string };
 type HandOver = (letter: Waiting, prompt: string, history: readonly Line[], displayMessage: string) => Promise<string>;
 type Send = (prompt: string, history: readonly Line[], displayMessage: string) => Promise<string>;
 const size = (s: string) => [...s].length;
+const lineOf = (text: string) => text.replace(/\r\n?/g, "\n").trim();
 const HISTORY_LINES = 12;
 const HISTORY_CHARS = 32_000;
 /**
@@ -93,13 +93,9 @@ export async function discuss(
   } catch (error) {
     return { message: sendError(error, t) };
   }
-  // A plan is not read here: the server cuts it off the words.
-  let message: string;
-  try {
-    message = decodeChat(answer);
-  } catch {
-    return { message: t.invalid };
-  }
+  // As the history has it: the server cut off the words what was meant for it, a plan too.
+  const message = lineOf(answer);
+  if (!message) return { message: t.invalid };
   return { message, next: append(thread, input, message) };
 }
 
@@ -125,12 +121,9 @@ export async function openConversation(
   } catch (error) {
     return { message: sendError(error, t) };
   }
-  try {
-    const message = decodeChat(answer);
-    return { message, next: { ...thread, history: [{ role: "assistant", text: message }] } };
-  } catch {
-    return { message: t.invalid };
-  }
+  const message = lineOf(answer);
+  if (!message) return { message: t.invalid };
+  return { message, next: { ...thread, history: [{ role: "assistant", text: message }] } };
 }
 
 export function scope(team: Directory) {
@@ -168,7 +161,7 @@ export function restoreThread(
   }
   const clean: Line[] = [];
   for (const line of lines) {
-    const text = line.text.replace(/\r\n?/g, "\n").trim();
+    const text = lineOf(line.text);
     if (!text) continue;
     clean.push({ role: line.role, text });
   }
