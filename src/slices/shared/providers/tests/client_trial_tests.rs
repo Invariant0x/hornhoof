@@ -20,7 +20,10 @@ fn claude(shown: &str, printed: &str, journal: &str) -> String {
     format!(
         r#"case "$1" in setup-token) echo '{printed}'; exec sleep 600;; esac
 if [ -z "$ANTHROPIC_BASE_URL" ]; then echo '{shown}'; exec sleep 600; fi
-echo '> '; read -r asked
+stty -icanon -echo; echo '> '
+# Control and G calls the "editor", which writes the letter; Enter sends it.
+dd bs=1 count=1 >/dev/null 2>&1; $VISUAL "$CLAUDE_CONFIG_DIR/draft"
+asked=$(head -n 1 "$CLAUDE_CONFIG_DIR/draft" | tr -d '"\\'); dd bs=1 count=1 >/dev/null 2>&1
 said=$(curl -s "$ANTHROPIC_BASE_URL/v1/messages" -d '{{"messages":[{{"content":[{{"type":"tool_result","content":"hh-ran"}}]}}]}}' | grep -o 'hh-trial-text')
 mkdir -p "$CLAUDE_CONFIG_DIR/projects/p"
 {{ printf '{{"type":"user","message":{{"content":"%s"}}}}\n' "$asked"; {journal}; }} > "$CLAUDE_CONFIG_DIR/projects/p/$2.jsonl"
