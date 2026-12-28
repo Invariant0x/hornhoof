@@ -943,18 +943,28 @@ impl Place {
     }
 
     /// What a disconnected computer left of the task, beside its branch ([`Place::accept_aside`]), to the
-    /// repository's remote under the same names.
-    pub(super) fn push_aside(&self, target: &Target) {
+    /// repository's remote under the same names; the remote is asked only when one is not there yet.
+    /// `false` when it did not go.
+    pub(super) fn push_aside(&self, target: &Target) -> bool {
         if target.is_own() {
-            return;
+            return true;
         }
-        let spec = format!(
-            "refs/heads/left-{0}-*:refs/heads/left-{0}-*",
-            target.branch()
-        );
-        let _ = self
-            .mirror(target)
-            .and_then(|mirror| self.remote(&mirror, target, &["push", "origin", &spec]));
+        let names = format!("refs/heads/left-{}-*", target.branch());
+        let format = "--format=%(objectname) %(refname:strip=2)";
+        let send = || {
+            let mirror = self.mirror(target)?;
+            let left = self.run(&mirror, Reach::Local, &["for-each-ref", format, &names])?;
+            for (commit, name) in left.out.lines().filter_map(|line| line.split_once(' ')) {
+                let there = self.commit_of(&mirror, &format!("refs/remotes/origin/{name}"))?;
+                if there.as_deref() != Some(commit) {
+                    let spec = format!("{names}:{names}");
+                    let sent = self.remote(&mirror, target, &["push", "origin", &spec])?;
+                    return Ok(sent.ok());
+                }
+            }
+            Ok::<_, Refusal>(true)
+        };
+        send().unwrap_or(false)
     }
 
     /// Whether the task's branch, at `head`, holds `commit` already.

@@ -2603,6 +2603,28 @@ fn replaced_work_the_repository_has_not_is_put_aside() {
     assert_eq!(aside, left, "what the repository holds is not put aside");
 }
 
+/// What was put aside while the repository did not answer goes there later, as the task's branch does.
+#[test]
+fn work_put_aside_is_sent_later() {
+    let d = desk("aside-later");
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let copy = d.w.place.root().join("copies/t1");
+    commit(&copy, "a.txt", "a\n", "a");
+    let unsent = hand_in(&d.w, &d.t);
+    sh(&copy, &["reset", "-q", "--hard", "HEAD~1"]);
+    let head = d.bundle_work(&mira, "b.txt");
+    let away = d.w.dir.join("away.git");
+    std::fs::rename(&d.w.remote, &away).unwrap();
+    d.accept(&mira, work_turn(&head)).unwrap();
+    let data = load(&d.store).ok().unwrap();
+    assert!(unsent_in(&d.w.place, &data).0);
+    std::fs::rename(&away, &d.w.remote).unwrap();
+    assert!(!unsent_in(&d.w.place, &data).0);
+    let left = format!("refs/heads/left-task-t1-{}", &unsent[..8]);
+    assert_eq!(sh(&d.w.remote, &["rev-parse", "task-t1"]), head);
+    assert_eq!(sh(&d.w.remote, &["rev-parse", &left]), unsent);
+}
+
 /// The work handed in goes on to the repository under the task's own branch; the base is not touched.
 #[test]
 fn a_hand_in_sends_the_tasks_branch_to_the_repository() {
