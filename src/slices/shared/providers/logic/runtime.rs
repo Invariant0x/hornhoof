@@ -466,16 +466,15 @@ impl Room {
             return Err(StatusCode::CONFLICT);
         }
         let save_res = self.archive.write(&snapshot);
-        let answer = opencode::archive_reply(&snapshot, &msg_id);
+        let answer = super::lane::opencode::reply_of(&snapshot, Some(&msg_id));
         wipe(&mut snapshot);
         if save_res.is_err() {
             return Err(StatusCode::INTERNAL_SERVER_ERROR);
         }
-        let answer = answer.map_err(|e| match e {
-            opencode::ReplyError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            opencode::ReplyError::Missing => lost("reply", "none in the export"),
-        })?;
-        let clean = self.redactor(&gw, &session).scrub(&answer);
+        let answer = answer
+            .filter(|said| !said.trim().is_empty())
+            .ok_or_else(|| lost("reply", "none in the export"))?;
+        let clean = self.redactor(&gw, &session).scrub(answer.trim());
         if !filters::reply_within_bounds(&clean) {
             return Err(StatusCode::PAYLOAD_TOO_LARGE);
         }

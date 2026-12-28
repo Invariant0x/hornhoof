@@ -357,24 +357,19 @@ pub(super) enum Tail {
     Stopped { texted: bool },
 }
 
-/// Folds the records after our paste into a reply. It is complete at the CLI's record of the turn's end, at an
-/// error line, or at a final `stop_reason` (anything but `tool_use`) of a message written whole. On a line of a
-/// split message a final stop says only how the message ended: [`ripe`] judges it by the quiet after it.
+/// Folds the records after our paste into a reply: the last message of the turn that has words. It is complete at the CLI's
+/// record of the turn's end, at an error line, or at a final `stop_reason` (anything but `tool_use`) of a
+/// message written whole. On a line of a split message a final stop says only how the message ended: [`ripe`]
+/// judges it by the quiet after it.
 pub(super) fn fold(records: &[Record]) -> Progress {
     let Some(first) = records.iter().position(|r| *r == Record::User) else {
         return Progress::Waiting;
     };
-    let mut parts: Vec<(Option<String>, String)> = Vec::new();
+    // The last message with words, by its id, and its texts: what was said on the way is not the answer.
+    let (mut last, mut parts): (Option<&Option<String>>, Vec<&str>) = (None, Vec::new());
     let mut tail = Tail::Open;
     // The end of the turn before may be written after our message: it ends nothing here.
     let mut answering = false;
-    let joined = |parts: &[(Option<String>, String)]| {
-        parts
-            .iter()
-            .map(|(_, t)| t.trim())
-            .collect::<Vec<_>>()
-            .join("\n\n")
-    };
     for r in &records[first + 1..] {
         let (text, message, stop, error, split) = match r {
             Record::Assistant {
@@ -384,14 +379,14 @@ pub(super) fn fold(records: &[Record]) -> Progress {
                 error,
                 split,
             } => (text, message, stop, *error, *split),
-            Record::End if answering => return Progress::Done(reply_of(joined(&parts))),
+            Record::End if answering => return Progress::Done(reply_of(parts.join("\n\n"))),
             Record::End | Record::User | Record::Queued => continue,
         };
         answering = true;
         if error {
             // An Esc after a message that ended with its words takes nothing from the reply.
             if text.is_empty() && matches!(tail, Tail::Stopped { texted: true }) {
-                return Progress::Done(reply_of(joined(&parts)));
+                return Progress::Done(reply_of(parts.join("\n\n")));
             }
             let lower = text.to_lowercase();
             let limit = ["limit", "429", "overloaded", "quota"]
@@ -400,10 +395,13 @@ pub(super) fn fold(records: &[Record]) -> Progress {
             return Progress::Done(Err(if limit { Said::Limit } else { Said::Failed }));
         }
         if !text.trim().is_empty() {
+            if last != Some(message) {
+                last = Some(message);
+                parts.clear();
+            }
             // One API message may be written as several lines; the same text twice is one text.
-            let seen = parts.iter().any(|(m, t)| m == message && t == text);
-            if !seen {
-                parts.push((message.clone(), text.clone()));
+            if !parts.contains(&text.trim()) {
+                parts.push(text.trim());
             }
             tail = Tail::Text;
         } else if stop.is_none() {
@@ -413,14 +411,14 @@ pub(super) fn fold(records: &[Record]) -> Progress {
             Some("tool_use") if split => tail = Tail::Open,
             Some("tool_use") | None => {}
             Some(_) if split => {
-                let texted = parts.iter().any(|(m, _)| m == message);
+                let texted = last == Some(message);
                 tail = Tail::Stopped { texted };
             }
-            Some(_) => return Progress::Done(reply_of(joined(&parts))),
+            Some(_) => return Progress::Done(reply_of(parts.join("\n\n"))),
         }
     }
     Progress::Writing {
-        text: joined(&parts),
+        text: parts.join("\n\n"),
         tail,
     }
 }
@@ -2108,7 +2106,7 @@ impl NativeLane {
                 }
                 let seen = opencode::model_of(&export).map(|model| (model, facts_cache::now_ms()));
                 *locked(&self.seen_model) = seen;
-                match opencode::reply_of(&export) {
+                match opencode::reply_of(&export, None) {
                     Some(reply) if reply.is_empty() => {
                         Err(self.failed("the answer of OpenCode has no words"))
                     }

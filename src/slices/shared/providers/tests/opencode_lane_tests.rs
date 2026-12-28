@@ -437,7 +437,7 @@ fn the_reply_is_that_of_the_last_completed_answer() {
         user,
         assistant("second", 9, Value::Null)
     ]));
-    assert_eq!(reply_of(&done).as_deref(), Some("second"));
+    assert_eq!(reply_of(&done, None).as_deref(), Some("second"));
     // Still running, or failed: no reply taken from it, and never an earlier one instead.
     let running = export(json!([
         user,
@@ -445,12 +445,12 @@ fn the_reply_is_that_of_the_last_completed_answer() {
         user,
         assistant("partial", 0, Value::Null)
     ]));
-    assert_eq!(reply_of(&running), None);
+    assert_eq!(reply_of(&running, None), None);
     let failed = export(json!([
         user,
         assistant("x", 9, json!({"name": "APIError"}))
     ]));
-    assert_eq!(reply_of(&failed), None);
+    assert_eq!(reply_of(&failed, None), None);
     // OpenCode goes on after a message that called a tool and after its own summary.
     let mut called = assistant("I will look", 9, Value::Null);
     called["parts"]
@@ -460,18 +460,44 @@ fn the_reply_is_that_of_the_last_completed_answer() {
     let mut summary = assistant("## Goal", 9, Value::Null);
     summary["info"]["summary"] = json!(true);
     for on in [called, summary] {
-        assert_eq!(reply_of(&export(json!([user, on]))), None);
+        assert_eq!(reply_of(&export(json!([user, on])), None), None);
     }
     // An answer that ended with no words is one all the same.
     let mut silent = assistant("", 9, Value::Null);
     silent["parts"] = json!([]);
     assert_eq!(
-        reply_of(&export(json!([user, silent]))).as_deref(),
+        reply_of(&export(json!([user, silent])), None).as_deref(),
         Some("")
     );
+    // Of one turn: what was said on the way is not the answer, nor is that of the turn before.
+    let asked = |id: &str| json!({"info": {"id": id, "role": "user"}, "parts": []});
+    let mut way = assistant("I will look", 5, Value::Null);
+    way["parts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type": "tool"}));
+    // Ended with no words after some: those are the answer, not a turn that failed.
+    for of in [None, Some("m1")] {
+        let ended = export(json!([asked("m1"), way, silent]));
+        assert_eq!(reply_of(&ended, of).as_deref(), Some("I will look"));
+    }
+    let told = export(json!([
+        asked("m1"),
+        assistant("before", 3, Value::Null),
+        asked("m2"),
+        way,
+        assistant("answer", 9, Value::Null)
+    ]));
+    assert_eq!(reply_of(&told, Some("m2")).as_deref(), Some("answer"));
+    let unanswered = export(json!([
+        asked("m1"),
+        assistant("before", 3, Value::Null),
+        asked("m2")
+    ]));
+    assert_eq!(reply_of(&unanswered, Some("m2")), None);
     // Nothing made up from what is not an export.
-    assert_eq!(reply_of(b"not json"), None);
-    assert_eq!(reply_of(b"{}"), None);
+    assert_eq!(reply_of(b"not json", None), None);
+    assert_eq!(reply_of(b"{}", None), None);
 }
 
 /// The export a lane reads is the stand-in's, run through the copy's entry: the reply comes from there.
@@ -487,7 +513,7 @@ fn the_reply_is_read_from_the_export_run_in_the_copy() {
     .unwrap();
     let out = scene.run(&export_line(&scene.copy(), &scene.bin, "ses_1").unwrap());
     assert!(out.status.success());
-    assert_eq!(reply_of(&out.stdout).as_deref(), Some("ok"));
+    assert_eq!(reply_of(&out.stdout, None).as_deref(), Some("ok"));
 }
 
 #[test]
