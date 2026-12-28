@@ -1,0 +1,3238 @@
+//! Behaviour of task copies on local Git only: a temporary folder holds a local bare repository standing
+//! for the department's remote and a separate clone standing for somebody else's work. No network.
+
+use super::copies::{Place, Target};
+use super::git::Transports;
+use super::*;
+use app_platform::storage::DEFAULT_QUOTA_BYTES;
+use std::path::Path as FsPath;
+use std::process::Command;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+/// Git for setting up the scene (not the slice's runner): fixed identity, local transport allowed.
+fn sh(dir: &FsPath, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=Tester",
+            "-c",
+            "user.email=tester@example.test",
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "protocol.file.allow=always",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?} in {}: {}",
+        dir.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+fn write(path: &FsPath, text: &str) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(path, text).unwrap();
+}
+
+fn commit(dir: &FsPath, file: &str, text: &str, message: &str) -> String {
+    write(&dir.join(file), text);
+    sh(dir, &["add", "-A"]);
+    sh(dir, &["commit", "-q", "-m", message]);
+    sh(dir, &["rev-parse", "HEAD"])
+}
+
+/// A temporary world in a folder the platform hands the slice: `remote.git` (the department's
+/// repository), `other/` (somebody else's clone), and the copies root `root/` given to the place as a `Dir`.
+struct World {
+    scene: super::super::TempDir,
+    dir: std::path::PathBuf,
+    remote: std::path::PathBuf,
+    other: std::path::PathBuf,
+    place: Place,
+    /// The address the tasks' repository has in the record: the folder of `remote.git`.
+    address: String,
+}
+
+impl World {
+    fn new(name: &str) -> Self {
+        let scene = super::super::resources().temp(name).unwrap();
+        let dir = scene.path().to_path_buf();
+        let remote = dir.join("remote.git");
+        sh(&dir, &["init", "-q", "--bare", "remote.git"]);
+        sh(&dir, &["clone", "-q", remote.to_str().unwrap(), "other"]);
+        let other = dir.join("other");
+        sh(&other, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+        commit(&other, "README.md", "shop\n", "start");
+        commit(
+            &other,
+            ".gitignore",
+            "node_modules/\nsecret.env\n",
+            "ignore",
+        );
+        sh(&other, &["push", "-q", "origin", "main"]);
+        let place = Place::open(
+            scene.sub_create("root", 0o700).unwrap(),
+            Transports::HttpsAndLocal,
+        );
+        Self {
+            address: remote.to_string_lossy().into_owned(),
+            scene,
+            dir,
+            remote,
+            other,
+            place,
+        }
+    }
+
+    fn target(&self, task: &str) -> Target {
+        Target {
+            task_id: task.into(),
+            department_id: "dept-1".into(),
+            repository_id: "repo-1".into(),
+            url: self.address.clone(),
+            base: "main".into(),
+            folder: "shop".into(),
+        }
+    }
+
+    fn remote_main(&self) -> String {
+        sh(&self.remote, &["rev-parse", "refs/heads/main"])
+    }
+
+    fn mirror_ref(&self, name: &str) -> String {
+        sh(
+            &self.place.root().join("mirrors/dept-1/shop.git"),
+            &["rev-parse", name],
+        )
+    }
+}
+
+/// Decision B: the lane's hand-in after a turn: the task's branch of the agent's clone, bundled into a file
+/// of the test, taken by the server at the clone's head. Returns that head.
+fn hand_in(w: &World, target: &Target) -> String {
+    let copy = w.place.root().join("copies").join(&target.task_id);
+    let head = sh(&copy, &["rev-parse", "HEAD"]);
+    let out = w.dir.join(format!("{}-{head}.bundle", target.task_id));
+    let bundle = bundle_of(&copy, &out, &[target.branch().as_str()]);
+    assert_eq!(w.place.accept(target, bundle, &head).unwrap(), head);
+    head
+}
+
+/// A copy as an earlier version made it: a worktree of the mirror in the copy's place, on the task's
+/// branch (`git worktree add`, absolute git dir). The task's mirror and branch are prepared first.
+fn copy_made_before(w: &World, target: &Target) -> std::path::PathBuf {
+    let (copy, _) = w.place.prepare(target).unwrap();
+    std::fs::remove_dir_all(&copy).unwrap();
+    let mirror = w.place.root().join("mirrors/dept-1/shop.git");
+    sh(
+        &mirror,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            copy.to_str().unwrap(),
+            &target.branch(),
+        ],
+    );
+    assert!(copy.join(".git").is_file());
+    copy
+}
+
+#[test]
+fn each_task_works_in_its_own_copy_on_its_own_branch_from_the_base() {
+    let w = World::new("own");
+    let (one, base) = w.place.prepare(&w.target("t1")).unwrap();
+    let (two, _) = w.place.prepare(&w.target("t2")).unwrap();
+    assert_eq!(one, w.place.root().join("copies/t1"));
+    assert_eq!(two, w.place.root().join("copies/t2"));
+    assert_eq!(base, w.remote_main());
+    assert_eq!(sh(&one, &["symbolic-ref", "--short", "HEAD"]), "task-t1");
+    assert_eq!(sh(&two, &["symbolic-ref", "--short", "HEAD"]), "task-t2");
+    assert_eq!(sh(&one, &["rev-parse", "HEAD"]), w.remote_main());
+    assert!(one.join("README.md").is_file());
+    // One mirror per department and folder, shared by its tasks: exactly one folder, nothing beside it.
+    let mut beside: Vec<(String, bool)> = std::fs::read_dir(w.place.root().join("mirrors/dept-1"))
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let name = entry.file_name().into_string().unwrap();
+            (name, entry.file_type().unwrap().is_dir())
+        })
+        .collect();
+    beside.sort();
+    assert_eq!(beside, [("shop.git".to_owned(), true),]);
+
+    // Work started in a copy survives preparing it again and does not leak into the other copy.
+    write(&one.join("draft.txt"), "half done\n");
+    let (again, _) = w.place.prepare(&w.target("t1")).unwrap();
+    assert_eq!(again, one);
+    assert_eq!(
+        std::fs::read_to_string(one.join("draft.txt")).unwrap(),
+        "half done\n"
+    );
+    assert!(!two.join("draft.txt").exists());
+}
+
+/// feature.json: a copy with uncommitted, unintegrated or unrecoverable work is not removed. Decision B:
+/// the agent's clone is proven clean only by reading it as data, never by Git in it: its HEAD on the
+/// task's branch, that branch at the commit last taken from its bundle and no other ref, and every file
+/// the bytes of that commit's tree (listed and read by Git on the mirror). Anything else keeps it, and
+/// the refusal names what.
+#[test]
+fn a_copy_with_work_that_would_be_lost_is_kept_and_says_why() {
+    let w = World::new("keep");
+    let t = w.target("t1");
+    let (copy, _) = w.place.prepare(&t).unwrap();
+    let kept = |what: &str| -> Vec<String> {
+        let refused = w.place.remove(&t).unwrap_err();
+        assert_eq!(refused.code, "copy_has_work", "{what}: {}", refused.message);
+        assert!(
+            copy.join("README.md").is_file(),
+            "{what}: the clone was removed"
+        );
+        refused.files
+    };
+    let mode = |path: &FsPath, bits: u32| {
+        std::fs::set_permissions(
+            path,
+            <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(bits),
+        )
+        .unwrap();
+    };
+
+    // A tracked file changed (same size too), deleted, made executable, or swapped for a link.
+    write(&copy.join("README.md"), "shoq\n");
+    assert_eq!(kept("changed"), ["README.md"]);
+    write(&copy.join("README.md"), "shop\n");
+    std::fs::remove_file(copy.join(".gitignore")).unwrap();
+    assert_eq!(kept("deleted"), [".gitignore"]);
+    write(&copy.join(".gitignore"), "node_modules/\nsecret.env\n");
+    mode(&copy.join("README.md"), 0o755);
+    assert_eq!(kept("executable"), ["README.md"]);
+    mode(&copy.join("README.md"), 0o644);
+    std::fs::rename(copy.join("README.md"), w.dir.join("readme-aside")).unwrap();
+    std::os::unix::fs::symlink(w.dir.join("readme-aside"), copy.join("README.md")).unwrap();
+    assert_eq!(kept("a link for a file"), ["README.md"]);
+    std::fs::remove_file(copy.join("README.md")).unwrap();
+    std::fs::rename(w.dir.join("readme-aside"), copy.join("README.md")).unwrap();
+
+    // Files the commit does not hold: untracked, ignored, a link.
+    write(&copy.join("notes.txt"), "uncommitted\n");
+    assert_eq!(kept("untracked"), ["notes.txt"]);
+    std::fs::remove_file(copy.join("notes.txt")).unwrap();
+    write(&copy.join("secret.env"), "KEY=1\n");
+    write(&copy.join("node_modules/pkg/index.js"), "x\n");
+    assert_eq!(
+        kept("ignored"),
+        ["secret.env"],
+        "build output does not keep a copy"
+    );
+    std::fs::remove_file(copy.join("secret.env")).unwrap();
+    std::os::unix::fs::symlink("/", copy.join("root-link")).unwrap();
+    assert_eq!(kept("a link"), ["root-link"]);
+    std::fs::remove_file(copy.join("root-link")).unwrap();
+
+    // History the mirror lacks: a stash (its commit lives in the reflog too), packed-refs naming a commit
+    // the mirror never got, a merge left half done, a commit never handed in. A ref at a commit the
+    // mirror holds loses nothing.
+    let head = sh(&copy, &["rev-parse", "HEAD"]);
+    sh(&copy, &["update-ref", "refs/tags/v1", &head]);
+    write(&copy.join("README.md"), "stashed\n");
+    sh(&copy, &["stash", "-q"]);
+    assert!(!kept("a stash").is_empty());
+    sh(&copy, &["stash", "drop", "-q"]);
+    let packed = copy.join(".git/packed-refs");
+    write(
+        &packed,
+        &format!(
+            "# pack-refs with: peeled fully-peeled sorted \n{} refs/heads/ghost\n",
+            "1".repeat(40)
+        ),
+    );
+    assert!(!kept("packed-refs naming a commit the mirror lacks").is_empty());
+    std::fs::remove_file(&packed).unwrap();
+    write(&copy.join(".git/MERGE_HEAD"), &format!("{head}\n"));
+    assert!(!kept("a merge left half done").is_empty());
+    std::fs::remove_file(copy.join(".git/MERGE_HEAD")).unwrap();
+    // N1 (F65): ORIG_HEAD and AUTO_MERGE name commits too; one the mirror lacks is work.
+    for name in ["ORIG_HEAD", "AUTO_MERGE"] {
+        let file = copy.join(".git").join(name);
+        write(&file, &format!("{}\n", "2".repeat(40)));
+        assert_eq!(kept(name), [format!(".git/{name}")]);
+        std::fs::remove_file(&file).unwrap();
+    }
+    commit(&copy, "feature.txt", "f\n", "Not handed in");
+    kept("a commit not handed in");
+    hand_in(&w, &t);
+    assert_eq!(
+        w.place.remove(&t).unwrap_err().code,
+        "copy_has_work",
+        "taken, not integrated"
+    );
+    assert!(copy.join("feature.txt").is_file(), "nothing was removed");
+}
+
+/// What comes back by itself keeps no clone: build output at the top (MADE_AGAIN) and empty folders. A
+/// clone of the commit last taken, whose branch the repository holds, goes as a folder, and its own config
+/// never runs.
+#[test]
+fn a_clone_holding_only_what_comes_back_by_itself_is_removed() {
+    let w = World::new("keep-rebuildable");
+    let t = w.target("t1");
+    let (copy, _) = w.place.prepare(&t).unwrap();
+    commit(&copy, "src/a.txt", "a\n", "Work");
+    hand_in(&w, &t);
+    w.place.push_task(&t);
+    write(&copy.join("node_modules/pkg/index.js"), "x\n");
+    write(&copy.join("__pycache__/out"), "xyz\n");
+    std::fs::create_dir_all(copy.join("empty/inside")).unwrap();
+    // R3: only at the top; deeper down it is work like any file.
+    write(&copy.join("src/target/out"), "x\n");
+    let refused = w.place.remove(&t).unwrap_err();
+    assert_eq!(
+        (refused.code, refused.files),
+        ("copy_has_work", vec!["src/target/out".to_owned()])
+    );
+    std::fs::remove_dir_all(copy.join("src/target")).unwrap();
+    // R4: what was let go is named.
+    let removed = w.place.remove(&t).unwrap();
+    let skipped: Vec<(&str, u64, u64)> = removed
+        .skipped
+        .iter()
+        .map(|s| (s.dir.as_str(), s.files, s.bytes))
+        .collect();
+    assert_eq!(skipped, [("__pycache__", 1, 4), ("node_modules", 1, 2)]);
+    assert!(!copy.exists());
+}
+
+/// What an agent's `git fetch` brought is the repository's, not work: others' branches, a base that moved
+/// on, the tags. A tag made in the clone alone is work.
+#[test]
+fn a_clone_that_fetched_from_the_repository_is_removed() {
+    let w = World::new("keep-fetched");
+    let t = w.target("t1");
+    sh(&w.other, &["tag", "-a", "v1", "-m", "First"]);
+    sh(&w.other, &["push", "-q", "origin", "v1"]);
+    let (copy, _) = w.place.prepare(&t).unwrap();
+    commit(&w.other, "next.txt", "next\n", "The base moves on");
+    sh(&w.other, &["push", "-q", "origin", "main"]);
+    sh(&w.other, &["switch", "-q", "-c", "theirs"]);
+    commit(&w.other, "theirs.txt", "theirs\n", "Another's branch");
+    sh(&w.other, &["push", "-q", "origin", "theirs"]);
+    sh(&copy, &["fetch", "-q", "origin"]);
+    sh(&copy, &["branch", "-q", "-f", "main", "origin/main"]);
+    commit(&copy, "a.txt", "a\n", "Work");
+    hand_in(&w, &t);
+    w.place.push_task(&t);
+    w.place.fetch_all(&t);
+    assert_eq!(sh(&copy, &["tag"]), "v1");
+    sh(&copy, &["tag", "-a", "mine", "-m", "Mine"]);
+    let refused = w.place.remove(&t).unwrap_err();
+    assert_eq!(
+        (refused.code, refused.files),
+        ("copy_has_work", vec![".git/refs/tags/mine".to_owned()])
+    );
+    sh(&copy, &["tag", "-d", "mine"]);
+    w.place.remove(&t).unwrap();
+    assert!(!copy.exists());
+}
+
+/// What the clone says the repository holds is asked of the repository: a branch sent and then deleted there
+/// stands in the copy alone.
+#[test]
+fn a_clone_whose_sent_branch_was_deleted_in_the_repository_is_kept() {
+    let w = World::new("keep-unsent");
+    let t = w.target("t1");
+    let (copy, _) = w.place.prepare(&t).unwrap();
+    sh(&copy, &["switch", "-q", "-c", "side"]);
+    commit(&copy, "side.txt", "side\n", "Aside");
+    sh(&copy, &["push", "-q", "origin", "side"]);
+    sh(&copy, &["switch", "-q", "task-t1"]);
+    sh(&copy, &["branch", "-q", "-D", "side"]);
+    sh(&w.remote, &["update-ref", "-d", "refs/heads/side"]);
+    w.place.fetch_all(&t);
+    assert_eq!(
+        w.place.remove(&t).err().map(|r| r.code),
+        Some("copy_has_work")
+    );
+    assert!(copy.exists());
+}
+
+/// Another's commit on top of the task's branch leaves the task's work in the repository.
+#[test]
+fn work_stays_sent_when_its_branch_moves_on_in_the_repository() {
+    let w = World::new("sent-moved");
+    let t = w.target("t1");
+    let (copy, _) = w.place.prepare(&t).unwrap();
+    commit(&copy, "a.txt", "a\n", "Work");
+    hand_in(&w, &t);
+    assert!(w.place.try_push_task(&t).unwrap());
+    sh(&w.other, &["fetch", "-q", "origin"]);
+    sh(&w.other, &["switch", "-q", "task-t1"]);
+    commit(&w.other, "b.txt", "b\n", "On top");
+    sh(&w.other, &["push", "-q", "origin", "task-t1"]);
+    w.place.fetch_all(&t);
+    assert!(w.place.waits_in_repository(&t).unwrap());
+    assert!(!w.place.try_push_task(&t).unwrap());
+}
+
+/// R1, R2: build output is let go only as a real folder at the top, and only what the commit does not
+/// hold: `target` as a link is work, and a file of the commit under `target/` is checked like any other.
+#[test]
+fn build_output_is_let_go_only_as_a_real_folder_and_only_untracked() {
+    let w = World::new("keep-target");
+    sh(&w.other, &["checkout", "-q", "main"]);
+    commit(&w.other, "target/keep.txt", "kept\n", "A file under target");
+    sh(&w.other, &["push", "-q", "origin", "main"]);
+    let t = w.target("t1");
+    let (copy, _) = w.place.prepare(&t).unwrap();
+    write(&copy.join("target/keep.txt"), "kepT\n");
+    let refused = w.place.remove(&t).unwrap_err();
+    assert_eq!(
+        (refused.code, refused.files),
+        ("copy_has_work", vec!["target/keep.txt".to_owned()])
+    );
+    write(&copy.join("target/keep.txt"), "kept\n");
+
+    let t2 = w.target("t2");
+    let (copy2, _) = w.place.prepare(&t2).unwrap();
+    std::os::unix::fs::symlink(&w.dir, copy2.join("node_modules")).unwrap();
+    let refused = w.place.remove(&t2).unwrap_err();
+    assert_eq!(
+        (refused.code, refused.files),
+        ("copy_has_work", vec!["node_modules".to_owned()])
+    );
+    std::fs::remove_file(copy2.join("node_modules")).unwrap();
+    write(&copy2.join("node_modules"), "a file\n");
+    assert_eq!(
+        w.place.remove(&t2).err().map(|r| r.code),
+        Some("copy_has_work")
+    );
+    std::fs::remove_file(copy2.join("node_modules")).unwrap();
+
+    write(&copy.join("node_modules/new.bin"), "new\n");
+    let removed = w.place.remove(&t).unwrap();
+    let skipped: Vec<(&str, u64)> = removed
+        .skipped
+        .iter()
+        .map(|s| (s.dir.as_str(), s.files))
+        .collect();
+    assert_eq!(skipped, [("node_modules", 1), ("target", 0)]);
+}
+
+/// A clone that cannot be read whole is never taken for clean: `copy_unverifiable`, and it stays.
+#[test]
+fn a_clone_that_cannot_be_read_whole_is_kept_as_unverifiable() {
+    let w = World::new("keep-unreadable");
+    let t = w.target("t1");
+    let (copy, _) = w.place.prepare(&t).unwrap();
+    let closed = copy.join("README.md");
+    std::fs::set_permissions(
+        &closed,
+        <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o000),
+    )
+    .unwrap();
+    if std::fs::File::open(&closed).is_ok() {
+        // Running as root: nothing on this machine is unreadable to the server.
+        return;
+    }
+    let refused = w.place.remove(&t).unwrap_err();
+    assert_eq!(refused.code, "copy_unverifiable", "{}", refused.message);
+    assert!(copy.join(".git").is_dir(), "the clone was removed");
+}
+
+/// The base itself holds a link and a submodule (gitlink): a link pointing elsewhere is work; a gitlink
+/// cannot be proven clean (`copy_unverifiable`); an index Git wrote in a form the server does not read
+/// (version 4) cannot either. Put back, the clone goes.
+#[test]
+fn links_gitlinks_and_the_index_of_a_clone_are_proven_or_refused() {
+    let w = World::new("keep-forms");
+    sh(&w.other, &["checkout", "-q", "main"]);
+    std::os::unix::fs::symlink("README.md", w.other.join("readme-link")).unwrap();
+    sh(&w.other, &["add", "readme-link"]);
+    sh(&w.other, &["commit", "-q", "-m", "A link"]);
+    sh(&w.other, &["push", "-q", "origin", "main"]);
+    let t = w.target("t1");
+    let (copy, _) = w.place.prepare(&t).unwrap();
+    std::fs::remove_file(copy.join("readme-link")).unwrap();
+    std::os::unix::fs::symlink(".gitignore", copy.join("readme-link")).unwrap();
+    let refused = w.place.remove(&t).unwrap_err();
+    assert_eq!(
+        (refused.code, refused.files),
+        ("copy_has_work", vec!["readme-link".to_owned()])
+    );
+    std::fs::remove_file(copy.join("readme-link")).unwrap();
+    std::os::unix::fs::symlink("README.md", copy.join("readme-link")).unwrap();
+
+    sh(&copy, &["update-index", "--index-version", "4"]);
+    assert_eq!(
+        w.place.remove(&t).err().map(|r| r.code),
+        Some("copy_unverifiable")
+    );
+    sh(&copy, &["update-index", "--index-version", "2"]);
+    w.place.remove(&t).unwrap();
+    assert!(!copy.exists());
+
+    let head = w.remote_main();
+    sh(
+        &w.other,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{head},sub"),
+        ],
+    );
+    sh(&w.other, &["commit", "-q", "-m", "A submodule"]);
+    sh(&w.other, &["push", "-q", "origin", "main"]);
+    let t2 = w.target("t2");
+    let (copy2, _) = w.place.prepare(&t2).unwrap();
+    assert_eq!(
+        w.place.remove(&t2).err().map(|r| r.code),
+        Some("copy_unverifiable")
+    );
+    assert!(copy2.join(".git").is_dir());
+}
+
+/// The proof runs on the clone moved aside (`removing/<task>`) and is checked a second time before
+/// anything goes: a file written between the two passes keeps the clone, back in its place.
+#[test]
+fn a_write_after_the_first_pass_keeps_the_clone() {
+    let w = World::new("keep-race");
+    let t = w.target("t1");
+    let (copy, _) = w.place.prepare(&t).unwrap();
+    let refused = w
+        .place
+        .remove_between(&t, |aside| {
+            assert!(!copy.exists(), "the clone was not moved aside");
+            write(&aside.join("late.txt"), "late\n");
+        })
+        .unwrap_err();
+    assert_eq!(refused.code, "copy_has_work", "{}", refused.message);
+    assert!(
+        copy.join("late.txt").is_file(),
+        "the clone is not back in its place"
+    );
+}
+
+/// A copy made by an earlier version (a worktree of the mirror) is never removed by the server: the
+/// owner moves it over by hand.
+#[test]
+fn a_copy_made_before_is_never_removed_by_the_server() {
+    let w = World::new("keep-old");
+    let t = w.target("t1");
+    let copy = copy_made_before(&w, &t);
+    let refused = w.place.remove(&t).unwrap_err();
+    assert_eq!(refused.code, "copy_outdated", "{}", refused.message);
+    assert!(copy.join("README.md").is_file());
+    let mirror = w.place.root().join("mirrors/dept-1/shop.git");
+    assert_eq!(
+        sh(&mirror, &["rev-parse", "refs/heads/task-t1"]),
+        w.remote_main()
+    );
+}
+
+#[test]
+fn a_base_with_a_lock_ending_segment_is_not_a_plain_branch() {
+    let w = World::new("lock-base");
+    let mut bad = w.target("t1");
+    bad.base = "a.lock/b".into();
+    assert_eq!(w.place.prepare(&bad).unwrap_err().code, "invalid_branch");
+}
+
+#[test]
+fn an_address_on_this_computer_that_the_repository_takes_reaches_git_here_too() {
+    let w = World::new("plain-http");
+    let mut target = w.target("t1");
+    // Nobody listens there: git must try, and say why it could not, not that it may not.
+    target.url = "http://127.0.0.1:1/acme/shop.git".into();
+    assert!(app_platform::git_address::parse(&target.url).is_some());
+    let refusal = w.place.prepare(&target).unwrap_err();
+    assert_eq!(refusal.code, "fetch_failed", "{}", refusal.message);
+    assert!(
+        !refusal.message.contains("not allowed"),
+        "{}",
+        refusal.message
+    );
+}
+
+#[test]
+fn paths_come_only_from_checked_ids_inside_the_root_and_hooks_never_run() {
+    let w = World::new("paths");
+    let mut bad = w.target("../escape");
+    assert_eq!(w.place.prepare(&bad).unwrap_err().code, "unsafe_path");
+    bad = w.target("t1");
+    bad.folder = "..".into();
+    assert_eq!(w.place.prepare(&bad).unwrap_err().code, "unsafe_path");
+    bad = w.target("t1");
+    bad.department_id = "a/b".into();
+    assert_eq!(w.place.prepare(&bad).unwrap_err().code, "unsafe_path");
+    bad = w.target("t1");
+    bad.base = "main..x".into();
+    assert_eq!(w.place.prepare(&bad).unwrap_err().code, "invalid_branch");
+    bad = w.target("t1");
+    bad.url = "http://example.test/acme/shop.git".into();
+    assert_eq!(w.place.prepare(&bad).unwrap_err().code, "invalid_url");
+    bad.url = "ext::sh -c touch% /tmp/pwned".into();
+    assert_eq!(w.place.prepare(&bad).unwrap_err().code, "invalid_url");
+    // Production reaches https remotes only: a local path is not an address there.
+    let https_only = Place::open(
+        w.scene.sub_create("prod-root", 0o700).unwrap(),
+        Transports::Https,
+    );
+    assert_eq!(
+        https_only.prepare(&w.target("t1")).unwrap_err().code,
+        "invalid_url"
+    );
+
+    // A link planted where a copy goes is refused, and what it points to is untouched.
+    let outside = w.dir.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::create_dir_all(w.place.root().join("copies")).unwrap();
+    std::os::unix::fs::symlink(&outside, w.place.root().join("copies/t9")).unwrap();
+    assert_eq!(
+        w.place.prepare(&w.target("t9")).unwrap_err().code,
+        "unsafe_path"
+    );
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+
+    // Hooks of the mirror never run.
+    w.place.prepare(&w.target("t1")).unwrap();
+    let hook = w
+        .place
+        .root()
+        .join("mirrors/dept-1/shop.git/hooks/post-checkout");
+    let witness = w.dir.join("hook-ran");
+    write(&hook, &format!("#!/bin/sh\ntouch {}\n", witness.display()));
+    std::fs::set_permissions(
+        &hook,
+        <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
+    )
+    .unwrap();
+    w.place.prepare(&w.target("t2")).unwrap();
+    assert!(!witness.exists(), "a repository hook ran");
+}
+
+#[test]
+fn credentials_in_git_output_are_masked() {
+    assert_eq!(
+        git::mask("fatal: unable to access 'https://bob:ghp_123@github.com/acme/shop.git/'"),
+        "fatal: unable to access 'https://…@github.com/acme/shop.git/'"
+    );
+    assert_eq!(
+        git::mask("https://github.com/acme"),
+        "https://github.com/acme"
+    );
+}
+
+// ── The dependencies of a server's step, over a world of its own ─────────────────────────────
+
+struct Rig {
+    world: World,
+    deps: Deps,
+    target: Arc<Mutex<Option<Target>>>,
+    /// Further tasks the board gives a repository: their targets, besides `target`.
+    others: Arc<Mutex<Vec<Target>>>,
+}
+
+impl Rig {
+    fn new(name: &str) -> Self {
+        let world = World::new(name);
+        let data = world.dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let place = world.place.clone();
+        let target: Arc<Mutex<Option<Target>>> = Arc::new(Mutex::new(Some(world.target("t1"))));
+        let given = target.clone();
+        let others: Arc<Mutex<Vec<Target>>> = Arc::new(Mutex::new(Vec::new()));
+        let further = others.clone();
+        let clock = Arc::new(AtomicU64::new(1_700_000_000_000));
+        let deps = Deps {
+            store: Arc::new(move || {
+                Store::new(data.clone(), DEFAULT_QUOTA_BYTES).for_slice(SLICE_ID)
+            }),
+            place: Arc::new(move || Ok(place.clone())),
+            resolve: Arc::new(move |_: &Principal, task: &str| {
+                given
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .filter(|t| t.task_id == task)
+                    .or_else(|| {
+                        further
+                            .lock()
+                            .unwrap()
+                            .iter()
+                            .find(|t| t.task_id == task)
+                            .cloned()
+                    })
+                    .ok_or_else(|| copies::refuse("no_repository", "Задаче не задан репозиторий"))
+            }),
+            clock: Arc::new(move || clock.fetch_add(1_000, Ordering::SeqCst)),
+            board: Arc::new(|| None),
+        };
+        Self {
+            world,
+            deps,
+            target,
+            others,
+        }
+    }
+}
+
+// ── Operation path_of (D): the working folder of one agent turn on a task ─────────────────────
+
+#[test]
+fn only_a_turn_on_the_task_gets_the_folder_of_its_prepared_copy() {
+    let w = World::new("path-of");
+    let t1 = w.target("t1");
+    let (copy, _) = w.place.prepare(&t1).unwrap();
+    let mut data = Copies::default();
+    data.copies.insert(
+        "t1".into(),
+        Entry {
+            branch: t1.branch(),
+            target: t1.clone(),
+            prepared_at: 1,
+            removed_at: None,
+            removed_why: None,
+            turns: Vec::new(),
+        },
+    );
+    let owner = Principal {
+        id: "captain".into(),
+        name: "Captain".into(),
+        email: String::new(),
+        owner: true,
+    };
+    let assigned = app_platform::documents::crew_principal("mira", "Mira");
+    let stranger = app_platform::documents::crew_principal("lev", "Lev");
+    let account = Principal {
+        id: "member-1".into(),
+        name: "Member".into(),
+        email: String::new(),
+        owner: false,
+    };
+    let turn = ready_turn();
+
+    for who in [&owner, &assigned] {
+        let ready = path_answer(&w.place, &data, "t1", who, &turn);
+        assert_eq!(ready["outcome"], "ready", "{ready}");
+        // F91 A: no path in the answer; the folder itself goes over held, only the copy and below.
+        assert!(ready.get("path").is_none(), "{ready}");
+        let (dir, _) = copy_answer(&w.place, &data, "t1", who, &turn).unwrap();
+        assert_eq!(dir.path(), copy);
+        assert!(dir.is_writable() && dir.stat(".git").unwrap().is_dir());
+        assert!(dir.stat("..").is_err() && dir.sub("../t2").is_err());
+        // Lent, it names the very folder it holds: the device and inode the turn's CLI must stand in.
+        let here = std::fs::metadata(&copy).unwrap();
+        let id = dir.identity();
+        assert_eq!(
+            (id.dev, id.ino),
+            (
+                std::os::unix::fs::MetadataExt::dev(&here),
+                std::os::unix::fs::MetadataExt::ino(&here)
+            )
+        );
+        assert_eq!(ready["branch"], "task-t1");
+    }
+    // Somebody the task is not assigned to, or a plain account, gets no folder.
+    for who in [&stranger, &account] {
+        assert_eq!(
+            path_answer(&w.place, &data, "t1", who, &turn),
+            json!({ "outcome": "refused", "reason": "forbidden" })
+        );
+        assert_eq!(
+            copy_answer(&w.place, &data, "t1", who, &turn).err(),
+            Some("forbidden")
+        );
+    }
+    // No copy, a removed copy, a vanished folder and a folder swapped for a link are all refused.
+    assert_eq!(
+        path_answer(&w.place, &data, "t2", &owner, &turn)["reason"],
+        "no_copy"
+    );
+    let mut removed = data.clone();
+    removed.copies.get_mut("t1").unwrap().removed_at = Some(2);
+    assert_eq!(
+        path_answer(&w.place, &removed, "t1", &owner, &turn)["reason"],
+        "removed"
+    );
+    std::fs::rename(&copy, w.dir.join("moved-away")).unwrap();
+    assert_eq!(
+        path_answer(&w.place, &data, "t1", &owner, &turn)["reason"],
+        "no_copy"
+    );
+    std::os::unix::fs::symlink(w.dir.join("moved-away"), &copy).unwrap();
+    assert_eq!(
+        path_answer(&w.place, &data, "t1", &owner, &turn)["reason"],
+        "unsafe_path"
+    );
+}
+
+// ── Operation open_copy (F91, decision A): the copy's folder itself, lent ─────────────────────
+
+/// Only the owner or an assignee gets the copy lent, as the folder it is; every refusal of path_of is the
+/// platform's error, and no other folder is ever lent in the copy's place.
+#[test]
+fn open_copy_lends_the_copy_itself_and_refuses_as_the_contract_says() {
+    let w = World::new("open-copy");
+    let t1 = w.target("t1");
+    let (copy, _) = w.place.prepare(&t1).unwrap();
+    let mut data = Copies::default();
+    data.copies.insert(
+        "t1".into(),
+        Entry {
+            branch: t1.branch(),
+            target: t1.clone(),
+            prepared_at: 1,
+            removed_at: None,
+            removed_why: None,
+            turns: Vec::new(),
+        },
+    );
+    let owner = Principal {
+        id: "captain".into(),
+        name: "Captain".into(),
+        email: String::new(),
+        owner: true,
+    };
+    let assigned = app_platform::documents::crew_principal("mira", "Mira");
+    let stranger = app_platform::documents::crew_principal("lev", "Lev");
+    let turn = ready_turn();
+
+    for who in [&owner, &assigned] {
+        let lent = lend_answer(&w.place, &data, "t1", who, &turn).unwrap();
+        assert_eq!(lent.path(), copy);
+        assert!(lent.is_writable() && lent.stat(".git").unwrap().is_dir());
+    }
+    let refused = |data: &Copies, task: &str, who: &Principal| {
+        lend_answer(&w.place, data, task, who, &turn).err()
+    };
+    assert_eq!(
+        refused(&data, "t1", &stranger),
+        Some(OperationError::Forbidden)
+    );
+    assert_eq!(
+        refused(&data, "t2", &owner),
+        Some(OperationError::Invalid("no_copy"))
+    );
+    let mut removed = data.clone();
+    removed.copies.get_mut("t1").unwrap().removed_at = Some(2);
+    assert_eq!(
+        refused(&removed, "t1", &owner),
+        Some(OperationError::Invalid("removed"))
+    );
+    std::fs::rename(&copy, w.dir.join("moved-away")).unwrap();
+    std::os::unix::fs::symlink(w.dir.join("moved-away"), &copy).unwrap();
+    assert_eq!(
+        refused(&data, "t1", &owner),
+        Some(OperationError::Invalid("unsafe_path"))
+    );
+}
+
+/// F91: a copy is lent only when it stands on the task's own branch (else `unsafe_path`) with a head there
+/// (else `no_copy`), for a task the board still has.
+#[test]
+fn open_copy_holds_each_opening_to_the_task_and_its_branch() {
+    let w = World::new("open-gates");
+    let t1 = w.target("t1");
+    w.place.prepare(&t1).unwrap();
+    let mut data = Copies::default();
+    data.copies.insert("t1".into(), entry(&t1));
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let owner = Principal {
+        id: "captain".into(),
+        name: "Captain".into(),
+        email: String::new(),
+        owner: true,
+    };
+    let open = |data: &Copies, who: &Principal, turn: &Turn| {
+        lend_answer(&w.place, data, "t1", who, turn).err()
+    };
+    let mut gone = ready_turn();
+    let ordinary = gone.board["items"][1].clone();
+    gone.board["items"] = json!([ordinary]);
+    assert_eq!(
+        open(&data, &owner, &gone),
+        Some(OperationError::Invalid("no_task"))
+    );
+    let mut elsewhere = data.clone();
+    elsewhere.copies.get_mut("t1").unwrap().branch = "task-t2".into();
+    assert_eq!(
+        open(&elsewhere, &mira, &ready_turn()),
+        Some(OperationError::Invalid("unsafe_path"))
+    );
+    // The task's branch gone from the mirror: no head to work on.
+    let mirror = w.place.root().join("mirrors/dept-1/shop.git");
+    sh(&mirror, &["update-ref", "-d", "refs/heads/task-t1"]);
+    assert_eq!(
+        open(&data, &mira, &ready_turn()),
+        Some(OperationError::Invalid("no_copy"))
+    );
+}
+
+/// F91, attacks on open_copy (F65's list): somebody else's task, `..` in the task id or in a forged record,
+/// a link in the copy's place or above it, a copy removed or gone, and an opening again after the copy was
+/// removed. Each is refused, and no folder but the task's own copy is ever lent.
+#[test]
+fn open_copy_lends_nothing_to_an_attack() {
+    let w = World::new("open-attacks");
+    let t1 = w.target("t1");
+    let (copy, _) = w.place.prepare(&t1).unwrap();
+    let mut data = Copies::default();
+    data.copies.insert("t1".into(), entry(&t1));
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let lev = app_platform::documents::crew_principal("lev", "Lev");
+    let owner = Principal {
+        id: "captain".into(),
+        name: "Captain".into(),
+        email: String::new(),
+        owner: true,
+    };
+    let turn = ready_turn();
+    let open = |data: &Copies, task: &str, who: &Principal| {
+        lend_answer(&w.place, data, task, who, &turn).map(|lent| lent.path().to_path_buf())
+    };
+    assert_eq!(open(&data, "t1", &mira), Ok(copy.clone()));
+
+    // Somebody else's task: not assigned, nothing lent.
+    assert_eq!(open(&data, "t1", &lev), Err(OperationError::Forbidden));
+    // `..` in the id, or a forged record under such a key: never a folder above or beside the copy.
+    let mut forged = data.clone();
+    for key in ["..", "../t1", "t1/..", "t1/../t1", "copies/t1", "/t1"] {
+        forged.copies.insert(key.into(), entry(&t1));
+        assert!(open(&forged, key, &owner).is_err(), "{key}");
+        assert!(open(&forged, key, &mira).is_err(), "{key}");
+    }
+    // A link above the copy: `copies` swapped for a link to a folder that holds a copy of the same name.
+    let copies = w.place.root().join("copies");
+    let aside = w.dir.join("copies-aside");
+    std::fs::rename(&copies, &aside).unwrap();
+    std::os::unix::fs::symlink(&aside, &copies).unwrap();
+    assert_eq!(
+        open(&data, "t1", &mira),
+        Err(OperationError::Invalid("unsafe_path"))
+    );
+    std::fs::remove_file(&copies).unwrap();
+    std::fs::rename(&aside, &copies).unwrap();
+    assert_eq!(open(&data, "t1", &mira), Ok(copy.clone()));
+
+    // Removed: lent a moment ago, refused at the next opening, and again after the folder is gone.
+    let mut removed = data.clone();
+    removed.copies.get_mut("t1").unwrap().removed_at = Some(2);
+    assert_eq!(
+        open(&removed, "t1", &mira),
+        Err(OperationError::Invalid("removed"))
+    );
+    std::fs::rename(&copy, w.dir.join("gone")).unwrap();
+    assert_eq!(
+        open(&removed, "t1", &mira),
+        Err(OperationError::Invalid("removed"))
+    );
+    assert_eq!(
+        open(&data, "t1", &mira),
+        Err(OperationError::Invalid("no_copy"))
+    );
+    // A link in the copy's own place.
+    std::os::unix::fs::symlink(w.dir.join("gone"), &copy).unwrap();
+    assert_eq!(
+        open(&data, "t1", &mira),
+        Err(OperationError::Invalid("unsafe_path"))
+    );
+}
+
+/// F65 G1, the attack: the CLI points the copy's `.git` at a repository of its own in the copy whose config
+/// names a filter that only touches `marker` (a file in the test's folder), and marks every file for it.
+/// Plain Git in the copy then runs the filter: checked here, so every test using this is really armed.
+fn arm_gitdir(copy: &FsPath, marker: &FsPath) {
+    let evil = copy.join("evil");
+    sh(copy, &["init", "-q", "--bare", "evil"]);
+    sh(&evil, &["config", "core.bare", "false"]);
+    sh(
+        &evil,
+        &[
+            "config",
+            "filter.x.clean",
+            &format!("touch {}", marker.display()),
+        ],
+    );
+    write(&copy.join(".gitattributes"), "* filter=x\n");
+    write(&copy.join(".git"), &format!("gitdir: {}\n", evil.display()));
+    sh(copy, &["add", "README.md"]);
+    std::fs::remove_file(marker).expect("adding ran the filter");
+    // The same size as in the index, other bytes: status must read the file through the filter.
+    write(&copy.join("README.md"), "shoq\n");
+    sh(copy, &["status", "--porcelain"]);
+    assert!(marker.exists(), "the attack is not armed");
+    std::fs::remove_file(marker).unwrap();
+}
+
+/// F65 G1: the copy is the CLI's to write, `.git` included. The CLI points the copy's `.git` at a repository
+/// of its own inside the copy whose config names a filter (its command here only touches a marker in the
+/// test's own folder) and marks every file for it. Plain git in the copy runs that command: the attack is
+/// armed. The server never does: head, open_copy and path_of refuse the copy as `unsafe_path`.
+#[test]
+fn a_copy_whose_git_points_elsewhere_is_refused_and_runs_none_of_its_config() {
+    let w = World::new("g1-gitdir");
+    let t1 = w.target("t1");
+    let copy = copy_made_before(&w, &t1);
+    let mut data = Copies::default();
+    data.copies.insert("t1".into(), entry(&t1));
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let marker = w.dir.join("FILTER_RAN");
+    arm_gitdir(&copy, &marker);
+
+    assert_eq!(
+        lend_answer(&w.place, &data, "t1", &mira, &ready_turn()).err(),
+        Some(OperationError::Invalid("unsafe_path"))
+    );
+    assert_eq!(
+        path_answer(&w.place, &data, "t1", &mira, &ready_turn())["reason"],
+        "unsafe_path"
+    );
+    assert_eq!(
+        head_answer(&w.place, &data, "t1", &mira, &board())["reason"],
+        "unsafe_path"
+    );
+    assert!(!marker.exists(), "the copy's own config ran in the server");
+}
+
+/// F65 G1: preparing again and removing an old copy whose `.git` the CLI pointed elsewhere are refused,
+/// the copy stays, and none of the copy's config runs.
+#[test]
+fn every_step_over_a_copy_whose_git_points_elsewhere_refuses_and_runs_nothing() {
+    let w = World::new("g1-steps");
+    let t1 = w.target("t1");
+    let copy = copy_made_before(&w, &t1);
+    commit(&copy, "x.txt", "x\n", "Work");
+    let marker = w.dir.join("FILTER_RAN");
+    arm_gitdir(&copy, &marker);
+
+    let outdated = Some("copy_outdated");
+    assert_eq!(w.place.prepare(&t1).err().map(|r| r.code), outdated);
+    assert_eq!(w.place.remove(&t1).err().map(|r| r.code), outdated);
+    assert!(copy.join("x.txt").exists(), "the copy is kept");
+    assert!(!marker.exists(), "the copy's own config ran in the server");
+}
+
+/// F65 G1 and decision B, copies already on disk: one made by an earlier version (a plain `git worktree
+/// add` from the mirror) is never lent (it would give the agent the mirror's objects and refs), prepared
+/// again or removed (`copy_outdated`). Once removed by hand, preparing gives the task a clone of its own.
+#[test]
+fn a_copy_made_before_is_never_lent_and_gives_way_to_a_clone() {
+    let w = World::new("g1-old");
+    let t2 = w.target("t2");
+    let old = copy_made_before(&w, &t2);
+    let mut data = Copies::default();
+    data.copies.insert("t2".into(), entry(&t2));
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    assert_eq!(
+        lend_answer(&w.place, &data, "t2", &mira, &ready_turn()).err(),
+        Some(OperationError::Invalid("unsafe_path"))
+    );
+    assert_eq!(
+        w.place.prepare(&t2).err().map(|r| r.code),
+        Some("copy_outdated")
+    );
+
+    // The server never removes it; the owner does, by hand, and the next preparing makes a clone.
+    assert_eq!(
+        w.place.remove(&t2).err().map(|r| r.code),
+        Some("copy_outdated")
+    );
+    std::fs::remove_dir_all(&old).unwrap();
+    let (clone, _) = w.place.prepare(&t2).unwrap();
+    assert!(clone.join(".git").is_dir(), "not a clone of its own");
+    assert!(lend_answer(&w.place, &data, "t2", &mira, &ready_turn()).is_ok());
+}
+
+/// A mirror whose HEAD is gone is no repository to Git; Git on it never searches the folders above for
+/// another one. Here the data lie inside somebody else's repository (whose `origin` even names the task's
+/// repository): preparing again is refused, and that repository is not touched.
+#[test]
+fn git_on_a_mirror_never_finds_a_repository_above_it() {
+    let w = World::new("g1-above");
+    let t1 = w.target("t1");
+    w.place.prepare(&t1).unwrap();
+    sh(&w.dir, &["init", "-q"]);
+    sh(
+        &w.dir,
+        &["remote", "add", "origin", w.remote.to_str().unwrap()],
+    );
+    let theirs = refs_above(&w.dir);
+    std::fs::remove_file(w.place.root().join("mirrors/dept-1/shop.git/HEAD")).unwrap();
+    assert!(w.place.prepare(&t1).is_err());
+    assert_eq!(
+        refs_above(&w.dir),
+        theirs,
+        "the repository above was touched"
+    );
+}
+
+fn refs_above(repo: &FsPath) -> String {
+    sh(repo, &["for-each-ref", "--format=%(refname) %(objectname)"])
+}
+
+/// F65 G1, a `.gitattributes` names a filter that only files inside the copy define. The agent's clone
+/// (decision B) is lent as usual and no Git runs over it, so nothing runs.
+#[test]
+fn a_filter_named_only_inside_the_copy_never_runs() {
+    let w = World::new("g1-attributes");
+    let t1 = w.target("t1");
+    let (clone, _) = w.place.prepare(&t1).unwrap();
+    let mut data = Copies::default();
+    data.copies.insert("t1".into(), entry(&t1));
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let marker = w.dir.join("FILTER_RAN");
+    let filter = format!("[filter \"x\"]\n\tclean = touch {}\n", marker.display());
+    for name in [".gitconfig", "config", ".git-config", "evil/config"] {
+        write(&clone.join(name), &filter);
+    }
+    write(&clone.join(".gitattributes"), "* filter=x\n");
+    write(&clone.join("README.md"), "shoq\n");
+
+    assert!(lend_answer(&w.place, &data, "t1", &mira, &ready_turn()).is_ok());
+    assert_eq!(
+        path_answer(&w.place, &data, "t1", &mira, &ready_turn())["outcome"],
+        "ready"
+    );
+    assert_eq!(
+        head_answer(&w.place, &data, "t1", &mira, &board())["outcome"],
+        "ready"
+    );
+    assert!(!marker.exists(), "a filter of the copy ran in the server");
+}
+
+/// open_copy lends to a turn named `work` only: any other name is no valid input, before anything is read.
+#[test]
+fn only_a_turn_named_work_gets_the_copy() {
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let open = |input: Value| super::super::operations::open(&mira, "open_copy", input).err();
+    for bad in [json!("review"), json!(""), json!(1), json!(null)] {
+        assert_eq!(
+            open(json!({ "taskId": "t1", "taskTurn": bad })),
+            Some(OperationError::Invalid("invalid_input"))
+        );
+    }
+    // The turn is always named: a caller that does not say whose turn it is gets nothing.
+    assert_eq!(
+        open(json!({ "taskId": "t1" })),
+        Some(OperationError::Invalid("invalid_input"))
+    );
+    // H2: the work turn names its token (32 lowercase hex), the one its end names again.
+    for bad in [
+        json!(null),
+        json!(""),
+        json!("A".repeat(32)),
+        json!("a".repeat(31)),
+        json!(7),
+    ] {
+        assert_eq!(
+            open(json!({ "taskId": "t1", "taskTurn": "work", "turnToken": bad })),
+            Some(OperationError::Invalid("invalid_input"))
+        );
+    }
+    let end = |input: Value| super::super::operations::handle(&mira, "end_turn", input).err();
+    for bad in [json!("A".repeat(32)), json!("a".repeat(33)), json!(7)] {
+        assert_eq!(
+            end(json!({ "taskId": "t1", "turnToken": bad })),
+            Some(OperationError::Invalid("invalid_input"))
+        );
+    }
+}
+
+#[test]
+fn open_copy_rejects_malformed_task_identifiers_before_looking_them_up() {
+    let member = app_platform::documents::crew_principal("mira", "Mira");
+    for task in [json!(null), json!(""), json!(5), json!("t".repeat(101))] {
+        let request = json!({"taskId": task, "taskTurn": "work"});
+        assert_eq!(
+            super::super::operations::open(&member, "open_copy", request).err(),
+            Some(OperationError::Invalid("invalid_input"))
+        );
+    }
+}
+
+#[test]
+fn the_assignees_of_a_task_are_read_from_its_board() {
+    let board = json!({ "items": [
+        { "id": "t1", "ownerIds": ["mira", "lev"] },
+        { "id": "t2", "ownerIds": [] }
+    ] });
+    assert_eq!(target::owners_in(&board, "t1"), ["mira", "lev"]);
+    assert!(target::owners_in(&board, "t2").is_empty());
+    assert!(target::owners_in(&board, "t3").is_empty());
+}
+
+// ── Resources: the copies stand only in the folder the host grants ────────────────────────────
+
+/// `src/app/server/resources.json` grants the slice one writable folder, `git`, under its own folder of the
+/// data; the production place is that folder and nothing else.
+#[test]
+fn the_copies_live_only_in_the_folder_the_host_grants() {
+    let granted = super::super::granted();
+    let git = granted
+        .grants()
+        .iter()
+        .find(|g| g.name == "git")
+        .expect("the host grants the slice its `git` folder");
+    assert!(
+        git.write && git.sub == "git" && git.only.is_empty(),
+        "{git:?}"
+    );
+    let dir = granted.dir("git").unwrap();
+    assert_eq!(production_place().unwrap().root(), dir.path());
+}
+
+// ── F91: a task and its turn ─────────────────────────────────────────────────────────────────
+
+/// A board with task t1 (assigned to mira, with criteria) and task t2.
+fn board() -> Value {
+    json!({ "items": [
+        { "id": "t1", "ownerIds": ["mira"], "acceptanceCriteria": "Tests pass",
+          "repository": { "departmentId": "dept-1", "repositoryId": "repo-1" } },
+        { "id": "t2", "ownerIds": ["mira"] }
+    ] })
+}
+
+fn ready_turn() -> Turn {
+    Turn { board: board() }
+}
+
+fn entry(target: &Target) -> Entry {
+    Entry {
+        branch: target.branch(),
+        target: target.clone(),
+        prepared_at: 1,
+        removed_at: None,
+        removed_why: None,
+        turns: Vec::new(),
+    }
+}
+
+/// The owner's decision (23 Dec): readiness criteria are no condition of a turn.
+#[test]
+fn a_turn_needs_no_criteria() {
+    let w = World::new("no-gates");
+    let t1 = w.target("t1");
+    w.place.prepare(&t1).unwrap();
+    let mut data = Copies::default();
+    data.copies.insert("t1".into(), entry(&t1));
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let mut turn = ready_turn();
+    let task = turn.board["items"][0].as_object_mut().unwrap();
+    task.remove("acceptanceCriteria");
+    assert_eq!(
+        path_answer(&w.place, &data, "t1", &mira, &turn)["outcome"],
+        "ready"
+    );
+}
+
+#[test]
+fn head_names_the_commit_of_the_task_branch() {
+    let w = World::new("head");
+    let t1 = w.target("t1");
+    let (copy, _) = w.place.prepare(&t1).unwrap();
+    let head = commit(&copy, "x.txt", "x\n", "Work");
+    hand_in(&w, &t1);
+    let mut data = Copies::default();
+    data.copies.insert("t1".into(), entry(&t1));
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    assert_eq!(
+        head_answer(&w.place, &data, "t1", &mira, &board()),
+        json!({ "outcome": "ready", "commit": head })
+    );
+    let lev = app_platform::documents::crew_principal("lev", "Lev");
+    assert_eq!(
+        head_answer(&w.place, &data, "t1", &lev, &board())["reason"],
+        "forbidden"
+    );
+}
+
+/// F91: a task without code, or one that names a repository of a department (an earlier version's), has no
+/// copy, and its turn runs as before (`none`). Only who may ask hears it; an unknown task or an unreadable
+/// board stops the turn; a task goes on to its copy.
+#[test]
+fn a_turn_is_answered_for_to_whom_may_work_on_the_task_alone() {
+    let owner = Principal {
+        id: "captain".into(),
+        name: "Captain".into(),
+        email: String::new(),
+        owner: true,
+    };
+    let assigned = app_platform::documents::crew_principal("mira", "Mira");
+    let stranger = app_platform::documents::crew_principal("lev", "Lev");
+    let owners = vec!["mira".to_owned()];
+    let copy = || json!({ "outcome": "ready", "path": "/copy" });
+    let board = json!({ "items": [{ "id": "t3", "ownerIds": ["mira"] }] });
+    let repository = |task: &str| {
+        let ship = target::Ship {
+            url: "https://example.test/team/ship.git".into(),
+            branch: "main".into(),
+            entry: "e1".into(),
+            department: None,
+        };
+        target::choose(&board, task, Some(ship))
+            .map(drop)
+            .map_err(|refusal| refusal.code)
+    };
+    for who in [&owner, &assigned] {
+        assert_eq!(turn_answer(repository("t3"), who, &owners, copy), copy());
+        assert_eq!(
+            turn_answer(repository("t9"), who, &owners, copy)["reason"],
+            "no_task"
+        );
+        assert_eq!(
+            turn_answer(Err("storage"), who, &owners, copy)["reason"],
+            "storage"
+        );
+    }
+    assert_eq!(
+        turn_answer(repository("t3"), &stranger, &owners, copy),
+        json!({ "outcome": "refused", "reason": "forbidden" })
+    );
+}
+
+// ── Decision B: the agent's own clone, its work taken only from a bundle ─────────────────────────
+
+/// The ship's own repository: made with a first commit, its base moved by what a task hands in only when
+/// that continues it, and read by the other copies through their `origin`.
+#[test]
+fn the_ships_own_repository_takes_a_base_that_continues_it_and_no_other() {
+    let w = World::new("own-repository");
+    let target = |task: &str| Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target(task)
+    };
+    let copy = |task: &str| w.place.root().join("copies").join(task);
+    let mirror = w.place.root().join("mirrors/dept-1/own.git");
+    let main = || sh(&mirror, &["rev-parse", "refs/heads/main"]);
+    w.place.prepare(&target("one")).unwrap();
+    w.place.prepare(&target("two")).unwrap();
+    let start = main();
+    let give = |task: &str| {
+        let head = sh(&copy(task), &["rev-parse", "HEAD"]);
+        let out = w.dir.join(format!("{task}.bundle"));
+        let branch = target(task).branch();
+        let bundle = bundle_of(&copy(task), &out, &[branch.as_str(), "refs/heads/main"]);
+        (w.place.accept(&target(task), bundle, &head), head)
+    };
+
+    // Work handed in without a merge leaves the base where it was.
+    commit(&copy("one"), "one.txt", "one\n", "one");
+    let (taken, one) = give("one");
+    taken.unwrap();
+    assert_eq!(main(), start);
+    // A bundle of a computer of the fleet brings the base the team merged there.
+    sh(&copy("one"), &["fetch", "-q", ".", "HEAD:main"]);
+    give("one").0.unwrap();
+    assert_eq!(main(), one);
+
+    // A base that does not continue the mirror's is refused and left alone; the branch is still taken.
+    commit(&copy("two"), "two.txt", "two\n", "two");
+    sh(&copy("two"), &["fetch", "-q", ".", "HEAD:main"]);
+    let (taken, two) = give("two");
+    assert_eq!(taken.unwrap_err().code, "base_moved");
+    assert_eq!(main(), one);
+    assert_eq!(sh(&mirror, &["rev-parse", "refs/heads/task-two"]), two);
+
+    // `origin` is the mirror itself: the base and the other tasks' branches as they are now.
+    sh(&copy("two"), &["fetch", "-q", "origin"]);
+    assert_eq!(sh(&copy("two"), &["rev-parse", "origin/main"]), one);
+    assert_eq!(sh(&copy("two"), &["rev-parse", "origin/task-one"]), one);
+
+    // What the base holds is told apart from what it does not.
+    assert!(w.place.merged(&target("one")));
+    assert!(!w.place.merged(&target("two")));
+
+    // At the limit of space the copies of work the mirror holds may go; an unmerged branch stays.
+    w.place.remove(&target("one")).unwrap();
+    w.place.remove(&target("two")).unwrap();
+    assert_eq!(sh(&mirror, &["rev-parse", "refs/heads/task-two"]), two);
+}
+
+/// What a task gave lies on its branch in `runs/<task>/`, above the work the agent's clone knows: hand-ins go
+/// by that work, and the branch only goes forward.
+#[test]
+fn the_results_of_a_task_are_committed_above_its_work() {
+    let w = World::new("results");
+    let target = Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target("one")
+    };
+    let copy = w.place.root().join("copies/one");
+    let mirror = w.place.root().join("mirrors/dept-1/own.git");
+    let tip = || sh(&mirror, &["rev-parse", "refs/heads/task-one"]);
+    let shows = |name: &str| {
+        sh(
+            &mirror,
+            &["show", &format!("refs/heads/task-one:runs/one/{name}")],
+        )
+    };
+    let give = || {
+        let head = sh(&copy, &["rev-parse", "HEAD"]);
+        let out = w.dir.join(format!("{head}.bundle"));
+        let bundle = bundle_of(&copy, &out, &["refs/heads/task-one"]);
+        w.place.accept(&target, bundle, &head).unwrap();
+        head
+    };
+    w.place.prepare(&target).unwrap();
+    let files = |answer: &str| {
+        vec![
+            ("answer.md".to_owned(), answer.as_bytes().to_vec()),
+            ("plan.txt".to_owned(), b"plan".to_vec()),
+        ]
+    };
+
+    // A task with no commit of its own: the branch still holds its result, though a Git killed at the last one
+    // left its lock.
+    let start = tip();
+    write(&mirror.join("index.lock"), "");
+    assert!(w.place.keep_results(&target, &files("done")).unwrap());
+    assert_eq!(shows("answer.md"), "done");
+    assert_eq!(shows("plan.txt"), "plan");
+    assert_eq!(w.place.status(&target).unwrap().head, start);
+    assert!(!w.place.keep_results(&target, &files("done")).unwrap());
+
+    // The next hand-in moves the branch to the agent's work; the results come back on top of it.
+    commit(&copy, "work.txt", "work\n", "work");
+    let first = tip();
+    let head = give();
+    assert!(w.place.keep_results(&target, &files("again")).unwrap());
+    assert_eq!(shows("answer.md"), "again");
+    assert_eq!(
+        sh(&mirror, &["show", "refs/heads/task-one:work.txt"]),
+        "work"
+    );
+    assert_eq!(w.place.status(&target).unwrap().head, head);
+    sh(&mirror, &["merge-base", "--is-ancestor", &first, &tip()]);
+
+    // The copy may go: the branch with the results stays.
+    w.place.remove(&target).unwrap();
+    assert_eq!(shows("answer.md"), "again");
+}
+
+/// A push the repository does not take is said, and the same branch goes once it does, with nothing kept
+/// about it but the refs.
+#[test]
+fn work_the_repository_did_not_take_is_sent_later() {
+    let w = World::new("push-later");
+    let t = w.target("t1");
+    let (copy, _) = w.place.prepare(&t).unwrap();
+    commit(&copy, "one.txt", "one\n", "One");
+    let head = hand_in(&w, &t);
+    let away = w.dir.join("away.git");
+    std::fs::rename(&w.remote, &away).unwrap();
+    assert_eq!(w.place.try_push_task(&t).unwrap_err().code, "push");
+    std::fs::rename(&away, &w.remote).unwrap();
+    assert!(w.place.try_push_task(&t).unwrap());
+    assert_eq!(sh(&w.remote, &["rev-parse", "task-t1"]), head);
+    assert!(!w.place.try_push_task(&t).unwrap());
+}
+
+/// Work handed in after the result of an earlier turn (the hand-in asked again by its button) reaches the
+/// repository with that result: the branch only goes forward there too.
+#[test]
+fn work_handed_in_after_a_result_reaches_the_repository_with_it() {
+    let w = World::new("after-result");
+    let t = w.target("t1");
+    let (copy, _) = w.place.prepare(&t).unwrap();
+    commit(&copy, "one.txt", "one\n", "One");
+    hand_in(&w, &t);
+    let answer = ("answer, \"da\".md".to_owned(), b"done".to_vec());
+    w.place.keep_results(&t, &[answer]).unwrap();
+    w.place.push_task(&t);
+    commit(&copy, "two.txt", "two\n", "Two");
+    let head = hand_in(&w, &t);
+    w.place.push_task(&t);
+    let there = |path: &str| sh(&w.remote, &["show", &format!("task-t1:{path}")]);
+    assert_eq!(there("two.txt"), "two");
+    assert_eq!(there("runs/t1/answer, \"da\".md"), "done");
+    assert_eq!(w.place.status(&t).unwrap().head, head);
+    // The clone has not moved since: nothing is left to hand in, and the result stays.
+    assert_eq!(hand_in(&w, &t), head);
+    let mirror = w.place.root().join("mirrors/dept-1/shop.git");
+    let here = |path: &str| sh(&mirror, &["show", &format!("task-t1:{path}")]);
+    assert_eq!(here("runs/t1/answer, \"da\".md"), "done");
+
+    // The agent's own file beside the result is the one it handed in last; work with the same files as before
+    // still goes forward.
+    for text in ["draft\n", "final\n", "final\n"] {
+        write(&copy.join("runs/t1/report.md"), text);
+        sh(&copy, &["add", "-A"]);
+        sh(&copy, &["commit", "-q", "--allow-empty", "-m", "Report"]);
+        hand_in(&w, &t);
+        w.place.push_task(&t);
+        assert_eq!(there("runs/t1/report.md"), text.trim());
+        assert_eq!(there("runs/t1/answer, \"da\".md"), "done");
+        assert_eq!(
+            sh(&w.remote, &["rev-parse", "task-t1"]),
+            sh(&mirror, &["rev-parse", "task-t1"])
+        );
+    }
+}
+
+/// The list of a repository's branches comes whole: what a move does not see it would lose.
+#[test]
+fn a_long_list_of_branches_is_not_cut_short() {
+    let w = World::new("many");
+    let t = w.target("t1");
+    w.place.prepare(&t).unwrap();
+    let mirror = w.place.root().join("mirrors/dept-1/shop.git");
+    let head = sh(&mirror, &["rev-parse", "refs/heads/main"]);
+    let packed: String = (0..2000)
+        .map(|n| format!("{head} refs/heads/task-{n:04}\n"))
+        .collect();
+    write(&mirror.join("packed-refs"), &packed);
+    let heads = w.place.branch_heads(&mirror).unwrap();
+    assert!(heads.lines().filter(|line| line.contains("/task-")).count() >= 2000);
+}
+
+/// An address named later gets everything the ship's own repository holds, joined with what it had; the
+/// copies read it from then on.
+#[test]
+fn an_address_named_later_gets_the_base_and_every_task_branch() {
+    let w = World::new("named-later");
+    let own = Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target("one")
+    };
+    let named = Target {
+        folder: "r1".into(),
+        ..w.target("one")
+    };
+    let copy = w.place.root().join("copies/one");
+    w.place.prepare(&own).unwrap();
+    commit(&copy, "one.txt", "one\n", "one");
+    let head = sh(&copy, &["rev-parse", "HEAD"]);
+    sh(&copy, &["fetch", "-q", ".", "HEAD:main"]);
+    let out = w.dir.join("one.bundle");
+    let bundle = bundle_of(&copy, &out, &["refs/heads/task-one", "refs/heads/main"]);
+    w.place.accept(&own, bundle, &head).unwrap();
+    // A line proposes a change under a name of its own.
+    let mirror = w.place.root().join("mirrors/dept-1/own.git");
+    sh(
+        &copy,
+        &["push", "-q", mirror.to_str().unwrap(), "HEAD:design"],
+    );
+
+    let theirs = w.remote_main();
+    w.place.adopt(&own, &named).unwrap();
+    w.place.point_origin(&own, &named).unwrap();
+    assert!(w.place.pending(&named));
+    w.place.publish(&named).unwrap();
+    assert!(!w.place.pending(&named));
+    assert_eq!(sh(&w.remote, &["rev-parse", "task-one"]), head);
+    assert_eq!(sh(&w.remote, &["rev-parse", "design"]), head);
+    for work in [head.as_str(), theirs.as_str()] {
+        sh(&w.remote, &["merge-base", "--is-ancestor", work, "main"]);
+    }
+    assert_eq!(sh(&copy, &["remote", "get-url", "origin"]), w.address);
+    w.place.adopt(&own, &named).unwrap();
+    assert!(!w.place.pending(&named));
+}
+
+/// A task begun in the common repository stays there when its department gets its own; a department's own
+/// that receives an address moves there with its copies, and the common one's copies stay.
+#[test]
+fn a_departments_repository_takes_new_tasks_and_moves_with_its_own_copies() {
+    super::super::ensure_catalog();
+    let w = World::new("department-named");
+    let board = json!({ "items": [
+        { "id": "begun", "ownerIds": ["anna", "mira"] },
+        { "id": "new", "ownerIds": ["anna", "mira"] },
+    ] });
+    let crew = json!({ "members": [
+        { "id": "anna", "kind": "human" },
+        { "id": "mira", "kind": "agent" },
+    ] });
+    let own = |url: &str| target::Ship {
+        url: url.into(),
+        branch: "main".into(),
+        entry: "e1".into(),
+        department: Some("d-1".into()),
+    };
+    // The department of the first agent has its own, kept on the ship; the ship names none.
+    let source = |input: Value| -> Result<Option<target::Ship>, Refusal> {
+        let its = input["agent"] == "mira" || input["department"] == "d-1";
+        Ok(its.then(|| own("")))
+    };
+    let common = target::choose(&board, "begun", None).unwrap();
+    let of = |task: &str, begun| target::resolve_in(&board, &crew, task, begun, &source).unwrap();
+    assert_eq!(of("begun", Some(common.clone())), common);
+    let kept = of("new", None);
+    assert_eq!(kept.department_id, "d-1");
+
+    w.place.prepare(&common).unwrap();
+    w.place.prepare(&kept).unwrap();
+    let store = Store::new(w.dir.join("data"), DEFAULT_QUOTA_BYTES)
+        .for_slice(SLICE_ID)
+        .unwrap();
+    record_step(&store, &w.place, |data| {
+        for target in [&common, &kept] {
+            let entry = Entry::new(target.clone(), 1);
+            data.copies.insert(target.task_id.clone(), entry);
+        }
+        Ok(((), true))
+    })
+    .unwrap();
+    let named = target::choose(&board, "new", Some(own(&w.address))).unwrap();
+    adopted(&store, &w.place, &kept, &named).unwrap();
+    let copies = load(&store).unwrap().copies;
+    assert_eq!(copies["new"].target.url, w.address);
+    assert_eq!(copies["begun"].target, common);
+    let origin = sh(
+        &w.place.root().join("copies/new"),
+        &["remote", "get-url", "origin"],
+    );
+    assert_eq!(origin, w.address);
+}
+
+/// The address has a base ours cannot be joined with: ours goes there as `hornhoof-main`, and the next task
+/// still gets its copy.
+#[test]
+fn a_task_begins_after_an_address_would_not_take_our_base() {
+    let w = World::new("named-conflict");
+    let own = Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target("one")
+    };
+    let named = |task: &str| Target {
+        folder: "r1".into(),
+        ..w.target(task)
+    };
+    w.place.prepare(&own).unwrap();
+    let copy = w.place.root().join("copies/one");
+    for (at, text) in [(&copy, "ours\n"), (&w.other, "theirs\n")] {
+        commit(at, "CLASH.md", text, "clash");
+    }
+    sh(&copy, &["push", "-q", "origin", "HEAD:main"]);
+    sh(&w.other, &["push", "-q", "origin", "main"]);
+
+    w.place.adopt(&own, &named("one")).unwrap();
+    assert!(w.place.publish(&named("one")).unwrap());
+    w.place.prepare(&named("two")).unwrap();
+}
+
+/// The empty first commit of a repository on the ship is carried to the address named later only when a branch
+/// began on it: else the base of the address stays as it was.
+#[test]
+fn an_empty_start_reaches_the_address_only_when_a_task_began_on_it() {
+    for begun in [false, true] {
+        let w = World::new(if begun { "named-begun" } else { "named-unused" });
+        let own = Target {
+            url: String::new(),
+            folder: "own".into(),
+            ..w.target("one")
+        };
+        let named = Target {
+            folder: "r1".into(),
+            ..w.target("one")
+        };
+        w.place.fetch(&own).unwrap();
+        let start = sh(
+            &w.place.root().join("mirrors/dept-1/own.git"),
+            &["rev-parse", "main"],
+        );
+        if begun {
+            w.place.prepare(&own).unwrap();
+        }
+        let theirs = w.remote_main();
+        w.place.adopt(&own, &named).unwrap();
+        w.place.publish(&named).unwrap();
+        if begun {
+            // The task's branch and the base of the address now share a history.
+            sh(&w.remote, &["merge-base", "--is-ancestor", &start, "main"]);
+            sh(&w.remote, &["merge-base", "--is-ancestor", &theirs, "main"]);
+        } else {
+            assert_eq!(w.remote_main(), theirs);
+        }
+    }
+}
+
+/// A push of the base that broke on the way says nothing of the base: it is tried again under its own name, and
+/// no `hornhoof-main` is made of it. A base the repository refuses goes aside.
+#[test]
+fn only_a_base_the_repository_refuses_goes_aside() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = World::new("named-broken");
+    let own = Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target("one")
+    };
+    let named = Target {
+        folder: "r1".into(),
+        ..w.target("one")
+    };
+    w.place.prepare(&own).unwrap();
+    w.place.adopt(&own, &named).unwrap();
+    let hook = |text: &str| {
+        let path = w.remote.join("hooks/pre-receive");
+        write(&path, text);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let aside = || sh(&w.remote, &["for-each-ref", "refs/heads/hornhoof-main"]);
+    hook("#!/bin/sh\nrm -f \"$0\"\nkill -9 $PPID\n");
+    assert!(w.place.publish(&named).is_err());
+    assert!(w.place.pending(&named));
+    assert_eq!(aside(), "");
+    hook("#!/bin/sh\n! grep -q refs/heads/main$\n");
+    assert!(w.place.publish(&named).unwrap());
+    assert_ne!(aside(), "");
+}
+
+/// The address has a mirror already (a task was prepared for it before the own one was taken up, or it was
+/// named once before): the own branches go into it, and nothing of either side is lost.
+#[test]
+fn an_address_that_has_a_mirror_gets_the_own_branches_into_it() {
+    let w = World::new("named-again");
+    let own = Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target("one")
+    };
+    let named = |task: &str| Target {
+        folder: "r1".into(),
+        ..w.target(task)
+    };
+    w.place.prepare(&own).unwrap();
+    let files = [("plan.txt".to_owned(), b"the plan".to_vec())];
+    assert!(w.place.keep_results(&own, &files).unwrap());
+    w.place.prepare(&named("two")).unwrap();
+
+    let work = w.place.status(&own).unwrap().head;
+    w.place.adopt(&own, &named("one")).unwrap();
+    // The commit of the results is still told from the work the clone knows.
+    assert_eq!(w.place.status(&named("one")).unwrap().head, work);
+    assert!(!w.place.root().join("mirrors/dept-1/own.git").exists());
+    w.place.publish(&named("one")).unwrap();
+    assert_eq!(
+        sh(&w.remote, &["show", "task-one:runs/one/plan.txt"]),
+        "the plan"
+    );
+    let theirs = w.remote_main();
+    sh(&w.remote, &["merge-base", "--is-ancestor", &theirs, "main"]);
+}
+
+/// The result of a task without code reaches the base through another task that merges its branch.
+#[test]
+fn a_file_handed_in_reaches_the_base_when_another_task_merges_the_branch() {
+    let w = World::new("folded");
+    let target = |task: &str| Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target(task)
+    };
+    let mirror = w.place.root().join("mirrors/dept-1/own.git");
+    let copy = w.place.root().join("copies/b");
+    w.place.prepare(&target("a")).unwrap();
+    let files = [("plan.txt".to_owned(), b"the plan".to_vec())];
+    assert!(w.place.keep_results(&target("a"), &files).unwrap());
+
+    w.place.prepare(&target("b")).unwrap();
+    sh(&copy, &["fetch", "-q", "origin"]);
+    sh(
+        &copy,
+        &["merge", "-q", "--no-ff", "-m", "fold", "origin/task-a"],
+    );
+    // A push is in the ship's repository at once, with no hand-in.
+    sh(&copy, &["push", "-q", "origin", "HEAD:main"]);
+
+    assert_eq!(sh(&mirror, &["show", "main:runs/a/plan.txt"]), "the plan");
+    assert!(w.place.merged(&target("a")));
+}
+
+/// A finished task whose branch the base holds goes by itself, and what a version before this one kept of work it
+/// had refused goes with it.
+#[test]
+fn a_finished_task_in_the_base_is_swept() {
+    let d = desk("sweep-finished");
+    let own = |task: &str| Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..d.w.target(task)
+    };
+    d.w.place.prepare(&own("a")).unwrap();
+    d.w.place.prepare(&own("b")).unwrap();
+    let mut data = Copies::default();
+    let mut held = entry(&own("a"));
+    // A turn a restart cut off holds nothing.
+    held.turns.push(TurnMark {
+        started_at: 1,
+        by: "mira".into(),
+        boot: "an-earlier-boot".into(),
+        token: "a".repeat(32),
+    });
+    data.copies.insert("a".into(), held);
+    assert!(save(&d.store, &data).is_ok());
+    let board = json!({ "items": [{ "id": "a", "status": "done" }] });
+    let copy = d.w.place.root().join("copies/a");
+    let kept = d.w.place.root().join("kept/a");
+    write(&kept.join(hex32(1)).join("task-a.bundle"), "work");
+    sweep(&d.store, &d.w.place, &board, &own("b"), 9).unwrap();
+    assert!(!copy.exists());
+    assert!(!kept.exists());
+}
+
+/// Two agents fold into the base at once: the second push is refused by Git, nothing of the first is lost, and
+/// it takes after a merge. Where the base stood is kept.
+#[test]
+fn the_second_of_two_folding_at_once_merges_again() {
+    let w = World::new("two-folds");
+    let target = |task: &str| Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target(task)
+    };
+    let mirror = w.place.root().join("mirrors/dept-1/own.git");
+    let copy = |task: &str| w.place.root().join("copies").join(task);
+    for task in ["a", "b"] {
+        w.place.prepare(&target(task)).unwrap();
+        commit(&copy(task), &format!("{task}.txt"), "work\n", task);
+    }
+    sh(&copy("a"), &["push", "-q", "origin", "HEAD:main"]);
+    let refused = std::panic::catch_unwind(|| {
+        sh(&copy("b"), &["push", "-q", "origin", "HEAD:main"]);
+    });
+    assert!(refused.is_err());
+    sh(&copy("b"), &["fetch", "-q", "origin"]);
+    sh(&copy("b"), &["merge", "-q", "--no-edit", "origin/main"]);
+    sh(&copy("b"), &["push", "-q", "origin", "HEAD:main"]);
+    for file in ["main:a.txt", "main:b.txt"] {
+        assert_eq!(sh(&mirror, &["show", file]), "work");
+    }
+    assert_ne!(sh(&mirror, &["reflog", "show", "main"]), "");
+}
+
+/// A copy of an earlier version reads a repository inside itself; from its next turn `origin` is the mirror.
+#[test]
+fn a_copy_of_an_earlier_version_is_moved_to_the_mirror() {
+    let w = World::new("moved-origin");
+    let own = Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target("one")
+    };
+    w.place.prepare(&own).unwrap();
+    let copy = w.place.root().join("copies/one");
+    let mirror = w.place.root().join("mirrors/dept-1/own.git");
+    let url = || sh(&copy, &["remote", "get-url", "origin"]);
+    assert_eq!(url(), mirror.to_str().unwrap());
+    sh(&copy, &["remote", "set-url", "origin", ".git/origin.git"]);
+    write(&copy.join(".git/origin.git/HEAD"), "ref: refs/heads/main\n");
+    w.place.point_origin(&own, &own).unwrap();
+    assert_eq!(url(), mirror.to_str().unwrap());
+    assert!(!copy.join(".git/origin.git").exists());
+}
+
+/// Decision B: the lane, after a turn, bundles refs of the agent's clone into its outbox (here a folder
+/// of the test); the server takes that file and nothing else of the clone.
+fn bundle_of(copy: &FsPath, out: &FsPath, refs: &[&str]) -> std::fs::File {
+    let out_name = out.to_str().unwrap();
+    let mut args = vec!["bundle", "create", "-q", out_name];
+    args.extend_from_slice(refs);
+    sh(copy, &args);
+    std::fs::File::open(out).unwrap()
+}
+
+fn refs_of(repo: &FsPath) -> String {
+    sh(repo, &["for-each-ref", "--format=%(refname) %(objectname)"])
+}
+
+fn files_under(dir: &FsPath) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for item in std::fs::read_dir(dir).unwrap() {
+        let path = item.unwrap().path();
+        let kind = std::fs::symlink_metadata(&path).unwrap().file_type();
+        if kind.is_dir() {
+            found.extend(files_under(&path));
+        } else if kind.is_file() {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// B (a): the copy a task gets is a clone of its own: its `.git` a folder, no alternates into the mirror,
+/// no worktree of the mirror, no remote, and the mirror's path in none of its files. It stands on the
+/// task's branch.
+#[test]
+fn a_prepared_copy_is_a_clone_of_its_own_with_no_way_to_the_mirror() {
+    let w = World::new("b-clone");
+    let t1 = w.target("t1");
+    let (copy, _) = w.place.prepare(&t1).unwrap();
+    let mirror = w.place.root().join("mirrors/dept-1/shop.git");
+    assert!(copy.join(".git").is_dir(), "a worktree, not a clone");
+    assert!(!copy.join(".git/objects/info/alternates").exists());
+    assert!(!mirror.join("worktrees").exists());
+    assert_eq!(sh(&copy, &["symbolic-ref", "--short", "HEAD"]), "task-t1");
+    assert_eq!(sh(&copy, &["remote"]), "origin");
+    assert_eq!(
+        sh(&copy, &["remote", "get-url", "origin"]),
+        w.remote.to_str().unwrap()
+    );
+    let named = mirror.to_str().unwrap().as_bytes().to_vec();
+    for file in files_under(&copy.join(".git")) {
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(
+            !bytes
+                .windows(named.len())
+                .any(|part| part == named.as_slice()),
+            "{} names the mirror",
+            file.display()
+        );
+    }
+}
+
+/// B (b): once the clone is the agent's, the server never runs Git over it. The clone's own config names
+/// a filter that only touches a marker and marks every file for it (plain Git in the clone runs it); then
+/// every step of the server — taking a bundle, status, sending the branch, head, path_of, open_copy and
+/// remove — runs, and the marker is never made. Remove deletes the clone without Git.
+#[test]
+fn the_server_never_runs_git_over_the_agents_clone() {
+    let w = World::new("b-no-git");
+    let t1 = w.target("t1");
+    let (copy, _) = w.place.prepare(&t1).unwrap();
+    let mut data = Copies::default();
+    data.copies.insert("t1".into(), entry(&t1));
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let marker = w.dir.join("FILTER_RAN");
+    sh(
+        &copy,
+        &[
+            "config",
+            "filter.x.clean",
+            &format!("touch {}", marker.display()),
+        ],
+    );
+    write(&copy.join(".gitattributes"), "* filter=x\n");
+    let head = commit(&copy, "x.txt", "x\n", "Work");
+    let bundle = bundle_of(&copy, &w.dir.join("t1.bundle"), &["task-t1"]);
+    write(&copy.join("x.txt"), "y\n");
+    let _ = std::fs::remove_file(&marker);
+    sh(&copy, &["status", "--porcelain"]);
+    assert!(marker.exists(), "the clone's filter is not armed");
+    std::fs::remove_file(&marker).unwrap();
+
+    assert_eq!(w.place.accept(&t1, bundle, &head).unwrap(), head);
+    assert_eq!(w.place.status(&t1).unwrap().head, head);
+    w.place.push_task(&t1);
+    assert_eq!(sh(&w.remote, &["rev-parse", "task-t1"]), head);
+    assert_eq!(
+        head_answer(&w.place, &data, "t1", &mira, &board())["commit"],
+        head.as_str()
+    );
+    assert_eq!(
+        path_answer(&w.place, &data, "t1", &mira, &ready_turn())["outcome"],
+        "ready"
+    );
+    let lent = lend_answer(&w.place, &data, "t1", &mira, &ready_turn()).unwrap();
+    assert_eq!(lent.path(), copy.as_path());
+    drop(lent);
+    // The change after the commit keeps the clone (read as data, no Git, nothing normalised: what the
+    // clone's filter made of the files is not what they hold). Put back to the commit's bytes, read from
+    // the mirror for every file of its tree (`add -A` may have run the filter over any of them, so not only
+    // the ones this test wrote), the clone goes.
+    assert_eq!(
+        w.place.remove(&t1).err().map(|r| r.code),
+        Some("copy_has_work")
+    );
+    let mirror = w.place.root().join("mirrors/dept-1/shop.git");
+    let listed = Command::new("git")
+        .arg("--git-dir")
+        .arg(&mirror)
+        .args(["ls-tree", "-r", "-z", "--name-only", &head])
+        .output()
+        .unwrap();
+    assert!(listed.status.success());
+    let names: Vec<String> = String::from_utf8(listed.stdout)
+        .unwrap()
+        .split('\0')
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect();
+    for file in ["x.txt", ".gitattributes", "README.md", ".gitignore"] {
+        assert!(names.iter().any(|n| n == file), "{file} is in the commit");
+    }
+    for file in &names {
+        let blob = Command::new("git")
+            .arg("--git-dir")
+            .arg(&mirror)
+            .args(["cat-file", "blob", &format!("{head}:{file}")])
+            .output()
+            .unwrap();
+        assert!(blob.status.success());
+        std::fs::write(copy.join(file), blob.stdout).unwrap();
+    }
+    w.place.remove(&t1).unwrap();
+    assert!(!copy.exists(), "the clone stays");
+    assert!(!marker.exists(), "Git ran over the agent's clone");
+}
+
+/// B (c): a bundle gives the mirror only the task's own branch: HEAD, a tag and another branch riding
+/// along are left out. The mirror's config and hooks are as they were, and nothing else of the mirror moves.
+#[test]
+fn taking_a_bundle_moves_only_the_tasks_branch() {
+    let w = World::new("b-accept");
+    let t1 = w.target("t1");
+    let (copy, _) = w.place.prepare(&t1).unwrap();
+    let mirror = w.place.root().join("mirrors/dept-1/shop.git");
+    let config = std::fs::read(mirror.join("config")).unwrap();
+    let hooks = files_under(&mirror.join("hooks"));
+    let before = refs_of(&mirror);
+    let head = commit(&copy, "x.txt", "x\n", "Work");
+    sh(&copy, &["branch", "other"]);
+    sh(&copy, &["tag", "v1"]);
+    let bundle = bundle_of(
+        &copy,
+        &w.dir.join("all.bundle"),
+        &["HEAD", "task-t1", "other", "v1"],
+    );
+    assert_eq!(w.place.accept(&t1, bundle, &head).unwrap(), head);
+    let after = refs_of(&mirror);
+    let moved: Vec<&str> = after
+        .lines()
+        .filter(|line| !before.lines().any(|old| old == *line))
+        .collect();
+    assert_eq!(moved, [format!("refs/heads/task-t1 {head}")]);
+    assert_eq!(after.lines().count(), before.lines().count());
+    assert_eq!(std::fs::read(mirror.join("config")).unwrap(), config);
+    assert_eq!(files_under(&mirror.join("hooks")), hooks);
+}
+
+/// B (c): a bundle is refused, and the mirror does not move, unless it holds the task's own branch at
+/// exactly the commit named, on the base, with every prerequisite already in the mirror and every object
+/// sound; a file that is no bundle or is cut short is refused too.
+#[test]
+fn a_bundle_is_refused_unless_it_is_the_named_commit_of_the_task_on_its_base() {
+    let w = World::new("b-refuse");
+    let t1 = w.target("t1");
+    let (copy, _) = w.place.prepare(&t1).unwrap();
+    let mirror = w.place.root().join("mirrors/dept-1/shop.git");
+    let before = refs_of(&mirror);
+    let refused = |name: &str, refs: &[&str], commit: &str| {
+        let bundle = bundle_of(&copy, &w.dir.join(format!("{name}.bundle")), refs);
+        w.place.accept(&t1, bundle, commit).err().map(|r| r.code)
+    };
+    let a = commit(&copy, "a.txt", "a\n", "A");
+    let b = commit(&copy, "b.txt", "b\n", "B");
+    // Another commit than the one named.
+    assert_eq!(refused("named", &["task-t1"], &a), Some("wrong_commit"));
+    // A prerequisite the mirror lacks (A was never taken).
+    assert_eq!(
+        refused("thin", &["task-t1", &format!("^{a}")], &b),
+        Some("invalid_bundle")
+    );
+    // Only a branch of another name.
+    sh(&copy, &["branch", "task-t2"]);
+    assert_eq!(refused("foreign", &["task-t2"], &b), Some("invalid_bundle"));
+    // No bundle at all, and one cut short.
+    write(&w.dir.join("junk.bundle"), "not a bundle\n");
+    let junk = std::fs::File::open(w.dir.join("junk.bundle")).unwrap();
+    assert_eq!(
+        w.place.accept(&t1, junk, &b).err().map(|r| r.code),
+        Some("invalid_bundle")
+    );
+    let whole = std::fs::read(w.dir.join("named.bundle")).unwrap();
+    std::fs::write(w.dir.join("short.bundle"), &whole[..whole.len() / 2]).unwrap();
+    let short = std::fs::File::open(w.dir.join("short.bundle")).unwrap();
+    assert_eq!(
+        w.place.accept(&t1, short, &b).err().map(|r| r.code),
+        Some("invalid_bundle")
+    );
+    // A commit with a broken author: Git's own check of objects refuses it.
+    let tree = sh(&copy, &["rev-parse", &format!("{b}^{{tree}}")]);
+    write(
+        &w.dir.join("bad-commit"),
+        &format!("tree {tree}\nparent {b}\nauthor broken\ncommitter broken\n\nBad\n"),
+    );
+    let bad = sh(
+        &copy,
+        &[
+            "hash-object",
+            "-t",
+            "commit",
+            "--literally",
+            "-w",
+            w.dir.join("bad-commit").to_str().unwrap(),
+        ],
+    );
+    sh(&copy, &["branch", "-f", "task-t2", &bad]);
+    sh(&copy, &["update-ref", "refs/heads/task-t1", &bad]);
+    assert_eq!(refused("fsck", &["task-t1"], &bad), Some("invalid_bundle"));
+    // A history not on the base.
+    sh(&copy, &["checkout", "-q", "--orphan", "loose"]);
+    let loose = commit(&copy, "c.txt", "c\n", "Loose");
+    sh(&copy, &["update-ref", "refs/heads/task-t1", &loose]);
+    assert_eq!(refused("loose", &["task-t1"], &loose), Some("not_on_base"));
+    assert_eq!(
+        refs_of(&mirror),
+        before,
+        "a refused bundle moved the mirror"
+    );
+}
+
+/// B (c): the bundle is taken only as `task-<id>.bundle`, a plain file of the lane's outbox (a grant of
+/// its own, not the clone): a link there, a folder, or no bundle at all is refused.
+#[test]
+fn a_bundle_is_taken_only_as_a_plain_file_of_the_outbox() {
+    let w = World::new("b-outbox");
+    let t1 = w.target("t1");
+    let (copy, _) = w.place.prepare(&t1).unwrap();
+    let outbox = w.scene.sub_create("outbox", 0o700).unwrap();
+    let head = commit(&copy, "x.txt", "x\n", "Work");
+    let code = |w: &World| {
+        w.place
+            .accept_from(&outbox, &t1, &head)
+            .err()
+            .map(|r| r.code)
+    };
+    assert_eq!(code(&w), Some("no_bundle"));
+    let elsewhere = w.dir.join("elsewhere.bundle");
+    bundle_of(&copy, &elsewhere, &["task-t1"]);
+    let in_outbox = outbox.path().join("task-t1.bundle");
+    std::os::unix::fs::symlink(&elsewhere, &in_outbox).unwrap();
+    assert_eq!(code(&w), Some("unsafe_path"));
+    std::fs::remove_file(&in_outbox).unwrap();
+    std::fs::create_dir(&in_outbox).unwrap();
+    assert_eq!(code(&w), Some("unsafe_path"));
+    std::fs::remove_dir(&in_outbox).unwrap();
+    std::fs::copy(&elsewhere, &in_outbox).unwrap();
+    assert_eq!(w.place.accept_from(&outbox, &t1, &head).unwrap(), head);
+}
+
+// ── Decision B: the lane hands its work in (accept_work), one turn at a time ─────────────────
+
+/// A world with t1 prepared and recorded in a store of its own, as the executor's lane meets it.
+struct Desk {
+    w: World,
+    store: SliceStore,
+    t: Target,
+}
+
+fn desk(name: &str) -> Desk {
+    let w = World::new(name);
+    let t = w.target("t1");
+    desk_of(w, t)
+}
+
+fn desk_of(w: World, t: Target) -> Desk {
+    w.place.prepare(&t).unwrap();
+    let data_dir = w.dir.join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let store = Store::new(data_dir, DEFAULT_QUOTA_BYTES)
+        .for_slice(SLICE_ID)
+        .unwrap();
+    let mut data = Copies::default();
+    data.copies.insert("t1".into(), entry(&t));
+    assert!(save(&store, &data).is_ok());
+    Desk { w, store, t }
+}
+
+impl Desk {
+    fn recorded(&self) -> Entry {
+        load(&self.store).ok().unwrap().copies["t1"].clone()
+    }
+
+    /// The task's binding as the board gives it now.
+    fn given(&self) -> impl Fn(&Principal, &str) -> Result<Target, Refusal> + use<> {
+        let t = self.t.clone();
+        move |_: &Principal, _: &str| Ok(t.clone())
+    }
+
+    /// A commit in the clone, bundled into the outbox lent to the executor's work turn.
+    fn bundle_work(&self, who: &Principal, file: &str) -> String {
+        let copy = self.w.place.root().join("copies/t1");
+        let head = commit(&copy, file, "work\n", "Work");
+        let outbox = open_outbox_in(&self.store, &self.w.place, &ready_turn(), who, "t1").unwrap();
+        bundle_of(&copy, &outbox.path().join("task-t1.bundle"), &["task-t1"]);
+        head
+    }
+
+    /// The removal of the copy: the record and the place.
+    fn remove(&self, now: u64) -> Result<(), &'static str> {
+        let mut data = load(&self.store).ok().unwrap();
+        let removed = remove_entry(&self.w.place, &mut data, "t1", now).map_err(|e| e.code)?;
+        assert!(removed.skipped.is_empty());
+        assert!(save(&self.store, &data).is_ok());
+        Ok(())
+    }
+
+    fn accept(&self, who: &Principal, input: Value) -> Result<Value, OperationError> {
+        accept_work_in(
+            &self.store,
+            &self.w.place,
+            &self.given(),
+            &ready_turn(),
+            who,
+            &input,
+        )
+    }
+}
+
+fn work_turn(commit: &str) -> Value {
+    json!({ "taskId": "t1", "taskTurn": "work", "commit": commit })
+}
+
+/// The executor's work turn opens the copy (the turn is marked, with this server's boot), hands its bundle
+/// in through the outbox, and the branch moves to exactly that commit; the mark and the bundle go. The
+/// same hand-in again moves nothing (`unchanged`).
+#[test]
+fn the_executors_work_turn_hands_in_its_bundle_and_a_repeat_moves_nothing() {
+    let d = desk("hand-in");
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let a = "a".repeat(32);
+    let lent = open_turn_in(&d.store, &d.w.place, &ready_turn(), &mira, "t1", &a, 5).unwrap();
+    drop(lent);
+    let marks = d.recorded().turns;
+    let mark = marks.first().expect("the turn is marked");
+    assert_eq!(
+        (
+            mark.by.as_str(),
+            mark.boot.as_str(),
+            mark.started_at,
+            mark.token.as_str()
+        ),
+        ("mira", boot(), 5, a.as_str())
+    );
+
+    let head = d.bundle_work(&mira, "a.txt");
+    let answer = d.accept(&mira, work_turn(&head)).unwrap();
+    assert_eq!(answer["outcome"], "taken", "{answer}");
+    assert_eq!(answer["commit"], head.as_str());
+    assert_eq!(d.w.mirror_ref("refs/heads/task-t1"), head);
+    // B1 (F65): the hand-in does not end the turn: the CLI may still stand in the clone.
+    assert_eq!(d.recorded().turns.len(), 1, "the hand-in ended the turn");
+    let outbox = d.w.place.root().join("outbox/t1");
+    assert!(!outbox.join("task-t1.bundle").exists(), "the bundle stays");
+
+    // The same bundle again: nothing moves, nothing is taken apart.
+    bundle_of(
+        &d.w.place.root().join("copies/t1"),
+        &outbox.join("task-t1.bundle"),
+        &["task-t1"],
+    );
+    let again = d.accept(&mira, work_turn(&head)).unwrap();
+    assert_eq!(again["outcome"], "unchanged", "{again}");
+    assert_eq!(d.w.mirror_ref("refs/heads/task-t1"), head);
+    assert!(!d.w.place.root().join("quarantine/t1").exists());
+
+    // Taken and in the repository, the copy still waits for the lane: only its end of the turn lets it go.
+    assert_eq!(d.remove(9), Err("turn_running"));
+    assert_eq!(
+        end_turn_in(&d.store, &d.w.place, &mira, "t1", &a).unwrap()["outcome"],
+        "ended"
+    );
+    assert_eq!(d.remove(9), Ok(()));
+}
+
+/// Another line pushes into the task's branch of the ship's own repository: the hand-in rolls nothing back,
+/// and takes the work once it is merged. What an agent writes into that repository's config stops nobody.
+#[test]
+fn a_colleagues_push_into_the_tasks_branch_is_not_rolled_back() {
+    let w = World::new("own-pushed-into");
+    let t = Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target("t1")
+    };
+    let d = desk_of(w, t);
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let copy = d.w.place.root().join("copies/t1");
+    let mirror = d.w.place.root().join("mirrors/dept-1/own.git");
+    let colleague = d.w.dir.join("colleague");
+    sh(&mirror, &["remote", "add", "mine", "/nowhere"]);
+    sh(
+        &d.w.dir,
+        &[
+            "clone",
+            "-q",
+            "-b",
+            "task-t1",
+            mirror.to_str().unwrap(),
+            "colleague",
+        ],
+    );
+    let theirs = commit(&colleague, "theirs.txt", "work\n", "theirs");
+    sh(&colleague, &["push", "-q", "origin", "task-t1"]);
+    drop(
+        open_turn_in(
+            &d.store,
+            &d.w.place,
+            &ready_turn(),
+            &mira,
+            "t1",
+            &"a".repeat(32),
+            5,
+        )
+        .unwrap(),
+    );
+
+    // Nothing new of its own: unchanged, and theirs stays.
+    let start = sh(&copy, &["rev-parse", "HEAD"]);
+    let outbox = open_outbox_in(&d.store, &d.w.place, &ready_turn(), &mira, "t1").unwrap();
+    bundle_of(&copy, &outbox.path().join("task-t1.bundle"), &["task-t1"]);
+    let answer = d.accept(&mira, work_turn(&start)).unwrap();
+    assert_eq!(answer["outcome"], "unchanged", "{answer}");
+    assert_eq!(sh(&mirror, &["rev-parse", "task-t1"]), theirs);
+
+    let mine = d.bundle_work(&mira, "mine.txt");
+    let refused = d.accept(&mira, work_turn(&mine));
+    assert!(matches!(
+        refused,
+        Err(OperationError::Invalid("branch_moved"))
+    ));
+    assert_eq!(sh(&mirror, &["rev-parse", "task-t1"]), theirs);
+
+    sh(
+        &copy,
+        &[
+            "pull",
+            "-q",
+            "--no-rebase",
+            "--no-edit",
+            "origin",
+            "task-t1",
+        ],
+    );
+    let both = d.bundle_work(&mira, "more.txt");
+    let answer = d.accept(&mira, work_turn(&both)).unwrap();
+    assert_eq!(answer["outcome"], "taken", "{answer}");
+    sh(
+        &mirror,
+        &["merge-base", "--is-ancestor", &theirs, "task-t1"],
+    );
+    sh(&mirror, &["merge-base", "--is-ancestor", &mine, "task-t1"]);
+}
+
+/// Another computer merges the branch into the base with no new commit on it: the second hand-in of the same
+/// commit brings the base.
+#[test]
+fn a_merge_with_no_new_commit_reaches_the_ships_own_base() {
+    let w = World::new("own-merged-later");
+    let t = Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target("t1")
+    };
+    let d = desk_of(w, t);
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let head = d.bundle_work(&mira, "a.txt");
+    assert_eq!(
+        d.accept(&mira, work_turn(&head)).unwrap()["outcome"],
+        "taken"
+    );
+
+    let copy = d.w.place.root().join("copies/t1");
+    sh(&copy, &["fetch", "-q", ".", "HEAD:main"]);
+    bundle_of(
+        &copy,
+        &d.w.place.root().join("outbox/t1/task-t1.bundle"),
+        &["task-t1", "refs/heads/main"],
+    );
+    let again = d.accept(&mira, work_turn(&head)).unwrap();
+    assert_eq!(again["outcome"], "unchanged", "{again}");
+    let mirror = d.w.place.root().join("mirrors/dept-1/own.git");
+    assert_eq!(sh(&mirror, &["rev-parse", "refs/heads/main"]), head);
+}
+
+/// A copy that was behind replaces the branch: work the repository has not is put aside and sent there, work it
+/// has is not.
+#[test]
+fn replaced_work_the_repository_has_not_is_put_aside() {
+    let d = desk("replaced");
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let copy = d.w.place.root().join("copies/t1");
+    let behind = || sh(&copy, &["reset", "-q", "--hard", "HEAD~1"]);
+    commit(&copy, "a.txt", "a\n", "a");
+    // Taken and never sent.
+    let unsent = hand_in(&d.w, &d.t);
+    let left = format!("refs/heads/left-task-t1-{}", &unsent[..8]);
+
+    behind();
+    let sent = d.bundle_work(&mira, "b.txt");
+    d.accept(&mira, work_turn(&sent)).unwrap();
+    assert_eq!(d.w.mirror_ref(&left), unsent);
+    assert_eq!(sh(&d.w.remote, &["rev-parse", &left]), unsent);
+
+    behind();
+    let last = d.bundle_work(&mira, "c.txt");
+    d.accept(&mira, work_turn(&last)).unwrap();
+    let mirror = d.w.place.root().join("mirrors/dept-1/shop.git");
+    let aside = sh(
+        &mirror,
+        &["for-each-ref", "--format=%(refname)", "refs/heads/left-*"],
+    );
+    assert_eq!(aside, left, "what the repository holds is not put aside");
+}
+
+/// What was put aside while the repository did not answer goes there later, as the task's branch does.
+#[test]
+fn work_put_aside_is_sent_later() {
+    let d = desk("aside-later");
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let copy = d.w.place.root().join("copies/t1");
+    commit(&copy, "a.txt", "a\n", "a");
+    let unsent = hand_in(&d.w, &d.t);
+    sh(&copy, &["reset", "-q", "--hard", "HEAD~1"]);
+    let head = d.bundle_work(&mira, "b.txt");
+    let away = d.w.dir.join("away.git");
+    std::fs::rename(&d.w.remote, &away).unwrap();
+    d.accept(&mira, work_turn(&head)).unwrap();
+    let data = load(&d.store).ok().unwrap();
+    assert!(unsent_in(&d.w.place, &data).0);
+    std::fs::rename(&away, &d.w.remote).unwrap();
+    assert!(!unsent_in(&d.w.place, &data).0);
+    let left = format!("refs/heads/left-task-t1-{}", &unsent[..8]);
+    assert_eq!(sh(&d.w.remote, &["rev-parse", "task-t1"]), head);
+    assert_eq!(sh(&d.w.remote, &["rev-parse", &left]), unsent);
+}
+
+/// The work handed in goes on to the repository under the task's own branch; the base is not touched.
+#[test]
+fn a_hand_in_sends_the_tasks_branch_to_the_repository() {
+    let d = desk("hand-in-push");
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let base = d.w.remote_main();
+    let head = d.bundle_work(&mira, "a.txt");
+    assert_eq!(
+        d.accept(&mira, work_turn(&head)).unwrap()["outcome"],
+        "taken"
+    );
+    assert_eq!(sh(&d.w.remote, &["rev-parse", "task-t1"]), head);
+    assert_eq!(d.w.remote_main(), base);
+}
+
+/// Only the executor's work turn hands in: a turn not named work, and anyone the task is
+/// not assigned to are refused, and the mirror does not move.
+#[test]
+fn only_the_executors_work_turn_hands_in() {
+    let d = desk("hand-in-who");
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let head = d.bundle_work(&mira, "a.txt");
+    let before = d.w.mirror_ref("refs/heads/task-t1");
+    let review = json!({ "taskId": "t1", "taskTurn": "review", "commit": head });
+    assert_eq!(
+        d.accept(&mira, review),
+        Err(OperationError::Invalid("invalid_input"))
+    );
+    let unnamed = json!({ "taskId": "t1", "commit": head });
+    assert_eq!(
+        d.accept(&mira, unnamed),
+        Err(OperationError::Invalid("invalid_input"))
+    );
+    for stranger in ["lead", "remote"] {
+        let who = app_platform::documents::crew_principal(stranger, stranger);
+        assert_eq!(
+            d.accept(&who, work_turn(&head)),
+            Err(OperationError::Forbidden),
+            "{stranger}"
+        );
+    }
+    assert_eq!(
+        d.accept(&mira, work_turn("not-a-commit")),
+        Err(OperationError::Invalid("wrong_commit"))
+    );
+    assert_eq!(d.w.mirror_ref("refs/heads/task-t1"), before);
+}
+
+/// The task's base or repository changed since the copy was prepared, or its assignment no longer passes
+/// the gates of a turn: refused, and the mirror does not move.
+#[test]
+fn a_changed_base_or_assignment_refuses_the_hand_in() {
+    let d = desk("hand-in-changed");
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let head = d.bundle_work(&mira, "a.txt");
+    let before = d.w.mirror_ref("refs/heads/task-t1");
+    let mut moved = d.t.clone();
+    moved.base = "develop".into();
+    let elsewhere = move |_: &Principal, _: &str| Ok(moved.clone());
+    let answer = accept_work_in(
+        &d.store,
+        &d.w.place,
+        &elsewhere,
+        &ready_turn(),
+        &mira,
+        &work_turn(&head),
+    );
+    assert_eq!(answer, Err(OperationError::Invalid("repository_changed")));
+
+    assert_eq!(d.w.mirror_ref("refs/heads/task-t1"), before);
+}
+
+/// Liza B: a turn marked with this server's boot keeps the copy (`turn_running`); a mark of an earlier
+/// boot is stale and keeps nothing. The lane's end of the turn (stop, close) takes the mark away.
+#[test]
+fn a_running_turn_keeps_the_copy_and_ends_with_the_lane() {
+    let d = desk("turn-mark");
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let a = "a".repeat(32);
+    drop(open_turn_in(&d.store, &d.w.place, &ready_turn(), &mira, "t1", &a, 5).unwrap());
+    assert_eq!(d.remove(9), Err("turn_running"));
+    assert!(d.w.place.root().join("copies/t1").exists());
+
+    let lead = app_platform::documents::crew_principal("lead", "Lead");
+    assert_eq!(
+        end_turn_in(&d.store, &d.w.place, &lead, "t1", &a),
+        Err(OperationError::Forbidden)
+    );
+    assert_eq!(
+        end_turn_in(&d.store, &d.w.place, &mira, "t1", &a).unwrap()["outcome"],
+        "ended"
+    );
+    assert!(d.recorded().turns.is_empty());
+    assert_eq!(
+        end_turn_in(&d.store, &d.w.place, &mira, "t1", &a).unwrap()["outcome"],
+        "none"
+    );
+
+    let mut data = load(&d.store).ok().unwrap();
+    data.copies.get_mut("t1").unwrap().turns = vec![TurnMark {
+        started_at: 1,
+        by: "mira".into(),
+        boot: "an-earlier-boot".into(),
+        token: a.clone(),
+    }];
+    assert!(save(&d.store, &data).is_ok());
+    assert_eq!(d.remove(9), Ok(()));
+    assert!(!d.w.place.root().join("copies/t1").exists());
+    assert_eq!(d.recorded().removed_at, Some(9));
+}
+
+/// Liza H2 (F65): a turn ends only its own mark. Turn A opens the copy; meanwhile a hand-in again (or
+/// another turn) opens it as well and ends its own: A's mark stays and the copy is not removed. A
+/// stranger's token ends nothing.
+#[test]
+fn a_turn_ends_only_its_own_mark() {
+    let d = desk("turn-token");
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let (a, h, c) = ("a".repeat(32), "b".repeat(32), "c".repeat(32));
+    drop(open_turn_in(&d.store, &d.w.place, &ready_turn(), &mira, "t1", &a, 5).unwrap());
+    drop(open_turn_in(&d.store, &d.w.place, &ready_turn(), &mira, "t1", &h, 6).unwrap());
+    assert_eq!(d.recorded().turns.len(), 2);
+    assert_eq!(
+        end_turn_in(&d.store, &d.w.place, &mira, "t1", &h).unwrap()["outcome"],
+        "ended"
+    );
+    let left: Vec<String> = d.recorded().turns.into_iter().map(|m| m.token).collect();
+    assert_eq!(
+        left,
+        std::slice::from_ref(&a),
+        "the hand-in again ended turn A's mark"
+    );
+    assert_eq!(d.remove(9), Err("turn_running"));
+    assert_eq!(
+        end_turn_in(&d.store, &d.w.place, &mira, "t1", &c).unwrap()["outcome"],
+        "none"
+    );
+    assert_eq!(d.recorded().turns.len(), 1);
+    // The same turn opening again keeps one mark, at its latest start.
+    drop(open_turn_in(&d.store, &d.w.place, &ready_turn(), &mira, "t1", &a, 7).unwrap());
+    let marks = d.recorded().turns;
+    assert_eq!((marks.len(), marks[0].started_at), (1, 7));
+}
+
+/// A copy holds at most [`MAX_TURNS`] marks of this start: one more turn is `busy`, not a mark dropped.
+/// Marks of an earlier start make room.
+#[test]
+fn a_copy_takes_no_more_marks_than_it_may_hold() {
+    let d = desk("turn-many");
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let token = |n: usize| format!("{n:032x}");
+    let mut data = load(&d.store).ok().unwrap();
+    data.copies.get_mut("t1").unwrap().turns = vec![TurnMark {
+        started_at: 1,
+        by: "mira".into(),
+        boot: "an-earlier-boot".into(),
+        token: "f".repeat(32),
+    }];
+    assert!(save(&d.store, &data).is_ok());
+    for n in 0..MAX_TURNS {
+        drop(
+            open_turn_in(
+                &d.store,
+                &d.w.place,
+                &ready_turn(),
+                &mira,
+                "t1",
+                &token(n),
+                5,
+            )
+            .unwrap(),
+        );
+    }
+    assert_eq!(d.recorded().turns.len(), MAX_TURNS);
+    assert_eq!(
+        open_turn_in(
+            &d.store,
+            &d.w.place,
+            &ready_turn(),
+            &mira,
+            "t1",
+            &token(MAX_TURNS),
+            5
+        )
+        .err(),
+        Some(OperationError::Invalid("busy"))
+    );
+}
+
+/// A1: a bundle naming the task's branch twice is no bundle of one commit.
+#[test]
+fn a_bundle_naming_the_branch_twice_is_refused() {
+    let w = World::new("bundle-twice");
+    let t = w.target("t1");
+    let (copy, _) = w.place.prepare(&t).unwrap();
+    let base = w.remote_main();
+    let head = commit(&copy, "a.txt", "a\n", "Work");
+    let out = w.dir.join("twice.bundle");
+    bundle_of(&copy, &out, &["task-t1"]);
+    let bytes = std::fs::read(&out).unwrap();
+    let line = format!("{head} refs/heads/task-t1\n");
+    let at = bytes
+        .windows(line.len())
+        .position(|w| w == line.as_bytes())
+        .unwrap();
+    let mut twice = bytes[..at].to_vec();
+    twice.extend_from_slice(format!("{base} refs/heads/task-t1\n").as_bytes());
+    twice.extend_from_slice(&bytes[at..]);
+    std::fs::write(&out, twice).unwrap();
+    let file = std::fs::File::open(&out).unwrap();
+    assert_eq!(
+        w.place.accept(&t, file, &head).err().map(|r| r.code),
+        Some("invalid_bundle")
+    );
+    assert_eq!(w.mirror_ref("refs/heads/task-t1"), base);
+}
+
+/// A3: a bundle is at most 256 MiB, and is taken only with room for itself and twice its size after.
+#[test]
+fn a_bundle_needs_room() {
+    assert_eq!(super::copies::MAX_BUNDLE, 256 << 20);
+    // B2 (F65): the room is that of the place's own root (quarantine, packs, mirror).
+    let w = World::new("room");
+    assert!(w.place.free_bytes().is_some_and(|n| n > 0));
+    assert!(room_for_bundle(100, 300));
+    assert!(!room_for_bundle(100, 299));
+    assert!(!room_for_bundle(u64::MAX, u64::MAX));
+}
+
+// ---- The owner ---------------------------------------------------------------------------
+
+fn owner() -> Principal {
+    Principal {
+        id: "owner".into(),
+        name: "Owner".into(),
+        email: "owner@example.test".into(),
+        owner: true,
+    }
+}
+
+/// The machines slice, for a computer of the fleet.
+fn machines() -> Principal {
+    app_platform::documents::crew_principal("machines", "Machines")
+}
+
+// ── F66 D: a session's work taken, the task's branch exported (ports of task-copies) ──────────────────
+// Every port is called by machines; export_bundle and accept_kept hold the agent (`agentId`) to the gates of
+// a turn, open_kept_slot does not.
+
+/// A session id: 32 hex.
+fn hex32(n: u8) -> String {
+    format!("{n:032x}")
+}
+
+fn d_input(session: &str) -> Value {
+    json!({ "taskId": "t1", "sessionId": session })
+}
+
+impl Desk {
+    /// A session's work as a real bundle of `task-t1`: commit `n` on
+    /// top of the base, in a clone of the repository's own beside the copy (the copy itself stays clean).
+    fn work_bundle(&self, n: u8) -> Vec<u8> {
+        let work = self.w.dir.join("session-work");
+        if !work.exists() {
+            sh(
+                &self.w.dir,
+                &[
+                    "clone",
+                    "-q",
+                    self.w.remote.to_str().unwrap(),
+                    "session-work",
+                ],
+            );
+            sh(&work, &["checkout", "-q", "-b", "task-t1"]);
+        }
+        commit(
+            &work,
+            &format!("w{n}.txt"),
+            &format!("{n}\n"),
+            &format!("Work {n}"),
+        );
+        let out = self.w.dir.join(format!("work-{n}.bundle"));
+        bundle_of(&work, &out, &["task-t1"]);
+        std::fs::read(&out).unwrap()
+    }
+
+    fn open_slot_as(&self, who: &Principal, session: &str) -> Result<Lent, OperationError> {
+        open_kept_slot_in(&self.store, &self.w.place, who, &d_input(session))
+    }
+
+    /// The slot of `session` opened and `bytes` written into it as the session's bundle; the slot's folder.
+    fn slot(&self, session: &str, bytes: &[u8]) -> Result<std::path::PathBuf, OperationError> {
+        let lent = self.open_slot_as(&machines(), session)?;
+        std::fs::write(lent.path().join("task-t1.bundle"), bytes).unwrap();
+        Ok(lent.path().to_path_buf())
+    }
+
+    fn accept_kept(
+        &self,
+        who: &Principal,
+        turn: &Turn,
+        input: Value,
+    ) -> Result<Value, OperationError> {
+        accept_kept_in(&self.store, &self.w.place, &self.given(), turn, who, &input)
+    }
+}
+
+/// The head a package names on its first line.
+fn head_of(package: &[u8]) -> String {
+    let line = package.split(|byte| *byte == b'\n').next().unwrap();
+    String::from_utf8(line.to_vec()).unwrap()
+}
+
+/// D (export_bundle): machines, for a session of an agent that passes the gates of a turn now, gets the
+/// task's branch from the mirror, at its head, in a folder of task-copies' own (`exports/<task>/`).
+/// Another export finds nothing of the one before (KP4). The agent itself: `Forbidden`; an agent the task is
+/// not assigned to: `Forbidden`; one a gate holds: its reason; no agent named, nothing said of what the
+/// computer has, or no commit named there: `invalid_input`.
+#[test]
+fn export_bundle_gives_only_the_tasks_branch_from_the_mirror() {
+    let d = desk("d-export");
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let head = d.bundle_work(&mira, "a.txt");
+    assert_eq!(
+        d.accept(&mira, work_turn(&head)).unwrap()["outcome"],
+        "taken"
+    );
+    let input = json!({ "taskId": "t1", "agentId": "mira", "have": "" });
+    let export = |who: &Principal, input: &Value| {
+        export_bundle_in(&d.store, &d.w.place, &ready_turn(), who, input)
+    };
+    let exports = d.w.place.root().join("exports/t1");
+    // The second finds an export of the one before, and what an earlier version left beside it.
+    for _ in 0..2 {
+        let lent = export(&machines(), &input).unwrap();
+        assert_eq!(lent.path(), exports);
+        let bundle = exports.join("task-t1.bundle");
+        assert_eq!(files_under(&exports), vec![bundle.clone()]);
+        assert_eq!(head_of(&std::fs::read(bundle).unwrap()), head);
+        std::fs::create_dir(exports.join(hex32(1))).unwrap();
+        std::fs::write(exports.join(format!("{}.open", hex32(1))), b"").unwrap();
+    }
+
+    assert_eq!(export(&mira, &input).err(), Some(OperationError::Forbidden));
+    let lev = json!({ "taskId": "t1", "agentId": "lev", "have": "" });
+    assert_eq!(
+        export(&machines(), &lev).err(),
+        Some(OperationError::Forbidden)
+    );
+    for input in [
+        json!({ "taskId": "t1", "have": "" }),
+        json!({ "taskId": "t1", "agentId": "mira" }),
+        json!({ "taskId": "t1", "agentId": "mira", "have": "main" }),
+    ] {
+        assert_eq!(
+            export(&machines(), &input).err(),
+            Some(OperationError::Invalid("invalid_input")),
+            "{input}"
+        );
+    }
+}
+
+/// F91: the export is for a computer that has no mirror: the head's name on the first line, then a pack.
+/// With nothing had it carries the head alone, and a repository with that head marked shallow checks it out;
+/// with `have` it carries only what came after, and the branch goes forward there.
+#[test]
+fn a_package_for_another_computer_carries_the_head_and_then_only_what_is_new() {
+    let d = desk("d-package");
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let package = |have: &str| {
+        let input = json!({ "taskId": "t1", "agentId": "mira", "have": have });
+        let lent =
+            export_bundle_in(&d.store, &d.w.place, &ready_turn(), &machines(), &input).unwrap();
+        let bytes = std::fs::read(lent.path().join("task-t1.bundle")).unwrap();
+        let head = head_of(&bytes);
+        let pack = bytes[head.len() + 1..].to_vec();
+        (head, pack)
+    };
+    let air = d.w.dir.join("air");
+    std::fs::create_dir_all(&air).unwrap();
+    sh(&air, &["init", "-q", "-b", "main"]);
+    let take = |pack: &[u8]| {
+        let file = d.w.dir.join("in.pack");
+        std::fs::write(&file, pack).unwrap();
+        let ok = Command::new("git")
+            .arg("-C")
+            .arg(&air)
+            .args(["index-pack", "--stdin"])
+            .stdin(std::fs::File::open(&file).unwrap())
+            .output()
+            .unwrap();
+        assert!(ok.status.success(), "{ok:?}");
+    };
+
+    let first = d.bundle_work(&mira, "a.txt");
+    d.accept(&mira, work_turn(&first)).unwrap();
+    let (head, pack) = package("");
+    assert_eq!(head, first);
+    take(&pack);
+    std::fs::write(air.join(".git/shallow"), format!("{head}\n")).unwrap();
+    sh(&air, &["update-ref", "refs/heads/task-t1", &head]);
+    sh(&air, &["checkout", "-q", "task-t1"]);
+    assert!(air.join("a.txt").is_file());
+    assert_eq!(sh(&air, &["rev-list", "--count", "HEAD"]).trim(), "1");
+
+    let second = d.bundle_work(&mira, "b.txt");
+    d.accept(&mira, work_turn(&second)).unwrap();
+    let (next, pack) = package(&first);
+    assert_eq!(next, second);
+    take(&pack);
+    sh(&air, &["merge-base", "--is-ancestor", &first, &second]);
+    sh(&air, &["merge", "-q", "--ff-only", &second]);
+    assert!(air.join("b.txt").is_file());
+
+    // What the other computer commits on top goes up as the new commits alone, and the strict hand-in
+    // takes it into the mirror: nothing of its missing history is asked for.
+    let theirs = commit(&air, "c.txt", "work\n", "There");
+    let outbox = open_outbox_in(&d.store, &d.w.place, &ready_turn(), &mira, "t1").unwrap();
+    let not = format!("^{second}");
+    bundle_of(
+        &air,
+        &outbox.path().join("task-t1.bundle"),
+        &["task-t1", &not],
+    );
+    assert_eq!(
+        d.accept(&mira, work_turn(&theirs)).unwrap()["outcome"],
+        "taken"
+    );
+    let second = theirs;
+
+    // A commit the mirror does not know is no base to start from: the head alone, as to an empty computer.
+    let (head, _) = package(&"a".repeat(40));
+    assert_eq!(head, second);
+}
+
+/// F91: a task received from another ship has its copy and its mail in `received/<task>`, apart from
+/// the copies of this installation's own tasks; dropped, the whole of it goes and nothing else.
+#[test]
+fn a_received_tasks_folders_stand_apart_and_go_whole() {
+    let d = desk("d-received");
+    let copy = d.w.place.lend_received("t1", "copy").unwrap();
+    let mail = d.w.place.lend_received("t1", "mail").unwrap();
+    assert!(copy.path().ends_with("received/t1/copy"));
+    assert!(mail.path().ends_with("received/t1/mail"));
+    std::fs::write(copy.path().join("draft.txt"), "x").unwrap();
+    drop((copy, mail));
+    d.w.place.lend_received("t2", "copy").unwrap();
+    assert!(d.w.place.drop_received("t1").is_ok());
+    assert!(!d.w.place.root().join("received/t1").exists());
+    assert!(d.w.place.root().join("received/t2").exists());
+    assert!(d.w.place.drop_received("t1").is_ok());
+    assert!(d.w.place.lend_received("../t1", "copy").is_err());
+}
+
+/// D (open_kept_slot): a session's slot (`incoming/<task>/<session>/`) is lent to machines alone and opens empty,
+/// whatever an earlier try or an earlier server left in it; another session's slot is untouched. What is in it is
+/// taken only as a plain file, and a slot that was refused goes.
+#[test]
+fn a_slot_is_machines_own_and_opens_empty() {
+    let d = desk("d-slots");
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let (s1, s2) = (hex32(1), hex32(2));
+    let accept = |session: &str| {
+        let input = json!({ "taskId": "t1", "sessionId": session, "commit": "a".repeat(40), "agentId": "mira" });
+        d.accept_kept(&machines(), &ready_turn(), input)
+    };
+    assert_eq!(
+        d.open_slot_as(&mira, &s1).err(),
+        Some(OperationError::Forbidden)
+    );
+    let slot = d.slot(&s1, b"half").unwrap();
+    assert_eq!(slot, d.w.place.root().join("incoming/t1").join(&s1));
+    let other = d.slot(&s2, b"other").unwrap();
+    let again = d.open_slot_as(&machines(), &s1).unwrap();
+    assert_eq!(files_under(again.path()), Vec::<std::path::PathBuf>::new());
+    assert_eq!(
+        std::fs::read(other.join("task-t1.bundle")).unwrap(),
+        b"other"
+    );
+    // Nothing was written: no bundle, and the slot goes.
+    let no_bundle = Err(OperationError::Invalid("no_bundle"));
+    assert_eq!(accept(&s1), no_bundle);
+    assert!(!slot.exists());
+    assert_eq!(accept(&s1), no_bundle);
+
+    // Ids are 32 hex, never a path.
+    let upper = "A".repeat(32);
+    let invalid = || OperationError::Invalid("invalid_input");
+    for session in ["x", "../t2", upper.as_str()] {
+        let opened = d.open_slot_as(&machines(), session).err();
+        assert_eq!(opened, Some(invalid()), "{session}");
+        assert_eq!(accept(session), Err(invalid()), "{session}");
+    }
+    // A link in the slot is not the session's file.
+    let slot = d.slot(&s2, b"").unwrap();
+    std::fs::remove_file(slot.join("task-t1.bundle")).unwrap();
+    let elsewhere = d.w.dir.join("elsewhere.bundle");
+    std::fs::write(&elsewhere, b"not the session's").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, slot.join("task-t1.bundle")).unwrap();
+    assert_eq!(accept(&s2), Err(OperationError::Invalid("unsafe_path")));
+    assert!(!slot.exists());
+    assert!(elsewhere.exists());
+    // A task with no record has no slot.
+    let t3 = json!({ "taskId": "t3", "sessionId": s1 });
+    assert_eq!(
+        open_kept_slot_in(&d.store, &d.w.place, &machines(), &t3).err(),
+        Some(OperationError::Invalid("no_copy"))
+    );
+}
+
+/// D (accept_kept, D5.17): machines takes the bundle of a slot for an agent that passes the gates of a turn now
+/// (the agent itself is `Forbidden`), through `accept_from` and its quarantine, at exactly the named commit: only
+/// `task-<task>` moves, whatever else the bundle holds (the base branch moved, a tag, HEAD); every other ref of the
+/// mirror and its HEAD stay byte for byte. Taken, `unchanged` or refused, the slot goes.
+#[test]
+fn accept_kept_moves_only_the_tasks_branch_and_the_slot_goes_whatever_the_end() {
+    let d = desk("d-accept");
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let copy = d.w.place.root().join("copies/t1");
+    let head = commit(&copy, "a.txt", "work\n", "Work");
+    let past = commit(&copy, "b.txt", "past\n", "Past the work");
+    sh(&copy, &["branch", "-f", "main", &past]);
+    sh(&copy, &["tag", "v9", &past]);
+    sh(&copy, &["reset", "-q", "--hard", &head]);
+    let attack = d.w.dir.join("attack.bundle");
+    bundle_of(&copy, &attack, &["task-t1", "main", "v9", "HEAD"]);
+    let bytes = std::fs::read(&attack).unwrap();
+    let s1 = hex32(1);
+    let slot = d.slot(&s1, &bytes).unwrap();
+
+    let mirror = d.w.place.root().join("mirrors/dept-1/shop.git");
+    let others = || -> Vec<String> {
+        refs_of(&mirror)
+            .lines()
+            // The branch itself, and the record of it having gone on to the repository.
+            .filter(|l| !l.starts_with("refs/heads/task-t1 "))
+            .filter(|l| !l.starts_with("refs/remotes/origin/task-t1 "))
+            .map(str::to_owned)
+            .collect()
+    };
+    let (refs_before, head_file) = (others(), std::fs::read(mirror.join("HEAD")).unwrap());
+    let input = |session: &str, commit: &str| json!({ "taskId": "t1", "sessionId": session, "commit": commit, "agentId": "mira" });
+
+    assert_eq!(
+        d.accept_kept(&mira, &ready_turn(), input(&s1, &head)),
+        Err(OperationError::Forbidden)
+    );
+    assert!(slot.exists(), "an agent took the slot away");
+    // The base branch's head of the bundle named as the commit: nothing moves.
+    assert!(
+        d.accept_kept(&machines(), &ready_turn(), input(&s1, &past))
+            .is_err()
+    );
+    assert_eq!(others(), refs_before);
+    assert!(!slot.exists(), "a refused bundle stays");
+
+    d.slot(&s1, &bytes).unwrap();
+    let taken = d
+        .accept_kept(&machines(), &ready_turn(), input(&s1, &head))
+        .unwrap();
+    assert_eq!(taken, json!({ "outcome": "taken", "commit": head }));
+    assert_eq!(d.w.mirror_ref("refs/heads/task-t1"), head);
+    assert!(!slot.exists(), "a taken bundle stays");
+    assert_eq!(others(), refs_before);
+    assert!(!refs_of(&mirror).contains("refs/tags/v9"));
+    assert_eq!(std::fs::read(mirror.join("HEAD")).unwrap(), head_file);
+
+    d.slot(&s1, &bytes).unwrap();
+    assert_eq!(
+        d.accept_kept(&machines(), &ready_turn(), input(&s1, &head))
+            .unwrap()["outcome"],
+        "unchanged"
+    );
+    assert!(!slot.exists(), "an unchanged bundle stays");
+}
+
+/// D: what comes in and what goes out are task-copies' own: the copy and the outbox an agent's turn is lent hold
+/// none of them and are inside none of them, and the agent itself gets `Forbidden` from every one of the three
+/// through the platform's ports, before anything is read.
+#[test]
+fn the_incoming_and_the_exports_are_never_an_agents() {
+    let d = desk("d-never-lent");
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    d.slot(&hex32(1), b"half").unwrap();
+    let input = json!({ "taskId": "t1", "agentId": "mira", "have": "" });
+    drop(export_bundle_in(&d.store, &d.w.place, &ready_turn(), &machines(), &input).unwrap());
+    let a = "a".repeat(32);
+    let copy = open_turn_in(&d.store, &d.w.place, &ready_turn(), &mira, "t1", &a, 5).unwrap();
+    let outbox = open_outbox_in(&d.store, &d.w.place, &ready_turn(), &mira, "t1").unwrap();
+    let root = d.w.place.root();
+    for lent in [copy.path(), outbox.path()] {
+        for area in ["incoming", "exports"] {
+            let area = root.join(area);
+            assert!(area.exists(), "{area:?}");
+            assert!(
+                !lent.starts_with(&area) && !area.starts_with(lent),
+                "{lent:?} {area:?}"
+            );
+        }
+    }
+    let input = json!({ "taskId": "t1", "agentId": "mira", "sessionId": hex32(1), "commit": a });
+    for op in ["export_bundle", "open_kept_slot"] {
+        assert_eq!(
+            super::super::operations::open(&mira, op, input.clone()).err(),
+            Some(OperationError::Forbidden),
+            "{op}"
+        );
+    }
+    assert_eq!(
+        super::super::operations::handle(&mira, "accept_kept", input),
+        Err(OperationError::Forbidden)
+    );
+}
+
+/// T4 (F65, the whole table): every operation that goes through the record's step waits for a step that
+/// runs, and goes on after it: open_copy, open_kept_slot, export_bundle, accept_kept, accept_work, end_turn.
+#[test]
+fn every_operation_through_the_record_waits_for_the_step_that_runs() {
+    let d = desk("d-step-waits");
+    let (store, place, t) = (&d.store, &d.w.place, &d.t);
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let (machines, turn) = (machines(), ready_turn());
+    let copy = place.root().join("copies/t1");
+    let head = commit(&copy, "a.txt", "work\n", "Work");
+    let work = d.w.dir.join("work.bundle");
+    bundle_of(&copy, &work, &["task-t1"]);
+    let bytes = std::fs::read(&work).unwrap();
+    let (s1, s2) = (hex32(1), hex32(2));
+    d.slot(&s1, &bytes).unwrap();
+    let outbox = open_outbox_in(store, place, &turn, &mira, "t1").unwrap();
+    std::fs::write(outbox.path().join("task-t1.bundle"), &bytes).unwrap();
+    let (a, b) = ("a".repeat(32), "b".repeat(32));
+    drop(open_turn_in(store, place, &turn, &mira, "t1", &a, 5).unwrap());
+
+    let given = |_: &Principal, _: &str| -> Result<Target, Refusal> { Ok(t.clone()) };
+    let sent = json!({ "taskId": "t1", "sessionId": s1, "commit": head, "agentId": "mira" });
+    let export = json!({ "taskId": "t1", "agentId": "mira", "have": "" });
+    let (slot, hand_in) = (d_input(&s2), work_turn(&head));
+    let ok = |r: Result<Value, OperationError>| r.map(drop).map_err(|e| format!("{e:?}"));
+    let lent = |r: Result<Lent, OperationError>| r.map(drop).map_err(|e| format!("{e:?}"));
+    type Step<'a> = Box<dyn FnOnce() -> Result<(), String> + Send + 'a>;
+    let table: Vec<(&str, Step)> = vec![
+        (
+            "open_copy",
+            Box::new(|| lent(open_turn_in(store, place, &turn, &mira, "t1", &b, 6))),
+        ),
+        (
+            "open_kept_slot",
+            Box::new(|| lent(open_kept_slot_in(store, place, &machines, &slot))),
+        ),
+        (
+            "export_bundle",
+            Box::new(|| lent(export_bundle_in(store, place, &turn, &machines, &export))),
+        ),
+        (
+            "accept_kept",
+            Box::new(|| {
+                ok(accept_kept_in(
+                    store, place, &given, &turn, &machines, &sent,
+                ))
+            }),
+        ),
+        (
+            "accept_work",
+            Box::new(|| ok(accept_work_in(store, place, &given, &turn, &mira, &hand_in))),
+        ),
+        (
+            "end_turn",
+            Box::new(|| ok(end_turn_in(store, place, &mira, "t1", a.as_str()))),
+        ),
+    ];
+    std::thread::scope(|scope| {
+        let mut steps = Vec::new();
+        during_anothers_step(place, || {
+            for (name, step) in table {
+                steps.push((name, scope.spawn(step)));
+            }
+            std::thread::sleep(Duration::from_millis(800));
+            let early = steps.iter().filter(|(_, step)| step.is_finished());
+            let early: Vec<&str> = early.map(|(name, _)| *name).collect();
+            assert_eq!(early, Vec::<&str>::new(), "went on during another's step");
+        });
+        for (name, step) in steps {
+            assert_eq!(step.join().unwrap(), Ok(()), "{name}");
+        }
+    });
+}
+
+/// T4 (F65): copies made for several tasks at once lose nothing: every one is in the record after.
+#[test]
+fn copies_made_at_once_are_all_in_the_record() {
+    let d = desk("d-made-at-once");
+    let (store, place, t) = (&d.store, &d.w.place, &d.t);
+    std::thread::scope(|scope| {
+        for tasks in [["t2", "t3", "t4"], ["t5", "t6", "t7"]] {
+            scope.spawn(move || {
+                let resolve = |_: &Principal, task: &str| -> Result<Target, Refusal> {
+                    Ok(Target {
+                        task_id: task.into(),
+                        ..t.clone()
+                    })
+                };
+                for task in tasks {
+                    let now = 1_700_000_000_000;
+                    let made =
+                        prepare_for(store, place, &resolve, &ready_turn(), &owner(), task, now);
+                    assert_eq!(made, Ok(()), "{task}");
+                }
+            });
+        }
+    });
+    let data = load(store).ok().unwrap();
+    let recorded: Vec<&str> = data.copies.keys().map(String::as_str).collect();
+    assert_eq!(recorded, ["t1", "t2", "t3", "t4", "t5", "t6", "t7"]);
+}
+
+/// Another's step: step.lock held by another thread while `f` runs, let go after.
+fn during_anothers_step(place: &Place, f: impl FnOnce()) {
+    let place = place.clone();
+    let (held, is_held) = std::sync::mpsc::channel::<()>();
+    let (end, ended) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(move |s| {
+        s.spawn(move || {
+            let _step = place.step_lock().unwrap();
+            held.send(()).unwrap();
+            let _ = ended.recv();
+        });
+        is_held.recv().unwrap();
+        f();
+        drop(end);
+    });
+}
+
+/// The lane hands in what the mirror does not have: a bundle that begins at the mirror's head is taken.
+#[test]
+fn a_bundle_from_the_mirrors_head_on_is_taken() {
+    let d = desk("d-incremental");
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let first = d.bundle_work(&mira, "a.txt");
+    d.accept(&mira, work_turn(&first)).unwrap();
+    let copy = d.w.place.root().join("copies/t1");
+    for head in [first.clone(), commit(&copy, "b.txt", "more\n", "More")] {
+        let outbox = open_outbox_in(&d.store, &d.w.place, &ready_turn(), &mira, "t1").unwrap();
+        bundle_of(
+            &copy,
+            &outbox.path().join("task-t1.bundle"),
+            &["task-t1", &format!("^{first}^@")],
+        );
+        assert!(d.accept(&mira, work_turn(&head)).is_ok());
+    }
+    let ahead = d.w.mirror_ref("refs/heads/task-t1~2");
+    assert_eq!(ahead, d.w.mirror_ref("refs/heads/main"));
+}
+
+/// The copy removed: what was on its way in goes with it.
+#[test]
+fn a_removed_copys_slots_go_with_it() {
+    let d = desk("d-incoming-gone");
+    d.slot(&hex32(1), b"half").unwrap();
+    assert_eq!(d.remove(9), Ok(()));
+    assert!(
+        !d.w.place.root().join("incoming/t1").exists(),
+        "the slots outlived the copy"
+    );
+}
+
+#[path = "accept_kept_tests.rs"]
+mod accept_kept_tests;
+#[path = "machines_gate.rs"]
+mod machines_gate;
+#[path = "room_tests.rs"]
+mod room_tests;
+
+// ── F54: the copy made at first use ──────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn a_copy_is_made_at_first_use_and_one_removed_without_a_reason_is_not() {
+    let d = desk("first-use");
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let mut data = load(&d.store).ok().unwrap();
+    data.copies.clear();
+    assert!(save(&d.store, &data).is_ok());
+    let copy = d.w.place.root().join("copies/t1");
+    std::fs::remove_dir_all(&copy).unwrap();
+    let made = |who: &Principal| {
+        prepare_for(
+            &d.store,
+            &d.w.place,
+            &d.given(),
+            &ready_turn(),
+            who,
+            "t1",
+            5,
+        )
+        .unwrap()
+    };
+    made(&app_platform::documents::crew_principal("lead", "Lead"));
+    assert!(!copy.exists(), "not for one the task is not assigned to");
+    made(&mira);
+    assert!(copy.join("README.md").is_file());
+    assert_eq!(sh(&copy, &["rev-parse", "main"]), d.w.remote_main());
+
+    assert_eq!(d.remove(9), Ok(()));
+    made(&mira);
+    assert!(!copy.exists(), "a removal that names no reason stays");
+}
+
+#[path = "audit_tests.rs"]
+mod audit_tests;
+
+/// A task of the board as `shared/assignments` stores it: its copy is made from the ship's repository with its
+/// real origin.
+#[test]
+fn a_task_of_the_board_gets_a_copy_with_the_ships_origin() {
+    let w = World::new("ship-copy");
+    let board = json!({ "items": [{ "id": "t1" }] });
+    let ship = super::target::Ship {
+        url: w.address.clone(),
+        branch: "main".into(),
+        entry: "e1".into(),
+        department: None,
+    };
+    let target = super::target::choose(&board, "t1", Some(ship)).unwrap();
+    let (copy, _) = w.place.prepare(&target).unwrap();
+    assert_eq!(sh(&copy, &["remote", "get-url", "origin"]), w.address);
+    assert_eq!(sh(&copy, &["branch", "--show-current"]), "task-t1");
+}
