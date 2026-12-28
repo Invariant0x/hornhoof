@@ -101,7 +101,7 @@ function stubInbox(batch: number, crewContext?: string) {
         sentBodies.push(body);
         // The same letter again is the saved one, with its answer.
         const saved = letters.get(String(body.id));
-        if (saved) return Response.json({ created: false, letter: saved, mailboxStatus: "open" });
+        if (saved) return Response.json({ created: false, letter: saved });
         const letter = {
           id: `ltr_${String(body.id)}`,
           requestId: String(body.id),
@@ -124,7 +124,7 @@ function stubInbox(batch: number, crewContext?: string) {
         letters.set(letter.requestId, letter);
         queue.push(letter);
         if (queue.length === batch) releaseBatch();
-        return Response.json({ created: true, letter, mailboxStatus: "open" });
+        return Response.json({ created: true, letter });
       }
       if (url.endsWith("/claim")) {
         if (sentBodies.length < batch) await batchSent;

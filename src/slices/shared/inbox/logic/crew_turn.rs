@@ -573,7 +573,6 @@ pub(in super::super) fn speak(
         response_text: Some(said.to_owned()),
         plan: None,
         plan_started: false,
-        response_compacted: false,
         owners_word: false,
         completed_at_ms: Some(now),
         received_ms: Some(now),

@@ -182,7 +182,6 @@ export function fakeInbox(worker?: (text: string) => string) {
         return jsonRes(200, {
           created: false,
           letter: { ...existing },
-          mailboxStatus: box.lease ? "busy" : "open",
         });
       }
       seq += 1;
@@ -206,14 +205,12 @@ export function fakeInbox(worker?: (text: string) => string) {
         binding: body.binding,
         responseText: null,
         completedAtMs: null,
-        abandonedAtMs: null,
         attempts: 0,
       };
       box.letters.push(letter);
       return jsonRes(201, {
         created: true,
         letter: { ...letter },
-        mailboxStatus: box.lease ? "busy" : "open",
       });
     }
 
@@ -328,7 +325,6 @@ export function fakeInbox(worker?: (text: string) => string) {
       for (const l of box.letters) {
         if (
           l.deliveryState !== "completed" ||
-          l.responseCompacted ||
           !l.responseText ||
           !isPlainLetter(l) ||
           l.sender.kind !== "person" ||
@@ -371,10 +367,7 @@ export function fakeInbox(worker?: (text: string) => string) {
         activeLease: box.lease
           ? {
               letterIds: box.lease.letterIds,
-              binding: box.lease.binding,
-              scope: box.lease.scope,
               claimedAtMs: box.lease.claimedAtMs,
-              expiresAtMs: box.lease.expiresAtMs,
             }
           : null,
         ...(status === "open" && box.waitingReasonCode
@@ -396,7 +389,6 @@ export function fakeInbox(worker?: (text: string) => string) {
         id: l.id,
         deliveryState: l.deliveryState,
         responseText: l.responseText,
-        mailboxStatus: box.lease ? "busy" : "open",
       });
     }
 

@@ -440,7 +440,6 @@ describe("inbox delivery controller", () => {
     const stored = server.boxes.get("nav")?.letters[0];
     if (stored) {
       stored.responseText = null;
-      stored.responseCompacted = true;
     }
 
     // A page opened later replays the same id
@@ -523,7 +522,6 @@ describe("inbox delivery controller", () => {
       binding: { subscriptionId: "sub-1", profileId: "prof-1", machineId: "local" },
       responseText: null,
       completedAtMs: null,
-      abandonedAtMs: null,
       attempts: 0,
     });
 
@@ -890,7 +888,6 @@ describe("inbox claims refused by the server (F72-b)", () => {
       binding: { subscriptionId: "sub-old", profileId: "prof-old", machineId: "local" },
       responseText: null,
       completedAtMs: null,
-      abandonedAtMs: null,
       attempts: 0,
     });
     const claims = () =>

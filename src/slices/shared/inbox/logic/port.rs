@@ -564,7 +564,6 @@ async fn taken(
     };
     meta.response_text = None;
     meta.hand_in = None;
-    meta.response_compacted = true;
     state.save_doc(agent, doc).await.map_err(failed)?;
     Ok(true)
 }

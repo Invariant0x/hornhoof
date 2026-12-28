@@ -102,7 +102,7 @@ async fn off_tab_respects_pause_parks_reply_and_shares_lease() {
     for h in handles {
         h.await.unwrap();
     }
-    assert_eq!(fx.letter("mira", &l1).await["mailboxStatus"], "busy");
+    assert_eq!(fx.page("mira", "").await["status"], "busy");
     fx.pause_epoch.store(4, Ordering::SeqCst);
     run_tick(&fx, runner.clone()).await;
     assert_eq!(runner.count(), 1);

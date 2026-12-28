@@ -28,7 +28,7 @@ function mailbox(letter: object = plain) {
     vi.fn(async (input: unknown, init?: RequestInit) => {
       const path = new URL(String(input), "http://x").pathname;
       const json = (body: unknown) => Response.json(body);
-      if (path.endsWith("/send")) return json({ created: true, letter, mailboxStatus: "open" });
+      if (path.endsWith("/send")) return json({ created: true, letter });
       if (path.endsWith("/claim")) {
         if (claimed) return json({ claimed: false, status: "open", batch: null });
         claimed = true;

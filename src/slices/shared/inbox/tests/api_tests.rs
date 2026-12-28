@@ -2444,7 +2444,6 @@ mod sustained {
             )
             .await;
             assert_eq!(s, StatusCode::CREATED);
-            assert_eq!(v["mailboxStatus"], "open");
             live.push(v["letter"]["id"].as_str().unwrap().to_owned());
         }
         let (ds, dv) = post(&h, "/nav/send", letter("hist-00", "History Q 00")).await;
