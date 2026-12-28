@@ -48,9 +48,12 @@ export function shouldAutoLogin(
   catalog: Catalog | undefined,
   kind: Kind,
   name: string,
+  first = false,
 ) {
   if (!canCreateProfile(endpoint, catalog)) return false;
-  return !initialProfile(catalog, kind, name).options.length && !setupKind(kind) && !!name.trim();
+  // The first run has nothing to choose between when at most one sign-in is there.
+  const options = initialProfile(catalog, kind, name).options.length;
+  return options <= Number(first) && !setupKind(kind) && !!name.trim();
 }
 
 type Page = Extract<Auth, { status: "waiting" }>;
@@ -159,8 +162,8 @@ export function LinkForm({
     if (!catalog || started.current || !formRef.current) return;
     started.current = true;
     if (!canCreate) return;
-    if (typed || shouldAutoLogin(endpoint, catalog, kind, name)) formRef.current.requestSubmit();
-  }, [catalog, kind, name, canCreate, endpoint]);
+    if (typed || shouldAutoLogin(endpoint, catalog, kind, name, embedded)) formRef.current.requestSubmit();
+  }, [catalog, kind, name, canCreate, endpoint, embedded]);
 
   useEffect(() => {
     const release = () => {

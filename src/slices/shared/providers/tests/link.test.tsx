@@ -175,6 +175,9 @@ test("remote catalogs gate profile creation by allowNew while preserving existin
   const localEmpty: Catalog = { active: "", profiles: [] };
   expect(canCreateProfile(localBase, localEmpty)).toBe(true);
   expect(shouldAutoLogin(localBase, localEmpty, "claude", "Team")).toBe(true);
+  const signedIn: Catalog = { active: "main", profiles: [{ id: "main", name: "Main", kind: "claude" }] };
+  expect(shouldAutoLogin(localBase, signedIn, "claude", "Team", true)).toBe(true);
+  expect(shouldAutoLogin(localBase, signedIn, "claude", "Team")).toBe(false);
   const localModelHtml = renderToStaticMarkup(
     <LocaleProvider initial="en">
       <LinkForm
