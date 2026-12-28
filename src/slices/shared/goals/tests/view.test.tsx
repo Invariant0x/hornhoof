@@ -165,6 +165,15 @@ test("a board is proposed as every command is, with words around it or in a fenc
   expect(boardReply(command.slice(0, -1), "bad")).toEqual({ text: "bad" });
 });
 
+test("a module proposed beside a board is not lost with it", () => {
+  const command = JSON.stringify({ action: "board", answer: "Look at the summary.", board });
+  const module = '{"action":"project_tool","name":"Digest"}';
+  const text = `${module}\n\nLook at the summary.`;
+  expect(boardReply(`${module}\n${command}`, "bad")).toEqual({ text, board });
+  expect(boardReply(`${command}\n${module}`, "bad")).toEqual({ text, board });
+  expect(boardReply(`\`\`\`json\n${command}\n\`\`\`\n${module}`, "bad")).toEqual({ text, board });
+});
+
 test("the words beside a proposed board are any message of the chat", () => {
   for (const answer of ["Собрала сводку:\n\n- `results`: готовое\n- <b> не трогаю", "Готово 👨\u200d💻", "Да. ".repeat(300).trim()])
     expect(boardReply(JSON.stringify({ action: "board", answer, board }), "bad")).toEqual({ text: answer, board });

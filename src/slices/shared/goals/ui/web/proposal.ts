@@ -3,16 +3,17 @@ import { answerObjects, commandOf } from "#api";
 import { boardInstructions, boardText, decodeBoard, type Board } from "./display";
 import { hasActivity, live, type Goal } from "./model";
 
+const proposesBoard = (value: Record<string, unknown>) => value.action === "board" || ("answer" in value && "board" in value);
+
 /** The words of a reply that proposes a board, for the live answer and for the history, which keeps the reply as it
-    came. One from before the command has no `action`: it is the object with both an `answer` and a `board`. */
+    came. One from before the command has no `action`: it is the object with both an `answer` and a `board`. Another
+    command of the same reply stays in the words for the one who reads it. */
 export function boardReply(raw: string, invalid: string): { text: string; board?: Board } {
-  const found = answerObjects(raw).find(({ text, value }) =>
-    value ? value.action === "board" || ("answer" in value && "board" in value) : /"action"\s*:\s*"board"/.test(text),
-  );
+  const found = answerObjects(raw).find(({ text, value }) => (value ? proposesBoard(value) : /"action"\s*:\s*"board"/.test(text)));
   if (!found) return { text: raw };
   const proposed = decodeBoard(found.value);
   if (!proposed) return { text: invalid };
-  return { text: [commandOf(raw)?.words, proposed.answer].filter(Boolean).join("\n\n"), board: proposed.board };
+  return { text: [commandOf(raw, proposesBoard)?.words, proposed.answer].filter(Boolean).join("\n\n"), board: proposed.board };
 }
 
 type Proposal = { board: Board; scope: string };
