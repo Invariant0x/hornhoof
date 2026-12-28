@@ -40,12 +40,14 @@ pub(super) fn imported_login(home: &Path) -> Option<(&'static str, String)> {
 }
 
 /// What every start of Claude is told: not to update itself, not to fetch the plugin marketplace, tens of
-/// megabytes in every home that nobody here needs (an agent can still add one himself), and not to spend a
-/// request of the owner's subscription on a title for a terminal nobody reads it from.
-pub(super) const QUIET: [(&str, &str); 3] = [
+/// megabytes in every home that nobody here needs (an agent can still add one himself), not to spend a
+/// request of the owner's subscription on a title for a terminal nobody reads it from, and to leave `@` be.
+pub(super) const QUIET: [(&str, &str); 4] = [
     ("DISABLE_AUTOUPDATER", "1"),
     ("CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL", "1"),
     ("CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "1"),
+    // An `@/path` in a letter is words, not an order to read that file into the request.
+    ("CLAUDE_CODE_DISABLE_FILE_MENTIONS", "1"),
 ];
 
 #[derive(Clone)]
