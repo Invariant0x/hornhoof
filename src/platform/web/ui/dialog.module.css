@@ -1,0 +1,39 @@
+.consent {
+  display: grid;
+  gap: var(--ui-space-12);
+}
+
+.consentHead {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-10);
+  flex-wrap: wrap;
+  font-size: var(--ui-size-note);
+}
+
+.consentMeta {
+  margin: 0;
+  font-size: var(--ui-size-body);
+}
+
+.consentLabel {
+  margin: 0;
+  font-size: var(--ui-size-small);
+  text-transform: uppercase;
+  letter-spacing: var(--ui-tracking);
+}
+
+.consentText {
+  margin: 0;
+  padding: var(--ui-space-10) var(--ui-space-12);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--ui-size-body);
+}
+
+.consentActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ui-space-8);
+  flex-wrap: wrap;
+}

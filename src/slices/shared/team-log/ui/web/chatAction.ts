@@ -1,0 +1,219 @@
+import type { Directory, Member } from "@contract";
+import { commandOf } from "#api";
+import { parseMeetingCommand } from "./meetingCommand";
+import { plain, type DirectedReply, type Mode } from "./meeting";
+
+/** What a letter is, from the action its sender chose and never from its words (F72): a decision goes up the
+    route the inbox knows, a clarification to the member named. The same shape as the inbox's own. */
+export type RouteIntent = { kind: "decision" } | { kind: "clarification"; to: string };
+
+/** Who a letter of this intent reaches, as the inbox's `resolveRecipient` answers. */
+export type ResolveRecipient = (
+  directory: Directory,
+  senderId: string,
+  intent?: RouteIntent,
+) => { ok: true; recipient: Member; mode?: string } | { ok: false; reason?: string };
+
+/** What the chat rules need from other slices; the host supplies it (crew, inbox). */
+export type ChatPorts = {
+  leaders: (directory: Directory) => readonly string[];
+  isConnectedAgent: (directory: Directory, id: string) => boolean;
+  resolveRecipient: ResolveRecipient;
+};
+
+export type PendingConsent =
+  | { kind: "gather"; id: string; actorId: string; initialIds: readonly string[] }
+  | { kind: "invite"; id: string; actorId: string; agentIds: readonly string[] }
+  | { kind: "ask"; id: string; actorId: string; text: string }
+  | {
+      kind: "direct";
+      id: string;
+      actorId: string;
+      /** The recipient the captain was shown. */
+      recipientId: string;
+      text: string;
+      /** What the letter is, as stored: `{kind:"decision"}` for a question for a decision; absent on a
+          clarification and on proposals stored before it. Read with `storedIntent`, which refuses any other shape. */
+      intent?: unknown;
+      /** The inbox's route mode when the recipient was shown (`manager`, `first-officer`). */
+      route?: string;
+    };
+
+export type ChatActionResult =
+  | { kind: "text"; text: string }
+  | { kind: "consent"; proposal: PendingConsent }
+  /** A question for a decision whose route ends at a person: it stays in the chat as text addressed to them. */
+  | { kind: "to_person"; recipientId: string; name: string; text: string }
+  /** A question for a decision that has nobody to decide it. */
+  | { kind: "refused" }
+  | { kind: "invalid" };
+
+export type MeetingReplyResult = { ok: true; reply: DirectedReply } | { ok: false };
+
+/** The words and the command of an answer; one that ends with no command is read whole, as it came. */
+const split = (raw: string) => commandOf(plain(raw)) ?? { words: "", command: raw };
+
+/** An action of the chat; the words the agent said before it stay with it. */
+export function parseChatAction(
+  raw: string,
+  directory: Directory,
+  actorId: string,
+  requestId: string,
+  ports: ChatPorts,
+): ChatActionResult & { words?: string } {
+  const { words, command } = split(raw);
+  const parsed = readChatAction(command, directory, actorId, requestId, ports);
+  return words ? { ...parsed, words } : parsed;
+}
+
+function readChatAction(
+  raw: string,
+  directory: Directory,
+  actorId: string,
+  requestId: string,
+  ports: ChatPorts,
+): ChatActionResult {
+  const command = parseMeetingCommand(raw, directory, actorId, ports.leaders(directory));
+  if (!command) return { kind: "invalid" };
+
+  switch (command.kind) {
+    case "text":
+      return command;
+    case "gather": {
+      const ids = command.initialIds;
+      if (!ids.every((id) => ports.isConnectedAgent(directory, id))) return { kind: "invalid" };
+      return { kind: "consent", proposal: { kind: "gather", id: requestId, actorId, initialIds: ids } };
+    }
+    case "invite": {
+      const ids = command.agentIds;
+      if (!ids.every((id) => ports.isConnectedAgent(directory, id))) return { kind: "invalid" };
+      return { kind: "consent", proposal: { kind: "invite", id: requestId, actorId, agentIds: ids } };
+    }
+    case "ask":
+      return { kind: "consent", proposal: { kind: "ask", id: requestId, actorId, text: command.text } };
+    case "direct": {
+      const { recipientId, text } = command;
+      const route = ports.resolveRecipient(directory, actorId, { kind: "clarification", to: recipientId });
+      if (!route.ok || route.recipient.kind !== "agent" || !ports.isConnectedAgent(directory, route.recipient.id)) {
+        return { kind: "invalid" };
+      }
+      return {
+        kind: "consent",
+        proposal: { kind: "direct", id: requestId, actorId, recipientId: route.recipient.id, text },
+      };
+    }
+    case "decision": {
+      const { text } = command;
+      const route = ports.resolveRecipient(directory, actorId, { kind: "decision" });
+      if (!route.ok) return { kind: route.reason === "no_route" ? "refused" : "invalid" };
+      const { recipient } = route;
+      if (recipient.kind === "human") return { kind: "to_person", recipientId: recipient.id, name: recipient.name, text };
+      if (!ports.isConnectedAgent(directory, recipient.id)) return { kind: "invalid" };
+      const shown = { kind: "direct", id: requestId, actorId, recipientId: recipient.id, text, intent: { kind: "decision" } } satisfies PendingConsent;
+      return { kind: "consent", proposal: route.mode ? { ...shown, route: route.mode } : shown };
+    }
+  }
+}
+
+export function parseMeetingTurnReply(
+  raw: string,
+  directory: Directory,
+  actorId: string,
+  participants: readonly { id: string; name: string }[],
+  mode: Mode,
+  ports: ChatPorts,
+): MeetingReplyResult {
+  const said = split(raw);
+  const command = parseMeetingCommand(said.command, directory, actorId, ports.leaders(directory));
+  if (!command) return { ok: false };
+  const whole = (text: string) => [said.words, text].filter(Boolean).join("\n\n");
+  const read = (text: string) => ({ ok: true as const, reply: whole(text) });
+  if (command.kind === "text") return read(command.text);
+  if (command.kind === "direct" || command.kind === "decision") {
+    const { text } = command;
+    const intent: RouteIntent =
+      command.kind === "direct" ? { kind: "clarification", to: command.recipientId } : { kind: "decision" };
+    const route = ports.resolveRecipient(directory, actorId, intent);
+    const recipientId = route.ok ? route.recipient.id : undefined;
+    const inMeeting = participants.some((p) => p.id === recipientId);
+    if (mode === "chat" && inMeeting && recipientId && ports.isConnectedAgent(directory, recipientId)) {
+      return { ok: true, reply: { text: whole(text), recipientId } };
+    }
+    return read(text);
+  }
+  return { ok: false };
+}
+
+/** The words `chatAnswer` uses. */
+export type AnswerWords = {
+  invalidAction: string;
+  noRoute: string;
+  /** The heading of a question for a decision that stays for a person; `{name}` is their name. */
+  decisionFor: string;
+  /** The line of an action the agent gave no words of its own: a meeting; a question to it or a letter to a
+      colleague. `{order}` is what it says. */
+  gathering: string;
+  inviting: string;
+  asking: string;
+  sending: string;
+};
+
+/** What the chat shows for a parsed action: plain text, a question for a person, the refusal, or the action with the
+    words for it. What an agent asks for simply happens (ActionConsent opens its window only when it could not), so
+    nothing here says it waits for the person: the agent's own words stand, else a line of what it does. A question
+    for a person is only text: nothing is delivered to an agent. */
+export function chatAnswer(parsed: ChatActionResult & { words?: string }, words: AnswerWords): { text: string; consent?: PendingConsent } {
+  const answer = answerTo(parsed, words);
+  if (!parsed.words) return answer;
+  return { ...answer, text: answer.consent ? parsed.words : `${parsed.words}\n\n${answer.text}` };
+}
+
+/** The order of a timer in history kept raw from before the server set them. */
+function timerOf(command: string): string | undefined {
+  try {
+    const value = JSON.parse(command) as { action?: unknown; order?: unknown };
+    return value.action === "schedule" ? String(value.order ?? "") : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A stored answer as the talk shows it, read as the live one was. A proposal is not raised again from a line, and
+    whom it named may have left since: only its words stay when it has any. */
+export function storedAnswer(raw: string, words: AnswerWords, read: (raw: string) => ChatActionResult & { words?: string }): string {
+  const said = commandOf(plain(raw));
+  if (!said) return raw;
+  const timer = timerOf(said.command);
+  if (timer !== undefined) return said.words || timer;
+  const parsed = read(raw);
+  return parsed.words && (parsed.kind === "invalid" || parsed.kind === "refused") ? parsed.words : chatAnswer(parsed, words).text;
+}
+
+function answerTo(parsed: ChatActionResult, words: AnswerWords): { text: string; consent?: PendingConsent } {
+  switch (parsed.kind) {
+    case "text":
+      return { text: parsed.text };
+    case "invalid":
+      return { text: words.invalidAction };
+    case "refused":
+      return { text: words.noRoute };
+    case "to_person":
+      return { text: words.decisionFor.replace("{name}", parsed.name) + "\n\n" + parsed.text };
+    case "consent":
+      return { text: told(parsed.proposal, words), consent: parsed.proposal };
+  }
+}
+
+function told(proposal: PendingConsent, words: AnswerWords): string {
+  const line = (text: string, order: string) => text.replace("{order}", () => order);
+  switch (proposal.kind) {
+    case "gather":
+      return words.gathering;
+    case "invite":
+      return words.inviting;
+    case "ask":
+      return line(words.asking, proposal.text);
+    case "direct":
+      return line(words.sending, proposal.text);
+  }
+}

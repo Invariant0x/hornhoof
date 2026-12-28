@@ -1,0 +1,11 @@
+{
+  "Check the ship's modules and the order.": { "ru": "Проверьте состав корабля и заказ.", "pt-BR": "Verifique os módulos da nave e o pedido." },
+  "Check the passage length and the free ports.": { "ru": "Проверьте длину перехода и свободные порты.", "pt-BR": "Verifique o comprimento da passagem e as portas livres." },
+  "Only the project owner can run the shipyard.": { "ru": "Управлять верфью может только владелец проекта.", "pt-BR": "Só o proprietário do projeto pode controlar o estaleiro." },
+  "A new order must start from zero.": { "ru": "Новый заказ должен начинаться с нуля.", "pt-BR": "Um novo pedido deve começar do zero." },
+  "The current order cannot be changed.": { "ru": "Нельзя изменить действующий заказ.", "pt-BR": "O pedido em andamento não pode ser alterado." },
+  "Wrong assembly time.": { "ru": "Неверное время сборки.", "pt-BR": "Tempo de montagem incorreto." },
+  "The assembly is not finished yet.": { "ru": "Сборка ещё не завершена.", "pt-BR": "A montagem ainda não terminou." },
+  "The ship's modules change only when the current order is finished.": { "ru": "Менять состав корабля можно только завершением текущего заказа.", "pt-BR": "Os módulos da nave só mudam quando o pedido atual é concluído." },
+  "Could not check the assembly time.": { "ru": "Не удалось проверить время сборки.", "pt-BR": "Não foi possível verificar o tempo de montagem." }
+}

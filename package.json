@@ -1,0 +1,44 @@
+{
+  "name": "app-starter",
+  "private": true,
+  "type": "module",
+  "sideEffects": ["**/*.css"],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "vite --config stack/vite.config.mjs",
+    "bridge": "node stack/bridge/build.mjs",
+    "build": "tsc --noEmit && vite build --config stack/vite.config.mjs && node stack/canon/pack.mjs",
+    "check": "node standard/check.mjs",
+    "feature": "node standard/feature.mjs",
+    "test": "npm run check -- all",
+    "start": "npm run build && cargo run --locked",
+    "lint": "oxlint --deny-warnings src stack/bridge stack/art standard && node stack/kit/english.mjs"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "0.10.0",
+    "@xterm/xterm": "5.5.0",
+    "lucide-react": "0.564.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "three": "0.187.0",
+    "uqr": "0.1.3"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@types/three": "0.187.0",
+    "oxlint": "^1.98.0",
+    "typescript": "^6",
+    "vite": "^8",
+    "vitest": "^4"
+  },
+  "imports": {
+    "#graphics": "./src/platform/web/graphics.ts",
+    "#controls": "./src/platform/web/ui/controls.tsx",
+    "#api": "./src/platform/web/api.ts",
+    "#storage": "./src/platform/web/storage.ts",
+    "#locale": "./src/platform/web/ui/locale.tsx"
+  }
+}
