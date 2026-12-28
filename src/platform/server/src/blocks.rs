@@ -1,5 +1,5 @@
 //! The one reader of the JSON blocks of a model's answer: they are cut out so that nobody is ever shown a brace of
-//! one, wherever it stands. Inline code of a line, and a fence of a language other than json, are words. The caller
+//! one, wherever it stands. Inline code of a line is words; a fence, of whatever language, hides nothing. The caller
 //! says which values are its own and which marks make a broken one its own.
 
 use serde_json::Value;
@@ -26,26 +26,13 @@ fn broken_end(answer: &str, start: usize, ours: &impl Fn(&Value) -> bool) -> usi
         .unwrap_or(fence)
 }
 
-/// How much from the backticks `rest` begins with holds no blocks: inline code of a line, or a fence of another
-/// language. Of a json or bare fence it is the backticks alone.
+/// How much from the backticks `rest` begins with holds no blocks: inline code of a line. Of a fence it is the
+/// backticks alone.
 fn words(rest: &str) -> usize {
     let run = rest.len() - rest.trim_start_matches('`').len();
-    let (line, below) = rest[run..].split_once('\n').unwrap_or((&rest[run..], ""));
+    let line = rest[run..].split('\n').next().unwrap_or_default();
     if run < 3 || line.contains(['`', '{']) {
         return line.find(&rest[..run]).map_or(run, |i| run + i + run);
-    }
-    let language = line.trim();
-    if language.is_empty() || language.eq_ignore_ascii_case("json") {
-        return run;
-    }
-    // It closes with a line of backticks alone, no fewer than opened it.
-    let mut end = rest.len() - below.len();
-    for line in below.split_inclusive('\n') {
-        end += line.len();
-        let line = line.trim();
-        if line.len() >= run && line.bytes().all(|b| b == b'`') {
-            return end;
-        }
     }
     run
 }
@@ -96,16 +83,16 @@ pub fn cut(
         from = place.end;
         // A fence that held nothing but them goes with them.
         let open = before.trim_end();
-        let json = open.len().checked_sub(4).and_then(|at| open.get(at..));
-        let json = json.is_some_and(|word| word.eq_ignore_ascii_case("json"));
-        let open = open[..open.len() - if json { 4 } else { 0 }].strip_suffix("```");
+        // Without the word of its language, whichever it is.
+        let open = open.trim_end_matches(|c: char| c != '`' && !c.is_whitespace());
+        let open = open.ends_with("```").then(|| open.trim_end_matches('`'));
         after = after.trim_start();
         if let Some(open) = open
             && answer[..place.start].matches("```").count() % 2 == 1
             && (after.is_empty() || after.starts_with("```"))
         {
             before = open;
-            from = answer.len() - after.strip_prefix("```").unwrap_or(after).len();
+            from = answer.len() - after.trim_start_matches('`').len();
         }
         said.push(before.trim());
     }
@@ -138,6 +125,17 @@ mod tests {
             ),
             (format!("Run: ```json\n{ACT}\n```"), "Run:", 1),
             (format!("Run:\n```JSON\n{ACT}\n```"), "Run:", 1),
+            (format!("```text\n{ACT}\n```"), "", 1),
+            (
+                format!("Run:\n````c++\n{ACT}\n````\nBye."),
+                "Run:\n\nBye.",
+                1,
+            ),
+            (
+                format!("```text\nrun this:\n{ACT}\n```"),
+                "```text\nrun this:\n\n```",
+                1,
+            ),
             (format!("```json\n{ACT}```\nBye."), "Bye.", 1),
             (format!("```\n{ACT}\n{ACT}\n```"), "", 2),
             (format!("Run:\n```json\n{ACT}"), "Run:", 1),
@@ -164,10 +162,6 @@ mod tests {
         for answer in [
             format!("Like `{plain}` this."),
             format!("Like ``{ACT}`` this."),
-            format!("```text\nrun this:\n{ACT}\n```"),
-            format!("```text\n{ACT}\n```"),
-            format!("````md\n```json\n{ACT}\n```\n````"),
-            format!("```md\n```json\n{ACT}\n```"),
             format!("{{\"note\":{ACT}}}"),
         ] {
             assert_eq!(read(&answer), None, "{answer}");

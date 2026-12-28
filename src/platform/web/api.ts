@@ -156,8 +156,8 @@ export async function apiWrite<T>(path: string, init: RequestInit): Promise<T> {
   }
 }
 
-/** Where the backticks at `start` stop holding no command: after inline code of a line or a fence of another
-    language; of a json or bare fence, after the backticks alone. */
+/** Where the backticks at `start` stop holding no command: after inline code of a line; of a fence, after the
+    backticks alone. */
 function pastWords(answer: string, start: number): number {
   const run = /`*/y;
   run.lastIndex = start;
@@ -167,15 +167,11 @@ function pastWords(answer: string, start: number): number {
     const closing = line.indexOf(ticks);
     return start + ticks.length + (closing < 0 ? 0 : closing + ticks.length);
   }
-  if (/^\s*(json)?\s*$/i.test(line)) return start + ticks.length;
-  const from = start + ticks.length + line.length + 1;
-  // It closes with a line of backticks alone, no fewer than opened it.
-  const closing = new RegExp(`^[ \\t]*${ticks}\`*[ \\t]*$`, "m").exec(answer.slice(from));
-  return closing ? from + closing.index + closing[0].length : start + ticks.length;
+  return start + ticks.length;
 }
 
 /** The objects of an answer that stand outside its words, as the server's `blocks::cut` finds them: inline code of
-    a line and a fence of a language other than json are words. An object that does not read comes with no `value`. */
+    a line is words. An object that does not read comes with no `value`. */
 export function answerObjects(answer: string) {
   const objects: { start: number; end: number; text: string; value?: Record<string, unknown> }[] = [];
   const next = /[{`]/g;
@@ -219,11 +215,11 @@ export function commandOf(raw: string): { words: string; command: string } | und
     let before = answer.slice(from, place.start);
     const after = answer.slice(place.end).trimStart();
     from = place.end;
-    const open = /```(json)?\s*$/i.exec(before);
+    const open = /```+[^\s`]*\s*$/.exec(before);
     const inside = answer.slice(0, place.start).split("```").length % 2 === 0;
     if (open && inside && (!after || after.startsWith("```"))) {
       before = before.slice(0, open.index);
-      from = answer.length - after.replace(/^```/, "").length;
+      from = answer.length - after.replace(/^`+/, "").length;
     }
     words.push(before);
   }
