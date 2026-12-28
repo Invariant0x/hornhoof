@@ -1,10 +1,8 @@
 //! Versioned single-installation records. A slice validates its own input,
 //! owns its own key and can publish one-time rewards. A single atomic write
-//! commits the schema version, revision, bounded idempotency journal and
-//! material ledger, including on a quota error.
+//! commits the schema version, revision and material ledger.
 
 mod cache;
-mod journal;
 mod scope_keys;
 #[cfg(test)]
 mod tests;
@@ -14,11 +12,10 @@ use app_core::access::{Access, Principal};
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, Query, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::put,
 };
-use journal::{IdempotencyRequest, JournalEntry, StoredReceipt, StoredSchema};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -27,6 +24,7 @@ use std::{
 };
 
 const PATH: &str = "state/project.json";
+const SCHEMA_VERSION: &str = "1.0";
 const COMMIT_ATTEMPTS: usize = 8;
 static LOCK: Mutex<()> = Mutex::new(());
 
@@ -42,13 +40,9 @@ struct Document {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Project {
-    #[serde(default, skip_serializing_if = "StoredSchema::is_legacy_missing")]
-    schema_version: StoredSchema,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    schema_version: Option<String>,
     revision: u64,
-    #[serde(default, skip_serializing_if = "journal::is_zero")]
-    journal_seq: u64,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    journal: Vec<JournalEntry>,
     records: BTreeMap<String, Document>,
 }
 
@@ -147,12 +141,19 @@ fn unavailable() -> Failure {
 
 fn parse(data: &[u8]) -> Result<Project, Failure> {
     let raw: Value = serde_json::from_slice(data).map_err(|_| unavailable())?;
-    journal::validate_raw(&raw).map_err(|msg| fail(StatusCode::CONFLICT, msg))?;
+    // A file without the field is of the earlier form. Asked before `Project` is read, so that a later
+    // form is refused whatever its shape.
+    let known = raw.as_object().is_some_and(|file| {
+        file.get("schema_version")
+            .is_none_or(|version| version == SCHEMA_VERSION)
+    });
+    if !known {
+        return Err(fail(
+            StatusCode::CONFLICT,
+            "The project schema version is not compatible",
+        ));
+    }
     let project: Project = serde_json::from_value(raw).map_err(|_| unavailable())?;
-    project
-        .schema_version
-        .validate()
-        .map_err(|msg| fail(StatusCode::CONFLICT, msg))?;
     scope_keys::current(project)
 }
 
@@ -322,7 +323,6 @@ fn commit_with(
                 },
             )],
             user,
-            None,
         ) {
             Ok(receipt) => return Ok(receipt.revisions.get(record.key).copied()),
             Err(ApplyError::RevisionConflict(_)) if attempt + 1 < COMMIT_ATTEMPTS => continue,
@@ -436,35 +436,23 @@ pub struct Update {
 async fn change(
     State(record): State<Record>,
     Extension(access): Extension<Access>,
-    headers: HeaderMap,
     Json(update): Json<Update>,
 ) -> Result<Json<Value>, Failure> {
-    change_in(Store::configured(), record, access, headers, update).await
+    change_in(Store::configured(), record, access, update).await
 }
 
 async fn change_in(
     store: Store,
     record: Record,
     access: Access,
-    headers: HeaderMap,
     update: Update,
 ) -> Result<Json<Value>, Failure> {
     let user = access
         .user
         .filter(|user| crew_actor(user).is_none())
         .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Sign in to the project"))?;
-    let command_id = journal::parse_idempotency_key(&headers)?;
-    let idem = command_id.as_ref().map(|id| {
-        let op_scope = format!("put:{}", record.key);
-        journal::build_request(
-            &user,
-            &op_scope,
-            id,
-            &[(record.key, update.revision, &update.value)],
-        )
-    });
     let mut receipt =
-        tokio::task::spawn_blocking(move || apply(&store, vec![(record, update)], &user, idem))
+        tokio::task::spawn_blocking(move || apply(&store, vec![(record, update)], &user))
             .await
             .map_err(|_| unavailable())??;
     let revision = receipt
@@ -486,14 +474,12 @@ async fn change_in(
 /// directory supplies a pure validator through the feature build convention.
 pub async fn transaction(
     Extension(access): Extension<Access>,
-    headers: HeaderMap,
     Json(updates): Json<BTreeMap<String, Update>>,
 ) -> Result<Response, Failure> {
     transaction_in(
         Store::configured(),
         |id| crate::catalog::get().document_rule(id),
         access,
-        headers,
         updates,
     )
     .await
@@ -503,7 +489,6 @@ async fn transaction_in(
     store: Store,
     resolve_rule: impl Fn(&str) -> Option<(&'static str, Rule)>,
     access: Access,
-    headers: HeaderMap,
     updates: BTreeMap<String, Update>,
 ) -> Result<Response, Failure> {
     let owner = access
@@ -519,18 +504,20 @@ async fn transaction_in(
             resolve_rule(&id).ok_or_else(|| fail(StatusCode::BAD_REQUEST, "Unknown document"))?;
         batch.push((Record { key, rule }, update));
     }
-    let command_id = journal::parse_idempotency_key(&headers)?;
-    let idem = command_id.as_ref().map(|id| {
-        let items: Vec<(&str, u64, &Value)> = batch
-            .iter()
-            .map(|(record, update)| (record.key, update.revision, &update.value))
-            .collect();
-        journal::build_request(&owner, "post:project", id, &items)
-    });
-    let receipt = tokio::task::spawn_blocking(move || apply(&store, batch, &owner, idem))
+    let receipt = tokio::task::spawn_blocking(move || apply(&store, batch, &owner))
         .await
         .map_err(|_| unavailable())??;
     Ok(Json(receipt).into_response())
+}
+
+/// What a writer is answered.
+#[derive(Serialize)]
+struct StoredReceipt {
+    revisions: BTreeMap<String, u64>,
+    credits: u32,
+    /// What a record now holds, only where that differs from what the writer sent.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    values: BTreeMap<String, Value>,
 }
 
 enum ApplyError {
@@ -550,38 +537,20 @@ fn apply(
     store: &Store,
     batch: Vec<(Record, Update)>,
     user: &Principal,
-    idempotency: Option<IdempotencyRequest>,
 ) -> Result<StoredReceipt, Failure> {
-    apply_checked(store, batch, user, idempotency).map_err(ApplyError::into_failure)
+    apply_checked(store, batch, user).map_err(ApplyError::into_failure)
 }
 
 fn apply_checked(
     store: &Store,
     batch: Vec<(Record, Update)>,
     user: &Principal,
-    idempotency: Option<IdempotencyRequest>,
 ) -> Result<StoredReceipt, ApplyError> {
     let _lock = LOCK.lock().unwrap_or_else(|poisoned| {
         LOCK.clear_poison();
         poisoned.into_inner()
     });
     let current = read(store).map_err(ApplyError::Other)?;
-    if let Some(ref req) = idempotency {
-        match journal::lookup(&current.journal, req) {
-            Ok(Some(mut receipt)) => {
-                for (record, update) in &batch {
-                    if let Some(doc) = current.records.get(record.key)
-                        && receipt.revisions.get(record.key) == Some(&doc.revision)
-                    {
-                        note_stored(&mut receipt, record.key, &doc.value, &update.value);
-                    }
-                }
-                return Ok(receipt);
-            }
-            Ok(None) => {}
-            Err(msg) => return Err(ApplyError::Other(fail(StatusCode::CONFLICT, msg))),
-        }
-    }
     // Changed apart from the shared copy, which readers keep until the file holds the change.
     let mut project = Project::clone(&current);
     drop(current);
@@ -628,28 +597,18 @@ fn apply_checked(
         ))
     })?;
     project.revision += 1;
-    project.schema_version = StoredSchema::current();
+    project.schema_version = Some(SCHEMA_VERSION.to_owned());
     let mut receipt = StoredReceipt {
         revisions,
         credits,
         values: BTreeMap::new(),
     };
-    if let Some(req) = idempotency {
-        journal::record(
-            &mut project.journal_seq,
-            &mut project.journal,
-            req,
-            project.revision,
-            receipt.clone(),
-        );
-    }
     for (folder, rows) in aside {
         let path = format!("state/{folder}/{}.json", project.revision);
         store
             .write_json(&path, &rows)
             .map_err(|error| ApplyError::Other(not_saved(error)))?;
     }
-    // The journal has the receipt without values; a failed write throws this one away.
     for (key, value) in sent {
         if let Some(doc) = project.records.get(key) {
             note_stored(&mut receipt, key, &doc.value, &value);

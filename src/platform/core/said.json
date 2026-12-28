@@ -118,7 +118,6 @@
   "Could not save the project. Check the free space.": { "ru": "Не удалось сохранить проект. Проверьте свободное место.", "pt-BR": "Não foi possível salvar o projeto. Verifique o espaço livre." },
   "Could not save the project.": { "ru": "Не удалось сохранить проект.", "pt-BR": "Não foi possível salvar o projeto." },
   "The project schema version is not compatible": { "ru": "Несовместимая версия схемы проекта", "pt-BR": "A versão do esquema do projeto é incompatível" },
-  "The project schema version is not valid": { "ru": "Некорректная версия схемы проекта", "pt-BR": "A versão do esquema do projeto é inválida" },
   "Conflicting ids in the saved project": { "ru": "Конфликт идентификаторов в сохранённом проекте", "pt-BR": "Conflito de identificadores no projeto salvo" },
   "Invalid JSON": { "ru": "Некорректный JSON", "pt-BR": "JSON inválido" },
   "Completed": { "ru": "Выполнено", "pt-BR": "Concluído" },

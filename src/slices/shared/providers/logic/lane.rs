@@ -26,7 +26,7 @@ use std::{
     path::{Path, PathBuf},
     pin::Pin,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -155,6 +155,13 @@ impl Cli {
             Cli::Kimi => "Kimi",
             Cli::Antigravity => "Antigravity",
             Cli::OpenCode => "OpenCode",
+        }
+    }
+    /// The client's own file: Kimi's is the script its node runs.
+    fn program<'a>(self, bin: &'a Path, lead: &'a [String]) -> &'a Path {
+        match self {
+            Cli::Kimi => lead.first().map_or(bin, Path::new),
+            _ => bin,
         }
     }
     /// F66: a failure of this lane in its own client's name, never another's (a real Antigravity lane once said
@@ -623,6 +630,11 @@ pub(super) fn stand(profile: &str, agent: &str, cli: Cli, task: Option<&str>, te
         .is_ok_and(|own| own.write(STANDING, text.as_bytes(), 0o600).is_ok())
 }
 
+/// A panic elsewhere while it was held does not take the value away.
+fn locked<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn owned(args: &[&str]) -> impl Iterator<Item = String> {
     args.iter().map(|x| (*x).to_owned())
 }
@@ -927,7 +939,7 @@ pub(super) fn prepare_antigravity_home(home: &Dir, rel: &Path) -> Result<(), Str
 pub(super) fn prepare_claude_config(home: &Dir, rel: &Path, folder: &Path) -> Result<(), String> {
     // Lines of one profile start side by side: a write made from an older read would drop their entries.
     static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = locked(&ONE);
     let path = rel.join(".claude.json");
     // The account and the projects are in it: only «not there» is empty.
     let mut doc = match home.read(&path) {
@@ -1034,7 +1046,7 @@ impl NativeLane {
                     Cli::Claude => runtime_facts::Via::Journal,
                     _ => runtime_facts::Via::Protocol,
                 };
-                let seen = self.seen_model.lock().unwrap_or_else(|e| e.into_inner());
+                let seen = locked(&self.seen_model);
                 match &*seen {
                     Some((model, at)) => {
                         RuntimeFacts::reported(Some(model.clone()), None, via).at(*at)
@@ -1054,7 +1066,7 @@ impl NativeLane {
             return false;
         };
         let now = (r.model, r.effort);
-        let mut last = self.kept_report.lock().unwrap_or_else(|e| e.into_inner());
+        let mut last = locked(&self.kept_report);
         if last.as_ref() == Some(&now) {
             return false;
         }
@@ -1064,7 +1076,7 @@ impl NativeLane {
     /// Antigravity's status line, read from the screen at most once per `STATUS_FRESH`: the
     /// mirror asks on every read, and a screen capture each time would be a process each time.
     async fn status_line(&self) -> RuntimeFacts {
-        if let Some((at, facts)) = &*self.seen_status.lock().unwrap_or_else(|e| e.into_inner())
+        if let Some((at, facts)) = &*locked(&self.seen_status)
             && at.elapsed() < STATUS_FRESH
         {
             return facts.clone();
@@ -1074,8 +1086,7 @@ impl NativeLane {
             .map(|b| runtime_facts::antigravity_status(&String::from_utf8_lossy(&b)))
             .unwrap_or_default()
             .at(facts_cache::now_ms());
-        *self.seen_status.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some((Instant::now(), facts.clone()));
+        *locked(&self.seen_status) = Some((Instant::now(), facts.clone()));
         facts
     }
     #[cfg(test)]
@@ -1085,12 +1096,8 @@ impl NativeLane {
     pub(super) fn life(&self) -> tokio::sync::watch::Receiver<bool> {
         self.life.subscribe()
     }
-    /// The client's own file: Kimi's is the script its node runs.
     fn program(&self) -> &Path {
-        match self.cli {
-            Cli::Kimi => self.lead.first().map_or(&*self.bin, Path::new),
-            _ => &self.bin,
-        }
+        self.cli.program(&self.bin, &self.lead)
     }
 
     pub(super) fn busy(&self) -> bool {
@@ -1102,7 +1109,7 @@ impl NativeLane {
         if self.revoked() || !terminal::session_alive_sync(self) {
             return false;
         }
-        let Some(from) = self.abandoned.lock().ok().and_then(|from| *from) else {
+        let Some(from) = *locked(&self.abandoned) else {
             return self.busy();
         };
         let quiet = self.journal_quiet().unwrap_or_default();
@@ -1117,7 +1124,7 @@ impl NativeLane {
     /// Since the last letter, or since its journal was last written: a turn typed into the terminal goes on
     /// when the terminal is closed.
     pub(super) fn idle_for(&self) -> Duration {
-        let asked = self.last.lock().map(|t| t.elapsed()).unwrap_or_default();
+        let asked = locked(&self.last).elapsed();
         self.journal_quiet().map_or(asked, |quiet| quiet.min(asked))
     }
     fn journal_quiet(&self) -> Option<Duration> {
@@ -1125,9 +1132,7 @@ impl NativeLane {
         written.elapsed().ok()
     }
     fn touch(&self) {
-        if let Ok(mut t) = self.last.lock() {
-            *t = Instant::now();
-        }
+        *locked(&self.last) = Instant::now();
     }
 
     /// Starts the CLI's TUI in a fresh tmux session on the lane's private socket. Any older
@@ -1169,7 +1174,7 @@ impl NativeLane {
                 prepare_claude_config(&home_dir, &home_rel, works_in)?;
             }
             Cli::Kimi => {}
-            Cli::Antigravity => {}
+            Cli::Antigravity => prepare_antigravity_home(&home_dir, &home_rel)?,
             // F07/F66: OpenCode runs only in a task's lent copy. Its own folder beside the socket and its
             // own config, nothing in the copy. O5: the config signs in to a gateway of the lane's own
             // (its address and a token of its own, never the upstream key) and runs the gateway's model;
@@ -1188,10 +1193,6 @@ impl NativeLane {
                 opencode::seed(&own).map_err(|_| BROKEN)?;
                 gateway = Some(lent);
             }
-        }
-        let home = target.home.clone();
-        if spec.cli == Cli::Antigravity {
-            prepare_antigravity_home(&home_dir, &home_rel)?;
         }
         let task_copies = task.as_ref().map(|t| LaneTask {
             task: t.task.clone(),
@@ -1253,7 +1254,7 @@ impl NativeLane {
             vault,
             place: Mutex::new(None),
             entered: None,
-            home,
+            home: target.home.clone(),
             home_dir,
             home_rel,
             bin: spec.bin,
@@ -1411,7 +1412,7 @@ impl NativeLane {
     }
 
     fn ends_for(&self, why: &'static str) {
-        let place = self.place.lock().unwrap_or_else(|e| e.into_inner());
+        let place = locked(&self.place);
         if let Some(place) = place.as_ref() {
             place.ends_for(why);
         }
@@ -1429,7 +1430,7 @@ impl NativeLane {
             self.started.store(false, Ordering::SeqCst);
             drop_unpacked(&self.own);
         }
-        *self.place.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *locked(&self.place) = None;
         // Liza B: the turn in the task's copy ended with the lane; task-copies takes its mark away, that
         // turn's own (H2). N4: the lane is revoked and its CLI killed before, so no turn of it runs on
         // unmarked; with the token no other turn's mark goes with it.
@@ -1449,7 +1450,7 @@ impl NativeLane {
     /// H2: the token of the turn this lane goes on under, when it works in a task's copy.
     fn task_token(&self) -> Option<String> {
         let t = self.task_copies.as_ref()?;
-        t.token.lock().ok().map(|token| token.clone())
+        Some(locked(&t.token).clone())
     }
 
     /// H2b: a turn goes on in this live lane under its own new token: the lane takes it first, and only
@@ -1463,9 +1464,9 @@ impl NativeLane {
         else {
             return;
         };
-        let earlier = match held.lock() {
-            Ok(mut held) if *held != token => Some(std::mem::replace(&mut *held, token)),
-            _ => None,
+        let earlier = {
+            let mut held = locked(held);
+            (*held != token).then(|| std::mem::replace(&mut *held, token))
         };
         if let Some(earlier) = earlier {
             task_copy::end_turn_aside(way.call, &self.agent, task, earlier).await;
@@ -1487,7 +1488,7 @@ impl NativeLane {
     }
 
     fn journal_path(&self) -> Option<PathBuf> {
-        if let Some(p) = self.journal.lock().ok()?.clone() {
+        if let Some(p) = locked(&self.journal).clone() {
             return Some(p);
         }
         let found = match self.cli {
@@ -1513,14 +1514,14 @@ impl NativeLane {
             // OpenCode keeps no journal file of ours: its answer comes from `export`.
             Cli::OpenCode => return None,
         };
-        *self.journal.lock().ok()? = Some(found.clone());
+        *locked(&self.journal) = Some(found.clone());
         Some(found)
     }
 
     /// The `wire.jsonl` under `sessions` written since the lane started that holds the message being
     /// asked (its first line, as JSON text).
     fn locate(&self) -> Option<PathBuf> {
-        let needle = self.needle.lock().ok()?.clone()?;
+        let needle = locked(&self.needle).clone()?;
         let home = &self.home_dir;
         let mut stack = vec![(self.home_rel.join("sessions"), 0u8)];
         while let Some((dir, depth)) = stack.pop() {
@@ -1573,14 +1574,14 @@ impl NativeLane {
     fn agy_begin(&self, letter: &str) {
         let turn =
             antigravity_journal::Turn::new(letter, self.agy_journals().into_iter().collect());
-        *self.agy.lock().unwrap_or_else(|e| e.into_inner()) = turn;
-        *self.journal.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *locked(&self.agy) = turn;
+        *locked(&self.journal) = None;
     }
 
     /// The conversation that took the letter being asked.
     fn agy_locate(&self) -> Option<PathBuf> {
         let journals = self.agy_journals();
-        let turn = self.agy.lock().ok()?;
+        let turn = locked(&self.agy);
         let mut matches = journals.into_iter().map(|(path, _)| path).filter(|path| {
             let mut new = Vec::new();
             self.home_dir.open_read(path).is_ok_and(|mut f| {
@@ -1605,12 +1606,7 @@ impl NativeLane {
         };
         // Antigravity's journal may be found only now: nothing from before the letter is read.
         let from = match self.cli {
-            Cli::Antigravity => from.max(
-                self.agy
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .before(&path),
-            ),
+            Cli::Antigravity => from.max(locked(&self.agy).before(&path)),
             _ => from,
         };
         let Ok(mut f) = self.home_dir.open_read(path) else {
@@ -1640,7 +1636,7 @@ impl NativeLane {
                 .rev()
                 .find_map(|l| runtime_facts::claude_model(l))
         {
-            let mut seen = self.seen_model.lock().unwrap_or_else(|e| e.into_inner());
+            let mut seen = locked(&self.seen_model);
             // The time it was first named under this model, so a re-read does not move it.
             if seen.as_ref().is_none_or(|(m, _)| *m != model) {
                 *seen = Some((model, facts_cache::now_ms()));
@@ -1649,11 +1645,7 @@ impl NativeLane {
         let records: Vec<Record> = match self.cli {
             Cli::Claude => lines.into_iter().filter_map(claude_record).collect(),
             Cli::Kimi => lines.into_iter().filter_map(kimi_record).collect(),
-            Cli::Antigravity => self
-                .agy
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .records(&lines),
+            Cli::Antigravity => locked(&self.agy).records(&lines),
             Cli::OpenCode => vec![],
         };
         (records, from + end as u64 + 1)
@@ -1664,31 +1656,24 @@ impl NativeLane {
     /// which resumes the conversation. A command typed by hand into Antigravity after such a turn ends with it: its
     /// screen stands still while a command runs.
     async fn settle(&self) -> Result<(), String> {
-        let Some(from) = *self.abandoned.lock().map_err(|_| BROKEN)? else {
+        let Some(from) = *locked(&self.abandoned) else {
             return Ok(());
         };
         let deadline = Instant::now() + Duration::from_secs(30);
-        let mut offset = from;
-        let mut all: Vec<Record> = Vec::new();
-        let mut last_change = Instant::now();
+        let mut turn = Follow::from(from);
         let screen = super::consent::picture(self).await;
         let (mut written, mut halfway) = (None, None);
         loop {
-            let (records, next) = self.read_from(offset);
-            if next != offset {
-                offset = next;
-                all.extend(records);
-                last_change = Instant::now();
-            }
+            turn.read(self);
             // What the first read found was there before this wait.
-            let before = *written.get_or_insert(offset);
-            if over(&all, last_change.elapsed()) {
-                *self.abandoned.lock().map_err(|_| BROKEN)? = None;
+            let before = *written.get_or_insert(turn.offset);
+            if over(&turn.records, turn.quiet()) {
+                *locked(&self.abandoned) = None;
                 return Ok(());
             }
             if Instant::now() >= deadline {
                 // A picture that could not be taken is empty, and is not "the same".
-                if offset == before
+                if turn.offset == before
                     && !screen.is_empty()
                     && halfway.as_ref() == Some(&screen)
                     && super::consent::picture(self).await == screen
@@ -1855,18 +1840,16 @@ impl NativeLane {
 
     /// Why the turn that just failed is the owner's to act on; told once.
     pub(super) fn failure(&self) -> Option<failure::Reason> {
-        self.why.lock().ok().and_then(|mut why| why.take())
+        locked(&self.why).take()
     }
 
     /// What the turn that just failed left ([`Since`]); told once.
     pub(super) fn left(&self) -> Option<Since> {
-        self.left.lock().ok().and_then(|mut left| left.take())
+        locked(&self.left).take()
     }
 
     fn note(&self, reason: Option<failure::Reason>) {
-        if let Ok(mut why) = self.why.lock() {
-            *why = reason;
-        }
+        *locked(&self.why) = reason;
     }
 
     /// [`NativeLane::ask_marked`] with nothing to mark: a client's trial (F94) and tests.
@@ -1928,11 +1911,10 @@ impl NativeLane {
             from: start,
             armed: false,
         };
-        let marked = sent((self.cli == Cli::Claude).then(|| Trace {
+        sent((self.cli == Cli::Claude).then(|| Trace {
             session: self.session.clone(),
             offset: start,
-        }));
-        marked?;
+        }))?;
         let pasted = match self.paste(text, || abandon.armed = true).await {
             Ok(pasted) => pasted,
             Err(error) => {
@@ -1943,10 +1925,7 @@ impl NativeLane {
         };
         let reply = self.read_reply(start, started, &pasted, &mut abandon).await;
         if reply.is_err() && self.cli == Cli::Claude {
-            let since = self.since(start);
-            if let Ok(mut held) = self.left.lock() {
-                *held = Some(since);
-            }
+            *locked(&self.left) = Some(self.since(start));
         }
         reply
     }
@@ -2090,7 +2069,7 @@ impl NativeLane {
                     return Err(self.failed("OpenCode's answer failed"));
                 }
                 let seen = opencode::model_of(&export).map(|model| (model, facts_cache::now_ms()));
-                *self.seen_model.lock().unwrap_or_else(|e| e.into_inner()) = seen;
+                *locked(&self.seen_model) = seen;
                 match opencode::reply_of(&export) {
                     Some(reply) if reply.is_empty() => {
                         Err(self.failed("the answer of OpenCode has no words"))
@@ -2122,16 +2101,13 @@ impl NativeLane {
 
     /// The start of the message being asked, to find a journal that is named by the CLI itself.
     fn remember_needle(&self, text: &str) {
-        let Ok(mut n) = self.needle.lock() else {
-            return;
-        };
         let line = text
             .lines()
             .find(|l| !l.trim().is_empty())
             .unwrap_or_default();
         let snippet: String = line.chars().take(60).collect();
         let quoted = serde_json::to_string(&snippet).unwrap_or_default();
-        *n = Some(quoted.trim_matches('"').to_owned());
+        *locked(&self.needle) = Some(quoted.trim_matches('"').to_owned());
     }
 
     /// Follows the CLI's journal from `start` until the reply is complete. A reply that ends the
@@ -2145,18 +2121,10 @@ impl NativeLane {
     ) -> Result<String, String> {
         let mut asked = Instant::now();
         let (mut looked, mut gap) = (asked, ALIVE);
-        let mut offset = start;
-        let mut all: Vec<Record> = Vec::new();
-        let mut last_change = Instant::now();
+        let mut turn = Follow::from(start);
         loop {
-            let (records, next) = self.read_from(offset);
-            if next != offset {
-                offset = next;
-                all.extend(records);
-                last_change = Instant::now();
-            }
-            let progress = fold(&all);
-            if let Some(mut result) = ripe(&progress, last_change.elapsed()) {
+            turn.read(self);
+            if let Some(mut result) = ripe(&fold(&turn.records), turn.quiet()) {
                 abandon.armed = false;
                 self.touch();
                 if self.cli == Cli::Antigravity && result.is_ok() {
@@ -2173,7 +2141,7 @@ impl NativeLane {
             }
             // The CLI shows a letter it took in its journal. Until then, a screen that still is the one with the
             // paste says the Enter was lost, and it is pressed again; on an empty input it does nothing.
-            if !taken(&all) && looked.elapsed() >= gap {
+            if !taken(&turn.records) && looked.elapsed() >= gap {
                 looked = Instant::now();
                 let now = super::consent::picture(self).await;
                 // Only the screen the first Enter was let into.
@@ -2187,7 +2155,7 @@ impl NativeLane {
             if pause::is_paused() {
                 // Interrupt the CLI; the reply is abandoned and the next message waits for it.
                 self.interrupt().await;
-                return match self.after_interrupt(offset, all).await {
+                return match self.after_interrupt(turn).await {
                     Some(reply) => {
                         abandon.armed = false;
                         Ok(reply)
@@ -2209,18 +2177,13 @@ impl NativeLane {
     /// The reply may have been finished just before the interrupt: a finished reply is returned so the
     /// caller keeps it under the letter's request id, and a repeat after the resume does not pay again.
     /// A final stop is given its quiet first ([`ripe`]); an unfinished reply gives `None` at once.
-    async fn after_interrupt(&self, mut offset: u64, mut all: Vec<Record>) -> Option<String> {
-        let mut last_change = Instant::now();
-        let deadline = last_change + INTERRUPTED;
+    async fn after_interrupt(&self, mut turn: Follow) -> Option<String> {
+        turn.grew = Instant::now();
+        let deadline = turn.grew + INTERRUPTED;
         while Instant::now() < deadline {
             tokio::time::sleep(POLL).await;
-            let (records, next) = self.read_from(offset);
-            if next != offset {
-                offset = next;
-                all.extend(records);
-                last_change = Instant::now();
-            }
-            let progress = fold(&all);
+            turn.read(self);
+            let progress = fold(&turn.records);
             let stopped = matches!(
                 progress,
                 Progress::Done(_)
@@ -2229,7 +2192,7 @@ impl NativeLane {
                         ..
                     }
             );
-            match ripe(&progress, last_change.elapsed()) {
+            match ripe(&progress, turn.quiet()) {
                 Some(Ok(reply)) if stopped => return Some(reply),
                 None if stopped => {}
                 _ => return None,
@@ -2290,6 +2253,33 @@ impl Drop for OnDrop<'_> {
     }
 }
 
+/// A turn read on in the CLI's journal: its records so far and when the journal last grew.
+struct Follow {
+    offset: u64,
+    records: Vec<Record>,
+    grew: Instant,
+}
+impl Follow {
+    fn from(offset: u64) -> Self {
+        Self {
+            offset,
+            records: Vec::new(),
+            grew: Instant::now(),
+        }
+    }
+    fn read(&mut self, lane: &NativeLane) {
+        let (records, next) = lane.read_from(self.offset);
+        if next != self.offset {
+            self.offset = next;
+            self.records.extend(records);
+            self.grew = Instant::now();
+        }
+    }
+    fn quiet(&self) -> Duration {
+        self.grew.elapsed()
+    }
+}
+
 /// A request that ended early (dropped, paused, timed out) leaves its reply running in the TUI.
 struct Abandon<'a> {
     lane: &'a NativeLane,
@@ -2298,10 +2288,8 @@ struct Abandon<'a> {
 }
 impl Drop for Abandon<'_> {
     fn drop(&mut self) {
-        if self.armed
-            && let Ok(mut a) = self.lane.abandoned.lock()
-        {
-            *a = Some(self.from);
+        if self.armed {
+            *locked(&self.lane.abandoned) = Some(self.from);
         }
     }
 }
@@ -2431,7 +2419,7 @@ pub(super) struct Opening {
     opened: Option<(String, String, String)>,
     /// Seam 3: whether a line outside these lanes (a task's Codex line) holds the mark of (agent, task,
     /// token); such a mark is the line's to end.
-    held: Option<HeldElsewhere>,
+    held: HeldElsewhere,
 }
 
 /// Seam 3: whether a line outside the lanes holds the mark of (agent, task, token).
@@ -2463,9 +2451,9 @@ impl Opening {
     /// The end of the mark the turn opened, once.
     fn ending(&mut self) -> Option<impl Future<Output = ()> + Send + 'static> {
         let (agent, task, token) = self.opened.take()?;
-        let (lanes, held) = (self.lanes.clone(), self.held.take());
+        let (lanes, held) = (self.lanes.clone(), self.held.clone());
         Some(async move {
-            if !held.is_some_and(|h| h(&agent, &task, &token)) {
+            if !held(&agent, &task, &token) {
                 lanes.end_unheld(&agent, &task, &token).await;
             }
         })
@@ -2522,7 +2510,7 @@ impl Lanes {
 
     /// Whoever holds it is the only one that starts, keeps or replaces the line of `key`.
     fn turn_of(&self, key: &Key) -> Turn {
-        let mut starting = self.starting.lock().unwrap_or_else(|e| e.into_inner());
+        let mut starting = locked(&self.starting);
         // The keys nobody holds any more go here, however their start ended.
         starting.retain(|_, turn| Arc::strong_count(turn) > 1);
         starting.entry(key.clone()).or_default().clone()
@@ -2557,7 +2545,7 @@ impl Lanes {
     /// does not miss one.
     async fn started(&self, pick: impl Fn(&Key) -> bool) {
         let turns: Vec<Turn> = {
-            let starting = self.starting.lock().unwrap_or_else(|e| e.into_inner());
+            let starting = locked(&self.starting);
             let picked = starting.iter().filter(|(key, _)| pick(key));
             picked.map(|(_, turn)| turn.clone()).collect()
         };
@@ -2631,11 +2619,7 @@ impl Lanes {
     /// The guard of a chat turn's opening of a task's copy ([`Opening`]).
     #[cfg(test)]
     pub(super) fn opening(&self) -> Opening {
-        Opening {
-            lanes: self.clone(),
-            opened: None,
-            held: None,
-        }
+        self.opening_beside(Arc::new(|_: &str, _: &str, _: &str| false))
     }
 
     /// Like [`Lanes::opening`], beside lines outside these lanes that may hold the mark (`held`: the
@@ -2644,7 +2628,7 @@ impl Lanes {
         Opening {
             lanes: self.clone(),
             opened: None,
-            held: Some(held),
+            held,
         }
     }
 
@@ -2660,9 +2644,7 @@ impl Lanes {
     }
 
     fn mark(&self, key: Key, end: End) {
-        if let Ok(mut m) = self.ended.lock() {
-            m.insert(key, end);
-        }
+        locked(&self.ended).insert(key, end);
     }
 
     /// The live lane for this work, started if there is none. A lane that runs with another
@@ -2717,10 +2699,8 @@ impl Lanes {
         if let Some(existing) = found {
             // Rule (b), F66 × F91: a task's lane serves only the folder it entered. Another folder lent
             // now (the copy moved, made again or swapped) stops it, and its saved entry line goes with it.
-            let same_copy = match (&existing.copy, &task) {
-                (Some(held), Some(now)) => held.identity() == now.dir.identity(),
-                (held, now) => held.is_none() && now.is_none(),
-            };
+            let held = existing.copy.as_ref().map(|copy| copy.identity());
+            let same_copy = held == task.as_ref().map(|now| now.dir.identity());
             // So does the address of the ship's repository in its environment; a reply still running keeps it.
             let moved =
                 !existing.unfinished() && existing.vault.as_ref().is_some_and(|v| v.moved(agent));
@@ -2741,14 +2721,8 @@ impl Lanes {
             existing.stop().await;
         }
         // F94: a downloaded client is checked again before each new lane.
-        let program = match spec.cli {
-            Cli::Kimi => spec
-                .lead
-                .first()
-                .map_or_else(|| spec.bin.clone(), PathBuf::from),
-            _ => spec.bin.clone(),
-        };
-        if !super::clients::usable(program).await {
+        let program = spec.cli.program(&spec.bin, &spec.lead);
+        if !super::clients::usable(program.to_owned()).await {
             return Err(CHANGED_CLIENT.into());
         }
         self.registered.get_or_init(|| {
@@ -2766,10 +2740,8 @@ impl Lanes {
         match NativeLane::start(agent, target, spec, (task, crew), self).await {
             Ok(lane) => {
                 place.started(agent);
-                *lane.place.lock().unwrap_or_else(|e| e.into_inner()) = Some(place);
-                if let Ok(mut m) = self.ended.lock() {
-                    m.remove(&key);
-                }
+                *locked(&lane.place) = Some(place);
+                locked(&self.ended).remove(&key);
                 self.map.lock().await.insert(key, lane.clone());
                 let fresh = lane.cli != Cli::Antigravity || lane.agy_conversation().is_none();
                 Ok((lane, fresh))
@@ -2821,7 +2793,7 @@ impl Lanes {
             }
             None => None,
         };
-        let ended = self.ended.lock().ok().and_then(|m| m.get(&key).copied());
+        let ended = locked(&self.ended).get(&key).copied();
         ended.or(dead).map_or(Status::None, Status::Ended)
     }
 
@@ -2966,11 +2938,9 @@ impl Lanes {
     /// Every lane of a profile ends (profile changed, removed, signed in again, forgotten).
     pub(super) async fn revoke_profile(&self, profile: &str) {
         self.revoke(|(p, _, _, _)| p == profile).await;
-        if let Ok(mut m) = self.ended.lock() {
-            for (k, v) in m.iter_mut() {
-                if k.0 == profile {
-                    *v = End::Revoked;
-                }
+        for (key, end) in locked(&self.ended).iter_mut() {
+            if key.0 == profile {
+                *end = End::Revoked;
             }
         }
     }
@@ -3022,15 +2992,13 @@ impl Lanes {
         self.revoke(its).await;
         // A lane that ended by itself (idle) before left its folder too.
         let mut over = Vec::new();
-        if let Ok(mut m) = self.ended.lock() {
-            m.retain(|key, _| {
-                let gone = its(key);
-                if gone {
-                    over.push(key.clone());
-                }
-                !gone
-            });
-        }
+        locked(&self.ended).retain(|key, _| {
+            let gone = its(key);
+            if gone {
+                over.push(key.clone());
+            }
+            !gone
+        });
         for (profile, agent, cli, task) in over {
             let rel = lane_dir(&profile, &agent, cli, task.as_deref());
             drop_temp(&rel);
@@ -3086,17 +3054,8 @@ impl Lanes {
     }
 
     async fn revoke_where(&self, pick: impl Fn(&Key, &NativeLane) -> bool) {
-        let gone: Vec<_> = {
-            let mut map = self.map.lock().await;
-            let keys: Vec<_> = map
-                .iter()
-                .filter(|(k, lane)| pick(k, lane))
-                .map(|(k, _)| k.clone())
-                .collect();
-            keys.into_iter()
-                .filter_map(|k| map.remove(&k).map(|l| (k, l)))
-                .collect()
-        };
+        let picked = |key: &Key, lane: &mut Arc<NativeLane>| pick(key, lane);
+        let gone: Vec<_> = self.map.lock().await.extract_if(picked).collect();
         for (k, lane) in gone {
             lane.stop().await;
             self.mark(k, End::Revoked);

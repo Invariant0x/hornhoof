@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { learn } from "./said";
-import { allowStorageWrites, api, apiWrite, ApiError, errorText } from "./api";
+import { allowStorageWrites, api, apiWrite, ApiError, errorText, randomId } from "./api";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -15,26 +15,6 @@ const answers = (...statuses: number[]) => {
     return new Response(JSON.stringify(status === 200 ? { ok: true } : { error: "full" }), { status });
   });
   return calls;
-};
-
-const COMMAND_ID_RE = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
-const isValidCommandId = (value: string | null): value is string =>
-  value !== null && value.length >= 1 && value.length <= 64 && !value.includes("..") && COMMAND_ID_RE.test(value);
-
-const captureRequests = (...statuses: number[]) => {
-  const seen: { url: string; method: string; key: string | null; body: unknown }[] = [];
-  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-    const headers = new Headers(init?.headers);
-    seen.push({
-      url,
-      method: (init?.method ?? "GET").toUpperCase(),
-      key: headers.get("Idempotency-Key"),
-      body: init?.body,
-    });
-    const status = statuses.shift() ?? 200;
-    return new Response(JSON.stringify(status === 200 ? { ok: true } : { error: "full" }), { status });
-  });
-  return seen;
 };
 
 it("retries a full-disk write only at the addresses the host allowed", async () => {
@@ -90,100 +70,11 @@ it("retries JSON POST/PUT writes for departments and project-tools on 507, never
   allowStorageWrites(/^$/);
 });
 
-it("attaches a valid Idempotency-Key to PUT /state and POST /api/project and keeps it across 507 retries", async () => {
-  vi.useFakeTimers();
-  allowStorageWrites(/^\/api\/(project|things\/[\w-]+\/state(?:\?.*)?)$/);
-
-  const putSeen = captureRequests(507, 507, 200);
-  const putBody = JSON.stringify({ revision: 1, value: { ok: true } });
-  const putDone = apiWrite("/api/things/a/state?v=1", { method: "PUT", body: putBody });
-  await vi.advanceTimersByTimeAsync(1000);
-  await vi.advanceTimersByTimeAsync(2000);
-  expect(await putDone).toEqual({ ok: true });
-  expect(putSeen).toHaveLength(3);
-  const putKey = putSeen[0]?.key ?? null;
-  expect(isValidCommandId(putKey)).toBe(true);
-  for (const call of putSeen) {
-    expect(call.key).toBe(putKey);
-    expect(call.body).toBe(putBody);
-  }
-
-  const postSeen = captureRequests(507, 507, 200);
-  const postBody = JSON.stringify({ "shared/a": { revision: 0, value: { x: 1 } } });
-  const postDone = apiWrite("/api/project", { method: "POST", body: postBody });
-  await vi.advanceTimersByTimeAsync(1000);
-  await vi.advanceTimersByTimeAsync(2000);
-  expect(await postDone).toEqual({ ok: true });
-  expect(postSeen).toHaveLength(3);
-  const postKey = postSeen[0]?.key ?? null;
-  expect(isValidCommandId(postKey)).toBe(true);
-  expect(postKey).not.toBe(putKey);
-  for (const call of postSeen) {
-    expect(call.key).toBe(postKey);
-    expect(call.body).toBe(postBody);
-  }
-
-  allowStorageWrites(/^$/);
-});
-
-it("generates distinct keys per write without mutating init or caller headers, and preserves explicit keys", async () => {
-  vi.useFakeTimers();
-  allowStorageWrites(/^\/api\/things\/[\w-]+\/state$/);
-
-  const originalHeaders = { "X-Custom": "1" };
-  const init: RequestInit = { method: "PUT", body: "{}", headers: originalHeaders };
-  const seen = captureRequests(200, 200);
-  await apiWrite("/api/things/a/state", init);
-  await apiWrite("/api/things/a/state", init);
-  expect(seen).toHaveLength(2);
-  expect(isValidCommandId(seen[0]?.key ?? null)).toBe(true);
-  expect(isValidCommandId(seen[1]?.key ?? null)).toBe(true);
-  expect(seen[0]?.key).not.toBe(seen[1]?.key);
-  expect(Object.keys(originalHeaders)).toEqual(["X-Custom"]);
-  expect(init.headers).toBe(originalHeaders);
-
-  const explicitSeen = captureRequests(507, 200);
-  const callerHeaders = new Headers({ "idempotency-key": "caller-custom-key-42" });
-  const done = apiWrite("/api/things/a/state", {
-    method: "PUT",
-    body: JSON.stringify({ revision: 2, value: {} }),
-    headers: callerHeaders,
-  });
-  await vi.advanceTimersByTimeAsync(1000);
-  expect(await done).toEqual({ ok: true });
-  expect(explicitSeen).toHaveLength(2);
-  expect(explicitSeen[0]?.key).toBe("caller-custom-key-42");
-  expect(explicitSeen[1]?.key).toBe("caller-custom-key-42");
-  expect(callerHeaders.get("idempotency-key")).toBe("caller-custom-key-42");
-
-  allowStorageWrites(/^$/);
-});
-
-it("does not add Idempotency-Key to non-document requests", async () => {
-  const seen = captureRequests(200, 200, 200, 200);
-  await apiWrite("/api/shared/departments", { method: "POST", body: "{}" });
-  await apiWrite("/api/shared/departments/d1", { method: "PUT", body: "{}" });
-  await apiWrite("/api/project", { method: "GET" });
-  await apiWrite("/api/things/a/state", { method: "DELETE" });
-  expect(seen).toHaveLength(4);
-  for (const call of seen) {
-    expect(call.key).toBeNull();
-  }
-});
-
-it("falls back to valid unique CommandIds when crypto.randomUUID is unavailable", async () => {
-  const seen = captureRequests(200, 200);
-  vi.stubGlobal("crypto", {
-    getRandomValues(arr: Uint8Array) {
-      for (let i = 0; i < arr.length; i++) arr[i] = (i + seen.length * 17) & 0xff;
-      return arr;
-    },
-  });
-  await apiWrite("/api/things/a/state", { method: "PUT", body: "{}" });
-  await apiWrite("/api/things/a/state", { method: "PUT", body: "{}" });
-  expect(isValidCommandId(seen[0]?.key ?? null)).toBe(true);
-  expect(isValidCommandId(seen[1]?.key ?? null)).toBe(true);
-  expect(seen[0]?.key).not.toBe(seen[1]?.key);
+it("makes a new random id each time without crypto.randomUUID", () => {
+  let filled = 0;
+  vi.stubGlobal("crypto", { getRandomValues: (bytes: Uint8Array) => bytes.fill(++filled) });
+  expect(randomId()).toBe("01".repeat(16));
+  expect(randomId()).toBe("02".repeat(16));
 });
 
 it("§29: a refusal carries the server's machine code next to its text; an old refusal without a code still works", async () => {
