@@ -58,11 +58,11 @@ export function useCommsHost(p: {
    *  else the officer, else the first contact; only the named thread is `selected`. */
   workId?: string;
   bridgeContacts: Readonly<Record<string, unknown>>;
-  /** The centre's groups (useCentreGroups). */
   /** The host's pause. Without the captain's link the direct dialogs are paused as well; the groups are not, since the
    *  server checks each member's rights there (`groupPaused`). */
   paused: boolean;
   connect: ServiceRoute;
+  /** The centre's groups (useCentreGroups). */
   groups: { create?: (draft: GroupDraft) => Promise<string>; list?: Readonly<Record<string, Readonly<{ name: string; members: readonly string[] }>>>; id?: string; open: (id: string | undefined) => void; reread?: () => void };
   selectWorkId: (id: string | undefined) => void;
   closeMeeting: () => void;
