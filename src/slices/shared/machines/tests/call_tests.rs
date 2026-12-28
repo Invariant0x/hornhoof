@@ -953,6 +953,40 @@ async fn a_move_to_a_computer_that_does_not_answer_is_refused_as_offline_before_
     assert_eq!(held(&w.server), (0, 0, 0));
 }
 
+/// F98: the order the ship makes for a sign-in is one the computer it is on takes.
+#[tokio::test]
+async fn a_sign_in_is_taken_from_the_computer_it_is_on() {
+    let w = work(lane_of(Ok(Some(lane())))).await;
+    let (port, calls) = providers();
+    w.machine.set_port(port);
+    let wanted = json!({"from":w.id,"to":w.other.identity.id,"profileId":"p1","agent":"a1"});
+    let copied = sign_in::copy(
+        axum::extract::State(Some(w.server.clone())),
+        Extension(person_access("alice", false)),
+        None,
+        axum::Json(serde_json::from_value(wanted).unwrap()),
+    );
+    let ok = json!({"status": 200, "body": {}});
+    let (copied, ()) = tokio::join!(copied, async {
+        let asked = next_order(&w.server, &w.other).await;
+        let id = asked["order"].as_str().unwrap();
+        reply_to(&w.server, &w.other, id, "ok", ok.clone()).await;
+        let take = next_order(&w.server, &w.machine).await;
+        let ship = &w.server.identity.id;
+        let body = take["body"].clone();
+        let taken = w.machine.fleet_provider(ship, "profiles", body).await;
+        let data = json!({"status": 200, "body": taken.unwrap()});
+        let id = take["order"].as_str().unwrap();
+        reply_to(&w.server, &w.machine, id, "ok", data).await;
+        let put = next_order(&w.server, &w.other).await;
+        let id = put["order"].as_str().unwrap();
+        reply_to(&w.server, &w.other, id, "ok", ok).await;
+    });
+    assert_eq!(copied.unwrap().1.0, json!({"profileId": "p1"}));
+    let taken = json!({"action":"take","id":"p1","agent":"a1"});
+    assert_eq!(calls.lock().unwrap().bodies, [taken]);
+}
+
 /// F98: the copy a busy computer keeps is taken off by the ship later, and never once the crew works on it again.
 #[tokio::test]
 async fn a_copy_a_busy_computer_keeps_is_taken_off_later_by_the_ship() {
