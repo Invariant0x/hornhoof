@@ -630,7 +630,7 @@ fn is_action(text: &str) -> bool {
 fn is_for_page(command: &Value) -> bool {
     matches!(
         command["action"].as_str(),
-        Some("gather" | "invite" | "ask" | "decision" | "project_tool")
+        Some("gather" | "invite" | "ask" | "decision" | "project_tool" | "board")
     )
 }
 

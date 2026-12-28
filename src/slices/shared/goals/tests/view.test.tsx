@@ -55,7 +55,7 @@ const board: Board = {
 };
 
 const decode = (spec: unknown) =>
-  decodeBoard(JSON.stringify({ answer: "Review these blocks.", board: spec }));
+  decodeBoard({ action: "board", answer: "Review these blocks.", board: spec });
 
 test("counts completed work, concurrent owners, output and the actual blocking reason", () => {
   const data = summary(project);
@@ -141,7 +141,7 @@ test("only an approved live schema displays work; pending-only and legacy layout
 });
 
 test("a proposed board has no arbitrary data, markup, or ambiguous primary", () => {
-  expect(decode(board).board).toEqual(board);
+  expect(decode(board)?.board).toEqual(board);
   expect(boardInstructions()).toContain("plain text");
   for (const invalid of [
     { ...board, label: "<title>" },
@@ -154,9 +154,21 @@ test("a proposed board has no arbitrary data, markup, or ambiguous primary", () 
     { ...board, blocks: [{ ...tasks, source: "__proto__" }] },
   ]) {
     expect(normaliseBoard(invalid)).toEqual(emptyBoard());
-    expect(() => decode(invalid)).toThrow();
+    expect(decode(invalid)).toBeUndefined();
   }
-  expect(() => decodeBoard("Change something")).toThrow();
+});
+
+test("a board is proposed as every command is, with words around it or in a fence", () => {
+  const command = JSON.stringify({ action: "board", answer: "Look at the summary.", board });
+  expect(boardReply(command, "bad")).toEqual({ text: "Look at the summary.", board });
+  expect(boardReply(`Done.\n\`\`\`json\n${command}\n\`\`\``, "bad")).toEqual({ text: "Done.\n\nLook at the summary.", board });
+  expect(boardReply(command.slice(0, -1), "bad")).toEqual({ text: "bad" });
+});
+
+test("a reply whose JSON only has a board of its own stays as it is", () => {
+  const reply = 'Put this in the settings:\n```json\n{"board":"arduino:uno"}\n```';
+  expect(boardReply(reply, "bad")).toEqual({ text: reply });
+  expect(boardReply('{"board": arduino}', "bad")).toEqual({ text: '{"board": arduino}' });
 });
 
 test("a saved reply with a board shows its words, not its JSON", () => {
@@ -174,7 +186,7 @@ test("a model proposal may leave optional text empty and name its primary block 
       { id: "issues", kind: "list", source: "blocked", title: "Нужна помощь", caption: "" },
     ],
   };
-  const decoded = decode(raw).board;
+  const decoded = decode(raw)!.board;
   expect(decoded.primary).toBe("steps");
   expect(decoded.blocks).toEqual([
     tasks,
@@ -191,7 +203,7 @@ test("model tidying guesses nothing: unknown keys, ambiguity and title lookups s
     { ...board, primary: "Принятые поручения" },
     { ...board, blocks: [{ ...tasks, title: "" }] },
   ]) {
-    expect(() => decode(invalid)).toThrow();
+    expect(decode(invalid)).toBeUndefined();
   }
 });
 
