@@ -1399,7 +1399,11 @@ mod vote_tests {
     fn a_command_is_read_wherever_it_stands() {
         let command = r#"{"action":"hire","role":"Cook"}"#;
         let value: Value = serde_json::from_str(command).unwrap();
-        for block in [command.to_owned(), format!("```json\n{command}\n```")] {
+        for block in [
+            command.to_owned(),
+            format!("```json\n{command}\n```"),
+            format!("```text\n{command}\n```"),
+        ] {
             for (answer, words) in [
                 (format!("Looked.\n\n{block}"), "Looked."),
                 (format!("{block}\nThat is all."), "That is all."),
@@ -1420,12 +1424,23 @@ mod vote_tests {
         // Quoted among the words, or inside another object, it is words.
         for words in [
             format!("Send `{command}` to him."),
-            format!("```text\nSend this:\n{command}\n```"),
             format!("{{\"example\":\n{command}\n}}"),
         ] {
             assert_eq!(public_answer(&words), words);
         }
     }
+    /// The answer of a task manager, all of it in a fence that names text.
+    #[test]
+    fn a_letter_in_a_text_fence_goes() {
+        let meta = json!({"requestId": "r", "senderId": "task-turns", "source": "system",
+            "scope": "system:task-turns", "binding": {"subscriptionId": "s"}, "deliveryState": "claimed"});
+        let doc: MailboxFile = serde_json::from_value(json!({"meta": {"l-1": meta}})).unwrap();
+        let answer = "```text\n{\"action\":\"direct\",\"to\":\"Alex\",\"text\":\"Decide\"}\n```";
+        let post = split(&doc, &["l-1".to_owned()], answer, &["alex".to_owned()]).unwrap();
+        assert_eq!(post.letters.len(), 1);
+        assert_eq!(post.letters[0].to, "Alex");
+    }
+
     #[test]
     fn words_after_a_letter_do_not_keep_it_from_going() {
         let meta = json!({"requestId": "r", "senderId": "captain", "source": "chat", "public": true,
