@@ -1,0 +1,10 @@
+{
+  "name": "aicore",
+  "version": "0.1.0",
+  "source": "542ac270575e7b8af44b42d9fbde33b5bf6c1521",
+  "protocol": 1,
+  "sha256": {
+    "arm64": "275f8052b92be53ed4c2ee5873e24073c5fdd3a8785edf884b426429bd992291",
+    "amd64": "41641dedfd7718a3a9ed7297bb665f5fa589bb45f5fd3955270936ef8cbc232b"
+  }
+}

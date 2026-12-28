@@ -1,0 +1,13 @@
+{
+  "id": "shared/phones",
+  "screen": true,
+  "title": "Android phones in the crew device list",
+  "acceptance": [
+    "Ordinary Linux and macOS use the existing local ADB; in Docker the address is chosen by the container marker. ADB is not published outside. An own ADB server runs inside the container only where the container has no name for the computer (Linux without Docker Desktop): the phone connects by address and six digits.",
+    "A project member sees only the existing ADB transport connections. To control, one chooses an authorised USB or paired Wi-Fi device and separately opens its screen.",
+    "Every member can tap and swipe on the image, use \"Back\", \"Home\" and type short single-line text in any language. Device switch, lost connection and pause stop control.",
+    "Screenshots and screen video stay in memory. Opening the screen, the program checks the session, physical fingerprint and Android user; taps go at once and in order without waiting for the picture.",
+    "Passing text and a local photo through Android is available only for a task draft after the member checks it. No autopublishing.",
+    "An agent works with the phone by a command from any of its lanes: list, take, release, screenshot, any shell command, apk. The agent holds the phone itself as long as needed; another gets \"busy, NAME has it\". It is freed only by release, a person's Stop or removal of the agent; pause does not let a command through."
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "name": "aicore",
+  "version": "1.0.0",
+  "source": "427fa53b06340ce306d4205df656cb1929b6e2d5",
+  "abi": 1,
+  "record_version": 1,
+  "wasm_sha256": "405bb8073b401a9f71f59b8b38272800f46af5cf4934bbfdd8a877099c279782",
+  "cases_sha256": "400dfd6477ba2a4255a47a648e6ffdd02ed2c486e8ac60aa21f0c89ad1739ba5"
+}

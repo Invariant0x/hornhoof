@@ -1,0 +1,16 @@
+{
+  "route": "/api/shared/providers/review-consent",
+  "about": "Retired. This route no longer exists. The following names are reserved for old clients.",
+  "who": "No callers",
+  "file": "Unused",
+  "consent": {},
+  "states": [],
+  "stateMeans": {},
+  "GET": "Removed",
+  "PUT": "Removed",
+  "DELETE": "Removed",
+  "ids": [],
+  "refusal": {},
+  "codes": {},
+  "turn": "A review uses the assigned agent and subscription, like any other task."
+}

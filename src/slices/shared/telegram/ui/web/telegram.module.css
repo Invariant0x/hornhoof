@@ -1,0 +1,6 @@
+.nick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--ui-space-8);
+}
