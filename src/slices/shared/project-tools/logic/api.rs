@@ -25,14 +25,13 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use model::{
     CreateToolInput, ModelError, ProjectToolsStore, ProposeVersionInput, SandboxSnapshotInput,
     ToolVersion, TrialReport, activate_version, apply_active_run_error, apply_active_run_result,
-    apply_trial_report, check_trialable, compare_versions, create_tool_plan, disable_tool,
-    evaluate_sandbox, find_tool, find_version_idx, propose_version_plan, reject_version,
-    rollback_tool,
+    apply_trial_report, check_trialable, compare_versions, create_tool_plan, delete_tool,
+    disable_tool, find_tool, find_version_idx, propose_version_plan, reject_version, rollback_tool,
 };
 use module::{
     build_filtered_input, load_module_artifact, output_to_trial_report, save_module_artifact,
@@ -220,9 +219,8 @@ where
         return Err(revision_conflict(expected_revision, data.revision));
     }
     let planned = plan_fn(&mut data)?;
-    if let Some((tool_id, ver, src)) = planned.artifact {
-        save_module_artifact(&storage, &tool_id, ver, &src.source, &src.sha256)?;
-    }
+    let (tool_id, ver, src) = planned.artifact;
+    save_module_artifact(&storage, &tool_id, ver, &src.source, &src.sha256)?;
     storage.write_json(STORE_PATH, &data)?;
     if let Ok(root) = (deps.modules)() {
         sweep_modules(&root, &data);
@@ -242,6 +240,7 @@ fn routes(deps: Deps) -> Router {
                 .post(post_tool)
                 .layer(DefaultBodyLimit::max(MAX_CREATE_BODY)),
         )
+        .route("/{id}", delete(delete_one))
         .route(
             "/{id}/versions",
             post(post_version).layer(DefaultBodyLimit::max(MAX_CREATE_BODY)),
@@ -348,68 +347,46 @@ async fn post_version(
     ))
 }
 
-enum ExecutionPlan {
-    JsModule {
-        source: String,
-        input: Value,
-        used_sources: Vec<String>,
-    },
-    BuiltinSpec {
-        version: Box<ToolVersion>,
-        snapshot: SandboxSnapshotInput,
-    },
+struct ExecutionPlan {
+    source: String,
+    input: Value,
+    used_sources: Vec<String>,
+}
+
+fn version_source(storage: &SliceStore, ver: &ToolVersion) -> Result<String, ApiErr> {
+    let rel = ver.source_file.as_deref().ok_or_else(|| ApiErr {
+        status: StatusCode::NOT_FOUND,
+        code: "no_source",
+        message: "This version has no JS source code".into(),
+    })?;
+    let artifact = load_module_artifact(storage, rel)
+        .map_err(|e| ApiErr::from(StoreError::Io(e)))?
+        .ok_or_else(|| ApiErr {
+            status: StatusCode::NOT_FOUND,
+            code: "source_missing",
+            message: "The module source file is not found".into(),
+        })?;
+    Ok(artifact.source)
 }
 
 fn prepare_execution(
     storage: &SliceStore,
     ver: &ToolVersion,
-    snapshot: SandboxSnapshotInput,
+    snapshot: &SandboxSnapshotInput,
 ) -> Result<ExecutionPlan, ApiErr> {
-    if let Some(rel) = ver.source_file.as_deref() {
-        let (input, used_sources) = build_filtered_input(ver, &snapshot)?;
-        let artifact = load_module_artifact(storage, rel)
-            .map_err(|e| ApiErr::from(StoreError::Io(e)))?
-            .ok_or_else(|| ApiErr {
-                status: StatusCode::NOT_FOUND,
-                code: "source_missing",
-                message: "The module source file is not found".into(),
-            })?;
-        Ok(ExecutionPlan::JsModule {
-            source: artifact.source,
-            input,
-            used_sources,
-        })
-    } else {
-        Ok(ExecutionPlan::BuiltinSpec {
-            version: Box::new(ver.clone()),
-            snapshot,
-        })
-    }
+    let source = version_source(storage, ver)?;
+    let (input, used_sources) = build_filtered_input(ver, snapshot)?;
+    Ok(ExecutionPlan {
+        source,
+        input,
+        used_sources,
+    })
 }
 
-async fn execute_plan(
-    deps: &Deps,
-    plan: ExecutionPlan,
-    now: u64,
-) -> Result<TrialReport, ExecOutcomeErr> {
-    match plan {
-        ExecutionPlan::BuiltinSpec { version, snapshot } => {
-            evaluate_sandbox(&version, &snapshot, now).map_err(|e| ExecOutcomeErr::Api(e.into()))
-        }
-        ExecutionPlan::JsModule {
-            source,
-            input,
-            used_sources,
-        } => match (deps.runner)(source, input).await {
-            Ok(output) => Ok(output_to_trial_report(output, used_sources, now)),
-            Err(msg) => Err(ExecOutcomeErr::ModuleFailed(msg)),
-        },
-    }
-}
-
-enum ExecOutcomeErr {
-    Api(ApiErr),
-    ModuleFailed(String),
+/// What the module gave, or why it failed.
+async fn execute_plan(deps: &Deps, plan: ExecutionPlan, now: u64) -> Result<TrialReport, String> {
+    let output = (deps.runner)(plan.source, plan.input).await?;
+    Ok(output_to_trial_report(output, plan.used_sources, now))
 }
 
 #[derive(Deserialize)]
@@ -442,14 +419,13 @@ async fn post_trial(
         let idx = find_version_idx(tool, version)?;
         let ver = &tool.versions[idx];
         check_trialable(ver)?;
-        prepare_execution(&storage, ver, body.snapshot)?
+        prepare_execution(&storage, ver, &body.snapshot)?
     };
 
     // Phase 2: execute strictly outside the store lock.
     let trial = match execute_plan(&deps, plan, now).await {
         Ok(report) => report,
-        Err(ExecOutcomeErr::Api(err)) => return Err(err),
-        Err(ExecOutcomeErr::ModuleFailed(msg)) => TrialReport {
+        Err(msg) => TrialReport {
             passed: false,
             checked_at: now,
             summary: msg.chars().take(400).collect(),
@@ -493,7 +469,10 @@ async fn post_run(
         })?;
         let idx = find_version_idx(tool, active_ver)?;
         let ver = &tool.versions[idx];
-        (active_ver, prepare_execution(&storage, ver, body.snapshot)?)
+        (
+            active_ver,
+            prepare_execution(&storage, ver, &body.snapshot)?,
+        )
     };
 
     // Phase 2: execute strictly outside the store lock.
@@ -510,8 +489,7 @@ async fn post_run(
                     .into_response(),
             )
         }
-        Err(ExecOutcomeErr::Api(err)) => Err(err),
-        Err(ExecOutcomeErr::ModuleFailed(msg)) => {
+        Err(msg) => {
             let (revision, tool) = mutate(&deps, body.expected_revision, true, |data| {
                 apply_active_run_error(data, &id, active_ver, &msg, &actor, now)
             })?;
@@ -585,6 +563,19 @@ async fn post_disable(
     Ok(Json(json!({ "revision": revision, "tool": tool })))
 }
 
+async fn delete_one(
+    State(deps): State<Deps>,
+    Path(id): Path<String>,
+    access: Option<Extension<Access>>,
+    Json(body): Json<RevOnlyBody>,
+) -> Result<impl IntoResponse, ApiErr> {
+    require_owner(access)?;
+    let (revision, ()) = mutate(&deps, body.expected_revision, true, |data| {
+        delete_tool(data, &id)
+    })?;
+    Ok(Json(json!({ "revision": revision })))
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RollbackBody {
@@ -618,19 +609,7 @@ async fn get_version_source(
     let tool = find_tool(&data, &id)?;
     let idx = find_version_idx(tool, version)?;
     let ver = &tool.versions[idx];
-    let rel = ver.source_file.as_deref().ok_or_else(|| ApiErr {
-        status: StatusCode::NOT_FOUND,
-        code: "no_source",
-        message: "This version has no JS source code".into(),
-    })?;
-    let artifact = load_module_artifact(&storage, rel)
-        .map_err(|e| ApiErr::from(StoreError::Io(e)))?
-        .ok_or_else(|| ApiErr {
-            status: StatusCode::NOT_FOUND,
-            code: "source_missing",
-            message: "The module source file is not found".into(),
-        })?;
-    Ok(Json(json!({ "source": artifact.source })))
+    Ok(Json(json!({ "source": version_source(&storage, ver)? })))
 }
 
 #[derive(Deserialize)]

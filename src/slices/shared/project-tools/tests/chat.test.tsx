@@ -3,9 +3,7 @@ import { expect, test } from "vitest";
 import { LocaleProvider } from "#locale";
 import {
   formatProjectToolOutcome,
-  isDirectCaptainModuleRequest,
   parseProjectToolAction,
-  projectToolInitiativePrompt,
   projectToolPrompt,
   resolveProjectToolTarget,
   shouldAutoActivateProposal,
@@ -31,31 +29,8 @@ const sampleProposalJson = (extra: Record<string, unknown> = {}) =>
     ...extra,
   });
 
-test("projectToolPrompt is compact (<=780 chars), shows real await SDK without .then(), and valid JSON without pipes", () => {
-  const prompt = projectToolPrompt();
-  expect(prompt.length).toBeLessThanOrEqual(780);
-  expect(prompt).toContain("project_tool");
-  expect(prompt).toContain("web.text");
-  expect(prompt).toContain("web.json");
-  expect(prompt).toContain("web:read");
-  expect(prompt).toContain(".then()");
-  expect(prompt).toContain("name");
-  expect(prompt).toContain("source");
-  expect(prompt).not.toContain("rfc-editor");
-  expect(prompt).not.toContain("Время чтения");
-  const jsonLine = prompt.split("\n").find((line) => line.startsWith('{"action":"project_tool"'));
-  expect(jsonLine).toBeDefined();
-  expect(jsonLine).not.toContain("|");
-  const parsedExample = JSON.parse(jsonLine!);
-  expect(parsedExample.action).toBe("project_tool");
-  expect(parsedExample.mode).toBeUndefined();
-  expect(parsedExample.toolId).toBeUndefined();
-  expect(parsedExample.source).toContain("const data = await web.json(");
-  expect(parsedExample.source).not.toContain(".then");
-  expect(parsedExample.source).toContain("label");
-  expect(parsedExample.answer).not.toMatch(/^(?:Готово|Done|Pronto)\b/i);
-  expect(parseProjectToolAction(jsonLine!).matched).toBe(true);
-
+test("the letter names the modules the project has, and says nothing without them", () => {
+  expect(projectToolPrompt()).toBe("");
   const withFailed = projectToolPrompt([
     {
       id: "rel",
@@ -64,19 +39,6 @@ test("projectToolPrompt is compact (<=780 chars), shows real await SDK without .
     },
   ]);
   expect(withFailed).toContain("Release (v2 error: SyntaxError: bad await)");
-});
-
-test("projectToolInitiativePrompt is a single compact line without pseudo-JSON", () => {
-  const line = projectToolInitiativePrompt();
-  expect(line).not.toContain("\n");
-  expect(line.length).toBeLessThanOrEqual(270);
-  expect(line).not.toContain("{");
-  expect(line).not.toContain("}");
-  expect(line).toContain("action=project_tool");
-  for (const key of ["name", "kind", "purpose", "inputs", "permissions", "verificationHint", "source", "answer"]) {
-    expect(line, key).toContain(key);
-  }
-  expect(line).not.toContain("web.json");
 });
 
 test("formatProjectToolOutcome reports factual trial results and real errors across locales without model claims", () => {
@@ -133,7 +95,10 @@ test("parseProjectToolAction handles prose, valid JSON, fences and rejects injec
   if (ok.matched && ok.ok) {
     expect(ok.proposal.permissions).toEqual(["read:tasks", "web:read"]);
     expect(ok.requestId).toMatch(/^pt-/);
+    expect(ok.proposal.go).toBe(false);
   }
+  const word = parseProjectToolAction(sampleProposalJson({ go: true }));
+  expect(word.matched && word.ok && word.proposal.go).toBe(true);
 
   const withProse = parseProjectToolAction(
     "Here is the module:\n" + sampleProposalJson() + "\nLet me know if you want changes.",
@@ -180,6 +145,7 @@ test("parseProjectToolAction handles prose, valid JSON, fences and rejects injec
     { approved: true },
     { initiator: "captain" },
     { autoActivate: true },
+    { go: "yes" },
     { extraField: "nope" },
     { permissions: ["secret:read"] },
     { inputs: ["other_project"] },
@@ -264,79 +230,6 @@ test("resolveProjectToolTarget handles name-based updates, optional mode/toolId 
     ok: false,
     reason: "ambiguous_name",
   });
-});
-
-test("isDirectCaptainModuleRequest handles polite requests, existing tool refinements and avoids competing commands", () => {
-  expect(
-    isDirectCaptainModuleRequest(
-      "Создай модуль «Время чтения» который читает https://www.rfc-editor.org/rfc/rfc8259.json и показывает page_count",
-    ),
-  ).toBe(true);
-  expect(isDirectCaptainModuleRequest("Создай дашборд для отслеживания релизов")).toBe(true);
-  expect(isDirectCaptainModuleRequest("Создай инструменты для релизов")).toBe(true);
-  expect(isDirectCaptainModuleRequest("Можешь сделать модуль для сводки релизов?")).toBe(true);
-  expect(isDirectCaptainModuleRequest("Build a tool to summarize results")).toBe(true);
-  expect(isDirectCaptainModuleRequest("Build tools for releases")).toBe(true);
-  for (const asked of ["Создайте инструмент для сводки", "Напишите скрипт", "Сделайте панель с дашбордами"]) {
-    expect(isDirectCaptainModuleRequest(asked), asked).toBe(true);
-  }
-  expect(isDirectCaptainModuleRequest("Can you build a dashboard for tasks?")).toBe(true);
-  expect(isDirectCaptainModuleRequest("Crie um painel de tarefas")).toBe(true);
-  expect(isDirectCaptainModuleRequest("Pode criar um painel de tarefas?")).toBe(true);
-  expect(isDirectCaptainModuleRequest("Стоит ли создать модуль?")).toBe(false);
-  expect(isDirectCaptainModuleRequest("Should we create a module?")).toBe(false);
-  expect(isDirectCaptainModuleRequest("Vale a pena criar um painel?")).toBe(false);
-  expect(isDirectCaptainModuleRequest("How should we organize tasks?")).toBe(false);
-
-  const existing = [{ id: "reading-time", name: "Время чтения" }];
-  expect(isDirectCaptainModuleRequest("Измени «Время чтения»: умножай на 4", existing)).toBe(true);
-  expect(isDirectCaptainModuleRequest("В «Времени чтения» добавь часы", existing)).toBe(true);
-  expect(isDirectCaptainModuleRequest("Доработай его: добавь часы", existing)).toBe(true);
-  expect(isDirectCaptainModuleRequest("Поправь: считай по 4", existing)).toBe(true);
-  expect(isDirectCaptainModuleRequest("Исправь ошибку в коде", existing)).toBe(true);
-  expect(isDirectCaptainModuleRequest("Убери await и используй label", existing)).toBe(true);
-  expect(isDirectCaptainModuleRequest("Fix the syntax error", existing)).toBe(true);
-  expect(isDirectCaptainModuleRequest("Добавь в сводку список результатов", existing)).toBe(false);
-  expect(isDirectCaptainModuleRequest("Обнови обзор", existing)).toBe(false);
-  expect(isDirectCaptainModuleRequest("Измени план", existing)).toBe(false);
-  expect(isDirectCaptainModuleRequest("Собери встречу", existing)).toBe(false);
-  expect(isDirectCaptainModuleRequest("Поставь таймер", existing)).toBe(false);
-  expect(isDirectCaptainModuleRequest("Добавь Тео ежедневное поручение: в 9:00 проверять сборку", existing)).toBe(false);
-  expect(isDirectCaptainModuleRequest("Как работает «Время чтения»?", existing)).toBe(false);
-
-  // Negations and explanations/discussions must never auto-activate even with existing modules.
-  const catalog = [{ id: "metric-board", name: "Metric Board" }];
-  for (const phrase of [
-    "Объясни модуль Metric Board",
-    "Расскажи про Metric Board",
-    "Обсудим, как сделать модуль",
-    "Объясни, как создать модуль",
-    "Зачем нужен Metric Board",
-    "Не создавай модуль",
-    "Не меняй Metric Board",
-    "Не нужно делать модуль",
-    "Без модуля",
-    "Explain Metric Board",
-    "Explain how to build a module",
-    "Discuss whether we need a module",
-    "Don't build a module",
-    "Do not update Metric Board",
-    "No need to create a module",
-    "Explique o módulo Metric Board",
-    "Não crie um módulo",
-    "Não altere o Metric Board",
-  ]) {
-    expect(isDirectCaptainModuleRequest(phrase, catalog), phrase).toBe(false);
-  }
-  expect(isDirectCaptainModuleRequest("Создай модуль сводки", catalog)).toBe(true);
-  expect(isDirectCaptainModuleRequest("Измени коэффициент на 4", catalog)).toBe(true);
-  expect(isDirectCaptainModuleRequest("Обнови Metric Board: добавь часы", catalog)).toBe(true);
-  expect(isDirectCaptainModuleRequest("Поправь: считай по 4", catalog)).toBe(true);
-
-  expect(isDirectCaptainModuleRequest("Уберите в нём графу часов", catalog)).toBe(true);
-  expect(isDirectCaptainModuleRequest("Check contest results", [{ id: "test", name: "Test" }])).toBe(false);
-  expect(isDirectCaptainModuleRequest("Check address of stool")).toBe(false);
-  expect(isDirectCaptainModuleRequest("Check credit of stool", catalog)).toBe(false);
 });
 
 test("shouldAutoActivateProposal enables direct captain auto-activation only when safe", () => {

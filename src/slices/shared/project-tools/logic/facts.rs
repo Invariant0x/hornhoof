@@ -20,5 +20,6 @@ pub(super) const FACTS: Facts = Facts {
             .pause(Pause::Hold),
         Route::new(Sub::Slice, Methods::Any).closed(),
     ],
+    tab_instructions: true,
     ..Facts::NONE
 };

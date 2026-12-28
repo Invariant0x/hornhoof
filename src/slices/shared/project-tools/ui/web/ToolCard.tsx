@@ -5,38 +5,32 @@ import { useLocale } from "#locale";
 import { press, type ToolActions } from "./actions";
 import {
   compareToolVersions,
+  deleteProjectTool,
   disableProjectTool,
   fetchVersionSource,
   proposeToolVersion,
   type ProposeVersionPayload,
-  type SandboxMetric,
   type ToolVersion,
   type VersionDiff,
 } from "./client";
-import { formatPermissions, kindLabel, metricLabel } from "./labels";
+import { formatPermissions, kindLabel } from "./labels";
 import { VersionRow } from "./VersionRow";
 import s from "./projectTools.module.css";
 
-/** What "New version" proposes after `latest`: its code once more, or the other built-in preview. */
+/** What "New version" proposes after `latest`: its code once more. */
 async function nextVersion(
   toolId: string,
   latest: ToolVersion,
   signal: AbortSignal,
 ): Promise<ProposeVersionPayload> {
-  const same = {
-    initiator: "captain" as const,
+  return {
+    initiator: "captain",
     purpose: latest.purpose,
     inputs: latest.inputs,
     permissions: latest.permissions,
     verificationHint: latest.verificationHint,
+    source: (await fetchVersionSource(toolId, latest.version, signal)).source,
   };
-  if (latest.sourceFile) {
-    return { ...same, source: (await fetchVersionSource(toolId, latest.version, signal)).source };
-  }
-  const canTasks = latest.inputs.includes("tasks") && latest.permissions.includes("read:tasks");
-  const metric = latest.spec?.metric ?? "completion_rate";
-  const other: SandboxMetric = metric === "completion_rate" ? "status_counts" : "completion_rate";
-  return { ...same, spec: { metric: canTasks ? other : metric } };
 }
 
 /** The last events of a tool; the server's sentences are said in the screen's language. */
@@ -54,7 +48,31 @@ function History({ tool, t }: Pick<ToolActions, "tool" | "t">) {
   );
 }
 
+/** A tool of the former built-in previews: nothing runs it any more, it is only deleted. */
+function FormerTool({ tool, revision, owner, paused, busy, t, run, changed }: ToolActions) {
+  return (
+    <article className={s.card}>
+      <div className={s.header}>
+        <h3>{tool.name}</h3>
+        {owner && (
+          <Button
+            type="button"
+            disabled={busy || paused}
+            onClick={press(run, changed, (signal) => deleteProjectTool(tool.id, revision, signal))}
+          >
+            {t.deleteBtn}
+          </Button>
+        )}
+      </div>
+    </article>
+  );
+}
+
 export function ToolCard(actions: ToolActions) {
+  return actions.tool.versions.some((ver) => ver.sourceFile) ? <ModuleCard {...actions} /> : <FormerTool {...actions} />;
+}
+
+function ModuleCard(actions: ToolActions) {
   const { tool, revision, owner, paused, busy, t, run, changed } = actions;
   const [diff, setDiff] = useState<VersionDiff>();
   const latest = tool.versions[tool.versions.length - 1];
@@ -126,11 +144,6 @@ export function ToolCard(actions: ToolActions) {
           <strong>
             {t.diffTitle}: v{diff.fromVersion} → v{diff.toVersion}
           </strong>
-          {(diff.fromMetric || diff.toMetric) && (
-            <span>
-              {t.metric}: {metricLabel(diff.fromMetric, t)} → {metricLabel(diff.toMetric, t)}
-            </span>
-          )}
           {(diff.fromSourceSha256 || diff.toSourceSha256) && (
             <span>
               {diff.sourceChanged ? t.sourceChanged : t.sourceUnchanged}

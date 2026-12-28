@@ -8,7 +8,7 @@ import type { ProjectTool } from "../ui/web/client";
 
 type Version = ProjectTool["versions"][number];
 
-/** A captain's built-in version that passed its trial; `extra` says what differs. */
+/** A captain's version that passed its trial; `extra` says what differs. */
 const version = (n: number, status: Version["status"], extra?: Partial<Version>): Version => ({
   version: n,
   createdAt: n,
@@ -18,7 +18,7 @@ const version = (n: number, status: Version["status"], extra?: Partial<Version>)
   inputs: ["tasks"],
   permissions: ["read:tasks"],
   verificationHint: "check",
-  spec: { metric: "status_counts" },
+  sourceFile: `project-tools/t1/v${n}.json`,
   status,
   consentRequired: false,
   lastTrial: { passed: true, checkedAt: n, summary: "ok", rows: [], usedSources: ["tasks"] },
@@ -138,4 +138,10 @@ test("ToolCard hides trial button for immutable versions and hides rollback for 
   expect(html).not.toContain(`${copy.en.rollbackBtn} → v4`);
   // v3 (previously activated, trial passed, perms granted) SHOULD show rollback.
   expect(html).toContain(`${copy.en.rollbackBtn} → v3`);
+});
+
+test("a tool of a former mode is a name and the button that deletes it", () => {
+  const html = renderCard(tool([version(1, "active", { activatedAt: 10, sourceFile: undefined })]));
+  expect(html.match(/<button/g)).toHaveLength(1);
+  expect(html).toContain(copy.en.deleteBtn);
 });

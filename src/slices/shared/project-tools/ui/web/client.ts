@@ -8,18 +8,6 @@ const RUN_TIMEOUT_MS = 30_000;
 export type ToolKind = "tool" | "extension" | "dashboard";
 export type Initiator = "captain" | "officer";
 export type VersionStatus = "draft" | "tested" | "active" | "rejected" | "disabled" | "rolled_back";
-export type SandboxMetric =
-  | "completion_rate"
-  | "status_counts"
-  | "owner_workload"
-  | "result_digest"
-  | "blocked_items"
-  | "subgoal_progress";
-
-export type ToolSpec = {
-  metric: SandboxMetric;
-};
-
 export type TrialRow = { label: string; value: string };
 
 export type TrialReport = {
@@ -41,7 +29,7 @@ export type ToolVersion = {
   inputs: string[];
   permissions: string[];
   verificationHint: string;
-  spec?: ToolSpec;
+  /** None: a version of the former built-in previews. */
   sourceFile?: string;
   sourceBytes?: number;
   sourceSha256?: string;
@@ -100,8 +88,6 @@ export type VersionDiff = {
   toVersion: number;
   addedPermissions: string[];
   removedPermissions: string[];
-  fromMetric?: SandboxMetric;
-  toMetric?: SandboxMetric;
   sourceChanged?: boolean;
   fromSourceBytes?: number;
   toSourceBytes?: number;
@@ -117,8 +103,7 @@ export type ProposeVersionPayload = {
   inputs: string[];
   permissions: string[];
   verificationHint: string;
-  spec?: ToolSpec;
-  source?: string;
+  source: string;
   requestId?: string;
 };
 
@@ -183,6 +168,13 @@ export const rejectToolVersion = (
 
 export const disableProjectTool = (toolId: string, expectedRevision: number, signal?: AbortSignal) =>
   post(toolPath(toolId, "/disable"), { expectedRevision }, signal);
+
+export const deleteProjectTool = (toolId: string, expectedRevision: number, signal?: AbortSignal) =>
+  apiWrite<{ revision: number }>(toolPath(toolId, ""), {
+    method: "DELETE",
+    body: JSON.stringify({ expectedRevision }),
+    signal: bounded(signal, REQUEST_TIMEOUT_MS),
+  });
 
 export const rollbackProjectTool = (
   toolId: string,

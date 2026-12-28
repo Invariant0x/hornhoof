@@ -1087,13 +1087,12 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     const reqId = markSent(waitingId ?? stableRequestId("chat", uid, attemptTurnKey({ read, save }, { ...attempt, text: body }, nextTurnKey), body));
     const isOfficer = uid === mira?.id;
     const goal = confirmedTitle(purpose, confirmed);
-    const moduleTurn = !!goal && isOfficer && projectToolChat.isModuleRequest(body);
     const toolsPrompt =
       waits || !goal
         ? ""
         : joinPrompts(
             meetingToolPrompt(directory, uid),
-            isOfficer ? (moduleTurn ? projectToolChat.promptBlock : projectToolChat.initiativePromptBlock) : "",
+            isOfficer ? projectToolChat.promptBlock : "",
           );
     const send = (instructions: string, taken: () => void) =>
       deliverDirect({
@@ -1121,12 +1120,12 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       onSaved: () => {
         if (!waitingId) attemptAnswered({ read, save }, attempt);
       },
-      run: (taken) => (!waits && !moduleTurn && isOfficer && confirmed ? board.discuss((rules) => send(rules, taken), t.invalidBoard) : send("", taken)),
+      run: (taken) => (!waits && isOfficer && confirmed ? board.discuss((rules) => send(rules, taken), t.invalidBoard) : send("", taken)),
     });
     if (!goal) return run;
     return run.then(async (answer) => {
       if (isOfficer) {
-        const modReply = await projectToolChat.handleAssistantReply(answer, body);
+        const modReply = await projectToolChat.handleAssistantReply(answer);
         if (modReply.handled) return modReply.text;
       }
       const parsed = parseChatAction(answer, directory, uid, reqId);
