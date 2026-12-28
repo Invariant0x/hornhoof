@@ -1967,7 +1967,13 @@ impl NativeLane {
         };
         let reply = self.read_reply(start, started, &pasted, &mut abandon).await;
         if reply.is_err() && self.cli == Cli::Claude {
-            *locked(&self.left) = Some(self.since(start));
+            let since = self.since(start);
+            // At rest after a limit Claude Code takes the task up again by itself at the reset, and the letter
+            // is asked again elsewhere or later: the line ends, the next letter starts a new one.
+            if since.until.is_some() {
+                self.stop().await;
+            }
+            *locked(&self.left) = Some(since);
         }
         reply
     }
