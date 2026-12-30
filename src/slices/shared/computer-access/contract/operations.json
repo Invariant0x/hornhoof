@@ -1,0 +1,79 @@
+{
+  "list_computers": {
+    "callers": [
+      "shared/computer-access"
+    ],
+    "caller": "an agent, as a tool",
+    "output": {
+      "done": "JSON: name and os of every computer with access"
+    },
+    "tool": {
+      "description": "List the computers of the project you have full access to, by name and system.",
+      "input": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  },
+  "run_on_computer": {
+    "callers": [
+      "shared/computer-access"
+    ],
+    "caller": "an agent, as a tool",
+    "output": {
+      "done": "the output and exit N, or with output the path of the file",
+      "refused": "or why not"
+    },
+    "rule": "the command is written in the computer's record with the agent before it is sent, a value of the vault by its name",
+    "tool": {
+      "description": "Run a command on a connected computer (bash; PowerShell on Windows), as its person.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "computer": {
+            "type": "string",
+            "description": "Name, as list_computers tells it"
+          },
+          "command": {
+            "description": "Paths start in the home folder", "type": "string"
+          },
+          "input": {
+            "type": "string",
+            "description": "Path of a file on your computer given to the command's stdin"
+          },
+          "output": {
+            "type": "string",
+            "description": "File name: the command's stdout is laid at your computer under it instead of being told"
+          }
+        },
+        "required": [
+          "computer",
+          "command"
+        ]
+      }
+    }
+  },
+  "carry": {
+    "callers": [
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as its service account, on both ends of the channel between the ship and a joined computer: on the computer to fill what it sends and hand over what it got, on the ship the same for that computer. At once while either side has lines or a command runs, else with every poll",
+    "input": {
+      "machine": "on the ship the 64-hex id of the computer; absent on the computer itself",
+      "ended": "true, with `machine` alone: the computer was disconnected from the ship; its switch and what ran there are forgotten, {} is answered",
+      "boot": "what the other side named itself; absent before it was heard",
+      "got": "the number of the last line of ours that the other side has",
+      "lines": "[{n, line}] of the other side: `line` is an object of serve (contract/helper.json), passed as it is"
+    },
+    "output": {
+      "boot": "this process of this side",
+      "got": "the number of the last line taken from the other side",
+      "lines": "[{n, line}] not yet confirmed, in order, at most 512 KiB together",
+      "busy": "true while this side expects lines: on the computer a helper is connected, on the ship a command of that computer is not over. Then or with lines the next exchange is soon, else with the next poll"
+    },
+    "rule": "n counts from 1 in one process. A line is given again until `got` covers it, and a number already taken is skipped. Another `boot` than before: what ran over the channel is over, lines not confirmed are dropped and never given to the new process, but an `off`, which is given to it, both count anew. A command for a computer whose helper is not connected is answered at once with `done` and an error, never kept for later. Besides the lines of serve the ship sends {t: ask, lang} to a joined computer, for its `wanted`; lang null: nothing to ask"
+  }
+}

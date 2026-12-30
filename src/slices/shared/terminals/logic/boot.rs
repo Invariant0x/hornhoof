@@ -1,0 +1,34 @@
+//! What this slice gives the platform at the start.
+use app_platform::{
+    aicore,
+    ports::{agent_files, far_agent},
+};
+use std::{
+    sync::PoisonError,
+    time::{Duration, Instant},
+};
+
+use super::api::{declare, files, view, ways};
+
+pub(super) fn start(_: app_platform::work::Dispatch) {
+    far_agent::give(|asked| declare::here(ways::ours(), asked));
+    agent_files::give(
+        |agent, name, bytes| files::lay(ways::ours(), agent, name, bytes),
+        |agent, path| files::fetch(ways::ours(), agent, path),
+    );
+    // The core that came up has none of the tools told before.
+    aicore::on_up(|| {
+        let published = ways::ours().published.lock();
+        published.unwrap_or_else(PoisonError::into_inner).clear();
+        ways::ours().lookers.clear();
+    });
+    aicore::on_event("terminal.update", |frame| ways::ours().lookers.update(frame));
+    tokio::spawn(async {
+        let mut ticker = tokio::time::interval(Duration::from_secs(10));
+        loop {
+            ticker.tick().await;
+            let sweep = tokio::task::spawn_blocking(|| view::sweep(ways::ours(), Instant::now()));
+            let _ = sweep.await;
+        }
+    });
+}

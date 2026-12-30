@@ -1,0 +1,123 @@
+//! What the other slices and the agents get: the shapes of the operations and the words of the two tools.
+
+use super::super::api::stand_in::{FILE, agent, person, rig};
+use super::{OperationError, answer};
+use app_platform::documents::crew_principal;
+use serde_json::{Value, json};
+
+#[test]
+fn an_agent_writes_and_looks_up_what_was_written_before() {
+    let rig = rig("tools");
+    let anna = agent("anna");
+    let tool = |op: &str, input: Value| answer(&rig.chat, &anna, op, input).unwrap();
+    let line = format!("Look\n[[hh-file:{FILE}:7:application/pdf:plan.pdf]]");
+    rig.send(&person("captain"), "anna", &line).unwrap();
+    // The server puts the name of the agent beside what the agent said.
+    let sent = tool(
+        "mail.write",
+        json!({"outgoing_id": "o1", "address_ref": "ivan", "text": "Read it", "agent": "anna"}),
+    );
+    assert_eq!(sent, json!({"done": "Sent."}));
+    let read = tool("read_letters", json!({"with": "Ivan", "agent": "anna"}));
+    let read: Value = serde_json::from_str(read["done"].as_str().unwrap()).unwrap();
+    let words = |n: usize| (&read["letters"][n]["from"], &read["letters"][n]["text"]);
+    assert_eq!(words(0), (&json!("Ivan"), &json!("Look\nplan.pdf")));
+    assert_eq!(words(1), (&json!("Anna"), &json!("Read it")));
+    assert_eq!(read["more"], false);
+    let before = json!({"with": "Ivan", "before": read["letters"][1]["at"]});
+    let read = tool("read_letters", before)["done"].clone();
+    assert!(!read.as_str().unwrap().contains("Read it"));
+    let refused = tool(
+        "mail.write",
+        json!({"outgoing_id": "o2", "address_ref": "Nobody", "text": "Hello?"}),
+    );
+    assert_eq!(
+        refused,
+        json!({"refused": "nobody aboard and no group is called Nobody"})
+    );
+}
+
+#[test]
+fn the_operations_keep_their_shapes() {
+    let rig = rig("operations");
+    let ask = |who: &str, op: &str, input: Value| {
+        let who = match who {
+            "schedules" => crew_principal("schedules", "Schedules"),
+            "anna" => agent("anna"),
+            person_id => person(person_id),
+        };
+        answer(&rig.chat, &who, op, input)
+    };
+    let sent = ask(
+        "schedules",
+        "send",
+        json!({"to": "anna", "id": "s1", "text": "It is nine"}),
+    )
+    .unwrap();
+    assert_eq!(
+        (&sent["letter"]["id"], &sent["letter"]["to"]),
+        (&json!("s1"), &json!(["anna"]))
+    );
+    let unread =
+        |from: &str| ask("schedules", "unread", json!({"from": from, "to": "anna"})).unwrap();
+    assert_eq!(
+        (unread("schedules"), unread("world")),
+        (json!({"unread": true}), json!({"unread": false}))
+    );
+    ask("boris", "send", json!({"to": ["bob"], "text": "Hello"})).unwrap();
+    let page = ask("boris", "letters", json!({"after": 0})).unwrap();
+    assert_eq!(
+        (&page["letters"][0]["text"], &page["more"]),
+        (&json!("Hello"), &json!(false))
+    );
+    let groups = ask("vera", "groups", json!({})).unwrap();
+    assert_eq!(groups["groups"][1]["name"], "Sales");
+    let reach = ask("boris", "reach", json!({})).unwrap();
+    assert_eq!(
+        reach,
+        json!({"agents": [{"id": "bob", "name": "Bob"}], "orchestrator": null})
+    );
+    let reach = ask("captain", "reach", json!({"agent": "anna"})).unwrap();
+    assert_eq!(
+        reach,
+        json!({"agents": [{"id": "anna", "name": "Anna"}], "orchestrator": "anna"})
+    );
+    assert_eq!(
+        ask("anna", "askers", json!({"agent": "anna"})).unwrap(),
+        json!({"people": []})
+    );
+    assert_eq!(
+        ask("schedules", "waiting", json!({})).unwrap(),
+        json!({"agents": []})
+    );
+    let refused = ask("boris", "send", json!({"to": "anna", "text": "Hi"}));
+    assert_eq!(refused, Err(OperationError::Forbidden));
+    let refused = ask("captain", "send", json!({"to": "nobody", "text": "Hi"}));
+    assert_eq!(refused, Err(OperationError::Invalid("letter")));
+}
+
+#[test]
+fn an_agent_answers_a_letter_once_and_its_files_become_files_of_the_project() {
+    let rig = rig("write");
+    let anna = agent("anna");
+    let write = |input: Value| answer(&rig.chat, &anna, "mail.write", input).unwrap();
+    rig.send(&person("vera"), "group:dept-1", "How is it?").unwrap();
+    let answered = json!({
+        "outgoing_id": "out-1", "reply_ref": "group:crew", "reply_to": ["x"], "text": "@Vera done",
+        "files": [{"name": "report.pdf", "data_b64": "JVBERg=="}],
+    });
+    for _ in 0..2 {
+        assert_eq!(write(answered.clone()), json!({"done": "Sent."}));
+    }
+    let talk = rig.words(&person("vera"), Some("group:crew"));
+    let line = format!("@Vera done\n[[hh-file:{FILE}:7:application/pdf:{FILE}]]");
+    assert_eq!(talk, [line]);
+    let ops: Vec<_> = rig.ship.media.lock().unwrap().iter().map(|(op, _)| op.clone()).collect();
+    assert_eq!(&ops[..2], ["keep", "hand"]);
+    for input in [
+        json!({"outgoing_id": "out-2", "text": "To whom?"}),
+        json!({"outgoing_id": "out-3", "text": "Both", "reply_ref": "vera", "address_ref": "vera"}),
+    ] {
+        assert_eq!(write(input), json!({"refused": "say either reply_ref or address_ref"}));
+    }
+}

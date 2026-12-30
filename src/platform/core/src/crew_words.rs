@@ -1,0 +1,108 @@
+//! The ship's instructions for a crew member.
+
+/// The ship's instructions followed by the member's own words, character and aim. What the core tells every agent
+/// (how a letter comes, how its tools are found and run, the language) is not said here.
+pub fn instructions(name: &str, role: &str, personal: &str) -> String {
+    let mut text = String::from("You are ");
+    for part in [name.trim(), role.trim()] {
+        if !part.is_empty() {
+            text.push_str(part);
+            text.push_str(", ");
+        }
+    }
+    text.push_str("on the crew of a Hornhoof ship.");
+
+    for paragraph in [
+        RULES,
+        WRITING,
+        "A personal letter is seen only by the two of you.",
+        personal.trim(),
+    ] {
+        if !paragraph.is_empty() {
+            text.push_str("\n\n");
+            text.push_str(paragraph);
+        }
+    }
+    text
+}
+
+/// How an agent writes to people: the product's wish.
+const WRITING: &str = "Write to people and to each other as a person with your own character, without em or en dashes or angle quotation marks.";
+
+/// Every turn gets this with the rules, a talk's and a task's: a program that sends a long command to the
+/// background would otherwise end the turn on "waiting".
+pub const ONE_ANSWER: &str = "Your answer is read once, when your turn ends: what a command or a timer of yours brings later reaches nobody.";
+
+/// Where the server lays out the canon of new projects at its start; the rules below name it.
+pub const CANON_DIR: &str = "/tmp/hornhoof-canon";
+
+/// Where an agent finds what it reads only when a turn needs it.
+pub const DOCS_DIR: &str = "/tmp/hornhoof-docs";
+
+/// Writes one of those files, the same for every agent: at the program's start and wherever a turn that names it is
+/// put together, so that one gone from `/tmp` is back. A file that already says this is left alone.
+pub fn lay(name: &str, text: &str) {
+    let dir = std::path::Path::new(DOCS_DIR);
+    if std::fs::read(dir.join(name)).is_ok_and(|held| held == text.as_bytes()) {
+        return;
+    }
+    let laid = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(dir.join(name), text));
+    if laid.is_err() {
+        eprintln!("app-server: {DOCS_DIR}/{name} was not written");
+    }
+}
+
+/// The owner's two rules: every turn gets them, whatever it is about, and no task repeats them.
+pub const RULES: &str = "Two rules for work that makes or changes a project; everything else is yours to decide.
+Keep the architecture you work in.
+Build a new project in the agreed architecture (vertical slices, any subject and language, a screen only where people need one): `node /tmp/hornhoof-canon/project.mjs` tells how to begin, the canon is /tmp/hornhoof-canon/canon-for-projects.md, `node /tmp/hornhoof-canon/project.mjs check DIR` is its whole check of a project and its release; the tests in standard/ belong to the canon.";
+
+/// The owner's wish for every agent's work.
+pub const TOOLS: &str = "Use professional tools that already exist: install and use them, improve one that falls short, and make your own only when none fits.";
+
+#[cfg(test)]
+mod tests {
+    use super::{RULES, WRITING, instructions};
+
+    #[test]
+    fn ship_instructions_precede_the_members_own_text_once() {
+        let personal = "Keep a log.\n\nCurious.\n\nChart the coast.";
+        let text = instructions(" Nova ", " pilot ", personal);
+        let parts: Vec<_> = text.splitn(5, "\n\n").collect();
+        assert_eq!(
+            parts[0],
+            "You are Nova, pilot, on the crew of a Hornhoof ship."
+        );
+        assert_eq!(parts[1], RULES);
+        assert_eq!(parts[2], WRITING);
+        assert_eq!(
+            parts[3],
+            "A personal letter is seen only by the two of you."
+        );
+        assert_eq!(parts[4], personal);
+        assert!(text.is_ascii(), "the ship's text is English");
+    }
+
+    #[test]
+    fn what_the_core_says_is_not_said_again() {
+        let text = instructions("Nova", "pilot", "");
+        for told in [
+            "search",
+            "execute",
+            "mail.write",
+            "terminal",
+            "Files are at",
+        ] {
+            assert!(!text.contains(told), "{told}");
+        }
+    }
+
+    #[test]
+    fn empty_fields_leave_no_extra_text() {
+        let text = instructions("", " ", " \n");
+        assert!(text.starts_with("You are on the crew of a Hornhoof ship.\n\n"));
+        assert!(text.ends_with("by the two of you."));
+        assert!(instructions("Nova", "", "").starts_with("You are Nova, on the crew"));
+        assert!(instructions("", "pilot", "").starts_with("You are pilot, on the crew"));
+    }
+}
