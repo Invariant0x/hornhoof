@@ -1,0 +1,52 @@
+{
+  "set_reminder": {
+    "callers": ["shared/schedules"],
+    "caller": "an agent, as a tool",
+    "input": {
+      "order": "what the reminder says",
+      "minutes": "every so many minutes",
+      "at": "or daily at HH:MM in the ship's time zone",
+      "once": "one time only",
+      "for": "optional: the member who gets it, by id or name"
+    },
+    "output": { "done": "words", "refused": "or why not" },
+    "rule": "one more schedule of the ship, as the captain's page makes it",
+    "tool": {
+      "description": "Set a reminder or timer: at its time the order comes as a letter to you, or to the member named in `for`.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "order": { "type": "string", "description": "What the letter says, up to 2000 characters" },
+          "minutes": { "type": "integer", "description": "Every so many minutes, from 1 to 43200; give this or at" },
+          "at": { "type": "string", "description": "Daily at HH:MM, in the ship's time zone" },
+          "once": { "type": "boolean", "description": "One time only" },
+          "for": { "type": "string", "description": "Id or name of the member who gets it; yourself without it" }
+        },
+        "required": ["order"]
+      }
+    }
+  },
+  "list_reminders": {
+    "callers": ["shared/schedules"],
+    "caller": "an agent, as a tool",
+    "output": { "done": "JSON: the timers that write to this agent or were set by it" },
+    "tool": {
+      "description": "List your reminders and timers: what each says and when it comes.",
+      "input": { "type": "object", "properties": {} }
+    }
+  },
+  "drop_reminder": {
+    "callers": ["shared/schedules"],
+    "caller": "an agent, as a tool",
+    "output": { "done": "words", "refused": "or why not" },
+    "rule": "a timer the agent set, for itself or for a colleague; any other only by the captain's word (`may` of shared/crew, act reminder)",
+    "tool": {
+      "description": "Drop, cancel or delete a reminder or timer.",
+      "input": {
+        "type": "object",
+        "properties": { "id": { "type": "string", "description": "Id, as list_reminders tells it" } },
+        "required": ["id"]
+      }
+    }
+  }
+}

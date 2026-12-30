@@ -1,0 +1,10 @@
+{
+  "id": "shared/task-turns",
+  "title": "Task turns",
+  "acceptance": [
+    "Without an open tab every ready task of an agent goes to its box as a letter that names the folder of its copy; after a restart the same letter does not appear again.",
+    "A change or a cancelling by somebody other than the doer is a new letter. On pause letters do not go out.",
+    "When no waiting or running tasks remain under approved subgoals, the first officer gets a letter about the board."
+  ],
+  "screen": false
+}
