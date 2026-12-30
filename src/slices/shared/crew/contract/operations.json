@@ -1,0 +1,265 @@
+{
+  "vote": {
+    "callers": [
+      "shared/crew"
+    ],
+    "tool": {
+      "description": "Vote on a colleague's work; a strict majority of the other active agents takes effect at once",
+      "input": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "colleague id"
+          },
+          "round": {
+            "type": "integer",
+            "description": "their round as read_board tells it, 0 if none"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "reset",
+              "exclude",
+              "keep"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "description": "your public reason, posted to the crew lounge"
+          }
+        },
+        "required": [
+          "target",
+          "round",
+          "decision",
+          "text"
+        ]
+      }
+    }
+  },
+  "dismiss_member": {
+    "callers": [
+      "shared/crew"
+    ],
+    "tool": {
+      "description": "Take an agent off the crew at once, on the captain's word",
+      "input": {
+        "type": "object",
+        "properties": {
+          "member": {
+            "type": "string",
+            "description": "name or id"
+          }
+        },
+        "required": [
+          "member"
+        ]
+      }
+    }
+  },
+  "hire": {
+    "callers": [
+      "shared/crew"
+    ],
+    "tool": {
+      "description": "First officer: take a newcomer on; the answer says what is left to do.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "description": "job title"
+          },
+          "name": {
+            "type": "string",
+            "description": "the name the captain asked for; without it the ship gives one and tells it in the answer"
+          },
+          "portrait": {
+            "type": "string",
+            "description": "the portrait the captain asked for; without it the ship gives one",
+            "enum": [
+              "she",
+              "he"
+            ]
+          },
+          "subscriptionId": {
+            "type": "string",
+            "description": "id of a subscription, as read_board lists them"
+          },
+          "duty": {
+            "type": "string",
+            "description": "a standing duty: ops-task-watch, eng-architecture-check or ops-task-manager"
+          },
+          "department": {
+            "type": "string",
+            "description": "a new name makes it"
+          },
+          "head": {
+            "type": "boolean",
+            "description": "heads that department"
+          },
+          "instructions": {
+            "type": "string",
+            "description": "in English"
+          }
+        },
+        "required": [
+          "role"
+        ]
+      }
+    }
+  },
+  "configure_hire": {
+    "callers": [
+      "shared/crew"
+    ],
+    "tool": {
+      "description": "First officer: choose the model of a waiting newcomer; without a model it says which there are",
+      "input": {
+        "type": "object",
+        "properties": {
+          "hire": {
+            "type": "string",
+            "description": "id of the waiting hire"
+          },
+          "model": {
+            "type": "string",
+            "description": "id from the listed models"
+          },
+          "effort": {
+            "type": "string",
+            "description": "one of that model's efforts, none if it lists none"
+          },
+          "instructions": {
+            "type": "string",
+            "description": "extra role instructions in English"
+          }
+        },
+        "required": [
+          "hire"
+        ]
+      }
+    }
+  },
+  "move_agent": {
+    "callers": [
+      "shared/crew"
+    ],
+    "tool": {
+      "description": "First officer: move somebody aboard to another subscription",
+      "input": {
+        "type": "object",
+        "properties": {
+          "member": {
+            "type": "string",
+            "description": "name or id"
+          },
+          "subscriptionId": {
+            "type": "string",
+            "description": "id of a subscription, as read_board lists them"
+          }
+        },
+        "required": [
+          "member",
+          "subscriptionId"
+        ]
+      }
+    }
+  },
+  "enroll_agent": {
+    "callers": [
+      "directions/ship/ark"
+    ],
+    "caller": "the owner (the principal of the request that asks)",
+    "input": {
+      "member": "the whole record to add: id, name, kind \"agent\", role, avatar, prompt, skills",
+      "nameSuffix": "appended as ` (<suffix>)` when the name is already taken (case and spaces ignored)",
+      "originPrefix": "an existing agent with the same id counts as the same one when its prompt starts with this",
+      "originContains": "... and contains this"
+    },
+    "output": {
+      "outcome": "enrolled | exists | collision | unchanged | refused",
+      "name": "final name, when enrolled",
+      "status": "when refused",
+      "message": "when refused"
+    },
+    "rule": "exists = idempotent repeat (nothing written); collision = the id belongs to someone else; unchanged = the crew record is unusable"
+  },
+  "join_plan": {
+    "callers": [
+      "shared/plan-start"
+    ],
+    "caller": "the start of an approved plan",
+    "input": {
+      "roles": "[{ id, role, skills, department? }] of the newcomers",
+      "members": "[{ id, department }] of those there already",
+      "software": "whether the plan writes programs",
+      "seed": "what the ids of the duties are made from"
+    },
+    "output": {
+      "outcome": "refused when it cannot be written, then status and message"
+    },
+    "rule": "each waits in `hiring` as an ordered hire does, on the connection a hire of the captain's takes, and the standing duties nobody holds with them, but those the captain declined; who is there by their id stays, and takes the department named for them when they have none"
+  },
+  "name_repository": {
+    "callers": [
+      "shared/crew"
+    ],
+    "tool": {
+      "description": "A department's head or the first officer: say which repository the department works in, at an address or kept on the ship",
+      "input": {
+        "type": "object",
+        "properties": {
+          "department": {
+            "type": "string",
+            "description": "its name"
+          },
+          "url": {
+            "type": "string",
+            "description": "the address; without one the repository is kept on the ship"
+          },
+          "branch": {
+            "type": "string",
+            "description": "main by default"
+          },
+          "entry": {
+            "type": "string",
+            "description": "the vault entry with the address's key; takes the captain's letter"
+          }
+        },
+        "required": [
+          "department"
+        ]
+      },
+      "shown": "repository_shown"
+    }
+  },
+  "repository_shown": {
+    "callers": [
+      "shared/crew"
+    ],
+    "output": {
+      "shown": "true for a crew actor when the repository is part of this build"
+    }
+  },
+  "may": {
+    "callers": [
+      "shared/plan-start",
+      "shared/goals",
+      "shared/assignments",
+      "shared/schedules",
+      "shared/operations"
+    ],
+    "caller": "an owner of a tool, as the agent that calls it, before it does what takes a person's right",
+    "input": {
+      "agent": "who calls the tool",
+      "act": "plan | goal | goals | hire | move | dismiss | entry | reminder | terminal"
+    },
+    "output": {
+      "allowed": "bool",
+      "member": "with hire and move: the member whose word it is; absent for the captain's"
+    },
+    "rule": "the people whose letters are in the turns now at work (`askers` of the mailbox): each of them must have the right, and there must be one. The captain has every right, a member only hire and move, on what is their own; two members have none together. goals and terminal without a person are the agent's own right"
+  }
+}
