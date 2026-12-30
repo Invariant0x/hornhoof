@@ -1,0 +1,14 @@
+.count {
+  display: grid;
+  flex: none;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 var(--ui-space-4);
+  border-radius: var(--ui-space-10);
+  color: var(--ui-bg);
+  background: var(--ui-accent);
+  font: var(--ui-bold) var(--ui-size-small)/1 var(--ui-font);
+  font-variant-numeric: tabular-nums;
+}

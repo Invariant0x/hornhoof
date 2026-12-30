@@ -1,0 +1,2 @@
+List of devices attached
+<serial>       device usb:2-4 product:product-x model:Test_Phone device:testdev transport_id:41

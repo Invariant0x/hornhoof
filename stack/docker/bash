@@ -1,0 +1,6 @@
+#!/bin/sh
+# The shell a client runs its commands with. It marks a command as what the kernel takes before the client itself
+# (500), and it stays above bash: a command ended by a signal then ends with a code, which OpenCode sees at once.
+echo 800 2>/dev/null >/proc/$$/oom_score_adj
+/bin/bash "$@"
+exit $?
