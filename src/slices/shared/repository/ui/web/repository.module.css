@@ -1,0 +1,11 @@
+.root,
+.form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--ui-space-10);
+  text-align: left;
+}
+.root h3 {
+  margin: 0;
+}

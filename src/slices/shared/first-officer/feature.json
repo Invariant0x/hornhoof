@@ -1,0 +1,14 @@
+{
+  "id": "shared/first-officer",
+  "screen": false,
+  "title": "Discuss the project and agree proposals with the first officer",
+  "acceptance": [
+    "At hiring the orchestrator picks extra skill blocks from the shared library and user-made ones by role and task. Names are visible, blocks can be changed. They grant no access and add no mandatory screens.",
+    "The first message and further questions are handled by the chosen model with the current conversation's lines. Behaviour rules are set by the profile. Before the first answer the chat shows no made-up line.",
+    "An ordinary reply does not change the goal or subgoals. The first officer's plan is shown as a read-only card: no buttons or checkboxes. It can be changed or launched only by words in chat; the server launches it (shared/plan-start).",
+    "The goal is determined only in conversation with the chosen model. There are no preset directions, industry fields or intentions predicted for the user.",
+    "For any goal the orchestrator establishes the expected result and constraints, proposes subgoals and tasks, explains each step's contribution. Roles, checks and metrics depend on the conversation. Clarification does not start work.",
+    "Launching a plan adds a duty officer to any project, and to a software project also an architecture reviewer, while the role is unfilled.",
+    "There is no daily architecture check yet: the reviewer advises when the team asks, and is not run on a schedule."
+  ]
+}

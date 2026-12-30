@@ -1,0 +1,18 @@
+{
+  "id": "directions/ship/routines",
+  "screen": true,
+  "title": "Crew life: items, character and routine",
+  "acceptance": [
+    "The public layout names all three longitudinal passages and all four crossings. Only the two side runs are selectable passage destinations. Private contents stay out of the map.",
+    "In packaged mode one host follows the active crew, goal and pause, keeps its save across restarts and reserves the pilot seat. A disconnected mind issues no orders.",
+    "An agent aboard an active packaged ship can inspect the yard, order a compartment and buy or move an item through the shipyard tool. The same owner charges and validates every order. Losing access or pausing the ship blocks the tool. The body tool stays hidden.",
+    "Only a crew member on the explicitly enabled ship can ask go_aboard for their own activity and the public room layout or direct their own body. A receipt means acceptance. The map contains installed room geometry and connections only. The package alone decides where the body can walk. No idle model calls are scheduled.",
+    "A viewer needs a live session. Losing it closes the upgraded connection. Neither an unsigned request nor an unsupported command changes the world.",
+    "Each crew member gets a character once, and it is saved (patience, tidiness, sociability, chronotype, drink, two habits); the Life panel and member card show it, the current activity and motive in EN, RU and pt-BR.",
+    "Compartment items are finite with stable IDs: no duplicates, teleports, two items in one slot or more than one thing in hands; dirty dishes become clean only by washing at the sink, personal mugs belong to the first crew members.",
+    "A work task interrupts daily life (the item is put down in the current room), a captain's «задержать» order stops daily life at a step boundary; pause stops the simulation, and a server restart continues from the same routine hour without catching up on downtime.",
+    "An authorised bridge GET, including a 204 response, extends the activity term shared by tabs by 4 s. Without viewers movement and rearranging stop, composition and experience are checked every 20 s. On return the clock accounts for the missed time without repeating home events. Manual Stop takes priority.",
+    "The crew moves furniture itself when a route is awkward, through the decor rule, leaves the captain's and returned groups alone, on refusal writes an event and waits a day; the owner disables the initiative and rolls back a rearrangement, unknown callers get 401/403.",
+    "Until the goal is approved, no free-moment letters are sent."
+  ]
+}

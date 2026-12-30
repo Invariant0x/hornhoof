@@ -1,0 +1,79 @@
+/* Shared design tokens. Slices read these (`var(--ui-*)`) or alias them to a local name; they never
+   declare their own copy of the same value. Loaded with `#controls`. */
+:root {
+  --ui-accent: #9ae7ff;
+  --ui-success: #77e0bf;
+  --ui-attention: #f2ba7f;
+  --ui-error: #ffa2a3;
+  --ui-text: #e5f0fa;
+  --ui-muted: #a3bdcf;
+  /* The hint of an empty field: fainter than what is typed. */
+  --ui-hint: #829db2;
+  --ui-line: #294356;
+  /* The light of what is chosen or running. */
+  --ui-glow: drop-shadow(0 0 5px #9ae7ff99);
+  --ui-surface: #142c40;
+  --ui-elevated: #102133;
+  --ui-font: Onest, sans-serif;
+  --ui-display: Tektur, sans-serif;
+  /* A button, a field, a list: one height, so that a row of them is level. */
+  --ui-control-height: 43px;
+  /* A framed surface with cut corners (CutFrame). */
+  --ui-frame-cut: 9px;
+  --ui-line-strong: #42617a;
+  --ui-frame-edge: var(--ui-line-strong);
+  --ui-frame-face: var(--ui-surface);
+  --ui-frame-focus: var(--ui-accent);
+  /* The ground under everything, and the two ends for shadows and light. */
+  --ui-bg: #081623;
+  --ui-shade: #000000;
+  --ui-glint: #ffffff;
+  /* Another's: a person among agents, work handed off. */
+  --ui-other: #c8c7ff;
+  /* The deep blue of glows and of a picture's ground; the near black behind a window over the page. */
+  --ui-deep: #275470;
+  --ui-backdrop: #000812;
+  --ui-cut: polygon(0 10px, 10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%);
+  /* The house scale: a stylesheet takes a size, a weight, a line, a distance or a width from here and has
+     none of its own. */
+  --ui-size-small: 12px;
+  --ui-size-note: 13px;
+  --ui-size-body: 14px;
+  --ui-size-large: 16px;
+  --ui-size-title: 18px;
+  --ui-size-heading: 22px;
+  --ui-regular: 450;
+  --ui-medium: 550;
+  --ui-bold: 600;
+  --ui-leading-title: 1.25;
+  --ui-leading-row: 1.35;
+  --ui-leading-text: 1.45;
+  --ui-tracking: 0.02em;
+  --ui-tracking-caps: 0.08em;
+  --ui-space-2: 2px;
+  --ui-space-4: 4px;
+  --ui-space-6: 6px;
+  --ui-space-8: 8px;
+  --ui-space-10: 10px;
+  --ui-space-12: 12px;
+  --ui-space-16: 16px;
+  --ui-space-24: 24px;
+  --ui-border: 1px;
+  --ui-border-bold: 2px;
+  --ui-round: 999px;
+  /* The ground, as the owner approved it: a page (its darker centre lies over the plotting grid, the rest
+     under), a window with its rim and the dimming behind it, and the grid's two colours. */
+  --ui-ground-centre: radial-gradient(ellipse at 51% 39%, #0816236b 0%, transparent 66%);
+  --ui-ground-page: radial-gradient(ellipse at 0 92%, #24567727, transparent 50%),
+    linear-gradient(149deg, #102235ee 0%, #081421dc 42%, #081321cd 75%, #0a1826e8);
+  --ui-ground-window: radial-gradient(ellipse at top left, #152a3bf7, #091625fa 70%);
+  --ui-ground-rim: linear-gradient(133deg, #a4d9f6, #34546b 26%, #25394d 64%, #6992ae);
+  --ui-ground-shade: #000812a4;
+  --ui-grid-dot: #a4e1ff20;
+  --ui-grid-line: #8acdfa0a;
+}
+/* One hint for every field: no stylesheet names its own. */
+::placeholder {
+  color: var(--ui-hint);
+  opacity: 1;
+}
