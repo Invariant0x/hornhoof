@@ -1,0 +1,12 @@
+{
+  "id": "shared/vault",
+  "screen": true,
+  "title": "Project vault",
+  "acceptance": [
+    "The owner adds, changes and deletes records: name, site or service, login (may be empty), password or key. Names do not repeat.",
+    "The password or key is stored sealed with the ship key and after saving is not shown on screen or in responses.",
+    "An agent lists the entries and takes one by name with its tools `list_keys` and `take_key`; no answer but the taken one carries a key.",
+    "git in an agent's console takes its key by the address and token of the agent's line (HORNHOOF_VAULT, and HORNHOOF_VAULT_LINE_FILE, the file that holds the token), also from another computer of the ship, which stores no keys.",
+    "The record log says who added, changed or took it and when."
+  ]
+}
