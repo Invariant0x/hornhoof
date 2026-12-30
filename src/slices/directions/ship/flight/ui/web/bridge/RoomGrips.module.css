@@ -1,0 +1,109 @@
+.layer {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  overflow: hidden;
+}
+.notice {
+  position: absolute;
+  top: 12%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 90%;
+  padding: var(--ui-space-8) var(--ui-space-12);
+  color: var(--ui-text);
+  background: var(--ui-bg);
+  font: var(--ui-medium) var(--ui-size-note)/var(--ui-leading-row) var(--ui-font);
+}
+.layer button.grip {
+  --handle: var(--ui-accent);
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 44px;
+  height: 44px;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+  color: var(--handle);
+  -webkit-tap-highlight-color: transparent;
+}
+.layer button.grip::before {
+  position: absolute;
+  content: "";
+  inset: 6px;
+  border: 1px solid currentColor;
+  background: var(--ui-bg);
+  border-radius: var(--ui-round);
+  box-shadow: 0 2px 8px var(--ui-shade);
+}
+.layer button[data-hatch="closed"] {
+  --handle: var(--ui-muted);
+}
+.layer button[data-hatch="closed"]::before {
+  border-style: dashed;
+}
+.layer button[data-hatch="linked"] {
+  --handle: var(--ui-attention);
+}
+.layer button[data-hatch="connected"] {
+  --handle: var(--ui-success);
+}
+.layer button.grip:is(:focus-visible, :hover, :active)::before {
+  border-width: var(--ui-border-bold);
+  background: var(--ui-surface);
+}
+.layer button.grip:active {
+  cursor: grabbing;
+}
+.axis,
+.axis span,
+.axis svg {
+  position: absolute;
+  pointer-events: none;
+}
+.axis {
+  inset: 0;
+}
+.axis span {
+  height: 2px;
+  top: calc(50% - 1px);
+  right: 50%;
+  background: currentColor;
+  box-shadow: 0 0 2px var(--ui-shade);
+  z-index: -1;
+}
+.layer .axis svg {
+  stroke-width: 1.1;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 1px 2px var(--ui-shade));
+}
+.symbol {
+  width: 18px;
+  height: 18px;
+  position: relative;
+  background: var(--ui-bg);
+  pointer-events: none;
+}
+.measure {
+  display: none;
+  position: absolute;
+  bottom: 102%;
+  padding: var(--ui-space-4) var(--ui-space-8);
+  color: var(--ui-text);
+  background: var(--ui-bg);
+  font: var(--ui-medium) var(--ui-size-note)/var(--ui-leading-row) var(--ui-display);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.grip:is(:active, :focus-visible) .measure {
+  display: block;
+}
+.grip:disabled {
+  opacity: .5;
+  pointer-events: none;
+}
