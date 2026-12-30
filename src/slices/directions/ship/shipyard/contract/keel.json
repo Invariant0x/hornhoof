@@ -1,0 +1,35 @@
+{
+  "passages": [
+    { "id": 0, "offset": 0 },
+    { "id": 29, "offset": 16 },
+    { "id": 30, "offset": -16 }
+  ],
+  "crossings": [
+    { "id": 31, "to": 29, "station": 8.4 },
+    { "id": 32, "to": 29, "station": 90.62 },
+    { "id": 33, "to": 30, "station": 8.4 },
+    { "id": 34, "to": 30, "station": 90.62 }
+  ],
+  "cabin": { "id": 1, "w": 11.891, "d": 4.54 },
+  "hold": { "id": 28, "w": 7, "d": 3 },
+  "initial": { "w": 6, "d": 4.5 },
+  "previousStern": 82.28,
+  "start": 6.74,
+  "stern": 92.28,
+  "home": [4.2045, -2.37],
+  "face": 1.37,
+  "sleeve": 0.72,
+  "lane": 1.46,
+  "walls": 0.36,
+  "corridor": 1.63,
+  "crossing": 1.45,
+  "touch": 0.02,
+  "wallTrim": 0.2,
+  "doorHalf": 0.8,
+  "doorDepth": 1,
+  "minSide": 3.7,
+  "maxSide": 70,
+  "worldSpan": 1000,
+  "floorInset": 0.30,
+  "pathHalf": 0.60
+}
