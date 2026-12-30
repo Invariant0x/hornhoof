@@ -1,0 +1,37 @@
+{
+  "handIn": {
+    "when": "the answer of operation hand_in: the board's \"done\" of an agent on a task",
+    "outcome": {
+      "oneOf": [
+        "taken",
+        "unchanged",
+        "refused"
+      ]
+    },
+    "commit": "taken | unchanged: the commit task-copies took, in full",
+    "reason": {
+      "oneOf": [
+        "git_unavailable",
+        "bundle_too_large",
+        "bundle_failed",
+        "no_room",
+        "repository_changed",
+        "busy",
+        "forbidden",
+        "no_task",
+        "no_copy",
+        "removed",
+        "no_bundle",
+        "wrong_commit",
+        "invalid_bundle",
+        "not_on_base",
+        "base_moved",
+        "branch_moved",
+        "unsafe_path",
+        "storage",
+        "copies_unavailable"
+      ],
+      "refused": "why nothing reached the repository; the copy keeps the work"
+    }
+  }
+}

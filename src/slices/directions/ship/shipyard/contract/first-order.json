@@ -1,0 +1,10 @@
+{
+  "ids": [1],
+  "credits": 440,
+  "job": {
+    "id": 3,
+    "elapsed": 0,
+    "duration": 60000,
+    "joint": { "id": 3, "parent": "0.p", "entry": "3.3", "station": 49.51, "w": 6, "d": 4.5, "gap": 0 }
+  }
+}

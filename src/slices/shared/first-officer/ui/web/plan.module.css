@@ -1,0 +1,58 @@
+.plan {
+  display: grid;
+  color: var(--ui-text);
+  font:
+    var(--ui-regular) var(--ui-size-large)/var(--ui-leading-text) var(--ui-font);
+  gap: var(--ui-space-16);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plan * {
+  min-width: 0;
+  box-sizing: border-box;
+}
+.plan h2,
+.plan h3 {
+  margin: 0;
+  font:
+    var(--ui-medium) var(--ui-size-title)/var(--ui-leading-row) var(--ui-display);
+}
+.plan h2 {
+  font-size: var(--ui-size-heading);
+}
+.plan h3 span {
+  color: var(--ui-accent);
+  margin-right: var(--ui-space-10);
+  font-size: var(--ui-size-body);
+}
+.plan p {
+  font-size: var(--ui-size-body);
+  color: var(--ui-muted);
+  margin: var(--ui-space-6) 0 0;
+  white-space: pre-wrap;
+}
+.plan section {
+  border-top: var(--ui-border) solid color-mix(in srgb, var(--ui-line-strong) 50%, transparent);
+  padding-top: var(--ui-space-12);
+}
+.plan ul {
+  list-style: none;
+  margin: var(--ui-space-8) 0 0;
+  padding: 0;
+}
+.plan li {
+  background: color-mix(in srgb, var(--ui-surface) 50%, transparent);
+  margin-top: var(--ui-space-4);
+  padding: var(--ui-space-12);
+}
+.plan small {
+  display: block;
+  font:
+    var(--ui-regular) var(--ui-size-note)/var(--ui-leading-text) var(--ui-font);
+  color: var(--ui-accent);
+  margin-top: var(--ui-space-4);
+}
+.plan b {
+  font-weight: var(--ui-medium);
+  color: var(--ui-accent);
+}

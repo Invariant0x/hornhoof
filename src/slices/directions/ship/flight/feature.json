@@ -1,0 +1,22 @@
+{
+  "id": "directions/ship/flight",
+  "screen": true,
+  "title": "Keel · Cockpit",
+  "acceptance": [
+    "A fitted ship opens on the cockpit at 100%. The rear control frames the complete ship at 20%. A selected room remains centred through rotation and zoom to 1800%.",
+    "At either end of each side passage a room may reach the bow or stern plane. Confirm multiple connections in one order and keep the same room position when changing the primary.",
+    "With a selected 3D package the signed-in bridge uses the packaged workers and retains product navigation, chat, camera, touch and keyboard controls. A covered deck accepts no input. While the first frame loads, actual layer progress renews the asset deadline. An idle worker still times out and a reported error appears immediately.",
+    "The same package and canvas show preview, cancellation, construction and return to the bridge. A failed package does not start a second simulation.",
+    "After baking the relief and contact shadows and retopology of cockpit 01 and the terminal, reimporting the final GLBs keeps airlock axes, passability and separate nodes. The shadow atlas has no overlaps. Toggling the roof loses no interior details.",
+    "Until the first goal is agreed, cockpit 01 stands at the orbital terminal. The far airlock is joined to the dock by an extending passage. After agreement the clamps open, the passage retracts and thrust starts. Returning to a project already in flight does not repeat undocking. The roof toggle opens and closes the deck.",
+    "Only the aft hatch of cabin 01 opens onto the central passage. A room can dock along both walls of all three passages, at any free end of the two outer runs, or at a free hatch of an installed room. The preview, pointer and selector use the same ports. Rooms stay within the bow and stern and clear of the cabin, hold, sleeves and other rooms. The first preview tries the preferred size then the minimum. Old rooms retain their coordinates.",
+    "The four projected wall grips support mouse, touch and keyboard. Dragging the primary entrance changes the gap by 0 to 5 m. Other walls stretch and snap at a facing sleeve. Additional doors to passages, crossings and neighbouring rooms can be connected, closed and reopened by the chain controls. The saved pairs alone reopen on reload. A sealed wall cannot accept another room.",
+    "A loose item can be moved by mouse, touch or arrow keys and rotated in its destination room. Only explicit confirmation of a valid, unpaused draft submits an order.",
+    "After rotation the docking points coincide on a common line. Composition, coordinates and entrances are restored from the saved sequence.",
+    "In the cutaway the near side keeps the threshold and railing. The top of the far wall stays visible in any compartment orientation. Closing the roof restores the walls.",
+    "Selecting a character shows open arcs, the cursor marks the destination. Clicking the character again opens their chat.",
+    "With a second matching airlock the connection can be broken by a chain. After loading the actual fixed pairs are checked. The plasma jet does not pass through another compartment.",
+    "The clock shows real active time, with mileage below; counting starts when the first approved plan is launched. Both counters stop on pause.",
+    "With the game mode off the bridge shows the ship standing still, bodies and stars do not move, and the flight counters go on."
+  ]
+}
