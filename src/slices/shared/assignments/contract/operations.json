@@ -1,0 +1,122 @@
+{
+  "due": {
+    "callers": ["shared/task-turns"],
+    "serviceActors": { "shared/task-turns": "task-turns" },
+    "caller": "task-turns, every tick",
+    "input": {},
+    "output": {
+      "letters": "[{ agent, id, text, taskId?, work? }] in board order: the work of a task not yet in its doer's box, its cancelling, and what the keeper and the first officer are asked"
+    },
+    "rule": "this slice decides what is due and to whom, the caller only carries it. The one thing it writes: the tasks of a computer put out are blocked, and why a task's copy cannot be had. A task waits while one it follows (after) is neither done nor cancelled. The id of a work letter follows the doer, the tasks followed and the revision (a change by somebody other than the doer), and after an earlier letter also which one that was, so a state the task comes back to is written again. The letter of work names the folder of the copy and the files of the task"
+  },
+  "sent": {
+    "callers": ["shared/task-turns"],
+    "serviceActors": { "shared/task-turns": "task-turns" },
+    "caller": "task-turns, once the box has the letter of a task",
+    "input": { "taskId": "the task", "id": "the letter's number as `due` gave it" },
+    "output": { "outcome": "written | unchanged | refused" },
+    "rule": "that letter is not offered again"
+  },
+  "board_change": {
+    "callers": ["shared/assignments"],
+    "caller": "an agent, as a tool",
+    "input": {
+      "add": "tasks to add",
+      "change": "changes of tasks by id",
+      "goals": "sub-goals to add or change",
+      "lookInHours": "when the keeper wants the board back"
+    },
+    "output": { "done": "words", "refused": "why the parts not taken were not" },
+    "rule": "the board changes as by the captain, never a review or an acceptance beyond it; sub-goals only by the first officer and not beyond the right of the people being answered; a task is dropped only with a reason; files named go to their tasks. `begun` on one's own task makes it active; `done` on one's own takes the hand-in from the copy at that moment, keeps the result on the task's branch and writes it on the card",
+    "tool": {
+      "description": "Add, begin, finish, accept, return, change or cancel tasks and goals on the board.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "add": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "goalId": {"type": "string"},
+                "title": {"type": "string"},
+                "detail": {"type": "string"},
+                "acceptanceCriteria": {"type": "string"},
+                "ownerIds": {"type": "array", "items": {"type": "string"}, "description": "Ids or names of the doers"},
+                "responsible": {"type": "string", "description": "The person who answers for it"},
+                "after": {
+                  "type": "array",
+                  "items": {"type": ["string", "integer"]},
+                  "description": "Tasks it waits for: ids, or numbers in this call from 1"
+                },
+                "files": {
+                  "type": "array",
+                  "items": {"type": "string"},
+                  "description": "Files of yours that go with the task, by id or name"
+                }
+              },
+              "required": ["title", "ownerIds"]
+            }
+          },
+          "change": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "status": {
+                  "type": "string",
+                  "enum": ["begun", "done", "pending", "blocked", "cancelled"],
+                  "description": "Of your task: begun when you start it, done with `result` when finished. done on somebody else's waiting result accepts it; cancelled drops a task, with `reason`"
+                },
+                "result": {
+                  "type": "string",
+                  "description": "With done: what was done; what is committed in your copy of the task is taken with it"
+                },
+                "title": {"type": "string"},
+                "detail": {"type": "string"},
+                "acceptanceCriteria": {"type": "string"},
+                "ownerIds": {"type": "array", "items": {"type": "string"}},
+                "responsibleId": {"type": "string"},
+                "goalId": {"type": "string"},
+                "priority": {"type": "string", "enum": ["high", "normal"]},
+                "dueOn": {"type": "string", "description": "YYYY-MM-DD"},
+                "remark": {"type": "string", "description": "Gives a result back to its doer"},
+                "reason": {"type": "string", "description": "Why it waits or is dropped"},
+                "after": {"type": "array", "items": {"type": "string"}},
+                "files": {"type": "array", "items": {"type": "string"}}
+              },
+              "required": ["id"]
+            }
+          },
+          "goals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {"id": {"type": "string"}, "title": {"type": "string"}, "reason": {"type": "string"}},
+              "required": ["id"]
+            },
+            "description": "The first officer's"
+          },
+          "lookInHours": {"type": "number", "description": "Write me to look at the board again after so many hours"}
+        }
+      }
+    }
+  },
+  "plan": {
+    "callers": ["shared/plan-start"],
+    "caller": "the start of an approved plan",
+    "input": { "subgoals": "[{ id, title, reason }]", "tasks": "[{ id, goalId, title, detail, ownerIds, status, acceptanceCriteria?, difficulty? }]" },
+    "output": { "outcome": "written | unchanged | refused", "message": "when refused" },
+    "rule": "adds what is not on the board by its id; nothing there is changed, so it may be repeated"
+  },
+  "read_board": {
+    "callers": ["shared/assignments"],
+    "caller": "an agent, as a tool",
+    "output": { "done": "JSON: goal, subgoals, tasks, members as id and name" },
+    "tool": {
+      "description": "Read the board: the goal, sub-goals and every task with its status, doers and result; who is aboard and what they do, and the subscriptions one can be hired or moved to.",
+      "input": { "type": "object", "properties": {} }
+    }
+  }
+}

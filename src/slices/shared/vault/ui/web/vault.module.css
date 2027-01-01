@@ -1,0 +1,116 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-12);
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: var(--ui-space-16);
+  overflow: auto;
+  pointer-events: auto;
+  user-select: text;
+  color: var(--text, var(--ui-text));
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.root p {
+  margin: 0;
+}
+.root > * {
+  flex: none;
+}
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-12);
+}
+.head p {
+  flex: 1 1 260px;
+  color: var(--ui-muted);
+  font: var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
+}
+.form,
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-10);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.record {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  /* Wrapped under the words, the buttons follow them at once: their own height is the space. */
+  gap: 0 var(--ui-space-12);
+  padding: var(--ui-space-12) var(--ui-space-16);
+}
+/* The key stands by the name, however tall the words are. */
+.record .sign {
+  align-self: flex-start;
+}
+.record .actions {
+  margin-bottom: calc(-1 * var(--ui-space-6));
+}
+.sign,
+.empty svg {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  color: var(--ui-accent);
+}
+/* The words take what the buttons leave; too little, and the buttons go under them. */
+.about {
+  display: grid;
+  flex: 1 1 180px;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+.about strong {
+  font: var(--ui-medium) var(--ui-size-large)/var(--ui-leading-row) var(--ui-display);
+}
+.about span {
+  font-size: var(--ui-size-body);
+}
+.about small {
+  color: var(--ui-muted);
+  font-size: var(--ui-size-note);
+}
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--ui-space-12);
+  padding: var(--ui-space-24);
+  color: var(--ui-muted);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ui-space-8);
+  margin-left: auto;
+}
+/* Asked to remove, the question has its own line and the two answers stay together. */
+.record .actions > span {
+  flex-basis: 100%;
+  margin-top: var(--ui-space-8);
+  text-align: right;
+}
+/* A form and a log are read in one column, not across the whole window. */
+.page {
+  width: min(100%, 720px);
+}
+.form .actions {
+  justify-content: flex-start;
+  margin-left: 0;
+}
+.form textarea {
+  resize: vertical;
+  max-height: 40vh;
+  font-family: ui-monospace, monospace;
+}
