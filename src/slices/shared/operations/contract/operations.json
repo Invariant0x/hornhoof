@@ -1,0 +1,53 @@
+{
+  "look_terminal": {
+    "callers": ["shared/operations"],
+    "caller": "the dispatcher or the first officer, as a tool",
+    "input": { "who": "an agent aboard, by id or name" },
+    "output": { "done": "its state, for how long, and the whole screen", "refused": "nobody of that name is aboard, or why shared/terminals cannot" },
+    "rule": "read only; not on a member's word, see may of shared/crew; shared/terminals has covered what is secret",
+    "tool": {
+      "description": "Look at the terminal of an agent: its whole screen as it is now, its state and for how long.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "who": { "type": "string", "description": "Id or name of the agent" }
+        },
+        "required": ["who"]
+      },
+      "shown": "on_watch"
+    }
+  },
+  "type_terminal": {
+    "callers": ["shared/operations"],
+    "caller": "the dispatcher or the first officer, as a tool",
+    "input": { "who": "an agent aboard, by id or name", "text": "words", "key": "a key, pressed after the words" },
+    "output": { "done": "as look_terminal, after it was typed", "refused": "nobody of that name is aboard, or why shared/terminals cannot" },
+    "rule": "not on a member's word, see may of shared/crew; given on to shared/terminals as it came",
+    "tool": {
+      "description": "Type words or press a key in the terminal of an agent; the answer is its screen after that.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "who": { "type": "string", "description": "Id or name of the agent" },
+          "text": { "type": "string", "description": "Words, typed as they are" },
+          "key": {
+            "type": "string",
+            "description": "Pressed after the words",
+            "enum": [
+              "Enter", "Esc", "Tab", "Space", "Up", "Down", "Left", "Right", "Ctrl+C",
+              "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"
+            ]
+          }
+        },
+        "required": ["who"]
+      },
+      "shown": "on_watch"
+    }
+  },
+  "on_watch": {
+    "callers": ["shared/operations"],
+    "caller": "the platform, when an agent's tools are listed or one is called",
+    "input": {},
+    "output": { "shown": "true for the dispatcher and the first officer" }
+  }
+}
