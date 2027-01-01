@@ -1,0 +1,6 @@
+**
+!package.json
+!package-lock.json
+!standard
+!stack/docker/canon-check
+**/node_modules

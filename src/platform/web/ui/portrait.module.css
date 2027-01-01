@@ -1,0 +1,38 @@
+/* A picture or initials; a dot says online. The cut belongs to the ground and the picture, not to the box
+   that carries the dot. */
+.face {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: var(--portrait, 40px);
+  height: var(--portrait, 40px);
+  flex: none;
+  isolation: isolate;
+  color: var(--ui-accent);
+  font: var(--ui-bold) var(--initial, var(--ui-size-body))/1 var(--ui-display);
+}
+.face::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(135deg, var(--ui-deep), var(--ui-surface));
+  clip-path: var(--ui-cut);
+}
+.face[data-online]::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ui-success);
+  box-shadow: 0 0 0 2px var(--ui-elevated);
+}
+.photo {
+  position: absolute;
+  inset: 0;
+  background-repeat: no-repeat;
+  clip-path: var(--ui-cut);
+}

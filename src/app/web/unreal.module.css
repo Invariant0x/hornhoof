@@ -1,0 +1,32 @@
+.screen, .frame { position: absolute; inset: 0; }
+.frame { bottom: 6%; }
+.state {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: var(--ui-space-16) var(--ui-space-24);
+  max-width: min(90%, 30rem);
+  width: max-content;
+  display: grid;
+  justify-items: center;
+  gap: var(--ui-space-8);
+  text-align: center;
+  background: color-mix(in srgb, var(--ui-bg) 93%, transparent);
+  border: var(--ui-border) solid var(--ui-line);
+  color: var(--ui-text);
+  pointer-events: none;
+}
+.state small { color: var(--ui-muted); font-size: var(--ui-size-note); }
+.screen .state button { color: var(--ui-accent); padding: var(--ui-space-8) var(--ui-space-16); pointer-events: auto; }
+.screen[data-unreal="scene"] .state {
+  top: max(78px, 12%);
+  left: 4%;
+  transform: none;
+  animation: vanish 320ms ease-in 1.4s forwards;
+  padding: var(--ui-space-4) var(--ui-space-12);
+  font-size: var(--ui-size-small);
+  gap: var(--ui-space-2);
+}
+
+@keyframes vanish { to { opacity: 0; } }
