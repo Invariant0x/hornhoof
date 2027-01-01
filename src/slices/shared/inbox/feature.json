@@ -1,0 +1,16 @@
+{
+  "id": "shared/inbox",
+  "screen": true,
+  "title": "The chat: letters between people and agents, typed into the terminals",
+  "acceptance": [
+    "A person writes to an agent or a group and the agent's terminal gets the same line at once, with who wrote it and from where, also while the agent works. Its files come with it.",
+    "Letters gathered while an agent had no terminal all go into it when it opens, in their order.",
+    "An agent writes to any person, agent or group by one tool, at any moment of its work, and looks up what was written before by another.",
+    "In a group those who are named get the letter in their terminals, `@all` means everybody. Everybody in the group sees it.",
+    "No letter is lost and none goes in twice, over a failure, a pause, a move of the agent and a restart of the ship. The person sees why a letter still waits.",
+    "Their letter shows the clock while an agent it went to cannot take it (off, no subscription, a limit, its computer away), one mark while the ship has it and the agent can, two once it is typed into its terminal (a person: seen); running dots show only for an agent at a letter of theirs typed to it.",
+    "An agent makes a group and says anew who is in it; the captain is in it.",
+    "A person's talk with an agent is shown to nobody else. What looks like a secret goes into no letter of an agent.",
+    "The summary names the agents whose program is in a turn right now, at a computer that is heard."
+  ]
+}

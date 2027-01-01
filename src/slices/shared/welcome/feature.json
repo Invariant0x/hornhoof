@@ -1,0 +1,11 @@
+{
+  "id": "shared/welcome",
+  "screen": false,
+  "title": "Getting started",
+  "acceptance": [
+    "On first open there are a greeting, three progress bars and a language choice. English is the default. Russian and Brazilian Portuguese are available in the wizard and settings.",
+    "The second step combines captain name, email and ship name. Name length 2 to 32 characters. Letters, digits, space and hyphen are allowed. At least one letter or digit is required.",
+    "The third step offers connecting a subscription in the wizard. After skipping, the captain remains, with an empty tracker and connection via the crew. Returning to the wizard keeps existing tasks.",
+    "The goal is discussed with the first officer in chat after a successful connection. The wizard has no goal or starting amount choice."
+  ]
+}

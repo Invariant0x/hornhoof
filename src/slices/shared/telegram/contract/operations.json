@@ -1,0 +1,19 @@
+{
+  "telegram": {
+    "callers": ["shared/telegram"],
+    "caller": "an agent, as a tool",
+    "input": { "key": "name of the vault record holding the bot's token" },
+    "output": { "done": "the bot's name", "refused": "or why not" },
+    "rule": "connected as the page connects it; `may` of shared/crew, act ship",
+    "tool": {
+      "description": "Connect the ship's Telegram bot, by the vault record that holds its token.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "key": { "type": "string", "description": "Name of the vault record" }
+        },
+        "required": ["key"]
+      }
+    }
+  }
+}
