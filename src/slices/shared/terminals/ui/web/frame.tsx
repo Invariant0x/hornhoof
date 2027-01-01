@@ -1,0 +1,61 @@
+import type { ReactNode } from "react";
+import { Eye, RefreshCw, SquareTerminal } from "lucide-react";
+import { Back, Button } from "#controls";
+import { useCopy } from "#locale";
+import { copy } from "./copy";
+import type { Phase } from "./session";
+import styles from "./terminal.module.css";
+
+type FrameProps = {
+  name: string;
+  state: Phase;
+  /** The state in the reader's language (the badge). */
+  stateName: string;
+  /** Keys go to the console: the bar stays quiet (no badge), the screen is the signal. */
+  typing?: boolean;
+  /** The server said `write:false`: only then the console is called "view only". */
+  readOnly?: boolean;
+  details?: ReactNode;
+  onBack?: () => void;
+  onRefresh?: () => void;
+  returnTo?: "chat" | "profile";
+  children: ReactNode;
+};
+
+/**
+ * Under the host's common header: the page keeps its header, the console takes the content area.
+ * Esc stays with the console (vim, less, CLI menus); the way back is the bar's button.
+ */
+export function Frame({ name, state, stateName, typing = false, readOnly = false, details, onBack, onRefresh, returnTo = "chat", children }: FrameProps) {
+  const w = useCopy(copy);
+  const backLabel = returnTo === "profile" ? w.backProfile : w.back;
+  return (
+    <section className={styles.page} data-placement="page" aria-label={w.title + " · " + name}>
+      <header className={styles.bar}>
+        {onBack && (
+          <Back label={backLabel} title={backLabel} onClick={onBack} />
+        )}
+        <div className={styles.title}>
+          <SquareTerminal aria-hidden />
+          <span title={name}>{name || w.title}</span>
+          {details}
+        </div>
+        {readOnly && !typing && (
+          <span className={styles.readonly} title={w.viewNote}>
+            <Eye aria-hidden />
+            <span>{w.readOnly}</span>
+          </span>
+        )}
+        <span className={styles.badge} role="status" data-state={state}>
+          {stateName}
+        </span>
+        {onRefresh && (
+          <Button onClick={onRefresh} aria-label={w.refresh} title={w.refresh}>
+            <RefreshCw aria-hidden />
+          </Button>
+        )}
+      </header>
+      {children}
+    </section>
+  );
+}

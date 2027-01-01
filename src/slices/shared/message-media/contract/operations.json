@@ -1,0 +1,178 @@
+{
+  "receive": {
+    "callers": [
+      "shared/telegram",
+      "shared/slack"
+    ],
+    "caller": "shared/telegram and shared/slack, as the linked person whose message brought the file",
+    "input": {
+      "thread": "direct:<agentId> or group:<departmentId>: where the person's letter goes",
+      "name": "the file's name as the service gave it",
+      "type": "the type the service declared; it only chooses between audio and video",
+      "data": "the bytes of the file, base64 (standard alphabet, padded), at most 50 MiB"
+    },
+    "output": {
+      "outcome": "received | refused",
+      "id": "when received",
+      "name": "when received: cleaned as for an upload",
+      "type": "when received: from the bytes; application/octet-stream when not recognised (downloaded only)",
+      "size": "when received",
+      "reason": "when refused: invalid_thread | unknown_conversation | empty_file | media_too_large | quota_exceeded"
+    },
+    "rule": "writes the same draft as an upload. A direct conversation needs its agent in the crew and not excluded. A person who is not the owner is recorded on the file (by): only that person attaches, confirms and releases it, it is not listed by GET /files and cannot be taken"
+  },
+  "attach": {
+    "callers": [
+      "shared/inbox"
+    ],
+    "caller": "shared/inbox, as the sender of a letter or group line with [[hh-file:…]] lines",
+    "input": {
+      "thread": "direct:<agentId> (the letter's recipient), group:<id> (crew, room-… or department) or meeting:task/<id> (a task's files)",
+      "letter": "the letter's request id",
+      "files": "1..4 of { id: 32 lowercase hex, size: bytes the line names }",
+      "recipient": "optional: the agent the letter goes to, named for a group: thread and absent for a direct one",
+      "line": "optional: the id of the group's line the letter answers, for a group: thread only"
+    },
+    "output": {
+      "outcome": "attached | refused",
+      "files": "when attached: [{ id, name, type, size }] from the server's own records, in the order asked",
+      "taken": "when attached: the ids this call bound (not those already bound to this letter)",
+      "reason": "when refused: media_not_found | size_mismatch | already_attached | invalid_thread | too_many",
+      "id": "when refused: the attachment the reason is about"
+    },
+    "rule": "the inbox resolves the active agent recipients of group:crew and group:room-… and binds a seat for each one. Only a crew principal may write in group:crew, a selected member may write in a custom room. Other conversations require the owner. A file brought by a person who is not the owner (by) is bound, confirmed and released only by that person, in any conversation. Every file must be a draft of this same conversation (or already attached to this same letter: a repeat is the same answer) with exactly the size named. All or nothing. The files are pending until confirm; a file still pending after ten minutes (the letter was never written: cancelled, broken, crashed) is a draft again. Afterwards the file can no longer be removed as a draft nor swept. A department (group:<departmentId>) is asked of departments `roster`: the recipient must be an agent of that department now, and the file belongs to the line (group:<departmentId>/<line>). A file belongs to one line, and one agent has one letter for it. A recipient who is not in the conversation, a reply that is not his, no recipient: invalid_thread, nothing is taken. A direct conversation takes no recipient and asks no one. A group without agents names neither recipient nor line: its files are bound, confirmed and released for the letter as in a direct one"
+  },
+  "confirm": {
+    "callers": [
+      "shared/inbox"
+    ],
+    "caller": "shared/inbox, as the sender, once the letter or group line that took files is written",
+    "input": {
+      "thread": "as for attach",
+      "letter": "the letter's request id",
+      "ids": "1..4: every file of the letter",
+      "recipient": "optional: as for attach"
+    },
+    "output": {
+      "outcome": "confirmed | refused",
+      "ids": "the files bound to this letter (now sent)",
+      "reason": "when refused: invalid_thread"
+    },
+    "rule": "same sender rules as attach. Only files bound to exactly this letter (for a group: this recipient's letter) change. Only a confirmed file is shown to the agent"
+  },
+  "release": {
+    "callers": [
+      "shared/inbox"
+    ],
+    "caller": "shared/inbox, as the sender, when the letter or group line that took files was not written",
+    "input": {
+      "thread": "as for attach",
+      "letter": "the letter's request id",
+      "ids": "0..4 ids from `taken`",
+      "recipient": "optional: as for attach"
+    },
+    "output": {
+      "outcome": "released | refused",
+      "ids": "the files that are drafts again",
+      "reason": "when refused: invalid_thread"
+    },
+    "rule": "same sender rules as attach. Only files bound to exactly this letter (for a group: this recipient's letter, not yet confirmed) change; their draft day starts again, once no agent holds the file"
+  },
+  "hand": {
+    "callers": ["shared/inbox", "shared/assignments"],
+    "caller": "who passes a file on for an agent: a letter or a task that names it",
+    "input": {
+      "agent": "the agent who passes it",
+      "file": "its id, or its name (the newest such)",
+      "thread": "where it goes: direct:<agentId>, group:<id> or meeting:task/<taskId>",
+      "person": "optional, with a direct thread: whom the agent passes it to; they open it there, whoever's the agent is",
+      "agents": "optional, with a group: thread: its agents; in a room that people made only they receive the file"
+    },
+    "output": {
+      "outcome": "handed | refused",
+      "id": "when handed: its record there, then size, name and type",
+      "reason": "when refused: media_not_found"
+    },
+    "rule": "only a sent file the agent may see: what it made, its own talk, the crew's, a group or a meeting where it receives it. Its record there shows the same bytes and is there for good; passed again, it is the one already there"
+  },
+  "pin": {
+    "callers": ["shared/plan-start"],
+    "caller": "the start of an approved plan",
+    "input": { "agent": "the agent of the captain's talk", "tasks": "ids of the tasks of the plan" },
+    "output": {},
+    "rule": "the captain's sent files of the talk that stand on no other task go with these tasks; a repeat finishes the rest"
+  },
+  "names": {
+    "callers": ["shared/assignments"],
+    "caller": "shared/assignments, for the letter of a task",
+    "input": { "thread": "meeting:task/<taskId>" },
+    "output": { "names": "the names of the files that are there for good" },
+    "rule": "read only"
+  },
+  "made": {
+    "callers": ["shared/task-copies"],
+    "serviceActors": { "shared/task-copies": "task-copies" },
+    "caller": "shared/task-copies, as its service account, when it commits what a task gave to the task's branch",
+    "input": { "thread": "meeting:task/<taskId>", "most": "the largest file whose bytes are asked for" },
+    "output": { "files": "the files agents made that are there for good: { name, size, sha256, data: base64, absent over `most` }" },
+    "rule": "read only"
+  },
+  "keep": {
+    "callers": ["shared/inbox"],
+    "caller": "shared/inbox, for a file an agent sends with a letter",
+    "input": { "agent": "the agent", "name": "the file's name", "data": "its bytes, base64" },
+    "output": { "id": "of the file in the agent's own talk", "name": "as kept", "reason": "instead: why not, in words" },
+    "rule": "as hand_in_file keeps a file: the same file again is the one there"
+  },
+  "carry": {
+    "callers": ["shared/telegram", "shared/slack", "shared/inbox", "shared/terminals"],
+    "serviceActors": { "shared/telegram": "telegram", "shared/slack": "slack" },
+    "caller": "shared/telegram or shared/slack, as its service account, when it sends a line with a file outside; shared/inbox, when it gives a letter to an agent; shared/terminals, as the person who drops a file of a talk on a terminal; who may read the line or type there the caller has checked itself",
+    "input": { "thread": "direct:<agentId> or group:<id>: where the line stands", "id": "32 lowercase hex", "most": "the largest file whose bytes are asked for" },
+    "output": { "outcome": "carried | refused", "name": "when carried, with type and size", "data": "base64, absent over `most`", "reason": "when refused: media_not_found" },
+    "rule": "read only; only a file of this conversation that was sent, or a draft that is the asker's own: the owner's when it names nobody, else by the one it names"
+  },
+  "words": {
+    "callers": ["shared/inbox"],
+    "caller": "shared/inbox, before it gives a letter with a file to its agent",
+    "input": { "thread": "direct:<agentId> or group:<id>: where the letter's files lie", "id": "32 lowercase hex" },
+    "output": { "text": "what is said in a recording, empty for silence; null where there are no words", "hearing": "true where the words may still come: ask again" },
+    "rule": "the core hears a recording once, and its words stay beside its bytes"
+  },
+  "list_files": {
+    "callers": ["shared/message-media"],
+    "caller": "an agent, as a tool",
+    "output": { "done": "the files as JSON: id, name, type, size, in" },
+    "tool": {
+      "description": "List the files of the project you may see: of your talks, groups and meetings, and of every task, newest first.",
+      "input": { "type": "object", "properties": {} }
+    }
+  },
+  "take_file": {
+    "callers": ["shared/message-media"],
+    "caller": "an agent, as a tool",
+    "output": { "done": "the path of the file on the agent's computer", "refused": "or why not" },
+    "tool": {
+      "description": "Get a file or attachment of the project, up to 20 MB, onto your computer; the answer is its path.",
+      "input": {
+        "type": "object",
+        "properties": { "file": { "type": "string", "description": "Id or name, as list_files tells it" } },
+        "required": ["file"]
+      }
+    }
+  },
+  "hand_in_file": {
+    "callers": ["shared/message-media"],
+    "caller": "an agent, as a tool",
+    "output": { "done": "id and name of the file in the project", "refused": "or why not" },
+    "rule": "kept in the agent's own talk until a letter or a task names it; the same file again is the one there",
+    "tool": {
+      "description": "Hand in a file of your computer to the project, up to 20 MB, so it can be sent in a letter or go with a task by its name.",
+      "input": {
+        "type": "object",
+        "properties": { "path": { "type": "string", "description": "Path of the file on your computer" } },
+        "required": ["path"]
+      }
+    }
+  }
+}

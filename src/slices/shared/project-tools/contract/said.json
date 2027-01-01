@@ -1,0 +1,9 @@
+{
+  "The module source code cannot be empty": { "ru": "Код модуля пуст", "pt-BR": "O código do módulo está vazio" },
+  "The module source code is larger than 64 KiB": { "ru": "Код модуля больше 64 КиБ", "pt-BR": "O código do módulo passa de 64 KiB" },
+  "Tool not found": { "ru": "Инструмент не найден", "pt-BR": "Ferramenta não encontrada" },
+  "Version not found": { "ru": "Версия не найдена", "pt-BR": "Versão não encontrada" },
+  "The module source file is not found": { "ru": "Файл кода модуля не найден", "pt-BR": "Arquivo de código do módulo não encontrado" },
+  "The module returned no summary and no rows": { "ru": "Модуль ничего не вернул", "pt-BR": "O módulo não devolveu nada" },
+  "Only the captain can manage the project tools": { "ru": "Модулями управляет только капитан", "pt-BR": "Só o capitão gerencia os módulos" }
+}

@@ -1,0 +1,132 @@
+.panel {
+  display: grid;
+  gap: var(--ui-space-12);
+  padding: var(--ui-space-12) var(--ui-space-16);
+  color: var(--ui-text);
+  font:
+    var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
+  text-align: left;
+  --edge: var(--ui-deep);
+  --face: var(--ui-elevated);
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--ui-space-8);
+}
+
+.titleGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-8);
+}
+
+.title {
+  margin: 0;
+  font:
+    var(--ui-bold) var(--ui-size-large)/var(--ui-leading-title) var(--ui-display);
+  letter-spacing: var(--ui-tracking);
+  color: var(--ui-text);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-8);
+}
+
+.list {
+  display: grid;
+  gap: var(--ui-space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan {
+  display: grid;
+  gap: var(--ui-space-6);
+  padding: var(--ui-space-10) var(--ui-space-12);
+  border: var(--ui-border) solid var(--ui-line);
+  background: var(--ui-elevated);
+}
+
+.planHeld {
+  border-color: color-mix(in srgb, var(--ui-attention) 60%, var(--ui-bg));
+  background: color-mix(in srgb, var(--ui-attention) 20%, var(--ui-bg));
+}
+
+.planTop {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--ui-space-8);
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-6);
+}
+
+.scheduleLabel {
+  font-weight: var(--ui-bold);
+  color: var(--ui-glint);
+}
+
+.orderText {
+  margin: 0;
+  font-size: var(--ui-size-note);
+  color: var(--ui-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-10);
+  font-size: var(--ui-size-small);
+  color: var(--ui-accent);
+}
+
+.warning {
+  margin: 0;
+  font-size: var(--ui-size-small);
+  color: var(--ui-attention);
+}
+
+.empty {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-size-note);
+}
+
+.form {
+  display: grid;
+  gap: var(--ui-space-10);
+  padding-top: var(--ui-space-8);
+  border-top: var(--ui-border) solid var(--ui-line);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-8);
+  align-items: end;
+}
+
+.selectField {
+  display: grid;
+  gap: var(--ui-space-6);
+  min-width: 140px;
+  color: var(--ui-text);
+  font:
+    var(--ui-medium) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
+}

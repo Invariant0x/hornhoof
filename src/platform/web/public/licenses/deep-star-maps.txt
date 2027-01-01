@@ -1,0 +1,12 @@
+Deep Star Maps 2020
+
+NASA Scientific Visualization Studio
+Ernie Wright (USRA)
+Gaia DR2 by the Gaia team and ESA
+Hipparcos-2 and Tycho-2
+
+Hornhoof combines the galactic background and star layers,
+resamples their projection and adjusts the colour and exposure.
+
+https://science.nasa.gov/svs/deep-star-maps-2020/
+https://science.nasa.gov/svs/svs-faq/

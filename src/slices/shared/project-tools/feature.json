@@ -1,0 +1,11 @@
+{
+  "id": "shared/project-tools",
+  "screen": true,
+  "title": "Modules of the project and the bridge display",
+  "acceptance": [
+    "One call of the first officer saves a JS module, runs it and turns it on, and answers with its summary and rows; on an error of the code the version that was on stays. The same call turns an earlier version on again or the module off.",
+    "The module gets the goal, sub-goals, tasks and results that the server gathers itself, reads the open web by GET or a JSON POST, and runs in a separate process without environment or secrets.",
+    "A dashboard that is on is shown on the bridge display instead of the goal: rows, percent changes with sign and colour, a line of points. Every member sees it; while somebody looks it is run about every 15 seconds, once for all, never during a pause. After a failed run the last values stay, marked old with their time.",
+    "The captain sees the modules and their code in Overview, turns one off or an earlier version on. A store of an earlier version is read and nothing in it is lost."
+  ]
+}

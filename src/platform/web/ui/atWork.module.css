@@ -1,0 +1,88 @@
+/* One sign of work for the whole ship. Only transform and opacity move: a list may hold two hundred people. */
+.sign {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.rim {
+  position: absolute;
+  inset: 0;
+  background: var(--ui-success);
+  /* A frame along the cut corners: the outline, then the same drawn inward. */
+  --cut: var(--work-cut, 10px);
+  --in: var(--work-rim, var(--ui-border-bold));
+  clip-path: polygon(evenodd,
+    0 var(--cut), var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut),
+    var(--in) calc(var(--cut) + 1px), var(--in) calc(100% - var(--in)),
+    calc(100% - var(--cut) - 1px) calc(100% - var(--in)), calc(100% - var(--in)) calc(100% - var(--cut) - 1px),
+    calc(100% - var(--in)) var(--in), calc(var(--cut) + 1px) var(--in), var(--in) calc(var(--cut) + 1px));
+  animation: breathe 1.8s ease-in-out infinite;
+}
+.beacon {
+  position: absolute;
+  right: var(--beacon-inset, calc(-1 * var(--ui-space-4)));
+  bottom: var(--beacon-inset, calc(-1 * var(--ui-space-4)));
+  width: var(--beacon, var(--ui-space-16));
+  height: var(--beacon, var(--ui-space-16));
+  border-radius: var(--ui-round);
+  background: var(--ui-success);
+  box-shadow: 0 0 0 var(--ui-border-bold) var(--ui-elevated), 0 0 12px var(--ui-success);
+}
+.beacon::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: var(--ui-border-bold) solid var(--ui-success);
+  border-radius: inherit;
+  animation: run 1.8s ease-out infinite;
+}
+.line {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--lines, 1);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  color: var(--ui-success);
+  font-weight: var(--ui-bold);
+}
+.said {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+@keyframes run {
+  from {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(2.6);
+  }
+}
+/* Still, and as clear: the ring stands around the beacon. */
+@media (prefers-reduced-motion: reduce) {
+  .rim,
+  .beacon::after {
+    animation: none;
+  }
+  .beacon::after {
+    opacity: 0.6;
+    transform: scale(1.7);
+  }
+}
