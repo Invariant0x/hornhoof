@@ -1,0 +1,18 @@
+{
+  "id": "directions/ship/life",
+  "screen": true,
+  "title": "Crew on the bridge",
+  "acceptance": [
+    "The bridge shows only what the world snapshot says: who is where, the pose, the thing in hand, the facing and the caption. The browser decides nothing about where a person goes or when they rest.",
+    "A walk follows the way round the furniture from the person's place to the step's end, goes through doorways and ends by the step's end time. A returning viewer and a second screen see the same place at once, without replaying the past.",
+    "While the simulation is paused everybody stands.",
+    "Sit and lie on a place fit the cushion or the berth; without furniture every pose, including sit-floor, lie-floor, crouch and lean, rests on the deck.",
+    "Things lie in the slots of their places, closed storage hides them, a held thing follows the hand.",
+    "The captain's click on the deck, a seat or a compartment name is sent to the world as an order; the next snapshot shows it.",
+    "The crew of the bridge roster is drawn, an empty list draws nobody. The selected person's caption is what they are doing in their own words and the task when they work.",
+    "A portrait from a hundred standard variants determines looks and uniform regardless of role; level and wardrobe change the uniform. The provider mark is on the back.",
+    "Hands, feet and held things follow body motion when walking, sitting, drinking and lying; both figure types walk with their own arm swing and the boots roll from heel to toe.",
+    "A moved or rotated compartment or piece of furniture moves the figures, things and ways with it.",
+    "A figure is given only the fields of ui/web/figure.ts, so new graphics replace today's figures in one place."
+  ]
+}

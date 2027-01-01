@@ -1,0 +1,202 @@
+.panel[data-fit-dock] {
+  --edge: var(--ui-ground-rim);
+  --face: var(--ui-ground-window);
+  position: absolute;
+  bottom: max(var(--ui-space-16), env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(1060px, calc(100% - 32px));
+  max-height: 60%;
+  overflow: auto;
+  z-index: 7;
+  padding: var(--ui-space-12) var(--ui-space-16);
+  color: var(--ui-text);
+  font: var(--ui-medium) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
+  outline: none;
+}
+.panel:not(:has(.controls)) {
+  width: max-content;
+  max-width: calc(100% - 32px);
+}
+.header,
+.title,
+.actions,
+.scale label {
+  display: flex;
+  gap: var(--ui-space-12);
+  align-items: center;
+}
+.header {
+  justify-content: space-between;
+}
+.title strong {
+  font: var(--ui-bold) var(--ui-size-large)/var(--ui-leading-title) var(--ui-display);
+}
+.title span {
+  font-size: var(--ui-size-note);
+  color: var(--ui-muted);
+}
+.panel[data-error="true"] .title span {
+  color: var(--ui-error);
+}
+.actions {
+  gap: var(--ui-space-6);
+}
+.panel button[data-tone] {
+  background: var(--edge);
+  padding: 0 var(--ui-space-12);
+  min-width: var(--ui-control-height);
+}
+.panel button[data-tone="primary"] {
+  color: var(--ui-bg);
+}
+.panel button[aria-pressed="true"] {
+  color: var(--ui-success);
+  --edge: var(--ui-success);
+}
+.entrances {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-6);
+}
+.panel .entrances button[data-tone] {
+  font-size: var(--ui-size-note);
+  padding: 0 var(--ui-space-8);
+}
+.controls {
+  display: grid;
+  grid-template-columns: minmax(162px, 1.3fr) repeat(4, minmax(0, 1fr));
+  align-items: end;
+  gap: var(--ui-space-16);
+  padding: var(--ui-space-10) 0 0;
+  border: none;
+  border-top: var(--ui-border) solid var(--ui-line);
+  margin: var(--ui-space-10) 0 0;
+  min-width: 0;
+  font-size: var(--ui-size-note);
+  color: var(--ui-muted);
+}
+.hatch {
+  display: grid;
+  gap: var(--ui-space-4);
+  min-width: 0;
+}
+.hatch select {
+  width: 100%;
+  min-width: 0;
+  background: var(--ui-elevated);
+  border: var(--ui-border) solid var(--ui-line-strong);
+  font: var(--ui-medium) var(--ui-size-body) var(--ui-font);
+  padding: var(--ui-space-8);
+  color: var(--ui-text);
+  text-overflow: ellipsis;
+  height: var(--ui-control-height);
+}
+.scale label {
+  gap: var(--ui-space-4);
+}
+.scale label span {
+  flex: 1;
+}
+.scale input[type="number"] {
+  appearance: textfield;
+  width: 6ch;
+  min-width: 0;
+  border: none;
+  border-bottom: var(--ui-border) solid var(--ui-line-strong);
+  background: transparent;
+  padding: var(--ui-space-4) 0;
+  color: var(--ui-accent);
+  font: var(--ui-medium) var(--ui-size-body) var(--ui-font);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.scale input[type="number"]::-webkit-inner-spin-button {
+  appearance: none;
+}
+.scale input:invalid {
+  color: var(--ui-error);
+}
+.scale input[type="range"] {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  margin: 0;
+  touch-action: none;
+  cursor: pointer;
+  accent-color: var(--ui-accent);
+}
+@media (max-width: 949px) {
+  .panel[data-fit-dock] {
+    width: min(620px, calc(100% - 16px));
+    padding: var(--ui-space-12);
+    bottom: max(var(--ui-space-8), env(safe-area-inset-bottom));
+  }
+  .controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--ui-space-4) var(--ui-space-16);
+  }
+  .hatch {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: var(--ui-space-12);
+  }
+  .hatch select {
+    flex: 1;
+  }
+}
+@media (max-width: 690px), (max-height: 500px) {
+  .header {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: var(--ui-space-4);
+  }
+  .title {
+    display: contents;
+  }
+  .title span {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .actions {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .panel button[data-tone] {
+    padding: 0 var(--ui-space-8);
+  }
+  .actions button[data-tone="primary"] svg {
+    display: none;
+  }
+}
+@media (min-width: 560px) and (max-height: 500px) {
+  .panel[data-fit-dock] {
+    left: auto;
+    right: var(--ui-space-8);
+    transform: none;
+    width: min(365px, 50vw);
+    max-height: calc(100% - 76px);
+  }
+}
+
+@media (max-width: 370px) {
+  .title strong {
+    overflow-wrap: anywhere;
+    font-size: var(--ui-size-body);
+  }
+  .actions {
+    gap: var(--ui-space-2);
+  }
+  .controls {
+    gap: var(--ui-space-4) var(--ui-space-8);
+  }
+  .scale label {
+    font-size: var(--ui-size-small);
+  }
+}
