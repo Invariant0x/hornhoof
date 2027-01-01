@@ -1,0 +1,137 @@
+{
+  "send": {
+    "callers": ["shared/crew", "shared/first-officer", "shared/plan-start", "shared/schedules", "shared/task-turns", "shared/operations", "shared/connections", "directions/ship/routines"],
+    "serviceActors": { "shared/operations": "operations" },
+    "caller": "an agent, a person or a service of the ship, each as itself: from whom the letter is the chat says",
+    "input": {
+      "to": "one address or several: ids or names of members, group:<id> or the name of a group; beside a group the agents of it that the letter wakes",
+      "text": "the words; behind them a line [[hh-file:...]] for each file of a person",
+      "below": "optional, of an agent: what a messenger shows under the words, where the page draws a card of its own",
+      "files": "optional, of an agent: files it passes on, by id or name",
+      "id": "optional: the same id from the same writer again is the same letter",
+      "via": "optional: the messenger it came through"
+    },
+    "output": { "letter": "{id, from: {kind: person | agent | ship, id, name}, to, text, at, via?}" },
+    "rule": "a person writes to the agents of their own subscriptions and to whoever wrote to them, the captain, an agent and the ship to anybody; into a group those who are in it. @Name in the words wakes an agent of the group, @all every one"
+  },
+  "letters": {
+    "callers": ["shared/connections", "shared/telegram", "shared/slack"],
+    "caller": "a person, for their own letters",
+    "input": {
+      "with": "one talk: the id of an agent or group:<id>; without it everything the person may see, their own words too",
+      "after": "the first letters after this `at`",
+      "before": "else the last ones before this one",
+      "limit": "optional: at most so many"
+    },
+    "output": { "letters": "[letter], oldest first", "more": "whether there are more that way" }
+  },
+  "groups": {
+    "callers": ["shared/connections"],
+    "caller": "a person",
+    "input": {},
+    "output": { "groups": "[{id, name, members}]: those the person is in, members are the agents" }
+  },
+  "reach": {
+    "callers": ["shared/connections", "shared/telegram", "shared/slack"],
+    "caller": "a person",
+    "input": { "agent": "optional: only this one" },
+    "output": { "agents": "[{id, name}]: whom the person may write to", "orchestrator": "the first officer, when among them: who takes what is addressed to nobody" }
+  },
+  "askers": {
+    "callers": ["shared/crew", "shared/connections"],
+    "serviceActors": { "shared/connections": "connections" },
+    "caller": "whoever has to know on whose word an agent acts",
+    "input": { "agent": "the agent" },
+    "output": { "people": "[{id, letter}]: the people whose letters stand in its terminal and are not done with, each with the newest one" },
+    "rule": "a letter of the ship or of an agent gives nobody a right"
+  },
+  "at_turn": {
+    "callers": ["shared/machines", "shared/assignments"],
+    "input": { "agent": "the agent", "computer": "the id of a joined computer, empty for the ship" },
+    "output": { "yes": "whether a letter it is not done with was given to the core of that computer" },
+    "rule": "one moved away from a computer keeps the tools of the ship there while this holds, and the board writes it no task anew: until it is called off"
+  },
+  "unread": {
+    "callers": ["shared/schedules", "directions/ship/routines"],
+    "input": { "from": "who wrote", "to": "the agent", "id?": "one letter of theirs" },
+    "output": { "unread": "whether a letter of theirs, or that one, still waits to be typed into its terminal" }
+  },
+  "waiting": {
+    "callers": ["shared/operations", "shared/connections"],
+    "serviceActors": { "shared/operations": "operations", "shared/connections": "connections" },
+    "input": {},
+    "output": { "agents": "[{agent, since, why?}]: who has not answered for five minutes, since when in milliseconds, and the code of what holds them up; without why they are at work" }
+  },
+  "mail.write": {
+    "callers": ["shared/inbox"],
+    "caller": "an agent, as a tool",
+    "output": { "done": "Sent.", "refused": "or why not" },
+    "rule": "outgoing_id is the letter's id: the same call twice is one letter, another letter under a used id is refused",
+    "tool": {
+      "description": "Write to a person, a colleague or a group; it reaches them at once. To answer, give the reply_ref of the letter and the ids of the letters answered in reply_to; to start a talk, give address_ref.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "outgoing_id": { "type": "string", "minLength": 1, "description": "A new id of yours for this letter; the same id again only repeats that letter" },
+          "text": { "type": "string", "description": "The letter; in a group @Name wakes that agent, @all everybody" },
+          "files": {
+            "type": "array",
+            "description": "Files of your computer to send with it",
+            "items": {
+              "type": "object",
+              "properties": { "path": { "type": "string" }, "name": { "type": "string" }, "mime": { "type": "string" } },
+              "required": ["path"],
+              "additionalProperties": false
+            }
+          },
+          "reply_ref": { "type": "string", "minLength": 1, "description": "The address of the talk, as the letter gave it" },
+          "reply_to": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "Ids of the letters answered" },
+          "reaction": {
+            "type": "object",
+            "description": "An emoji put on one letter instead of words: with reply_ref and that letter alone in reply_to",
+            "properties": { "emoji": { "type": "string", "minLength": 1 } },
+            "required": ["emoji"],
+            "additionalProperties": false
+          },
+          "address_ref": { "type": "string", "minLength": 1, "description": "Name or id of a member, or name of a group" }
+        },
+        "required": ["outgoing_id"],
+        "oneOf": [{ "required": ["reply_ref", "reply_to"] }, { "required": ["address_ref"] }],
+        "additionalProperties": false
+      }
+    }
+  },
+  "read_letters": {
+    "callers": ["shared/inbox"],
+    "caller": "an agent, as a tool",
+    "output": { "done": "JSON: letters, each with at, from and text, oldest first; more: whether there are earlier ones", "refused": "or why not" },
+    "tool": {
+      "description": "Read the earlier letters of a talk or a group, up to 10 KB at a time.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "with": { "type": "string", "description": "Name or id of a member, or name of a group" },
+          "before": { "type": "integer", "description": "Only letters before this `at`; the newest without it" }
+        },
+        "required": ["with"]
+      }
+    }
+  },
+  "set_group": {
+    "callers": ["shared/inbox"],
+    "caller": "an agent, as a tool",
+    "output": { "done": "the group and who is in it", "refused": "or why not" },
+    "rule": "with the captain's rights; while a member's letter is in the turn, as that member makes a group on the page, and none is said anew",
+    "tool": {
+      "description": "Make a group to talk in, or say anew who is in the group of that name. You and the captain are in it.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "members": { "type": "array", "items": { "type": "string" }, "description": "Names of members, or of departments for all in them" }
+        },
+        "required": ["name", "members"]
+      }
+    }
+  }
+}

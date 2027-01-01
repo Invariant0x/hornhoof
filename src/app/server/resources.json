@@ -1,0 +1,130 @@
+{
+  "_about": "What the host grants each slice: environment variables (exact names only: no pattern, no base key such as APP_DATA_DIR, no test switch), named folders and ports of the platform (`ports`; the one known is machine-door, and it has one holder). Read by build.rs, which refuses a bad or overlapping grant while the server is built; a slice reaches its grant only as `super::resources()`. Roots: own, own-private, data, private (not found unless HORNHOOF_PRIVATE_DIR is set; `fallback: data` is the only exception), hulls, system. A slice with no entry gets temporary space only (scratch, temp, program lookup).",
+  "directions/ship/routines": {
+    "dirs": { "scene": { "root": "own", "sub": "scene", "write": true } }
+  },
+  "shared/providers": {
+    "dirs": {
+      "data": {
+        "root": "data",
+        "sub": "provider",
+        "write": true
+      },
+      "runtime": {
+        "root": "private",
+        "sub": "agent-runtime",
+        "write": true,
+        "fallback": "data"
+      }
+    }
+  },
+  "shared/public-link": {
+    "env": [
+      "HORNHOOF_FRPC_PATH",
+      "HORNHOOF_LINK_WRAP_KEY"
+    ],
+    "dirs": {
+      "private": {
+        "root": "private",
+        "sub": "",
+        "write": true,
+        "only": [
+          "public-link.key",
+          "public-link-run"
+        ]
+      }
+    }
+  },
+  "shared/computer-access": {
+    "env": ["HORNHOOF_INSTANCE"],
+    "dirs": { "own": { "root": "own-private", "sub": "", "write": true } }
+  },
+  "shared/phones": {
+    "dirs": { "adb": { "root": "own-private", "sub": "", "write": true } }
+  },
+  "shared/machines": {
+    "ports": ["machine-door"],
+    "env": [
+      "HORNHOOF_MACHINE_NAME",
+      "HORNHOOF_HOST_HARDWARE",
+      "HORNHOOF_HOST_CPUS",
+      "HORNHOOF_HOST_MEMORY",
+      "HORNHOOF_CPU_PERCENT",
+      "HORNHOOF_RAM_PERCENT",
+      "HORNHOOF_DOOR_ADDR",
+      "HORNHOOF_DOOR_PORT",
+      "HORNHOOF_DOOR_FILTER"
+    ],
+    "dirs": {
+      "identity": {
+        "root": "own-private",
+        "sub": "",
+        "write": true
+      }
+    }
+  },
+  "shared/vault": {
+    "dirs": {"secret": {"root": "own-private", "sub": "", "write": true}}
+  },
+  "shared/canon-approval": {
+    "dirs": {
+      "canon": {
+        "root": "system",
+        "sub": "canon",
+        "write": true
+      },
+      "evidence": {
+        "root": "system",
+        "sub": "evidence",
+        "write": false
+      }
+    }
+  },
+  "shared/task-copies": {
+    "dirs": {
+      "git": {
+        "root": "own",
+        "sub": "git",
+        "write": true
+      }
+    }
+  },
+  "directions/ship/hulls": {
+    "dirs": {
+      "local": {
+        "root": "data",
+        "sub": "hulls",
+        "write": false
+      },
+      "extra": {
+        "root": "hulls",
+        "sub": "",
+        "write": false
+      }
+    }
+  },
+  "shared/membership": {
+    "env": [
+      "HORNHOOF_INSTANCE",
+      "HORNHOOF_MACHINE_NAME"
+    ]
+  },
+  "shared/settings": {
+    "env": [
+      "HORNHOOF_INSTANCE",
+      "HORNHOOF_MACHINE_NAME",
+      "HORNHOOF_CPU_PERCENT",
+      "HORNHOOF_RAM_PERCENT",
+      "APP_DATA_QUOTA_BYTES"
+    ]
+  },
+  "shared/slack": {
+    "dirs": {
+      "secret": {
+        "root": "own-private",
+        "sub": "",
+        "write": true
+      }
+    }
+  }
+}

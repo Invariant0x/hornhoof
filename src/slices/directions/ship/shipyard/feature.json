@@ -1,0 +1,22 @@
+{
+  "id": "directions/ship/shipyard",
+  "screen": true,
+  "title": "Shipyard · Compartment choice",
+  "acceptance": [
+    "On a fitted hull the shipyard opens directly to a searchable gallery of compartment renders grouped by department. Selecting a card previews the room on the ship in one action, even with zero materials. A full hull keeps the gallery visible and explains why preview is unavailable. Change dimensions and hatches on the ship.",
+    "The quote adds one material for each started 18 square metres beyond 27. A 30 by 9 metre council hall at station 48 costs 74 materials.",
+    "A room can connect through up to four different walls in one paid order. The primary joint fixes the room. Extra selections join facing room doors, passages, or transverse crossings without shifting the room. Closed, occupied, misaligned and obstructed connections fail before payment. Removed connections stay absent after reloading.",
+    "All four ends of the two side passages accept one connection each. Orders may extend to the bow plane and the rear wall of the hold, leaving the cabin, its sleeves and the hold clear.",
+    "A fitted ship has three straight longitudinal passages, four perpendicular crossings and a permanent stern hold. Both sides of all three passages accept orders from the captain and crew. Only ordered compartments are paid. Keep occupied walls and passages clear, allow building outboard and reject footprints beyond the forward or aft ends.",
+    "Existing centreline orders, attached rooms and their furniture keep their positions when the frame expands. The classic layout retains its own ports and prices.",
+    "Before charging, check the full walkable span across both sides of the ship. The crew sees the movement limit in the fitting data. A long branch on one side can extend beyond 500 metres while the combined floor span remains within 1000 metres.",
+    "Browse items by group or name at any time. Before the first addition, the Items tab links back to compartments. A manual or authorized crew order pays for one object on a completed floor. Moving a table carries the cups on it without a new charge. Furniture may stand at a sealed hatch after rotation. Keep open hatches clear and reject wall intrusion, overlaps, unsupported cups and unauthorized changes.",
+    "The installed plan projects only completed orders into the 3D deck. Passages use the stored sockets, turn and length. Earlier rooms stay fixed as the ship grows.",
+    "The captain sees the department's purpose, the available place or the reason it is blocked, and which equipment will move.",
+    "Any attachable compartment can be built. An active order blocks a second one; cancelling a preview does not change the composition.",
+    "The shipyard shows 26 shots of the compartments themselves and layouts with moved furniture. Trying on spends no materials. An approved order stores port, orientation and passage length.",
+    "The owner confirms the order. The server counts the cost only once and installs the paid compartment itself after a minute of running time, the bridge open or closed. Materials and a free place are all an order needs.",
+    "A crew member orders through the same record, price and single charge; a refusal is one sentence.",
+    "A built compartment's show button points the camera at it without changing the ship."
+  ]
+}

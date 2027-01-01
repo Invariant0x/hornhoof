@@ -1,0 +1,15 @@
+{
+  "id": "directions/ship/assembly",
+  "screen": true,
+  "title": "Orbital assembly",
+  "acceptance": [
+    "The captain sees a translucent outline of the future compartment and a highlighted airlock. Deselecting removes the outline.",
+    "A technician flies out to the site. The deck slides out, trusses rise, welding runs along their edge. The real compartment replaces the plating, then airtightness is checked.",
+    "Up close the technician's visor, gloves, wrist screen, boots and backpack are visible. Both hands hold the tool, its tip follows the weld seam. Jets appear only in flight and hide behind the suit. The technician returns through the airlock opening.",
+    "Stopped or restored progress gives the same frame and stage. With reduced motion there are no sparks, jets or arc flicker.",
+    "When a compartment is rotated or moved, its frame matches the new port. Flush docking leaves one shared opening.",
+    "Docking with several neighbours at once leaves for each passage an opening free of posts and diagonal beams.",
+    "A permanent passage up to 5 m long keeps a continuous floor and a free 1.25 × 1.85 m way. The cutaway shows the far wall, light posts and a low near side. With the roof closed the passage is closed on all sides.",
+    "When assembly is finished or cancelled, temporary structures disappear. The flight organiser determines order state and crew access."
+  ]
+}

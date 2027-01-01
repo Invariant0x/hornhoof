@@ -1,0 +1,5 @@
+/* The dashed frame of a place that is empty or waits to be filled. Its colour may be changed where it is used. */
+/* Named twice, so that a panel's reset of a paragraph's border does not take the frame away. */
+.frame.frame {
+  border: var(--ui-border) dashed var(--ui-line);
+}
