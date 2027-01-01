@@ -1,0 +1,505 @@
+.profile {
+  max-width: 875px;
+  min-width: 0;
+  container: profile / inline-size;
+  margin-bottom: var(--ui-space-12); /* what stands under the form keeps the step of the card's blocks */
+}
+.profile > fieldset {
+  display: grid;
+  gap: var(--ui-space-12);
+}
+.profile .top {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-24);
+}
+.face {
+  --portrait: 115px;
+  --initial: 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.face > button {
+  position: relative;
+  flex-shrink: 0;
+}
+.face > button i {
+  opacity: 1;
+  height: 28px;
+  width: 28px;
+  inset: auto 0 0 auto;
+  background: color-mix(in srgb, var(--ui-bg) 75%, transparent);
+}
+.face > button:hover i {
+  background: var(--ui-deep);
+}
+.face > button i svg {
+  width: 15px;
+  height: 15px;
+  transform: translate(-2px, -2px);
+}
+.profile .file {
+  display: none;
+}
+.photoTools {
+  display: grid;
+  width: var(--portrait);
+  margin-top: var(--ui-space-6);
+  gap: var(--ui-space-6);
+}
+.profile .photoTools > button.compact {
+  width: 100%;
+  justify-content: center;
+  padding-inline: var(--ui-space-4);
+  min-height: 32px;
+  border: var(--ui-border) solid var(--border);
+  background: var(--ui-elevated);
+}
+.profile .photoTools > button.compact:hover {
+  border-color: var(--ice);
+}
+.profile .photoPanel .compact {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-inline: var(--ui-space-2);
+}
+.profile button.compact {
+  font-size: var(--ui-size-note);
+  min-height: 31px;
+  gap: var(--ui-space-6);
+  padding: var(--ui-space-4) var(--ui-space-6);
+  color: var(--ice);
+}
+.profile button.compact:hover {
+  background: var(--ui-surface);
+}
+.compact svg {
+  width: 15px;
+  height: 15px;
+}
+.bio {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: var(--ui-space-12);
+}
+.fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ui-space-12);
+}
+.fields label {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: var(--ui-space-6);
+  font-size: var(--ui-size-note);
+  color: var(--soft);
+}
+.modelLoading {
+  color: var(--ice);
+  width: 18px;
+  height: 18px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .modelLoading { animation: spinCatalog 1s linear infinite; }
+}
+@keyframes spinCatalog {
+  to { transform: rotate(360deg); }
+}
+.modelText {
+  display: block;
+  padding: var(--ui-space-8) 0;
+  overflow-wrap: anywhere;
+}
+.task {
+  display: flex;
+  gap: var(--ui-space-10);
+  align-items: flex-start;
+  padding: var(--ui-space-10) var(--ui-space-12);
+  border-left: var(--ui-border-bold) solid var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 5%, transparent);
+  font-size: var(--ui-size-body);
+}
+.task svg {
+  color: var(--ice);
+  margin-top: var(--ui-space-2);
+}
+.task span {
+  color: var(--ui-accent);
+  font-size: var(--ui-size-small);
+}
+.task p {
+  margin-top: var(--ui-space-2);
+}
+.profile footer {
+  justify-content: flex-end;
+  position: sticky;
+  bottom: -15px;
+  padding: var(--ui-space-16) 0 var(--ui-space-16);
+  background: linear-gradient(to bottom, transparent, var(--ui-bg) 16px);
+  z-index: 3;
+}
+.profile footer,
+.choices header,
+.buttons,
+.linkPicker header {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-10);
+}
+.profile button.compact,
+.persona button.compact,
+.persona button.toggle,
+.linkPicker header button {
+  clip-path: none;
+  min-height: 36px;
+  padding: var(--ui-space-6) var(--ui-space-8);
+  color: var(--ice);
+  background: transparent;
+}
+.profile[data-limited="true"] {
+  max-width: 680px;
+  margin: var(--ui-space-12) auto;
+}
+.profile[data-limited="true"] .fields {
+  grid-template-columns: 1fr;
+}
+.profile .bio .confirm {
+  justify-self: start;
+}
+.memberTools {
+  max-width: 875px;
+  min-width: 0;
+  margin-top: var(--ui-space-12);
+  padding-top: var(--ui-space-12);
+  border-top: var(--ui-border) solid var(--border);
+  display: grid;
+  gap: var(--ui-space-8); /* the same step as between the host's rows */
+  container: tools / inline-size;
+}
+.linkPicker {
+  display: grid;
+  gap: var(--ui-space-16);
+  max-width: 690px;
+  margin: 0 auto;
+}
+.linkPicker > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: var(--ui-space-10);
+}
+.linkPicker .account {
+  justify-content: flex-start;
+  gap: var(--ui-space-12);
+  text-align: left;
+  font-size: var(--ui-size-large);
+}
+.linkPicker .account > svg {
+  margin-left: auto;
+}
+.linkPicker .secondary {
+  justify-self: start;
+}
+/* A text a person writes a lot in grows to here. */
+.persona textarea {
+  max-height: 270px;
+}
+.profile .preview,
+.persona .preview {
+  padding: var(--ui-space-8) var(--ui-space-12);
+  font-size: var(--ui-size-body);
+  color: var(--ui-text);
+  background: var(--ui-bg);
+  line-height: var(--ui-leading-text);
+  white-space: pre-wrap;
+}
+.profile .preview,
+.persona .preview {
+  border-left: var(--ui-border-bold) solid var(--ui-accent);
+}
+.custom {
+  display: grid;
+  gap: var(--ui-space-12);
+  border: var(--ui-border) solid var(--ui-line);
+  padding: var(--ui-space-12);
+  background: var(--ui-elevated);
+}
+.buttons {
+  justify-content: flex-end;
+}
+.choice [aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+@container profile (max-width:520px) {
+  .face {
+    --portrait: 99px;
+  }
+  .profile .top {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--ui-space-12);
+  }
+  .profile .bio {
+    display: contents;
+  }
+  .profile .bio .fields {
+    grid-template-columns: 1fr;
+    gap: var(--ui-space-8);
+  }
+  .profile .bio .confirm,
+  .profile .task {
+    grid-column: 1/-1;
+    justify-self: stretch;
+  }
+}
+@container profile (max-width:465px) {
+  .profile > fieldset {
+    gap: var(--ui-space-12);
+  }
+  .fields {
+    gap: var(--ui-space-10);
+  }
+  .face {
+    --portrait: 87px;
+  }
+  .profile .fields button[aria-haspopup="listbox"] {
+    font-size: var(--ui-size-large);
+  }
+  .fields label {
+    font-size: var(--ui-size-small);
+  }
+  .profile footer {
+    bottom: -8px;
+    padding-bottom: var(--ui-space-8);
+  }
+  .profile .custom {
+    padding: var(--ui-space-10);
+  }
+}
+@container profile (max-width:345px) {
+  .fields {
+    grid-template-columns: 1fr;
+  }
+  .profile .top {
+    gap: var(--ui-space-10);
+  }
+  .face {
+    --portrait: 76px;
+  }
+  .profile .compact {
+    font-size: var(--ui-size-small);
+    gap: var(--ui-space-4);
+  }
+}
+.profile footer {
+  flex-wrap: wrap;
+}
+.warning {
+  flex: 1 0 100%;
+  overflow-wrap: anywhere;
+}
+.profile input[readonly] {
+  color: var(--soft);
+  cursor: default;
+}
+.profile .top [role="status"] {
+  grid-column: 1/-1;
+}
+.linkPicker .account small {
+  display: block;
+  color: var(--soft);
+  margin-top: var(--ui-space-4);
+  overflow-wrap: anywhere;
+}
+
+.photoPanel {
+  display: grid;
+  justify-items: center;
+  gap: var(--ui-space-4);
+  padding: var(--ui-space-6);
+  max-width: 180px;
+  border: var(--ui-border) solid var(--ui-line);
+}
+.photoPanel img {
+  display: block;
+  max-width: 100%;
+  max-height: 160px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-8);
+  margin-block: var(--ui-space-12) var(--ui-space-10);
+  max-width: 875px;
+}
+.computer {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-8);
+  margin-inline-start: auto;
+  color: var(--soft);
+  font-size: var(--ui-size-body);
+  overflow-wrap: anywhere;
+}
+.computer svg {
+  color: var(--ice);
+}
+.actions .resetMemory {
+  font-size: var(--ui-size-note);
+  min-height: 36px;
+  padding: var(--ui-space-6) var(--ui-space-8);
+  color: var(--soft);
+}
+.actions [data-danger] {
+  margin-inline-start: auto;
+  min-height: 36px;
+  padding: var(--ui-space-6) var(--ui-space-8);
+  font-size: var(--ui-size-note);
+}
+.actions [data-danger]:hover {
+  color: var(--ui-error);
+}
+.actions svg {
+  width: 16px;
+  height: 16px;
+}
+.hint {
+  font-size: var(--ui-size-small);
+  color: var(--soft);
+}
+.persona {
+  display: grid;
+  gap: var(--ui-space-10);
+  justify-items: start;
+}
+.persona > label,
+.persona > .base,
+.persona > .custom {
+  justify-self: stretch;
+}
+/* The one base of profiles and skills: a checkbox per line, a button to look at it, for a skill one to rewrite it. */
+.base,
+.choices {
+  display: grid;
+  gap: var(--ui-space-10);
+  min-width: 0;
+}
+.choices {
+  gap: 0;
+}
+.choices h4 {
+  margin: var(--ui-space-4) 0 var(--ui-space-6);
+  color: var(--ui-text);
+  font-size: var(--ui-size-body);
+}
+.choices header {
+  flex-wrap: wrap;
+}
+.choices header h4 {
+  margin-inline-end: auto;
+}
+.choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0 var(--ui-space-4);
+  border-bottom: var(--ui-border) solid var(--border);
+}
+.choice > p {
+  grid-column: 1 / -1;
+  margin-bottom: var(--ui-space-8);
+}
+/* The whole label row toggles its checkbox (the native input sits inside it); «Show» and «Edit» are buttons beside it.
+ * At least 44px high, so a finger hits it on a phone. No overflow: the label may shrink to its column
+ * (minmax(0, 1fr)), a long name wraps inside it, and the buttons keep their own auto columns. */
+.choice label {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-10);
+  min-height: 44px;
+  padding: var(--ui-space-6) var(--ui-space-4);
+  color: var(--ink);
+  font-size: var(--ui-size-body);
+  cursor: pointer;
+}
+.choice label span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.choice label:has(input:disabled) span {
+  opacity: 0.75;
+}
+/* A section's short example under its name; the specific rules fold in a row of their own. */
+.example {
+  margin: 0 0 var(--ui-space-6);
+  font-size: var(--ui-size-small);
+  color: var(--soft);
+}
+.fold {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-8);
+  min-height: 44px;
+  padding: var(--ui-space-6) var(--ui-space-4);
+  color: var(--ui-text);
+  font-size: var(--ui-size-body);
+  font-weight: var(--ui-bold);
+  background: none;
+  border: 0;
+  border-bottom: var(--ui-border) solid var(--border);
+  cursor: pointer;
+  text-align: left;
+}
+/* The rules' title wraps before it pushes the count and the chevron out of the row. */
+.fold span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fold svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-inline-start: auto;
+  color: var(--soft);
+}
+.fold[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.fold:hover {
+  background: var(--ui-surface);
+}
+.fold:focus-visible {
+  outline: var(--ui-border-bold) solid var(--ice);
+  outline-offset: -2px;
+}
+.count {
+  min-width: 22px;
+  padding: var(--ui-border) var(--ui-space-6);
+  font-size: var(--ui-size-small);
+  color: var(--ui-text);
+  background: var(--ui-surface);
+  text-align: center;
+}
+.persona button.toggle {
+  min-width: 40px;
+  height: 40px;
+}
+.persona button.toggle:hover {
+  background: var(--ui-surface);
+}
+.held {
+  font-size: var(--ui-size-body);
+  color: var(--ui-text);
+  line-height: var(--ui-leading-text);
+}
+.held strong {
+  color: var(--soft);
+  font-weight: var(--ui-medium);
+}

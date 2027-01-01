@@ -1,0 +1,149 @@
+{
+  "show_plan": {
+    "callers": [
+      "shared/plan-start"
+    ],
+    "tool": {
+      "description": "First officer: show the captain the plan of the voyage as a card under a letter to them; one shown after the start adds its sub-goals and tasks to the goal.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "result": {
+            "type": "string",
+            "description": "what the voyage gives"
+          },
+          "text": {
+            "type": "string",
+            "description": "your words to the captain with the plan"
+          },
+          "branches": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "tasks": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "title": {
+                        "type": "string"
+                      },
+                      "detail": {
+                        "type": "string"
+                      },
+                      "role": {
+                        "type": "string",
+                        "description": "who does it: a name or a role aboard, a role to hire, or captain"
+                      },
+                      "criteria": {
+                        "type": "string"
+                      },
+                      "difficulty": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10
+                      },
+                      "after": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer"
+                        },
+                        "description": "tasks it waits for, numbered from 1 across the branches"
+                      },
+                      "area": {
+                        "type": "string",
+                        "description": "software for work on programs"
+                      },
+                      "skills": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "subscriptionId": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "title",
+                      "detail",
+                      "role"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "title",
+                "reason",
+                "tasks"
+              ]
+            }
+          },
+          "departments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "purpose": {
+                  "type": "string"
+                },
+                "lead": {
+                  "type": "integer",
+                  "description": "number of a task: its owner leads"
+                },
+                "tasks": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "required": [
+                "name"
+              ]
+            }
+          }
+        },
+        "required": [
+          "title",
+          "result",
+          "branches"
+        ]
+      }
+    }
+  },
+  "start_plan": {
+    "callers": [
+      "shared/plan-start"
+    ],
+    "tool": {
+      "description": "First officer: on the captain's word, start the plan shown last: its goal, sub-goals, tasks, departments and newcomers, adding only what is missing.",
+      "input": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  },
+  "read_plan": {
+    "callers": ["shared/plan-start"],
+    "caller": "an agent, as a tool",
+    "output": { "done": "JSON: started, plan", "refused": "no plan is shown" },
+    "tool": {
+      "description": "Read the plan of the voyage shown to the captain last, and whether it is started.",
+      "input": { "type": "object", "properties": {} }
+    }
+  }
+}
