@@ -1,0 +1,74 @@
+{
+  "propose_module": {
+    "callers": [
+      "shared/project-tools"
+    ],
+    "tool": {
+      "description": "First officer: save a JS module for the captain to try and turn on.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "The same name makes its next version", "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "tool",
+              "extension",
+              "dashboard"
+            ]
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "goals",
+                "subgoals",
+                "tasks",
+                "results",
+                "web"
+              ]
+            }
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "read:goals",
+                "read:subgoals",
+                "read:tasks",
+                "read:results",
+                "render:summary",
+                "web:read",
+                "export:local-report"
+              ]
+            }
+          },
+          "verificationHint": {
+            "type": "string",
+            "description": "how to check it helps"
+          },
+          "source": {
+            "type": "string",
+            "description": "JavaScript, at most 64 KB; it gets `web.json(url)` and `web.text(url)` and returns { summary, rows: [{ label, value }] }"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "purpose",
+          "inputs",
+          "permissions",
+          "verificationHint",
+          "source"
+        ]
+      }
+    }
+  }
+}
