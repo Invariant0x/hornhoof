@@ -1,0 +1,28 @@
+{
+  "id": "shared/crew",
+  "screen": true,
+  "title": "Crew and connections",
+  "acceptance": [
+    "On first sign-in and in «Экипаж» the same Hornhoof V2 catalogue opens. Personal subscriptions go in the order Claude, Codex, Kimi, GLM, Antigravity. Own models appear as the API and Local model options through OpenCode.",
+    "Nothing is preselected. Choosing an option opens no second window and starts no sign-in. After «Подключить» the host receives name, owner, machine and, if needed, the chosen agent. Only profile confirmation creates a record.",
+    "Owners and machines come from the installed application. Subscriptions are assigned only to agents. Moving an agent to another subscription gives it that subscription's machine. The department can be changed separately.",
+    "The subscription list shows name and provider without repetition. Only known usage periods are shown. When data is unavailable, text says so.",
+    "An agent with an active subscription can have name, portrait, role, instructions and skills set. Model and reasoning level are available only when the provider supports them. For API and Local model the model parameters are set at connection.",
+    "In «Устройства» the saved computer name shows in the list, the computer card and on an agent with a subscription on it, after refresh and re-sign-in. Connection state updates independently of the name.",
+    "The agent card shows the icon and name of the subscription's computer next to the terminal. There is no separate computer choice. Changing subscription changes the computer.",
+    "Right of the search are the physical cores and memory of all added computers, including temporarily unavailable ones. Filter, phones and Docker shares do not affect the total. The sum is shown when all computers' specs are known.",
+    "CPU and memory bar length matches the computer's full resources. The fill shows the share given to the project, a mark shows the smaller Docker limit. Without computer data the bar is explicitly labelled Docker.",
+    "The chat with an agent opens from their card. To move an agent, drag it or open the assignment choice. Editing is unavailable on pause.",
+    "A subscription of this computer has a threshold slider from 1 to 100 percent on its usage bar. The value is saved once after release or after keyboard steps stop, Escape cancels, a rejected write restores the previous value. The list shows only a fixed threshold mark. On pause and without edit rights the slider does not move.",
+    "A reserve subscription is chosen in the card from other enabled subscriptions of this computer. An agent on reserve is named together with its main subscription; a manual move cancels the return.",
+    "At a reached threshold or an exhausted subscription words say what happens: agents are paused, work on the named reserve, or wait because the reserve's usage is not yet known. The threshold uses the same usage window as the server.",
+    "While nobody holds the duty officer or the task manager role, or in a software project the architecture reviewer role, the owner sees one calm recommendation with «Нанять» and «Не нужно»; a refusal is stored in the crew record and not asked again. The hiring form offers these roles ready-made; a model cannot grant them.",
+    "An agent acts with the captain's rights, but with a member's own while that member's letter is in its turn. The first officer changes an agent as the card does, clears its memory and takes it off. An agent's tool `game_mode` turns the game mode on and off, not for a member.",
+    "The first officer, and nobody else, is told in the text the core gets of the post and of the two files beside it: their commands and the interview about a goal. Who hands the post over is told of it no more.",
+    "A hire made on the page reaches the first officer by one letter: who was added, and that no model is chosen yet. A hire the first officer ordered makes no letter.",
+    "While a ship has fewer than five agents and nobody aboard is called Ivan, the next one hired with no name or portrait of a woman asked for is Ivan with the chance 1/(5 - agents), a man by portrait. A name asked for stays.",
+    "On a ship with a 3D world an agent's picture is their own photo or the face of their body. While that face is not known they have the neutral mark, never a drawn portrait; without a 3D world the drawn portraits stay.",
+    "An agent whose program is in a turn wears the sign of work on their rows and cards and says «В работе: » with the title of their active task, else «Работает». Online, resting or waiting is not work.",
+    "By its tools the first officer changes a subscription, renames a computer or a department and gives an agent another portrait."
+  ]
+}

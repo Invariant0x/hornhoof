@@ -1,0 +1,17 @@
+# Checker: holds the release, the approvals and the evidence. The project reaches it read-only; the executor does not reach it at all.
+# The two systems below are QA fixtures: system-approved carries a TEST owner and a TEST approval of the release built here, so that
+# the table of scenarios can show an approved release passing. Nothing is approved on anyone's behalf and no real owner exists in it.
+FROM node:22-slim
+WORKDIR /app
+COPY package.json package-lock.json /app/
+RUN npm ci --ignore-scripts
+COPY standard/ /app/standard/
+COPY stack/docker/canon-check/ /app/stack/docker/canon-check/
+RUN node /app/standard/release.mjs --source /app --system /system-unapproved \
+ && node /app/standard/release.mjs --source /app --system /system-approved \
+ && node -e 'import("/app/stack/docker/canon-check/scenarios.mjs").then(async (s) => { const fs = await import("node:fs"); const dir = fs.readdirSync("/system-approved/canon/releases").find((n) => !n.startsWith(".")); const m = JSON.parse(fs.readFileSync(`/system-approved/canon/releases/${dir}/release.json`)); s.qaApprove("/system-approved", m); })' \
+ && mkdir -p /system-approved/evidence /system-unapproved/evidence && chown -R node /system-approved/evidence /system-unapproved/evidence \
+ && for s in /system-approved /system-unapproved; do chmod -R a-w "$s/canon" "$s/bin"; done
+USER node
+ENV WORK_DIR=/work SYSTEM_APPROVED=/system-approved SYSTEM_UNAPPROVED=/system-unapproved
+CMD ["node", "/app/stack/docker/canon-check/checker.mjs"]

@@ -1,0 +1,76 @@
+{
+  "limits": {
+    "callers": ["shared/machines"],
+    "caller": "an agent, as a tool",
+    "output": { "done": "JSON: each subscription with its limits as the card gets them (`rates`)" },
+    "tool": {
+      "description": "The limits of each subscription on the ship: percent is how much of a window is used, reset the unix time it is renewed.",
+      "input": { "type": "object", "properties": {} }
+    }
+  },
+  "usage": {
+    "callers": [
+      "shared/crew"
+    ],
+    "caller": "the crew slice of this server, about once a minute, when it decides whether an agent moves to a reserve subscription of another computer or back",
+    "input": {
+      "machine": "the 64-hex id of the computer",
+      "subscriptions": "at most 150 of {profileId, provider}"
+    },
+    "output": {
+      "usage": "by profile id: {confirmed, figures, percent}, as `usage` of shared/providers tells for this computer"
+    },
+    "rule": "read only: the computer is asked its figures now; one that does not answer is left out, which is unknown"
+  },
+  "models": {
+    "callers": [
+      "shared/crew"
+    ],
+    "caller": "the crew slice of this server, when the officer configures a hire on a subscription of another computer",
+    "input": {
+      "machine": "the 64-hex id of the computer",
+      "profileId": "a profile of that computer"
+    },
+    "output": {
+      "models": "of {id, name, efforts, default}, as `models` of shared/providers tells for this computer; empty when the computer cannot be asked"
+    },
+    "rule": "read only: the computer is asked now; nothing is kept"
+  },
+  "fleet_machines": {
+    "callers": [
+      "shared/crew",
+      "shared/assignments"
+    ],
+    "caller": "the crew, for the computers of a person who saves their own subscriptions; assignments, for the tasks of a computer put out",
+    "input": {},
+    "output": {
+      "list of": "{id, name, owner, revoked}: every machine of the fleet, an ended one included"
+    },
+    "rule": "read only; nothing about a machine but these four fields is told; when the fleet cannot be read the operation fails, it does not answer an empty list"
+  },
+  "task_bring": {
+    "callers": [
+      "shared/assignments"
+    ],
+    "caller": "the board, before it writes a task to an agent that works on a connected computer",
+    "input": {
+      "agent": "the crew member",
+      "taskId": "the task"
+    },
+    "output": "{folder}: the task's copy on that computer; {refused}: why there is none; an error: the computer did not answer",
+    "rule": "the ship's copy is made first; what the computer has already is not sent again"
+  },
+  "task_take": {
+    "callers": [
+      "shared/assignments"
+    ],
+    "caller": "the board, at \"done\" of an agent that works on a connected computer",
+    "input": {
+      "agent": "the crew member",
+      "taskId": "the task",
+      "computer": "optional: where the copy is, when not where the agent sits now"
+    },
+    "output": "{handIn: {outcome: taken | unchanged | refused, reason}}; {refused}: why the task has no copy; an error: the computer did not answer",
+    "rule": "what is committed on the task's branch there goes onto the task's branch here"
+  }
+}

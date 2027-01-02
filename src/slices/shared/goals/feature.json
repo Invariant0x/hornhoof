@@ -1,0 +1,10 @@
+{
+  "id": "shared/goals",
+  "screen": true,
+  "title": "The goal of the project",
+  "acceptance": [
+    "While there is no goal, the on-board display types «Определяем цель…». Pause and reduced animation leave the text still. Clicking opens the discussion.",
+    "After the goal is confirmed the display shows its name, and a press opens the Overview. A record of an earlier version is read as it is.",
+    "An agent's tool `set_goal` renames the ship or rewrites the goal on the captain's rights."
+  ]
+}
