@@ -1,0 +1,11 @@
+{
+  "id": "shared/computer-access",
+  "screen": false,
+  "title": "Full access to a computer",
+  "acceptance": [
+    "Every computer of the ship has one switch, off by default: the captain turns any of them, a member that of the computer they added. Turned on, it is enough: nothing is confirmed on the computer, which connects by itself within a minute, also after a restart. While the switch is off nothing runs there, only a look once a minute.",
+    "While it is on, any agent of the ship runs commands there as that person by its tool, with the output and the exit code, long ones too; a file goes there as the input of a command and comes back as its output. An agent lists the project's computers by name and system, with whether access is off, waiting or on; a refusal says which of these it is.",
+    "Turned off on either side, it ends what is running and takes the helper away. Disconnecting the computer or removing the ship does the same.",
+    "A record says who, on which computer, when, what command and how it ended; a value of the vault stands there by its name. Output is not kept. The card of a computer shows the last ten."
+  ]
+}
