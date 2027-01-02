@@ -1,0 +1,9 @@
+{
+  "stand": { "on": "floor", "word": "standing" },
+  "lean": { "on": "wall", "word": "leaning" },
+  "crouch": { "on": "floor", "word": "crouching" },
+  "sit": { "on": "seat", "word": "sitting" },
+  "sit-floor": { "on": "floor", "word": "sitting on the floor" },
+  "lie": { "on": "bed", "word": "lying" },
+  "lie-floor": { "on": "floor", "word": "lying on the floor" }
+}
