@@ -1,0 +1,11 @@
+{
+  "id": "shared/message-media",
+  "title": "Send photos, video, files and voice messages to chat",
+  "acceptance": [
+    "The owner's attachment upload is bound to a recipient or group in the current project. A person attaches files of their own to a direct conversation and they reach the agent only with a letter the mailbox takes from them; others' files are not opened to them there, save in the talk with their own agent. Refusal, pause, rights revocation and retry are safe. Deleting a draft frees space. Private files are not reachable by a bare link without rights.",
+    "Sending with text or separately gives one record in the matching chat. After reopening there is a file card and image or video view or voice playback. The recipient gets permitted access to the attachment; where unsupported there is an exact reason.",
+    "Microphone recording needs the user's explicit choice. A recording can be stopped, listened to and deleted before sending. The client releases the device and temporary URLs.",
+    "An agent lists the files it may see, gets one onto its computer by path and hands in one it made, by its tools."
+  ],
+  "screen": false
+}

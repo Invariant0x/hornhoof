@@ -1,0 +1,60 @@
+{
+  "rule": "F45. An agent on the reserve its owner chose for its own subscription keeps its permissions bound to that subscription, with the model and effort set aside. `expect` is what they are bound to; an absent model or effort means none.",
+  "cases": [
+    {
+      "name": "at home",
+      "member": { "id": "mira", "kind": "agent", "subscriptionId": "main", "model": "opus", "effort": "high" },
+      "subscriptions": [
+        { "id": "main", "profileId": "p-main", "provider": "Claude", "enabled": true, "reserveId": "spare" },
+        { "id": "spare", "profileId": "p-spare", "provider": "Claude", "enabled": true }
+      ],
+      "expect": { "subscriptionId": "main", "profileId": "p-main", "model": "opus", "effort": "high" }
+    },
+    {
+      "name": "on the reserve, the model kept",
+      "member": { "id": "mira", "kind": "agent", "subscriptionId": "spare", "homeSubscriptionId": "main", "model": "opus", "effort": "high" },
+      "subscriptions": [
+        { "id": "main", "profileId": "p-main", "provider": "Claude", "enabled": true, "reserveId": "spare" },
+        { "id": "spare", "profileId": "p-spare", "provider": "Claude", "enabled": true }
+      ],
+      "expect": { "subscriptionId": "main", "profileId": "p-main", "model": "opus", "effort": "high" }
+    },
+    {
+      "name": "on the reserve of another provider, the model set aside",
+      "member": { "id": "mira", "kind": "agent", "subscriptionId": "spare", "homeSubscriptionId": "main", "homeModel": "opus", "homeEffort": "high", "model": "gpt" },
+      "subscriptions": [
+        { "id": "main", "profileId": "p-main", "provider": "Claude", "enabled": true, "reserveId": "spare" },
+        { "id": "spare", "profileId": "p-spare", "provider": "Codex", "enabled": true }
+      ],
+      "expect": { "subscriptionId": "main", "profileId": "p-main", "model": "opus", "effort": "high" }
+    },
+    {
+      "name": "returned",
+      "member": { "id": "mira", "kind": "agent", "subscriptionId": "main", "model": "opus", "effort": "high" },
+      "subscriptions": [
+        { "id": "main", "profileId": "p-main", "provider": "Claude", "enabled": true, "reserveId": "spare" },
+        { "id": "spare", "profileId": "p-spare", "provider": "Claude", "enabled": true }
+      ],
+      "expect": { "subscriptionId": "main", "profileId": "p-main", "model": "opus", "effort": "high" }
+    },
+    {
+      "name": "the owner has since chosen another reserve",
+      "member": { "id": "mira", "kind": "agent", "subscriptionId": "spare", "homeSubscriptionId": "main", "model": "opus" },
+      "subscriptions": [
+        { "id": "main", "profileId": "p-main", "provider": "Claude", "enabled": true, "reserveId": "other" },
+        { "id": "spare", "profileId": "p-spare", "provider": "Claude", "enabled": true },
+        { "id": "other", "profileId": "p-other", "provider": "Claude", "enabled": true }
+      ],
+      "expect": { "subscriptionId": "spare", "profileId": "p-spare", "model": "opus" }
+    },
+    {
+      "name": "moved by hand",
+      "member": { "id": "mira", "kind": "agent", "subscriptionId": "spare", "model": "opus" },
+      "subscriptions": [
+        { "id": "main", "profileId": "p-main", "provider": "Claude", "enabled": true, "reserveId": "spare" },
+        { "id": "spare", "profileId": "p-spare", "provider": "Claude", "enabled": true }
+      ],
+      "expect": { "subscriptionId": "spare", "profileId": "p-spare", "model": "opus" }
+    }
+  ]
+}

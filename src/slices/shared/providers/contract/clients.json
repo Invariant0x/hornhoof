@@ -1,0 +1,7 @@
+{
+  "rule": "F94: the CLI versions as the owner sees them. The request is the captain's only (a paired machine, a member, an agent: 403), under the slice's address and with its X-Hornhoof header. The core brings, checks and keeps the clients, and a newer version comes with a newer core",
+  "client_versions": {
+    "request": "GET client-versions",
+    "response": "{clients: [ClientVersion of platform/web/contract.ts]}, one of each program; 503 when the core does not answer"
+  }
+}

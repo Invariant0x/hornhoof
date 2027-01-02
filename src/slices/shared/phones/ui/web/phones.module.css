@@ -1,0 +1,285 @@
+.phones {
+  --line: var(--ui-line);
+  --ink: var(--ui-text);
+  --soft: var(--ui-muted);
+  --accent: var(--ui-accent);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  min-width: 0;
+  gap: var(--ui-space-16);
+  padding: var(--ui-space-4) 0 var(--ui-space-16);
+  color: var(--ink);
+  font:
+    var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
+  text-align: left;
+  color-scheme: dark;
+  container: phones / inline-size;
+}
+.phones * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.phones :is(h3, p, figure) {
+  margin: 0;
+}
+.phones button[data-tone] {
+  position: relative;
+  border: var(--ui-border) solid transparent;
+  background: var(--edge);
+  color: var(--ui-text);
+  min-height: 44px;
+  padding: var(--ui-space-10) var(--ui-space-12);
+  font:
+    var(--ui-medium) var(--ui-size-body)/var(--ui-leading-title) var(--ui-font);
+  justify-content: center;
+  text-align: center;
+  touch-action: manipulation;
+}
+.phones button[data-tone="primary"] {
+  color: var(--ui-bg);
+}
+.phones button[data-tone="ghost"] {
+  color: var(--accent);
+}
+.phones button[data-tone] svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.phones button:disabled {
+  opacity: 0.53;
+  cursor: default;
+}
+.head,
+.row,
+.card,
+.bio small,
+.preview {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-10);
+}
+.phones .head h3 {
+  flex: 1;
+  font:
+    var(--ui-bold) var(--ui-size-title)/var(--ui-leading-title) var(--ui-display);
+  overflow-wrap: anywhere;
+}
+.head {
+  border-bottom: var(--ui-border) solid var(--line);
+  padding-bottom: var(--ui-space-12);
+}
+.devices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(365px, 100%), 1fr));
+  gap: var(--ui-space-12);
+}
+.card,
+.empty {
+  padding: var(--ui-space-16);
+  background: linear-gradient(112deg, var(--ui-surface), var(--ui-elevated));
+  border: var(--ui-border) solid var(--line);
+}
+.card {
+  gap: var(--ui-space-12);
+}
+.bio {
+  flex: 1;
+  display: grid;
+  gap: var(--ui-space-6);
+}
+.bio strong,
+.draft strong {
+  font:
+    var(--ui-medium) var(--ui-size-large)/var(--ui-leading-row) var(--ui-display);
+  overflow-wrap: anywhere;
+}
+.bio small {
+  font-size: var(--ui-size-note);
+  color: var(--soft);
+}
+.bio span {
+  color: var(--ui-attention);
+  font-size: var(--ui-size-note);
+}
+.bio [data-ready="true"] {
+  color: var(--ui-success);
+}
+.icon,
+.empty > svg {
+  width: 35px;
+  height: 35px;
+  color: var(--accent);
+  flex: none;
+}
+.icon svg {
+  width: 100%;
+  height: 100%;
+}
+.empty {
+  display: grid;
+  place-items: center;
+  gap: var(--ui-space-12);
+  padding-block: 31px;
+}
+.phones p {
+  color: var(--soft);
+  font:
+    var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
+  text-wrap: pretty;
+}
+.control {
+  display: grid;
+  gap: var(--ui-space-24);
+  grid-template-columns: minmax(215px, 1fr) minmax(255px, 1fr);
+  align-items: start;
+}
+.frame {
+  display: grid;
+  gap: var(--ui-space-10);
+  justify-items: center;
+  position: sticky;
+  top: 8px;
+  background: var(--ui-backdrop);
+  border: var(--ui-border) solid var(--line);
+  padding: var(--ui-space-10);
+}
+.frame img,
+.frame canvas {
+  display: block;
+  max-width: 100%;
+  max-height: min(63dvh, 650px);
+  width: auto;
+  height: auto;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+  cursor: crosshair;
+}
+.frame canvas[hidden] {
+  display: none;
+}
+.tools,
+.typing,
+.draft {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-space-12);
+}
+.typing {
+  gap: var(--ui-space-8);
+}
+.typing small {
+  color: var(--soft);
+  font-size: var(--ui-size-note);
+  overflow-wrap: anywhere;
+}
+.typing [data-limit="true"] {
+  color: var(--ui-attention);
+}
+.phones input[hidden] {
+  display: none;
+}
+.draft,
+.typing {
+  border-top: var(--ui-border) solid var(--line);
+  padding-top: var(--ui-space-12);
+}
+.draft .typing {
+  border: none;
+  padding-top: 0;
+}
+.phones .row {
+  flex-wrap: wrap;
+}
+.phones .row button {
+  flex: 1 0 auto;
+}
+.preview img {
+  display: block;
+  max-width: calc(100% - 54px);
+  width: auto;
+  max-height: 135px;
+  object-fit: contain;
+}
+@container phones (max-width:560px) {
+  .control {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--ui-space-12);
+  }
+  .frame {
+    position: static;
+    padding: var(--ui-space-8);
+  }
+  .frame img,
+  .frame canvas {
+    max-height: min(53dvh, 490px);
+  }
+  .card {
+    padding: var(--ui-space-12) var(--ui-space-12);
+    gap: var(--ui-space-10);
+    flex-wrap: wrap;
+  }
+  .phones .head h3 {
+    font-size: var(--ui-size-large);
+  }
+  .phones button[data-tone] {
+    font-size: var(--ui-size-note);
+    padding: var(--ui-space-8) var(--ui-space-12);
+  }
+}
+@container phones (max-width:380px) {
+  .card button {
+    width: 100%;
+  }
+  .head {
+    gap: var(--ui-space-6);
+    flex-wrap: wrap;
+  }
+  .phones .head button {
+    padding: var(--ui-space-8) var(--ui-space-10);
+  }
+  .icon {
+    width: 28px;
+    height: 28px;
+  }
+}
+
+.group {
+  margin: var(--ui-space-4) 0 -4px;
+  color: var(--soft);
+  font-weight: var(--ui-medium);
+}
+.cardActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-8);
+}
+.pool {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+  gap: var(--ui-space-10);
+  padding: var(--ui-space-10);
+}
+.pool > p {
+  grid-column: 1 / -1;
+  padding: var(--ui-space-10) var(--ui-space-4);
+}
+.near {
+  padding: var(--ui-space-10) var(--ui-space-12);
+  background: var(--ui-bg);
+  color: var(--soft);
+}
+.near strong {
+  font-size: var(--ui-size-body);
+}
+@container phones (max-width:560px) {
+  .cardActions {
+    flex: 1 0 100%;
+  }
+  .cardActions button {
+    flex: 1 1 140px;
+  }
+}

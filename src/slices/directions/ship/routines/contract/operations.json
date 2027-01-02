@@ -1,0 +1,88 @@
+{
+  "has_orders": {
+    "callers": ["directions/ship/routines"],
+    "input": {},
+    "output": { "shown": "the classic crew is connected" }
+  },
+  "act_aboard": {
+    "callers": ["directions/ship/routines"],
+    "caller": "an agent aboard",
+    "input": {
+      "steps": "what to do, in order",
+      "doing": "a few words",
+      "manner": "a few words",
+      "with": "names",
+      "minutes": "until a moment of their own"
+    },
+    "output": { "done": "what came of it so far", "refused": "why nothing was taken" },
+    "rule": "a new decision replaces what was left of the one before; only physics refuses",
+    "tool": {
+      "shown": "has_orders",
+      "description": "Do something aboard the ship with your body: go, take, put, give, pose, change clothes, move furniture, build a compartment. Without anything: where you are and what is around.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "steps": { "description": "Run in order, names as written to you in English: {\"go\": place, person or thing}, {\"take\": thing, \"now\": how it is afterwards}, {\"put\": place or \"floor\"}, {\"give\": person}, {\"pose\": pose}, {\"wear\": outfit}, {\"move\": furniture, \"x\", \"y\", \"turn\": 0-3}, {\"build\": compartment, \"beside\": one already there}. pose is one of stand, lean, crouch, sit, sit-floor, lie, lie-floor; wear is one of accent, field, minimal, tailored", "type": "array", "items": { "type": "object" } },
+          "doing": { "description": "In the captain's language", "type": "string" },
+          "manner": { "description": "In the captain's language", "type": "string" },
+          "with": { "type": "array", "items": { "type": "string" } },
+          "minutes": { "description": "Until a moment of your own", "type": "number" }
+        }
+      }
+    }
+  },
+  "can_walk": {
+    "callers": ["directions/ship/routines"],
+    "input": {},
+    "output": { "shown": "The ship accepts this crew member's own movement" }
+  },
+  "go_aboard": {
+    "callers": ["directions/ship/routines"],
+    "input": { "action": "One physical action", "to": "Optional target or posture", "via": "Optional gait or compatible clip" },
+    "output": { "done": "Own state, perceived objects and installed layout, or an action receipt", "refused": "Reason" },
+    "tool": {
+      "shown": "can_walk",
+      "description": "No arguments returns your state, map, observations, offers, poses and gaits. Use pose with a pose ID, go with a destination and optional gait, or look, sit, lie, take, give, put with a known target. Take the offered ID to accept. Rise, drink, stop and stay need no target. A receipt means accepted.",
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": { "type": "string", "enum": ["go", "pose", "look", "sit", "lie", "take", "give", "put", "rise", "drink", "stop", "stay"], "description": "Defaults to go when a destination is supplied" },
+          "via": { "type": "string", "description": "Optional gait for go, or a matching clip for pose, go, take, put or drink", "pattern": "^[a-z0-9_]{1,48}$" },
+          "to": { "type": "string", "description": "A destination, known name, object or pose ID", "pattern": "^[A-Za-z0-9_.:-]{1,96}$" }
+        }
+      }
+    }
+  },
+  "has_shipyard": {
+    "callers": ["directions/ship/routines"],
+    "input": {},
+    "output": { "shown": "An active crew member on a running packaged ship" }
+  },
+  "shipyard": {
+    "callers": ["directions/ship/routines"],
+    "input": { "operation": "offers, build, item_offers or place_item", "fields": "The selected operation's own fields" },
+    "output": { "done": "Shipyard response as JSON text", "refused": "The shipyard's reason" },
+    "tool": {
+      "shown": "has_shipyard",
+      "description": "The shipyard. offers lists available compartments, prices and joints. build orders a compartment. item_offers lists rooms, items, stock, prices and clearances. place_item buys an item or moves one aboard.",
+      "input": {
+        "type": "object",
+        "required": ["operation"],
+        "additionalProperties": false,
+        "properties": {
+          "operation": { "type": "string", "enum": ["offers", "build", "item_offers", "place_item"] },
+          "compartment": { "type": "integer", "description": "Compartment number for build" },
+          "joint": { "description": "A joint from offers or {id, parent, entry, w, d, gap, station?, closed?, connections?}. Use station only on longitudinal sides. End ports, extra pairs {parent, entry} and limits are in offers.fitting", "anyOf": [{ "type": "string" }, { "type": "object" }] },
+          "id": { "type": "integer", "description": "Item ID for a move, nextId for a purchase" },
+          "relocate": { "type": "boolean", "description": "True only when moving an owned item" },
+          "kind": { "type": "string", "description": "Item kind from the catalog" },
+          "room": { "type": "integer", "description": "Destination room ID" },
+          "x": { "type": "number", "description": "Plan x in metres" },
+          "y": { "type": "number", "description": "Plan y in metres" },
+          "turn": { "type": "integer", "description": "Quarter turns from 0 to 3" }
+        }
+      }
+    }
+  }
+}
