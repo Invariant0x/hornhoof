@@ -1,0 +1,52 @@
+{
+  "installed_plan": {
+    "callers": ["directions/ship/routines"],
+    "serviceActors": { "directions/ship/routines": "world" },
+    "input": {},
+    "output": { "rooms": "One entry per completed compartment, without the pilot cabin. The fitted hull includes the longitudinal passages, cross passages and stern hold from keel.json. Paid items are grouped by room.", "links": "Connected hatches in plan metres, including both ends of each cross passage. A compartment has its primary link first, then one link per selected additional entrance in request order." },
+    "rule": "Read-only. The shipyard owns the geometry, prices and the only clock of construction."
+  },
+  "offers": {
+    "callers": ["directions/ship/routines"],
+    "caller": "crew principal (crew:<member id>) or the owner",
+    "input": {},
+    "output": {
+      "materials": "in stock",
+      "building": "null, or { compartment, seconds } of the running order",
+      "offers": "[{ compartment, price, joints: [{ joint, beside }] }]. Fitted examples contain the full joint to send to build. Classic joints are door names. The price covers the example size.",
+      "fitting": "Fitted hull only. Side lengths, gap and station limits in metres, passages, crossings, endPorts and extra connection rules. A station is measured aft from the centre of 01. The entire room must fit within extent from the bow to the back of the hold and keep every passage clear. The combined width of all walkable floors and paths must fit within worldSpan. Floor edges are inset by floorInset and paths extend pathHalf from each axis."
+    },
+    "rule": "Read only. Beside identifies a compartment or one of the longitudinal passages. Each example is a free position at the current revision."
+  },
+  "item_offers": {
+    "callers": ["directions/ship/routines"],
+    "caller": "crew principal or owner",
+    "input": {},
+    "output": {
+      "materials": "Available project materials",
+      "building": "Whether an assembly is in progress",
+      "nextId": "Next sequential purchase ID",
+      "rooms": "Completed fitted floors with centres and world dimensions in plan metres",
+      "items": "Paid objects with their current pose",
+      "catalog": "Local w, d and price per kind",
+      "rules": "Clearance at each wall and at the centre of each wall opening"
+    }
+  },
+  "place_item": {
+    "callers": ["directions/ship/routines"],
+    "caller": "crew principal or owner",
+    "input": { "id": "nextId to buy or the owned ID to move", "relocate": "true to move an owned item", "kind": "catalog kind", "room": "completed fitted room", "x": "plan x", "y": "plan y", "turn": "quarter turns 0..3" },
+    "output": { "outcome": "written | unchanged | refused", "id": "item ID", "message": "reason for refusal" },
+    "rule": "One object per command. Cups stand on a table and move with it. The project ledger charges only a new object."
+  },
+  "build": {
+    "callers": ["directions/ship/routines"],
+    "caller": "crew principal (crew:<member id>) or the owner",
+    "input": {
+      "compartment": "Specialization ID 2 through 26",
+      "joint": "Optional. A door name selects the first fit there. Omit for any place. A fitted object reserves precisely {id, parent, entry, w, d, gap, station?, closed?, connections?}. The id must match compartment, w and d are local metres before rotation, entry is <id>.<local wall 0..3>. A parent on passage 0, 29 or 30 ending in .p or .s requires a station. End ports 29.0, 29.2, 30.0 and 30.2 and free room doors <room ID>.<local wall> take no station. Each optional connection is exactly {parent, entry}. Up to three other distinct parents may be passages, end ports, room hatches or the .0 and .2 faces of crossings 31 through 34. Each uses a different open local wall. The server derives the position and gap of every extra link from its facing wall centres."
+    },
+    "output": { "outcome": "written | refused", "compartment": "when written", "seconds": "when written: active time until it is aboard", "message": "when refused: one sentence" },
+    "rule": "An exact choice either fits or is refused without substitution. The captain and crew use the same position check and one charge, including one material per started 18 square metres beyond 27 on a fitted floor. Extra entrances are free and only appear when selected. The server installs the order by its own clock."
+  }
+}

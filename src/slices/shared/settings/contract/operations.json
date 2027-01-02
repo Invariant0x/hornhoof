@@ -1,0 +1,38 @@
+{
+  "settings": {
+    "callers": ["shared/settings"],
+    "caller": "an agent, as a tool",
+    "input": { "do": "version | install | auto", "on": "with auto" },
+    "output": { "done": "words, or the state of updates as JSON", "refused": "or why not" },
+    "rule": "as the settings page does; all take `may` of shared/crew",
+    "tool": {
+      "description": "The ship's settings: version tells whether there is a newer one, install installs it, auto sets updates by themselves.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "do": { "type": "string", "enum": ["version", "install", "auto"] },
+          "on": { "type": "boolean", "description": "With auto" }
+        },
+        "required": ["do"]
+      }
+    }
+  },
+  "repository": {
+    "callers": ["shared/settings"],
+    "caller": "an agent, as a tool",
+    "input": { "url": "optional", "branch": "optional", "key": "name of the vault record, with url" },
+    "output": { "done": "words, or the record as JSON", "refused": "or why not" },
+    "rule": "`connect` of shared/repository; takes `may` of shared/crew, with or without url",
+    "tool": {
+      "description": "The ship's repository: with url connect it, without url see which one is connected.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "url": { "type": "string", "description": "The https link of the git repository" },
+          "branch": { "type": "string", "description": "main when left out" },
+          "key": { "type": "string", "description": "Name of the vault record that holds its key" }
+        }
+      }
+    }
+  }
+}
