@@ -1,0 +1,15 @@
+{
+  "id": "shared/machines",
+  "screen": true,
+  "title": "Connect a computer to the project",
+  "acceptance": [
+    "A member copies one command for a macOS or Linux terminal or Windows PowerShell. The installer downloads automatically. Connecting needs no manual link passing or opening profiles.",
+    "A computer joins a project once with the chosen share of CPU and RAM. Another machine gets its own command.",
+    "The team sees computers, their owners and assigned agents. Tasks and tests stay on the assigned machine.",
+    "Every member can disconnect any machine of their project.",
+    "Below the staff list there is space before the disconnect button. On a wide screen it is on the right, on a narrow one it takes the full width. Cancel can be pressed without disconnecting.",
+    "The panel prepares the address automatically. The command can be selected manually or copied with the icon on the right of the same field. When the site address changes, computers stay connected.",
+    "A letter an agent on a joined computer writes while the ship is off waits and arrives once when the ship is back.",
+    "An agent's tool `limits` tells how much of each subscription's limits is used and when it is renewed, as the subscription's card does."
+  ]
+}

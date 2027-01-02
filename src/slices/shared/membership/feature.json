@@ -1,0 +1,12 @@
+{
+  "id": "shared/membership",
+  "screen": true,
+  "title": "Sign in and invite a person",
+  "acceptance": [
+    "The first owner registers at the ship's computer by name, email and a password of at least 8 characters. An installation from before passwords loads as it is, and its owner sets one in Settings at that computer.",
+    "From anywhere one enters by email and password. An unknown address, an account without a password and a wrong one are answered alike, guesses are limited, and only a slow salted hash is kept.",
+    "The owner invites a new member for 24 hours, and the invited person sets a name and a password. A member who forgot it gets a one-time sign-in link from the owner, valid 10 minutes: entering by it erases the password, and a new one is set without the old. The local owner can get a link by an installer command.",
+    "In settings a person changes their email to a free one and their password. The old password is asked only of somebody signed in from outside. A new password ends their other sessions.",
+    "The captain removes a person from «Команда»: first their sign-in ends, then their subscriptions and computers go, agents are left without a subscription. Pressing again finishes what was started. An invited person comes back as new."
+  ]
+}

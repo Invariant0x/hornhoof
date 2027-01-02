@@ -1,0 +1,21 @@
+{
+  "slack": {
+    "callers": ["shared/slack"],
+    "caller": "an agent, as a tool",
+    "input": { "do": "connect | move", "key": "with connect: name of the vault record with the bot token", "language": "with move: en | ru | pt-BR, optional" },
+    "output": { "done": "words", "refused": "or why not" },
+    "rule": "as the page does; `may` of shared/crew, act ship",
+    "tool": {
+      "description": "The ship's Slack app: connect it by the vault record that holds its bot token, or move the chats to Slack, which starts sending them there.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "do": { "type": "string", "enum": ["connect", "move"] },
+          "key": { "type": "string", "description": "With connect: name of the vault record" },
+          "language": { "type": "string", "enum": ["en", "ru", "pt-BR"], "description": "With move: of the ship's words in Slack" }
+        },
+        "required": ["do"]
+      }
+    }
+  }
+}
