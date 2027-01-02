@@ -1,0 +1,10 @@
+{
+  "id": "shared/plan-start",
+  "screen": false,
+  "title": "Launch the agreed plan",
+  "acceptance": [
+    "Any agent of the crew reads the plan shown last and whether it is started, by its tool.",
+    "The first officer shows a plan with show_plan: the server keeps it and sends the captain a letter the page draws the card under. At start_plan the server starts it with no page open: goal, subgoals, tasks, newcomers and departments are written once, and the newcomers are aboard at once on their subscription's own model; calling again or a restart midway adds what is missing and doubles nothing. After launch a new plan adds subgoals, tasks and newcomers without changing the goal. Whoever is already on the team takes a task by name or role. A refusal returns to the first officer in words.",
+    "The letter with a plan reaches Telegram and Slack with the plan itself below the words: name and outcome, subgoals with their number of tasks, roles, departments."
+  ]
+}

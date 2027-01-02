@@ -1,0 +1,111 @@
+{
+  "list_keys": {
+    "callers": ["shared/vault"],
+    "caller": "an agent, as a tool",
+    "output": { "done": "the entries as JSON: id, name, site, login; never a key" },
+    "tool": {
+      "description": "List the keys, passwords, tokens and other secrets the project keeps in its vault, by name, site and login, without the secrets themselves.",
+      "input": { "type": "object", "properties": {} }
+    }
+  },
+  "save_key": {
+    "callers": ["shared/vault"],
+    "caller": "an agent, as a tool",
+    "output": { "done": "under what name it is saved; never the key", "refused": "or why not" },
+    "rule": "adds an entry, or with `of` changes one, which is the captain's; a name that is taken is refused; the entry's log names the agent",
+    "tool": {
+      "description": "Save a new key, password or token in the vault of the project, for the whole crew, or rename or change a kept one; its log records who did it.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "of": { "type": "string", "description": "Name or id of a kept entry to change; what is not given stays" },
+          "name": { "type": "string", "description": "Name of the entry" },
+          "site": { "type": "string", "description": "Site or service it is for" },
+          "login": { "type": "string", "description": "Login, if there is one" },
+          "secret": { "type": "string", "description": "The key, password or token itself, whole" }
+        },
+        "required": []
+      },
+      "secret": true,
+      "whole": ["secret"]
+    }
+  },
+  "take_key": {
+    "callers": ["shared/vault"],
+    "caller": "an agent, as a tool",
+    "output": { "done": "the login, when there is one, and the key", "refused": "or why not" },
+    "rule": "written in the entry's log before it is given: the agent and the reason",
+    "tool": {
+      "description": "Take a key, password or token from the vault of the project; its log records who took which and what for.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "description": "Name or id of the entry" },
+          "reason": { "type": "string", "description": "What it is taken for, one line" }
+        },
+        "required": ["name", "reason"]
+      },
+      "secret": true
+    }
+  },
+  "agent": {
+    "callers": [
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as its service account, after it has seen that the agent sits on the computer that asks and has a turn of this server there",
+    "input": {
+      "agent": "the agent of the turn",
+      "task": "the task of the turn; absent for a turn without one",
+      "name": "the entry to take",
+      "reason": "what for, one line"
+    },
+    "output": {
+      "status": "as the listener of a line would answer",
+      "body": "its answer: the key, or the error in words"
+    },
+    "rule": "a taking is written in the entry's log before it is given, with the agent and the task"
+  },
+  "secret": {
+    "callers": [
+      "shared/repository",
+      "shared/task-copies",
+      "shared/telegram",
+      "shared/slack"
+    ],
+    "serviceActors": {
+      "shared/telegram": "telegram",
+      "shared/slack": "slack",
+      "shared/repository": "repository",
+      "shared/task-copies": "task-copies"
+    },
+    "caller": "as a service account: shared/repository when the owner saves the repository, shared/task-copies when the server's git talks to it, shared/telegram and shared/slack when an agent connects a bot",
+    "input": {
+      "entry": "the id or name of the entry",
+      "reason": "what for, one line"
+    },
+    "output": {
+      "login": "may be empty",
+      "secret": "the key"
+    },
+    "rule": "written in the entry's log before it is given, as a taking of the owner"
+  },
+  "entry": {
+    "callers": ["shared/repository"],
+    "serviceActors": { "shared/repository": "repository" },
+    "caller": "shared/repository, as its service account, when an agent names the record of its key",
+    "input": { "name": "name or id of the entry" },
+    "output": { "id": "of the entry; null when there is none" },
+    "rule": "no secret is opened and nothing is logged"
+  },
+  "names": {
+    "callers": ["shared/computer-access"],
+    "serviceActors": { "shared/computer-access": "computer-access" },
+    "caller": "shared/computer-access, as its service account, before it writes a command in its record",
+    "input": { "text": "a command or a path" },
+    "output": { "text": "the same with every password and key of the vault replaced by the name of its entry in brackets" },
+    "rule": "fails when the vault cannot be read: the text is not told back as it came"
+  }
+}

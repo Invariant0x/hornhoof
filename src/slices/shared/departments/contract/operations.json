@@ -1,0 +1,21 @@
+{
+  "plan": {
+    "callers": ["shared/crew", "shared/plan-start"],
+    "caller": "the start of an approved plan; crew, for the hires of the first officer that name a department",
+    "input": { "departments": "[{ name, purpose, leadId? }]" },
+    "output": {},
+    "rule": "a department of the same name is used as it is (only a missing head is set), so a repeat adds none; a draft the rules refuse is left out"
+  },
+  "roster": {
+    "callers": ["shared/inbox", "shared/message-media", "shared/repository", "shared/assignments"],
+    "caller": "the inbox as the signed-in person it acts for; message-media as the owner (attach) or the crew principal of the agent (export, delivered), to check that an agent is in the department now",
+    "input": {},
+    "output": "[{ id, name, leadId?, agentIds: string[] }] in board order; ids without repeats, at most 150 agents",
+    "rule": "read only; an agent is in the department its crew record names, and the lead is in agentIds when the crew knows it as an agent; a lead whose crew record names another department is neither given nor in agentIds. Only who is in each group: no queue, permissions, repositories, history, names or contacts of people"
+  },
+  "rename": {
+    "callers": ["shared/crew"],
+    "input": { "from": "the department's name", "to": "the new one" },
+    "output": { "found": "whether there was one", "refused": "or why not" }
+  }
+}

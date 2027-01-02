@@ -1,0 +1,11 @@
+{
+  "id": "shared/operations",
+  "screen": false,
+  "title": "The dispatcher",
+  "acceptance": [
+    "On the one timer of the ship, every five minutes, who has given no answer for five minutes, or for half an hour while at work, goes as one letter to the agent with the skill ops-task-watch: a line for each, with the time and the reason. What was told is told again only when another letter waits or there is another reason, not when a reason has gone; a new dispatcher hears of all who wait. On pause, or with nobody of that skill aboard, nothing happens.",
+    "The dispatcher and the first officer see the whole screen of an agent's terminal, on whichever computer it is, with its state and for how long, and type words or a key into it; the answer is the screen after that. Nobody else is shown the two functions or may call them, and a member's word does not move them to it.",
+    "When a letter waits for the dispatcher itself, the common room gets one line and no model is called.",
+    "When there is no room on the disk, the first officer hears of it in one letter with the figures and with what waits for the room: once of each thing that waits, and again when there was room between."
+  ]
+}
