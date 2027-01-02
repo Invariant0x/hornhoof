@@ -1,0 +1,14 @@
+{
+  "id": "shared/settings",
+  "screen": true,
+  "title": "Application settings and installation details",
+  "acceptance": [
+    "The user chooses language and star motion. Changing the ship name is available to the owner.",
+    "Signed-in members see the running server version and a link to the project. Computer name and limits are not available to members.",
+    "The captain separately sees the current Docker limits and file quota. Missing data is not replaced by defaults.",
+    "For a valid installation name, whole CPU and memory percentages from 10 to 100 and a quota from 1 to 4096 GiB, the installer command can be copied. The application does not run it or change limits itself.",
+    "The owner sees a new Hornhoof version as one «обновить сейчас или позже» window and can enable automatic update. A failed version is not taken again without a press.",
+    "The captain turns the game mode on and off next to star motion. The crew record is written only after a confirmation window; no mark means on. With the mode off the character choice is hidden.",
+    "Not for a member, an agent's tool `settings` tells whether there is a newer version, installs it and sets automatic updates; its tool `repository` connects the ship's repository."
+  ]
+}

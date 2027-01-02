@@ -1,0 +1,12 @@
+{
+  "id": "shared/schedules",
+  "screen": true,
+  "title": "Give an employee a periodic or daily assignment",
+  "acceptance": [
+    "The captain gives an assignment to any hired employee in chat or profile. An employee can plan own work within its rights; an agent sets, lists and drops its reminders by its tools. Intervals and local time of day are supported.",
+    "The timers an agent set by its core's own tools stand beside these, are read while the team is looked at, once a minute, and after a change, and are dropped by the captain at that core; a member's card says the nearest time of both kinds, and its closed Schedules row how many there are.",
+    "Execution starts on the server without an open tab. Events from different tabs do not duplicate execution. The next due time and previous run status are visible.",
+    "Pause, busyness, profile change and lost connection do not move it to another subscription. Resuming does not repeat missed operations.",
+    "An agent's `set_reminder` with an id pauses or resumes a reminder."
+  ]
+}

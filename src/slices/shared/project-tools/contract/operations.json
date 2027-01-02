@@ -1,0 +1,40 @@
+{
+  "set_module": {
+    "callers": [
+      "shared/project-tools"
+    ],
+    "tool": {
+      "description": "First officer: write a JS module; it runs at once and is on if it ran. Gives what it returned. With rename it is renamed.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "rename": { "type": "string", "description": "The new name of the module" },
+          "name": {
+            "type": "string",
+            "description": "The same name makes its next version"
+          },
+          "source": {
+            "type": "string",
+            "description": "Body of an async JavaScript function, at most 64 KB. It gets `input` { goalTitle, subgoals, tasks, results }, `web.json(url, body?)` and `web.text(url, body?)` (a body makes a POST of JSON) and returns { summary, rows: [{ label, value, change?: percent, points?: numbers }] }; the display draws the first row with points as a chart"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "dashboard",
+              "tool",
+              "extension"
+            ],
+            "description": "A dashboard (the default) is shown on the bridge display and runs again every 15 seconds while somebody looks at it"
+          },
+          "version": {
+            "type": "integer",
+            "description": "Instead of source: this version is run and on again; 0 turns the module off"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    }
+  }
+}

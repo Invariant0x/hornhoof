@@ -1,0 +1,20 @@
+{
+  "public_link": {
+    "callers": ["shared/public-link"],
+    "caller": "an agent, as a tool",
+    "input": { "do": "show | take", "name": "with take, optional" },
+    "output": { "done": "the address in words", "refused": "or why not" },
+    "rule": "taken as the address card takes it; taking is `may` of shared/crew, act ship",
+    "tool": {
+      "description": "The ship's public address: show it, or take one.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "do": { "type": "string", "enum": ["show", "take"] },
+          "name": { "type": "string", "description": "With take: a name of your choice, else a random one" }
+        },
+        "required": ["do"]
+      }
+    }
+  }
+}
