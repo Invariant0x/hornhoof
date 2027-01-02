@@ -1,0 +1,47 @@
+{
+  "declare": {
+    "callers": [
+      "shared/inbox"
+    ],
+    "caller": "shared/inbox, before each letter it gives to the core",
+    "input": {
+      "agent": "the id of an agent of the crew"
+    },
+    "output": {
+      "refused": "nothing when the core knows the agent as the crew record says, else {code, why, until?}. excluded: not an agent of the crew. no_subscription: none to work on. away: its computer does not answer. Any other code is of place of shared/providers or of the core, or why says what failed here"
+    },
+    "rule": "the core is told what differs from what it has; a change that starts the client anew waits while the agent is at work. A client that the core holds after a limit, a failed turn, an interruption or its end the core starts anew in the same talk, unless its screen moves. Nothing is asked of a model"
+  },
+  "screen": {
+    "callers": [
+      "shared/operations"
+    ],
+    "caller": "shared/operations, for the dispatcher or the first officer",
+    "input": {
+      "agent": "the id of an agent of the crew"
+    },
+    "output": {
+      "text": "the whole screen, when there is a terminal",
+      "state": "at_rest | at_work | opening | shut",
+      "since": "milliseconds since 1970",
+      "why": "sign_in | account | question | limit | client, when somebody has to know",
+      "refused": "instead of the rest: {code, why}"
+    },
+    "rule": "the core has hidden what is secret"
+  },
+  "type": {
+    "callers": [
+      "shared/operations"
+    ],
+    "caller": "shared/operations, for the dispatcher or the first officer",
+    "input": {
+      "agent": "the id of an agent of the crew",
+      "text": "words, typed as they are",
+      "key": "Enter | Esc | Tab | Space | Up | Down | Left | Right | Ctrl+C | a digit; pressed after the words"
+    },
+    "output": {
+      "screen": "as screen, after it was typed",
+      "refused": "instead: {code, why}"
+    }
+  }
+}

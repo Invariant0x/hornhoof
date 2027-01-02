@@ -1,0 +1,96 @@
+{
+  "about": "The helper is the launcher on a computer. It talks to the installation of that computer (the ship, or a computer that joined one) by `docker exec -i <container> app-server access <wanted|serve>`. It needs no port or key of its own. The switch on the card of the computer is all it takes: nothing is confirmed on the computer.",
+  "launcher": {
+    "look": "once a minute, by an entry of its own in the scheduler (schedule.rs), no process of its own: run `wanted`, and when it names a language keep `serve` running",
+    "access allow": "renews the launcher's own copy and its entry in the scheduler (computers joined with an older launcher need that once) and drops a pending no",
+    "access off": "the person's no on the computer: end what runs and tell the installation, which turns the switch off. The look stays, so that the switch on the card can turn it on again",
+    "no": "kept on the computer until the installation has heard it: the helper ends at once, and the no is told as `off` before anything else",
+    "removal": "disconnecting the computer or removing the ship: the helper ends and the look goes"
+  },
+  "wanted": {
+    "stdout": "one line, then exit 0: {\"ask\": null} while the switch is off, {\"ask\": \"ru\"} while it is on: the language of the person who turned it, in which launchers up to 2.1.19 ask on the computer"
+  },
+  "serve": {
+    "framing": "stdin and stdout, one JSON object a line, UTF-8, at most 256 KiB; `data` is base64 of at most 128 KiB. Unknown `t` and unknown keys are skipped. End of the stream: the helper ends every running command (it does not close their input) and connects again. Nothing is run a second time",
+    "both": "{\"t\":\"alive\"} at least every 10 s; 30 s of silence is a lost line",
+    "helper": {
+      "hello": "the first line: name of the computer; os macos|windows|linux; shell bash|powershell",
+      "out": "output of run as it comes; `err` true for what went to stderr",
+      "done": "the end of run: `code` of the program, or `error` in words",
+      "off": "the person turned it off here"
+    },
+    "server": {
+      "run": "`bash -lc command` or `powershell -NoProfile -NonInteractive -Command command`, as the person, in their home folder; many at once, told apart by `id`. `stdin` true: its input comes in `in` lines, else it has none",
+      "in": "bytes for the input of run `id`, in order; `more` false closes it. Only this closes it: a run cut short is ended, never given an end of input, so `cat > x.part && mv x.part x` leaves no half file under the real name",
+      "stop": "end the whole tree of processes of `id`, then `done`",
+      "off": "the switch was turned off on the card, or the computer was disconnected from its ship: end what runs and leave. A `hello` to an installation whose switch for this computer is not on is answered with it"
+    }
+  },
+  "examples": {
+    "helper": [
+      {
+        "t": "hello",
+        "name": "studio",
+        "os": "linux",
+        "shell": "bash"
+      },
+      {
+        "t": "out",
+        "id": "1",
+        "data": "aGkK"
+      },
+      {
+        "t": "out",
+        "id": "1",
+        "data": "bm8K",
+        "err": true
+      },
+      {
+        "t": "done",
+        "id": "1",
+        "code": 0
+      },
+      {
+        "t": "done",
+        "id": "2",
+        "error": "No such shell."
+      },
+      {
+        "t": "off"
+      },
+      {
+        "t": "alive"
+      }
+    ],
+    "server": [
+      {
+        "t": "run",
+        "id": "1",
+        "command": "echo hi",
+        "stdin": false
+      },
+      {
+        "t": "run",
+        "id": "2",
+        "command": "cat > a.part && mv a.part a",
+        "stdin": true
+      },
+      {
+        "t": "in",
+        "id": "2",
+        "data": "aGkK",
+        "more": false
+      },
+      {
+        "t": "stop",
+        "id": "1"
+      },
+      {
+        "t": "off"
+      },
+      {
+        "t": "alive"
+      }
+    ]
+  }
+}

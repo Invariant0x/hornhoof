@@ -1,0 +1,12 @@
+{
+  "id": "shared/team-log",
+  "screen": true,
+  "title": "Keep group chats",
+  "acceptance": [
+    "A group's lines come from the box of letters: each has its time and author, days are separated by a day label («Сегодня», «Вчера», date) by the browser clock.",
+    "What is written in a group wakes everybody in it, with names in it only those; a name in the group's head puts it into the typed line.",
+    "A person can write in «Курилка» and address a question by @Name. The direct chat on the bridge and in the communications centre shows one conversation and keeps typed text on refresh.",
+    "On a narrow window focus follows the shown pane, also when the browser's Back or Forward changes it.",
+    "In the list and the head of a chat an agent whose program is in a turn wears the sign of work and says what they work on."
+  ]
+}
