@@ -1,0 +1,129 @@
+{
+  "threshold": {
+    "callers": [
+      "shared/machines"
+    ],
+    "caller": "the machines slice of this server, before it sends a turn to a subscription of another computer that has a threshold, and when the crew asks its usage",
+    "input": {
+      "figures": "what that computer answered to `rates`",
+      "provider": "the subscription's provider, as the crew record names it"
+    },
+    "output": {
+      "percent": "of the fullest window that counts, 100 when that computer says the provider refuses by limit; null when nothing is known",
+      "figures": "whether such a provider tells usage at all",
+      "error": "the words of a turn refused at the threshold",
+      "code": "the code beside them"
+    },
+    "rule": "no model and no client is asked; nothing is written"
+  },
+  "limits": {
+    "callers": ["shared/machines"],
+    "caller": "the machines slice of this server, for an agent's tool that tells the limits",
+    "input": { "profileId": "a profile of this server" },
+    "output": { "available": "bool", "windows": "[{percent used, minutes?, reset?: unix seconds}]", "groups": "[{name, windows}], when there are", "spent": "true while the provider refuses by limit", "status": "signed_out | no_usage | unavailable | refreshing | kept, when there is something to say" },
+    "rule": "the same answer as the rates route: the core is asked at most once an hour"
+  },
+  "usage": {
+    "callers": [
+      "shared/crew"
+    ],
+    "caller": "the crew slice of this server, about once a minute, when it decides whether an agent moves to a reserve subscription or back",
+    "input": {
+      "profiles": "at most 150 profile ids"
+    },
+    "output": {
+      "usage": "per id {confirmed: the sign-in is confirmed, figures: its kind tells usage at all, percent: the fullest running window of its primary group, 100 while the provider refuses by limit, or null when not known}"
+    },
+    "rule": "confirmed is what the core says; percent by the last figures of the limits, asked again behind when old; no name, account, reset or key is in the answer"
+  },
+  "models": {
+    "callers": [
+      "shared/crew"
+    ],
+    "serviceActors": {
+      "shared/crew": "crew"
+    },
+    "caller": "the crew slice of this server, when it configures a hire: no page need be open",
+    "input": {
+      "profileId": "a confirmed profile of this server"
+    },
+    "output": {
+      "models": "[{ id, name, efforts, default }]",
+      "available": "false with an empty list"
+    },
+    "rule": "the same answer as the models route: what the core lists, kept for an hour; a profile that is unknown or not signed in gives the empty list"
+  },
+  "hand_in": {
+    "callers": [
+      "shared/assignments"
+    ],
+    "caller": "the board, at \"done\" of an agent on a task",
+    "input": {
+      "agent": "the crew member who took the turn",
+      "taskId": "the task"
+    },
+    "output": {
+      "handIn": "the branch and its head, or {outcome: refused, reason}; null when no work can be taken"
+    },
+    "rule": "no model is asked"
+  },
+  "place": {
+    "callers": ["shared/terminals"],
+    "caller": "shared/terminals, from a blocking thread, each time it declares an agent to the core of this computer",
+    "input": {
+      "agent": "the name the agent has at this computer",
+      "profile": "the profile of its subscription",
+      "model": "of the crew record; auto or nothing: the client chooses",
+      "effort": "of the crew record; one the model does not take goes down to one it does",
+      "leads": "true for the first officer, whose effort is that of its role unless its own is chosen",
+      "cap": "how many percent of the subscription the project takes; 100 when absent",
+      "refusedAt": "unix seconds, when the client of the agent was refused by its limit: older figures are asked anew"
+    },
+    "output": {
+      "program": "the client, as the core names it",
+      "subscription": "the profile of the core, under the same id",
+      "model": "default when the client chooses",
+      "effort": "auto when the client chooses or the program takes none",
+      "refused": "instead of the rest: {code, why, until?}. sign_in: the subscription is not signed in. no_client: the core does not answer. limit: until (milliseconds since 1970) where it is known"
+    },
+    "rule": "the core starts the clients; nothing is written"
+  },
+  "leave_task": {
+    "callers": [
+      "shared/machines"
+    ],
+    "caller": "machines of a computer the ship has put out, for each task with a folder here",
+    "input": {
+      "taskId": "the ship's task"
+    },
+    "output": {
+      "outcome": "left"
+    },
+    "rule": "what the copy has and the ship has not, uncommitted changes too, is committed to the task's branch and bundled into mail/"
+  },
+  "task_copy": {
+    "callers": [
+      "shared/machines"
+    ],
+    "caller": "machines of a computer of the fleet, when the ship orders a task's copy there",
+    "input": {
+      "taskId": "the ship's task",
+      "give": "false: the package in mail/ goes into the copy; true: what is new in the copy goes to mail/"
+    },
+    "output": {
+      "folder": "the copy"
+    },
+    "rule": "only the ship's copies here (open_received of shared/task-copies)"
+  },
+  "forget_ship": {
+    "callers": [
+      "shared/machines"
+    ],
+    "caller": "machines of a computer the ship has put out (F101), on the ship's signed answer `revoked`, and only where the installation has no captain of its own",
+    "input": {},
+    "output": {
+      "outcome": "forgotten"
+    },
+    "rule": "everything in the grants data, private and agent-runtime goes"
+  }
+}

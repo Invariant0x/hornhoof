@@ -1,0 +1,22 @@
+{
+  "id": "shared/providers",
+  "screen": false,
+  "title": "Subscriptions",
+  "acceptance": [
+    "The captain chooses Claude, Codex, Kimi, GLM, Antigravity, Grok, API or a local model. The assignment stores the verified profile's ID.",
+    "Claude sign-in goes through the official client. The link is checked before display, the one-time code goes only to the active process. Code and system data are never written to chat history.",
+    "A stale or foreign attempt cannot finish or cancel a new sign-in. Cancel, refusal and timeout delete the temporary directory. A confirmed profile can be reused or deleted.",
+    "A profile can be chosen on the local server or on an explicitly assigned machine. An unknown path does not fall back to a local profile.",
+    "Supported model and level are passed to the client. Every client in every turn runs in full mode: the container is the boundary. Claude offers Sonnet, Opus and Haiku subject to model capabilities.",
+    "The embedded form supports English, Russian and Brazilian Portuguese. Sign-in data does not reach browser storage or error responses.",
+    "A new subscription appears in the list after confirmation via CLI. Cancels and failed attempts consume no slots. Deletion on a remote machine is unavailable.",
+    "A limits request requires the profile identifier. For Claude only recent client events with a known share and reset time are used. No data, no estimate.",
+    "For GLM the parameters are fixed; for a local server the key is optional.",
+    "A terminal window attaches to a profile and employee pair. Viewing spends no extra calls, starts no shell and does not resend a message.",
+    "The captain types in their agent's terminal on a connected computer as on the ship; the ship's pause applies, a paired one does not type.",
+    "A Claude Code refusal over the subscription limit (by log fields, not words) marks the profile spent until the named reset time, 30 minutes if none; the agent moves to reserve or waits. A refusal before work starts answers 429 with code subscription_cap and reset time, the letter leaves by itself; after tools have run the answer stays 502 and the letter has unknown outcome.",
+    "The ship names the subscription, model and effort an agent works on and says why nothing new may begin: not signed in, no client, or the subscription spent or at the project's threshold. The core starts and updates the clients and runs the turns.",
+    "Claude sign-in is done with setup-token. The one-year token lies only in the profile home with mode 0600, does not reach responses, logs or errors and replaces the former sign-in after CLI confirmation. A cancelled or failed attempt does not change a working profile.",
+    "The owner sees each client's version beside its name, and that it is being downloaded or could not be."
+  ]
+}

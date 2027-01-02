@@ -1,0 +1,33 @@
+.wait {
+  display: grid;
+  place-content: center;
+  gap: var(--ui-space-16);
+  min-height: 100dvh;
+  padding: var(--ui-space-24);
+  box-sizing: border-box;
+  color: var(--ui-text);
+  background: var(--ui-ground-page);
+  font:
+    var(--ui-medium) var(--ui-size-large) var(--ui-font);
+}
+
+.card {
+  max-width: 440px;
+  display: grid;
+  gap: var(--ui-space-12);
+  justify-items: center;
+  text-align: center;
+}
+
+.title {
+  margin: 0;
+  font:
+    var(--ui-medium) var(--ui-size-heading)/var(--ui-leading-title) var(--ui-display);
+  color: var(--ui-glint);
+}
+
+.actions {
+  display: flex;
+  gap: var(--ui-space-10);
+  justify-content: center;
+}

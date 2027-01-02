@@ -1,0 +1,36 @@
+{
+  "protocol": 1,
+  "version": "0.2.28",
+  "source": "13c33e863b1b5d609ce86cc303d413893cde1b09",
+  "tag": "aicore-v0.2.28",
+  "assets": {
+    "linux-x64": {
+      "archive": "aicore-0.2.28-linux-x64.tar.gz",
+      "sha256": "e5d8c3d5083119f6aafb23bfb1f4b2245260a0824822425918351c8ae1c40e87",
+      "bytes": 15565489,
+      "files": {
+        "app-server": "3950c2bffe5e2a5e0212a783239a72cdf074efb06474770369b2deb8bc1ed8d6",
+        "aicore-tool": "fd830b88884765e3d4216df509f793a2eab0e5f747f6f74fcbe40eb9ae995b28",
+        "aicore-hear": "7b07e30034efd7ed7c3fd749b8bdcacdf47dd34569485429eae592b23db08628",
+        "channel-telegram": "b0def1a5060fa4b508a08c11cbb503e493887355932f0ab1c998dab2553bf3d5",
+        "channel-slack": "54a455cbb741d5445a46719de3982204f0152dd3a297b18bbdb9fa188fd0daf7",
+        "channel-whatsapp": "25406a4602adb95ce740b4c612dcaf5354c06619929bf04361df9be5a19f3977",
+        "THIRD-PARTY-NOTICES.txt": "6beabdba4850271822af9a36c5d946305a59be54760815d74672255e75e68246"
+      }
+    },
+    "linux-arm64": {
+      "archive": "aicore-0.2.28-linux-arm64.tar.gz",
+      "sha256": "cccf32910a5aa11fc16842f572fdb56bf3d65011a761a54730fefedd617d5b84",
+      "bytes": 15090007,
+      "files": {
+        "app-server": "2a2124b898f0e5af3505c666d9a2ae4ddd7ee0326ce7d36eb0a024f78ac5835c",
+        "aicore-tool": "d12ab01586ce60d8de6f027bb1153eacb91bba621e2f33a2f68b63a462e71ca1",
+        "aicore-hear": "a9e9a517d08fd0ab813d832e3edb77f9cb1594e59e8eaee5b9d0f05ee4e8df3d",
+        "channel-telegram": "b0a453e129a21313255e37d90c195f68a9decf1d0ac15ddc6e0bdfc54f7d7da2",
+        "channel-slack": "6b64ff2dbb4208bdcf85e9081501ac921d1bd624007ce14a2cbf9bfb9bf26b80",
+        "channel-whatsapp": "86ae61bca704fb1ce4132f8564f0ff503bf5beb466d39e5ddf9264fe51e0422f",
+        "THIRD-PARTY-NOTICES.txt": "14d7633bfbb35ac4b1db276b9cca931557140f6c37802b5b387111f961bd3f9c"
+      }
+    }
+  }
+}

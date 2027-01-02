@@ -1,0 +1,166 @@
+/* Beats the bridge's own rule for its buttons. */
+button.screen {
+  appearance: none;
+  box-sizing: border-box;
+  display: flex;
+  align-items: stretch;
+  gap: var(--ui-space-12);
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: var(--ui-space-4) var(--ui-space-12);
+  overflow: hidden;
+  border: 0;
+  background: radial-gradient(ellipse at center, color-mix(in srgb, var(--ui-accent) 6%, transparent) 0%, transparent 72%);
+  color: var(--ink, var(--ui-text));
+  font: var(--ui-regular) var(--ui-size-small) / var(--ui-leading-title) var(--ui-font);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.screen:focus-visible {
+  outline: var(--ui-border) solid var(--ui-accent);
+  outline-offset: calc(-1 * var(--ui-border-bold));
+}
+.screen * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.screen small,
+.screen b,
+.screen i,
+.text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-style: normal;
+}
+.screen small {
+  color: var(--ui-muted);
+  font-size: var(--ui-size-small);
+}
+.screen b {
+  font-family: var(--ui-display);
+  font-weight: var(--ui-medium);
+}
+[data-trend="up"] {
+  --trend: var(--ui-success);
+}
+[data-trend="down"] {
+  --trend: var(--ui-error);
+}
+.screen i {
+  color: var(--trend, var(--ui-muted));
+}
+/* Name and change over the value, with the line beside it. */
+.lead {
+  flex: 0 1 31%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.head,
+.body {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-6);
+}
+.head small {
+  flex: 0 1 auto;
+}
+.head i {
+  flex: none;
+  margin-left: auto;
+}
+.body {
+  flex: 0 1 auto;
+}
+.body b {
+  flex: 0 1 auto;
+  font-size: var(--ui-size-heading);
+}
+.line {
+  flex: 1 1 0;
+  height: var(--ui-size-heading);
+  stroke: var(--trend, var(--ui-accent));
+  stroke-width: var(--ui-border-bold);
+  stroke-linejoin: round;
+}
+[data-alone="true"] .lead {
+  flex-basis: 100%;
+}
+/* Two lines of cells; those that do not fit are on hover. */
+.rest {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, 50%);
+  grid-auto-rows: 0;
+  overflow: hidden;
+  column-gap: var(--ui-space-12);
+  border-left: var(--ui-border) solid var(--ui-line);
+  padding-left: var(--ui-space-12);
+}
+.cell {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-4);
+  overflow: hidden;
+}
+.cell small {
+  flex: 1 1 auto;
+  min-width: 2.5em;
+}
+.cell b {
+  flex: 0 1 auto;
+  font-size: var(--ui-size-small);
+}
+.cell i {
+  flex: none;
+}
+.text {
+  flex: 1;
+  align-self: center;
+  text-align: center;
+  font-size: var(--ui-size-large);
+}
+[data-stale="true"] b,
+[data-stale="true"] i,
+[data-stale="true"] .line,
+[data-stale="true"] .text {
+  opacity: 0.6;
+}
+.screen .old {
+  flex: none;
+  color: var(--ui-attention);
+  font-style: normal;
+  opacity: 1;
+}
+/* A phone: the cells keep the name and the change; the value is on hover. */
+@container (max-width: 440px) {
+  button.screen {
+    gap: var(--ui-space-8);
+    padding-inline: var(--ui-space-4);
+  }
+  .lead {
+    flex-basis: 37%;
+  }
+  .head,
+  .body {
+    gap: var(--ui-space-4);
+  }
+  .body b {
+    font-size: var(--ui-size-large);
+  }
+  .rest {
+    column-gap: var(--ui-space-8);
+    padding-left: var(--ui-space-8);
+  }
+  .cell b {
+    display: none;
+  }
+  .cell i {
+    margin-left: auto;
+  }
+}

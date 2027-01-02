@@ -1,0 +1,18 @@
+{
+  "id": "shared/inbox",
+  "screen": true,
+  "title": "The chat: letters between people and agents, typed into the terminals",
+  "acceptance": [
+    "A person writes to an agent or a group and the agent's terminal gets the same line at once, with who wrote it and from where, also while the agent works. Its files come with it.",
+    "Letters gathered while an agent had no terminal all go into it when it opens, in their order.",
+    "An agent writes to any person, agent or group by one tool, at any moment of its work, and looks up what was written before by another.",
+    "What is said in a group reaches every agent of it. A person's letter that names nobody wakes them all at once and the first officer is to answer (without them everybody); one that names somebody wakes those, `@all` everybody; the others get it with the next letter that wakes them, as they do what an agent says to nobody by name.",
+    "There is one lounge: it goes by its name in every language, and no second group takes that name.",
+    "No letter is lost and none goes in twice, over a failure, a pause, a move of the agent and a restart of the ship. The person sees why a letter still waits.",
+    "Their letter shows the clock while no agent it wakes can take it (off, no subscription, a limit, its computer away), one mark while the ship has it, two once it is typed into the terminals of all it wakes (a person: seen); running dots, and «typing…» in Telegram, show only from the moment their letter is typed to an agent until its first words or the end of that turn.",
+    "The first words an agent says on a person's letter that asks reach that person at once, from any place the letter came, as a letter of the agent; the question stays open until the agent answers.",
+    "An agent makes a group, renames it and says anew who is in it; the captain is in it.",
+    "A person's talk with an agent is shown to nobody else. What looks like a secret goes into no letter of an agent.",
+    "The summary names the agents whose program is in a turn right now, at a computer that is heard."
+  ]
+}
